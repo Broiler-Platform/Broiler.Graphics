@@ -96,6 +96,12 @@ public static class ComplexTextShaper
         var levels = new List<int>(n);
         for (int i = 0; i < n; i++)
         {
+            // Joiners and directional marks steer the forms above and draw nothing:
+            // a font's glyph for ZWNJ or the right-to-left mark, where it has one, is
+            // a visible placeholder.
+            if (IsInvisibleFormatCharacter(codepoints[i]))
+                continue;
+
             int glyph = font.GetGlyphIndex(codepoints[i]);
             glyph = forms[i] switch
             {
@@ -346,6 +352,9 @@ public static class ComplexTextShaper
         (cp >= 0xFB1D && cp <= 0xFB4F) ||   // Hebrew presentation forms
         (cp >= 0xFB50 && cp <= 0xFDFF) ||   // Arabic presentation forms-A
         (cp >= 0xFE70 && cp <= 0xFEFF);     // Arabic presentation forms-B
+
+    private static bool IsInvisibleFormatCharacter(int cp) =>
+        cp is >= 0x200B and <= 0x200F or >= 0x202A and <= 0x202E or >= 0x2066 and <= 0x2069 or 0x2060 or 0xFEFF;
 
     private static bool IsArabicJoiner(int cp) =>
         (cp >= 0x0600 && cp <= 0x06FF) || cp == 0x200D;

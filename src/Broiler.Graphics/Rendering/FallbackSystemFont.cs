@@ -3,7 +3,9 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
+using System.Text;
 
 namespace Broiler.Graphics.Rendering;
 
@@ -138,6 +140,37 @@ internal sealed class FallbackSystemFont
             return blockAdvance;
 
         return advance > 0 ? advance * (sizePixels / upem) : blockAdvance;
+    }
+
+    /// <summary>
+    /// The face to shape <paramref name="text"/> with, when it is a cursive or right-to-left run
+    /// (<see cref="ComplexTextShaper.RequiresShaping(string)"/>) whose every character this face
+    /// draws; otherwise null, and the run is drawn a character at a time.
+    /// </summary>
+    /// <remarks>
+    /// Drawn a character at a time, Arabic and Persian letters came out in their isolated forms
+    /// and in reading order from the left, so a right-to-left word read backwards (a Persian DOCX,
+    /// tdf104649). The shaper joins the letters and puts the run in visual order. A run with a
+    /// character the face lacks keeps the per-character path, which draws the block glyph for it.
+    /// </remarks>
+    public BFontFace? ShapingFace(string text, bool bold)
+    {
+        if (!ComplexTextShaper.RequiresShaping(text))
+            return null;
+
+        for (int i = 0; i < text.Length;)
+        {
+            int codepoint = UnicodeCodepointReader.ReadCodePoint(text, i, out int next);
+            i = next;
+            // Spaces, controls and format characters (a right-to-left mark) draw no ink.
+            if (Rune.IsValid(codepoint) && Rune.GetUnicodeCategory(new Rune(codepoint)) is
+                    UnicodeCategory.SpaceSeparator or UnicodeCategory.Control or UnicodeCategory.Format)
+                continue;
+            if (Resolve(codepoint, bold).GlyphIndex <= 0)
+                return null;
+        }
+
+        return BFontFace.For(bold ? _bold : _regular);
     }
 
     public BTextVerticalMetrics GetVerticalMetrics(double size, bool bold) =>

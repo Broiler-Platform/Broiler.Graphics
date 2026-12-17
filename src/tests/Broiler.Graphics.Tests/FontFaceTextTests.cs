@@ -31,6 +31,7 @@ internal static class FontFaceTextTests
         tests.Add(("A run in a carried face follows the render transform", CarriedFaceFollowsTransform));
         tests.Add(("A run in a carried face is measured from its advances", CarriedFaceIsMeasuredFromItsAdvances));
         tests.Add(("One face per font program, and font styles carrying it compare equal", OneFacePerProgram));
+        tests.Add(("Joiners and directional marks take no room in shaped text", FormatCharactersInShapedTextTakeNoRoom));
     }
 
     internal static BFontFace LoadFace() =>
@@ -96,6 +97,19 @@ internal static class FontFaceTextTests
 
         AssertEx.AreEqual(60.0, BTextMeasurer.MeasureAdvance("XXX", new BFontStyle("AcidAhemTest", 20) { Face = face }));
         AssertEx.AreEqual(60.0, face.MeasureAdvance("XXX", 20));
+    }
+
+    /// <summary>
+    /// A joiner or a directional mark steers shaping and draws nothing: shaped, it neither takes
+    /// the font's missing-glyph advance nor leaves ink (Persian ZWNJs and right-to-left marks,
+    /// tdf104649).
+    /// </summary>
+    private static void FormatCharactersInShapedTextTakeNoRoom()
+    {
+        BFontFace face = LoadFace();
+
+        AssertEx.AreEqual(40.0, face.MeasureAdvance("X\u200DX", 20));
+        AssertEx.AreEqual(40.0, face.MeasureAdvance("X\u200DX\u200C\u200F", 20));
     }
 
     private static void OneFacePerProgram()
