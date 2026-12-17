@@ -119,6 +119,8 @@ public static class BTextMeasurer
             // same way the renderer resolves it, so both land on one face.
             double blockAdvance = Math.Max(1.0, size * 0.62);
             FallbackSystemFont? realFont = FallbackSystemFont.For(font.FamilyName, bold, italic);
+            if (realFont?.ShapingFace(text, bold) is { } shaping)
+                return Math.Round(shaping.MeasureAdvance(text.Replace("\r", "").Replace("\n", ""), size), 2);
 
             double advance = 0;
             foreach (char character in text)

@@ -395,6 +395,13 @@ public sealed class BImageRenderer : IBroilerRenderer
 
     private static void DrawTextWithSystemFont(BCanvas canvas, BTextRun run, BPoint origin, double baselineOffset, double fontSize, bool bold, FallbackSystemFont font, ReplayState state)
     {
+        // Cursive and right-to-left text is shaped: joined, and set in visual order.
+        if (font.ShapingFace(run.Text, bold) is { } shaping)
+        {
+            DrawTextWithFace(canvas, run, shaping, origin, baselineOffset, fontSize, state);
+            return;
+        }
+
         double blockAdvance = Math.Max(1.0, fontSize * 0.62);
         double glyphHeight = fontSize;
         double glyphWidth = Math.Max(1.0, fontSize * 0.54);
