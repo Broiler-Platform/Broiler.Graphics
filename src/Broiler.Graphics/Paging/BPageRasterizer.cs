@@ -71,11 +71,19 @@ public static class BPageRasterizer
     public static BBitmap Render(BPage page, double dpi, BColor background, IBroilerRenderer? renderer = null)
     {
         ArgumentNullException.ThrowIfNull(page);
-        (_, int height) = GetPixelSize(page.Size, dpi);
+        (int pageWidth, int pageHeight) = GetPixelSize(page.Size, dpi);
 
-        BBitmap? result = null;
-        RenderBands(page, dpi, background, height, band => result = band.Pixels.Copy(), renderer);
-        return result!;
+        BImageRenderer? owned = renderer is null ? new BImageRenderer() : null;
+        IBroilerRenderer target = renderer ?? owned!;
+        try
+        {
+            using BPageImageCache images = BPageImageCache.For(target);
+            return RenderRows(page, dpi, background, pageWidth, 0, pageHeight, target, images);
+        }
+        finally
+        {
+            owned?.Dispose();
+        }
     }
 
     /// <summary>
@@ -90,7 +98,6 @@ public static class BPageRasterizer
         ArgumentNullException.ThrowIfNull(onBand);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bandHeight);
 
-        double scale = ValidateDpi(dpi) / BPaperSize.PointsPerInch;
         (int pageWidth, int pageHeight) = GetPixelSize(page.Size, dpi);
 
         BImageRenderer? owned = renderer is null ? new BImageRenderer() : null;
@@ -98,20 +105,11 @@ public static class BPageRasterizer
         try
         {
             using BPageImageCache images = BPageImageCache.For(target);
-            var frame = new BFrameContext(background, 0, BRenderOptions.Default);
-
             for (int top = 0; top < pageHeight; top += bandHeight)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                int rows = Math.Min(bandHeight, pageHeight - top);
-                var list = new BRenderList();
-                list.PushTransform(BMatrix3x2.Translation(0, -top / scale));
-                images.AppendPage(page, list);
-                list.PopTransform();
-
-                var descriptor = new BSurfaceDescriptor(new BSize(ToLogical(pageWidth, scale), ToLogical(rows, scale)), scale);
-                using BBitmap band = target.RenderToImage(list, descriptor, frame);
+                using BBitmap band = RenderRows(page, dpi, background, pageWidth, top, Math.Min(bandHeight, pageHeight - top), target, images);
                 onBand(new BPageBand(top, band, pageWidth, pageHeight));
             }
         }
@@ -119,6 +117,20 @@ public static class BPageRasterizer
         {
             owned?.Dispose();
         }
+    }
+
+    /// <summary>Replays the page, moved up by <paramref name="top"/> rows, into a bitmap of <paramref name="rows"/>.</summary>
+    private static BBitmap RenderRows(BPage page, double dpi, BColor background, int width, int top, int rows,
+        IBroilerRenderer renderer, BPageImageCache images)
+    {
+        double scale = dpi / BPaperSize.PointsPerInch;
+        var list = new BRenderList();
+        list.PushTransform(BMatrix3x2.Translation(0, -top / scale));
+        images.AppendPage(page, list);
+        list.PopTransform();
+
+        var descriptor = new BSurfaceDescriptor(new BSize(ToLogical(width, scale), ToLogical(rows, scale)), scale);
+        return renderer.RenderToImage(list, descriptor, new BFrameContext(background, 0, BRenderOptions.Default));
     }
 
     private static double ValidateDpi(double dpi)

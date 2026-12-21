@@ -34,6 +34,7 @@ internal static class PagingTests
         tests.Add(("Rasterizer: page pixel size follows the resolution without an extra row", RasterPixelSize));
         tests.Add(("Rasterizer: bands stitch into exactly the whole page", BandsStitchIntoWholePage));
         tests.Add(("Rasterizer: a page's own image is drawn at the printer's resolution", RasterDrawsPageImage));
+        tests.Add(("Rasterizing a page whole takes the memory of one page", WholePageIsNotCopied));
         tests.Add(("Page source: Select walks the requested pages lazily and skips missing ones", SourceSelectIsLazy));
     }
 
@@ -233,6 +234,20 @@ internal static class PagingTests
             AssertEx.AreEqual((whole.Height + bandHeight - 1) / bandHeight, bands);
             AssertEx.IsTrue(whole.Rgba.SequenceEqual(stitched), $"Band height {bandHeight} reproduces the page.");
         }
+    }
+
+    private static void WholePageIsNotCopied()
+    {
+        var builder = new BPageBuilder(new BSize(300, 300));
+        builder.Content.FillRect(new BRect(10, 10, 200, 200), BColor.Red);
+        BPage page = builder.Build();
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        using BBitmap raster = BPageRasterizer.Render(page, 144, BColor.White);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        int pixels = raster.Rgba.Length;
+        AssertEx.IsTrue(allocated < pixels * 3 / 2, $"A page of {pixels:N0} bytes took {allocated:N0}.");
     }
 
     private static void RasterDrawsPageImage()
