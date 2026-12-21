@@ -25,6 +25,7 @@ internal static class BitmapCanvasTests
         tests.Add(("BCanvas survives coordinates that are not on any surface", UnusableCoordinatesAreHarmless));
         tests.Add(("BCanvas draws nothing in a layer its clip leaves empty", LayerUnderEmptyClipDrawsNothing));
         tests.Add(("BCanvas layers take no more memory than their clip admits", LayerIsNoLargerThanItsClip));
+        tests.Add(("BCanvas layers keep to the clip they were started under", LayerKeepsToItsClip));
         tests.Add(("A frame of text and shapes allocates next to nothing", RepeatedFrameAllocatesLittle));
     }
 
@@ -213,6 +214,33 @@ internal static class BitmapCanvasTests
         // What comes after the layer is unaffected by it.
         canvas.FillRect(new RectangleF(0, 0, 8, 8), BColor.Green);
         AssertEx.AreEqual(BColor.Green, bitmap.GetPixel(4, 4));
+    }
+
+    /// <summary>
+    /// A layer lands on the pixels its clip admitted when it was started, whether or not the clip is
+    /// still there when the layer is drawn on.
+    /// </summary>
+    /// <remarks>
+    /// The two used to differ at an edge that runs through a pixel: with the clip popped inside the
+    /// layer, a pixel the clip only touched was let through as well.
+    /// </remarks>
+    private static void LayerKeepsToItsClip()
+    {
+        foreach (bool popInsideLayer in new[] { false, true })
+        {
+            using var bitmap = new BBitmap(8, 1);
+            using BCanvas canvas = bitmap.OpenCanvas();
+            canvas.PushClip(new RectangleF(1.7f, 0, 4, 1));
+            canvas.SaveOpacityLayer(1f);
+            if (popInsideLayer)
+                canvas.PopClip();
+            canvas.FillRect(new RectangleF(0, 0, 8, 1), BColor.Red);
+            canvas.RestoreOpacityLayer();
+
+            // From 1.7 to 5.7 lie the centres of pixels 2 to 5.
+            for (int x = 0; x < 8; x++)
+                AssertEx.AreEqual(x is >= 2 and <= 5 ? BColor.Red : BColor.Transparent, bitmap.GetPixel(x, 0), $"Pixel {x}, clip popped inside the layer: {popInsideLayer}.");
+        }
     }
 
     private static void LayerIsNoLargerThanItsClip()
