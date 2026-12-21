@@ -41,6 +41,7 @@ internal static class RasterReferenceTests
         foreach ((string name, Action<IRasterCanvas, Random> draw) in Primitives())
             tests.Add(($"Random {name} match the reference rasterizer", () => AssertMatchesReference(draw)));
 
+        tests.Add(("A clip's block of pixels is the pixels whose centres it contains", ClipBlockIsExact));
         tests.Add(("A clip whose corners overlap can cut a row in two", OverlappingCornersMatchReference));
         tests.Add(("Blending matches the reference for every colour, backdrop and alpha", BlendingMatchesReference));
         tests.Add(("Text matches its glyphs filled one by one by the reference", TextMatchesReference));
@@ -190,6 +191,31 @@ internal static class RasterReferenceTests
     // ── Clips ────────────────────────────────────────────────────────────────
 
     /// <summary>
+    /// A square clip is never asked about a pixel: its block stands in for it. So the block has to
+    /// agree with the rectangle everywhere, above all where an edge runs through a pixel's centre.
+    /// </summary>
+    private static void ClipBlockIsExact()
+    {
+        var random = new Random(1);
+        for (int i = 0; i < 4_000; i++)
+        {
+            RectangleF rect = i % 2 == 0
+                ? new RectangleF(random.Next(-8, 40) / 4f, random.Next(-8, 40) / 4f, random.Next(-4, 40) / 4f, random.Next(-4, 40) / 4f)
+                : new RectangleF((random.NextSingle() * 12) - 2, (random.NextSingle() * 12) - 2, random.NextSingle() * 10, random.NextSingle() * 10);
+            BPixelBox box = BPixelBox.CentredIn(rect);
+
+            for (int y = -4; y < 24; y++)
+            {
+                for (int x = -4; x < 24; x++)
+                {
+                    bool inBlock = x >= box.MinX && x <= box.MaxX && y >= box.MinY && y <= box.MaxY;
+                    AssertEx.IsTrue(inBlock == rect.Contains(x + 0.5f, y + 0.5f), $"Pixel ({x},{y}) of {rect}.");
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// Every other rounded clip leaves a row in one piece, so this is the one that looking for the two
     /// ends of a row gets wrong. A narrow corner sits above a wide one, both nearly as tall as the
     /// shape, and low down a row is inside the first, outside the second, and inside again.
@@ -276,10 +302,10 @@ internal static class RasterReferenceTests
             double baseline = origin.Y + (run.Font.Size * 0.8);
             foreach (char character in run.Text)
             {
-                AssertEx.IsTrue(font.TryGetGlyph(character, run.Font.Weight >= BFontWeight.Bold, out IReadOnlyList<PointF[]> contours, out int advance, out int unitsPerEm));
+                AssertEx.IsTrue(font.TryGetGlyph(character, run.Font.Weight >= BFontWeight.Bold, out GlyphOutline outline, out int advance, out int unitsPerEm));
                 double scale = run.Font.Size / unitsPerEm;
                 reference.FillGlyphContours(
-                    [.. contours.Select(contour => ToDevice(contour, transform, p => new BPoint(penX + (p.X * scale), baseline - (p.Y * scale))))], run.Color);
+                    [.. outline.Contours.Select(contour => ToDevice(contour, transform, p => new BPoint(penX + (p.X * scale), baseline - (p.Y * scale))))], run.Color);
                 penX += advance * scale;
             }
         });

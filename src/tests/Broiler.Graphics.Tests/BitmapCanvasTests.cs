@@ -1,6 +1,9 @@
 using Broiler.Graphics.Color;
+using Broiler.Graphics.Geometry;
 using Broiler.Graphics.Imaging;
 using Broiler.Graphics.Rendering;
+using Broiler.Graphics.RenderList;
+using Broiler.Graphics.Text;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -18,6 +21,11 @@ internal static class BitmapCanvasTests
         tests.Add(("BCanvas fills gradients", CanvasGradientFills));
         tests.Add(("BCanvas draws bitmap regions", CanvasDrawsBitmapRegions));
         tests.Add(("BCanvas rounds one corner without squaring the rest", CanvasRoundsASingleCorner));
+        tests.Add(("BCanvas rejects drawing on or from a disposed bitmap", DisposedBitmapsAreRejected));
+        tests.Add(("BCanvas survives coordinates that are not on any surface", UnusableCoordinatesAreHarmless));
+        tests.Add(("BCanvas draws nothing in a layer its clip leaves empty", LayerUnderEmptyClipDrawsNothing));
+        tests.Add(("BCanvas layers take no more memory than their clip admits", LayerIsNoLargerThanItsClip));
+        tests.Add(("A frame of text and shapes allocates next to nothing", RepeatedFrameAllocatesLittle));
     }
 
     private static void BitmapStoresPixels()
@@ -141,5 +149,109 @@ internal static class BitmapCanvasTests
         AssertEx.AreEqual(BColor.Green, bitmap.GetPixel(9, 9));
         AssertEx.AreEqual(BColor.Green, bitmap.GetPixel(0, 9));
         AssertEx.AreEqual(BColor.Green, bitmap.GetPixel(5, 5));
+    }
+
+    private static void DisposedBitmapsAreRejected()
+    {
+        var image = new BBitmap(4, 4);
+        image.Dispose();
+        using var bitmap = new BBitmap(8, 8);
+        using BCanvas canvas = bitmap.OpenCanvas();
+        AssertEx.Throws<ObjectDisposedException>(() => canvas.DrawBitmap(image, new RectangleF(0, 0, 8, 8), new RectangleF(0, 0, 4, 4)));
+        AssertEx.Throws<ObjectDisposedException>(() => canvas.FillRectTiled(image, new RectangleF(0, 0, 8, 8), new RectangleF(0, 0, 4, 4), PointF.Empty));
+
+        bitmap.Dispose();
+        AssertEx.Throws<ObjectDisposedException>(() => canvas.FillRect(new RectangleF(0, 0, 8, 8), BColor.Red));
+        AssertEx.Throws<ObjectDisposedException>(() => canvas.FillGlyphContours([[new PointF(0, 0), new PointF(8, 0), new PointF(4, 8)]], BColor.Red));
+    }
+
+    /// <summary>
+    /// Layout can hand over an infinity or a NaN, or a box a transform has thrown a long way off.
+    /// Nothing sensible can be drawn of those, but what follows them must be.
+    /// </summary>
+    private static void UnusableCoordinatesAreHarmless()
+    {
+        using var bitmap = new BBitmap(16, 16);
+        using BCanvas canvas = bitmap.OpenCanvas();
+        foreach (float value in new[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity, 1e30f, -1e30f, 3e9f, -3e9f })
+        {
+            var rect = new RectangleF(value, value, 4, 4);
+            canvas.FillRect(rect, BColor.Red);
+            canvas.FillRect(new RectangleF(2, 2, value, value), BColor.Transparent);
+            canvas.DrawLine(new PointF(value, 1), new PointF(4, value), BColor.Red);
+            canvas.FillPolygon([new PointF(value, 0), new PointF(8, value), new PointF(0, 8)], BColor.Red);
+            canvas.FillGlyphContours([[new PointF(value, 0), new PointF(8, value), new PointF(0, 8), new PointF(3, value)]], BColor.Red);
+            canvas.PushClip(rect);
+            canvas.PushClipRounded(new RectangleF(0, 0, value, 8), value, value, 1, 1, 1, 1, 1, 1);
+            canvas.SaveOpacityLayer(0.5f);
+            canvas.FillRect(new RectangleF(0, 0, 16, 16), BColor.Red);
+            canvas.RestoreOpacityLayer();
+            canvas.PopClip();
+            canvas.PopClip();
+        }
+
+        canvas.FillRect(new RectangleF(0, 0, 16, 16), BColor.Green);
+        for (int i = 0; i < 16; i++)
+            AssertEx.AreEqual(BColor.Green, bitmap.GetPixel(i, 15 - i));
+    }
+
+    private static void LayerUnderEmptyClipDrawsNothing()
+    {
+        using var bitmap = new BBitmap(8, 8);
+        bitmap.Clear(BColor.White);
+        using BCanvas canvas = bitmap.OpenCanvas();
+        canvas.PushClip(new RectangleF(20, 20, 4, 4));
+        canvas.SaveOpacityLayer(0.5f);
+        canvas.Clear(BColor.Red);
+        canvas.SaveBlendLayer(BCanvas.BlendMode.multiply);
+        canvas.FillRect(new RectangleF(0, 0, 40, 40), BColor.Red);
+        canvas.RestoreBlendLayer();
+        canvas.RestoreOpacityLayer();
+        canvas.PopClip();
+        AssertEx.AreEqual(BColor.White, bitmap.GetPixel(4, 4));
+
+        // What comes after the layer is unaffected by it.
+        canvas.FillRect(new RectangleF(0, 0, 8, 8), BColor.Green);
+        AssertEx.AreEqual(BColor.Green, bitmap.GetPixel(4, 4));
+    }
+
+    private static void LayerIsNoLargerThanItsClip()
+    {
+        using var bitmap = new BBitmap(1000, 1000);
+        using BCanvas canvas = bitmap.OpenCanvas();
+        canvas.PushClip(new RectangleF(400, 400, 20, 20));
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        canvas.SaveOpacityLayer(0.5f);
+        canvas.FillRect(new RectangleF(0, 0, 1000, 1000), BColor.Red);
+        canvas.RestoreOpacityLayer();
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        AssertEx.IsTrue(allocated < 20 * 20 * 4 * 4, $"A 20×20 layer on a 1000×1000 surface allocated {allocated:N0} bytes.");
+        AssertEx.AreEqual(128, (int)bitmap.GetPixel(410, 410).A);
+    }
+
+    /// <summary>
+    /// A window redraws the same few hundred things over and over, so what a fill allocates is
+    /// allocated thousands of times a second. It used to be megabytes a frame.
+    /// </summary>
+    private static void RepeatedFrameAllocatesLittle()
+    {
+        var list = new BRenderList();
+        for (int i = 0; i < 40; i++)
+        {
+            list.FillRect(new BRect(4, i * 12, 200, 11), BColor.FromRgba(10, 90, 200, 60));
+            list.FillRoundedRect(new BRect(210, i * 12, 60, 11), BColor.Blue, 4, 4);
+            list.DrawText(new BTextRun("The quick brown fox jumps over it", new BFontStyle(string.Empty, 11), BColor.Black), new BPoint(6, i * 12));
+        }
+
+        using var renderer = new BImageRenderer();
+        using IBroilerSurface surface = renderer.CreateSurface(BSurfaceDescriptor.Default(new BSize(280, 480)));
+        renderer.Render(surface, list, BFrameContext.Default);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        renderer.Render(surface, list, BFrameContext.Default);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        AssertEx.IsTrue(allocated < 64 * 1024, $"Drawing the frame again allocated {allocated:N0} bytes.");
     }
 }

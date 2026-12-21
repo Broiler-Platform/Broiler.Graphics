@@ -10,12 +10,12 @@ namespace Broiler.Graphics.Rendering;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Why bands, and why inside the primitive.</b> Every fill in <see cref="BCanvas"/> is a
-/// <c>for y { for x { BlendPixel } }</c> over a rectangle whose rows write disjoint pixels and read
-/// only state that is fixed for the duration of the call — the clip list, the transform, the layer
-/// stack and the source bitmap are all settled before the loop starts and none of them is touched
-/// until it ends. Splitting the <c>y</c> range is therefore the whole change: no locks, no
-/// reordering, and no arithmetic that depends on which rows a thread happens to own.
+/// <b>Why bands, and why inside the primitive.</b> Every fill in <see cref="BCanvas"/> is one loop
+/// over the rows of a rectangle, which write disjoint pixels and read only state that is fixed for
+/// the duration of the call — the clip, the transform, the layer stack and the source bitmap are all
+/// settled before the loop starts and none of them is touched until it ends. Splitting the rows is
+/// therefore the whole change: no locks, no reordering, and no arithmetic that depends on which rows
+/// a thread happens to own.
 /// </para>
 /// <para>
 /// <b>Identical output at any thread count is the point.</b> Each row computes its pixels from the
@@ -53,19 +53,30 @@ internal static class BRasterParallelism
     internal const string MinimumBandAreaEnvironmentVariable = "BROILER_RASTER_MIN_BAND";
 
     /// <summary>
-    /// Pixels a fill must cover before it is split at all, and pixels a single band must be worth.
+    /// Pixels a fill must blend before it is split at all, and pixels a single band must be worth.
+    /// A fill whose pixels cost more or less than a blend is counted as the pixels that would cost
+    /// the same.
     /// </summary>
     /// <remarks>
-    /// <b>Carried over from item #4's sweep rather than re-guessed.</b> Both rasterizers have the
-    /// same per-pixel cost — the same blend, the same clip test — so the point at which a split
-    /// starts paying is the same, and a second set of constants would only be a second thing to
-    /// keep in step. They stay settable so the sweep can be re-run when that per-pixel cost
-    /// changes; see the raster-scaling mode of <c>Broiler.Graphics.Benchmarks</c>.
+    /// <para>
+    /// <b>What a split costs is the wake-up.</b> Worker threads that have been idle for a millisecond
+    /// take 100 to 150 µs to start on their bands, and between two large fills they usually have
+    /// been. A split therefore pays once the fill would keep one thread busy for about 250 µs. At 4 ns
+    /// a blend (2.1 GHz Xeon, four cores) that is 65,536 of them. Measured fill by fill it is where
+    /// splitting starts to win: at 256×256 for a translucent fill, an image or a large outline, at
+    /// 128×128 for a gradient, at a line of some 85 characters for text filled as one shape, and at a
+    /// million pixels for an opaque fill, which blends nothing.
+    /// </para>
+    /// <para>
+    /// These were 2,048 and 1,024, carried over from item #4's sweep, while a pixel cost 30 to 65 ns.
+    /// They stay settable so the sweep can be re-run when the cost of a pixel changes again; see the
+    /// raster-scaling mode of <c>Broiler.Graphics.Benchmarks</c>.
+    /// </para>
     /// </remarks>
-    internal static int MinimumParallelArea { get; set; } = ReadConfiguredArea(MinimumAreaEnvironmentVariable, 2048);
+    internal static int MinimumParallelArea { get; set; } = ReadConfiguredArea(MinimumAreaEnvironmentVariable, 64 * 1024);
 
     /// <inheritdoc cref="MinimumParallelArea"/>
-    internal static int MinimumBandArea { get; set; } = ReadConfiguredArea(MinimumBandAreaEnvironmentVariable, 1024);
+    internal static int MinimumBandArea { get; set; } = ReadConfiguredArea(MinimumBandAreaEnvironmentVariable, 16 * 1024);
 
     /// <summary>Environment variable overriding <see cref="MinimumBandCount"/>.</summary>
     internal const string MinimumBandCountEnvironmentVariable = "BROILER_RASTER_MIN_BANDS";
@@ -84,6 +95,11 @@ internal static class BRasterParallelism
     /// specific to the two-way split and not a general cost of splitting: a fill pays a join at the
     /// end of every band, and cutting one fill in half buys one band's worth of overlap to pay for
     /// it, which on the evidence does not cover the bill.
+    /// </para>
+    /// <para>
+    /// Those figures predate the integer blend. With it, two threads on two cores halve a
+    /// full-screen fill, but at a quarter of a million pixels they come out anywhere from 40% faster
+    /// to 10% slower than one, so the floor stands.
     /// </para>
     /// <para>
     /// <b>Whose regression this is.</b> On a host with four cores the budget is four and this floor
@@ -177,31 +193,29 @@ internal static class BRasterParallelism
     }
 
     /// <summary>
-    /// Runs <paramref name="band"/> over contiguous, inclusive row bands covering
-    /// <c>[minY, maxY]</c> — in parallel when the fill is large enough and the target tolerates
+    /// Runs <paramref name="work"/> over contiguous, inclusive row bands covering
+    /// <paramref name="box"/> — in parallel when the fill is large enough and the target tolerates
     /// concurrent pixel writes, inline on the calling thread otherwise.
     /// </summary>
-    /// <param name="rowWidth">
-    /// Pixels in one row of the fill, used to decide whether there is enough work to split. Callers
-    /// pass the clipped width, not the primitive's nominal one, so a wide rectangle that is mostly
-    /// off-surface or clipped away is judged on what it will actually draw.
+    /// <param name="box">
+    /// The pixels to paint. Callers pass the clipped box, not the primitive's nominal one, so a wide
+    /// rectangle that is mostly off-surface or clipped away is judged on what it will actually draw.
     /// </param>
+    /// <param name="pixelCost">What a pixel of this fill costs, where blending one costs 1.</param>
     /// <param name="concurrentWritesAllowed">
     /// Whether the destination can take pixel writes from several threads. False forces the inline
     /// path.
     /// </param>
-    internal static void ForEachBand(int minY, int maxY, int rowWidth, bool concurrentWritesAllowed, Action<int, int> band)
+    internal static void ForEachBand<TWork>(BPixelBox box, double pixelCost, bool concurrentWritesAllowed, TWork work)
+        where TWork : struct, IBandWork
     {
-        ArgumentNullException.ThrowIfNull(band);
-
-        int rows = maxY - minY + 1;
-        if (rows <= 0)
+        if (box.IsEmpty)
             return;
 
-        int threads = BandCount(rows, rowWidth, concurrentWritesAllowed);
+        long area = (long)box.Width * box.Height;
+        int threads = BandCount(box.Height, area * pixelCost, concurrentWritesAllowed);
         if (CollectDiagnostics)
         {
-            long area = (long)rows * Math.Max(0, rowWidth);
             if (threads <= 1)
             {
                 _inlineFills++;
@@ -215,33 +229,44 @@ internal static class BRasterParallelism
         }
 
         if (threads <= 1)
-        {
-            band(minY, maxY);
-            return;
-        }
+            work.Paint(box.MinY, box.MaxY);
+        else
+            Split(box, threads, work);
+    }
 
-        int rowsPerBand = (rows + threads - 1) / threads;
+    /// <summary>Apart from its caller so that a fill which is not split does not pay for a closure.</summary>
+    private static void Split<TWork>(BPixelBox box, int threads, TWork work) where TWork : struct, IBandWork
+    {
+        int rowsPerBand = (box.Height + threads - 1) / threads;
         Parallel.For(0, threads, new ParallelOptions { MaxDegreeOfParallelism = threads }, i =>
             {
-                int from = minY + (i * rowsPerBand);
-                int to = Math.Min(from + rowsPerBand - 1, maxY);
+                int from = box.MinY + (i * rowsPerBand);
+                int to = Math.Min(from + rowsPerBand - 1, box.MaxY);
                 if (from <= to)
-                    band(from, to);
+                    work.Paint(from, to);
             });
     }
 
     /// <summary>How many bands this fill is worth, which is <c>1</c> whenever it should stay inline.</summary>
-    private static int BandCount(int rows, int rowWidth, bool concurrentWritesAllowed)
+    /// <param name="blends">What the whole fill costs, in pixels blended.</param>
+    private static int BandCount(int rows, double blends, bool concurrentWritesAllowed)
     {
-        if (!concurrentWritesAllowed || _maxDegreeOfParallelism <= 1 || rowWidth <= 0)
+        if (!concurrentWritesAllowed || _maxDegreeOfParallelism <= 1 || blends < MinimumParallelArea)
             return 1;
 
-        long area = (long)rows * rowWidth;
-        if (area < MinimumParallelArea)
-            return 1;
-
-        int affordable = (int)Math.Min(int.MaxValue, area / Math.Max(1, MinimumBandArea));
-        int bands = Math.Max(1, Math.Min(Math.Min(_maxDegreeOfParallelism, rows), affordable));
+        double affordable = blends / Math.Max(1, MinimumBandArea);
+        int bands = (int)Math.Min(Math.Min(_maxDegreeOfParallelism, rows), affordable);
         return bands < MinimumBandCount ? 1 : bands;
     }
+}
+
+/// <summary>
+/// A fill that can be painted a band of rows at a time, several bands at once. It holds what the
+/// fill settled before it began and changes none of it. A struct, so that starting a fill allocates
+/// nothing: a page of text is thousands of them.
+/// </summary>
+internal interface IBandWork
+{
+    /// <summary>Paints the rows from <paramref name="fromY"/> to <paramref name="toY"/>, inclusive.</summary>
+    void Paint(int fromY, int toY);
 }

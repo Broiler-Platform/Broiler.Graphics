@@ -8,6 +8,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Runtime.CompilerServices;
 
 namespace Broiler.Graphics.Rendering;
 
@@ -297,13 +298,7 @@ public sealed class BImageRenderer : IBroilerRenderer
         if (!IsDrawable(destination))
             return;
 
-        if (command.Opacity < 1.0)
-            canvas.SaveOpacityLayer((float)command.Opacity);
-
-        canvas.DrawBitmap(image, destination, source);
-
-        if (command.Opacity < 1.0)
-            canvas.RestoreOpacityLayer();
+        canvas.DrawBitmap(image, destination, source, (float)command.Opacity);
     }
 
     /// <summary>Reports which real font (if any) backs text rendering; for host diagnostics.</summary>
@@ -350,18 +345,18 @@ public sealed class BImageRenderer : IBroilerRenderer
         if (outline.Count == 0)
             return;
 
-        BMatrix3x2 transform = state.Effective;
-        foreach (PointF[] contour in outline)
-        {
-            for (int i = 0; i < contour.Length; i++)
-            {
-                BPoint transformed = transform.Transform(new BPoint(contour[i].X, contour[i].Y));
-                contour[i] = new PointF((float)transformed.X, (float)transformed.Y);
-            }
-        }
-
         // One fill for the whole run, so glyphs that overlap (a mark on its base) are covered once.
-        canvas.FillGlyphContours(outline, run.Color);
+        canvas.FillContours(outline, new RunToDevice(state.Effective), run.Color);
+    }
+
+    private readonly struct RunToDevice(BMatrix3x2 transform) : IPointMap
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public PointF ToDevice(PointF point)
+        {
+            BPoint transformed = transform.Transform(new BPoint(point.X, point.Y));
+            return new PointF((float)transformed.X, (float)transformed.Y);
+        }
     }
 
     private static void DrawTextWithBlockFont(BCanvas canvas, BTextRun run, BPoint origin, double baseline, double fontSize, bool bold, ReplayState state)
@@ -408,6 +403,7 @@ public sealed class BImageRenderer : IBroilerRenderer
         double baseline = origin.Y + baselineOffset;
         double blockTop = baseline - (fontSize * 0.8);
         double penX = origin.X;
+        BMatrix3x2 transform = state.Effective;
 
         foreach (char ch in run.Text)
         {
@@ -417,12 +413,12 @@ public sealed class BImageRenderer : IBroilerRenderer
                 continue;
             }
 
-            if (font.TryGetGlyph(ch, bold, out IReadOnlyList<PointF[]> contours, out int advanceWidth, out int unitsPerEm))
+            if (font.TryGetGlyph(ch, bold, out GlyphOutline outline, out int advanceWidth, out int unitsPerEm))
             {
                 double scale = fontSize / unitsPerEm;
                 double step = advanceWidth > 0 ? advanceWidth * scale : blockAdvance;
-                if (!char.IsWhiteSpace(ch) && contours.Count > 0)
-                    FillScaledGlyph(canvas, contours, penX, baseline, scale, run.Color, state);
+                if (!char.IsWhiteSpace(ch))
+                    FillGlyph(canvas, outline, new GlyphToDevice(transform, penX, baseline, scale), run.Color);
 
                 penX += step;
                 continue;
@@ -440,28 +436,33 @@ public sealed class BImageRenderer : IBroilerRenderer
         }
     }
 
-    private static void FillScaledGlyph(BCanvas canvas, IReadOnlyList<PointF[]> contours, double penX, double baseline, double scale, BColor color, ReplayState state)
+    private static void FillGlyph(BCanvas canvas, GlyphOutline outline, GlyphToDevice map, BColor color)
     {
-        BMatrix3x2 transform = state.Effective;
-        var device = new PointF[contours.Count][];
-        for (int c = 0; c < contours.Count; c++)
-        {
-            PointF[] source = contours[c];
-            var destination = new PointF[source.Length];
-            for (int i = 0; i < source.Length; i++)
-            {
-                // Font outlines are y-up; the surface is y-down, so mirror around
-                // the baseline before applying the render transform.
-                double lx = penX + (source[i].X * scale);
-                double ly = baseline - (source[i].Y * scale);
-                BPoint transformed = transform.Transform(new BPoint(lx, ly));
-                destination[i] = new PointF((float)transformed.X, (float)transformed.Y);
-            }
+        // Text is the one primitive a document issues thousands of times, and a document is usually
+        // taller than the surface it is being drawn into, so a glyph is placed by its box first and
+        // its points are transformed only if some of it can be seen.
+        if (canvas.Reaches(map.ToDevice(outline.Bounds)))
+            canvas.FillContours(outline.Contours, map, color);
+    }
 
-            device[c] = destination;
+    private readonly struct GlyphToDevice(BMatrix3x2 transform, double penX, double baseline, double scale) : IPointMap
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public PointF ToDevice(PointF point)
+        {
+            // Font outlines are y-up; the surface is y-down, so mirror around
+            // the baseline before applying the render transform.
+            BPoint transformed = transform.Transform(new BPoint(penX + (point.X * scale), baseline - (point.Y * scale)));
+            return new PointF((float)transformed.X, (float)transformed.Y);
         }
 
-        canvas.FillGlyphContours(device, color);
+        /// <summary>The pixels a box in font units covers, and one more all round for rounding.</summary>
+        public BPixelBox ToDevice(RectangleF box)
+        {
+            BRect device = BRenderGeometry.ToDeviceAabb(transform, new BRect(
+                penX + (box.X * scale), baseline - (box.Bottom * scale), box.Width * scale, box.Height * scale));
+            return BPixelBox.Touching(device.Left - 1, device.Top - 1, device.Right + 1, device.Bottom + 1);
+        }
     }
 
     private static void DrawFallbackGlyph(BCanvas canvas, char ch, double x, double y, double width, double height, BColor color, bool bold, ReplayState state)

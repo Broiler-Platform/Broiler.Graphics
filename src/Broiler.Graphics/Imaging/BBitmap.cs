@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using Broiler.Graphics.Color;
 using Broiler.Graphics.Rendering;
 using Broiler.Media.Image;
@@ -59,7 +60,12 @@ public sealed class BBitmap : IDisposable
     {
         ThrowIfDisposed();
         ValidatePixelCoordinates(x, y);
-        WritePixelUnchecked(x, y, color);
+
+        int index = GetPixelIndex(x, y);
+        _rgba[index] = color.R;
+        _rgba[index + 1] = color.G;
+        _rgba[index + 2] = color.B;
+        _rgba[index + 3] = color.A;
     }
 
     public void Clear(BColor color)
@@ -197,24 +203,14 @@ public sealed class BBitmap : IDisposable
     /// </remarks>
     internal static bool SupportsConcurrentPixelWrites => true;
 
-    internal void ErasePixels(BColor color)
-    {
-        for (int i = 0; i < _rgba.Length; i += BPixelBuffer.BytesPerPixel)
-        {
-            _rgba[i] = color.R;
-            _rgba[i + 1] = color.G;
-            _rgba[i + 2] = color.B;
-            _rgba[i + 3] = color.A;
-        }
-    }
+    internal void ErasePixels(BColor color) => MemoryMarshal.Cast<byte, BRgba>(_rgba.AsSpan()).Fill(color);
 
-    internal void WritePixelUnchecked(int x, int y, BColor color)
+    /// <summary>The pixels of one row, to read and to write; the rasterizer's way in.</summary>
+    internal Span<BRgba> Row(int y)
     {
-        int index = GetPixelIndex(x, y);
-        _rgba[index] = color.R;
-        _rgba[index + 1] = color.G;
-        _rgba[index + 2] = color.B;
-        _rgba[index + 3] = color.A;
+        ThrowIfDisposed();
+        int rowBytes = Width * BPixelBuffer.BytesPerPixel;
+        return MemoryMarshal.Cast<byte, BRgba>(_rgba.AsSpan(y * rowBytes, rowBytes));
     }
 
     private int GetPixelIndex(int x, int y) => checked(((y * Width) + x) * BPixelBuffer.BytesPerPixel);
