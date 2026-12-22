@@ -15,6 +15,12 @@ namespace Broiler.Graphics.Text;
 /// </summary>
 public static class WoffDecoder
 {
+    /// <summary>
+    /// The largest font that is unpacked. One with all Chinese, Japanese and Korean characters has 20 MB.
+    /// But a file can claim any size, and can really unpack to a thousand times its own.
+    /// </summary>
+    private const int MaxUnpackedBytes = 128 << 20;
+
     /// <summary>True when <paramref name="data"/> starts with the WOFF 1.0 signature.</summary>
     public static bool IsWoff(byte[] data) =>
         data != null && data.Length >= 4 && data[0] == (byte)'w' && data[1] == (byte)'O' && data[2] == (byte)'F' && data[3] == (byte)'F';
@@ -40,7 +46,8 @@ public static class WoffDecoder
             var checksums = new uint[numTables];
             var data = new byte[numTables][];
             int dir = 44;
-            
+            long unpacked = 0;
+
             for (int i = 0; i < numTables; i++)
             {
                 if (dir + 20 > woff.Length)
@@ -55,7 +62,8 @@ public static class WoffDecoder
                 checksums[i] = U32(woff, dir + 16);
                 dir += 20;
 
-                if (offset + compLength > woff.Length)
+                unpacked += origLength;
+                if ((long)offset + compLength > woff.Length || unpacked > MaxUnpackedBytes)
                     return null;
 
                 data[i] = compLength < origLength

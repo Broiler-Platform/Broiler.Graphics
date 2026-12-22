@@ -126,7 +126,7 @@ public sealed class TrueTypeFont
             // Tables sit back to back, so a read past a truncated OS/2 lands in
             // whatever follows and returns a permission from unrelated bytes —
             // which for this field is worse than returning nothing.
-            if (os2 == 0 || os2 + FsTypeEnd > (uint)_data.Length || _tableLengths.GetValueOrDefault("OS/2") < FsTypeEnd)
+            if (os2 == 0 || os2 > (uint)_data.Length - FsTypeEnd || _tableLengths.GetValueOrDefault("OS/2") < FsTypeEnd)
                 return BFontEmbeddingRights.Unknown;
 
             return BFontEmbeddingRights.FromFsType((ushort)ReadUInt16(os2 + 8));
@@ -251,15 +251,21 @@ public sealed class TrueTypeFont
     private List<PointF[]> ExtractGlyphContours(int glyphIndex)
     {
         // glyf outlines take precedence; otherwise use CFF (PostScript) outlines.
-        if (HasGlyf)
+        if (!HasGlyf)
+            return GetCff()?.GetGlyphOutline(glyphIndex) ?? [];
+
+        try
         {
             var result = new List<PointF[]>();
-            AppendGlyphContours(glyphIndex, result, 0f, 0f, 1f, 0f, 0f, 1f, 0);
+            int remaining = MaxGlyphPoints;
+            AppendGlyphContours(glyphIndex, result, 0f, 0f, 1f, 0f, 0f, 1f, 0, ref remaining);
             return result;
         }
-
-        var cff = GetCff();
-        return cff != null ? cff.GetGlyphOutline(glyphIndex) : [];
+        catch (Exception exception) when (exception is IndexOutOfRangeException or InvalidDataException)
+        {
+            // Its data ends too early or contradicts itself. A damaged glyph draws nothing.
+            return [];
+        }
     }
 
     private CffFont? GetCff() => _cff.Value;
@@ -280,8 +286,16 @@ public sealed class TrueTypeFont
 
     // ── Glyph outline parsing ─────────────────────────────────────────────
 
+    /// <summary>
+    /// The most points a glyph can have, with everything it is made of: a font states the number in 16
+    /// bits. Of 500 real fonts, the largest glyph has 1,273. Without a limit, a glyph that names itself
+    /// a few hundred times is drawn until the memory is full.
+    /// </summary>
+    private const int MaxGlyphPoints = 0xFFFF;
+
+    /// <param name="remaining">How many points, contours and components the glyph may still have.</param>
     private void AppendGlyphContours(int glyphIndex, List<PointF[]> output,
-        float dx, float dy, float a, float b, float c, float d, int depth)
+        float dx, float dy, float a, float b, float c, float d, int depth, ref int remaining)
     {
         if (depth > 8 || glyphIndex < 0 || glyphIndex >= _numGlyphs || _glyfOffset == 0)
             return;
@@ -296,7 +310,7 @@ public sealed class TrueTypeFont
 
         if (numberOfContours < 0)
         {
-            AppendCompositeGlyph(p, output, dx, dy, a, b, c, d, depth);
+            AppendCompositeGlyph(p, output, dx, dy, a, b, c, d, depth, ref remaining);
             return;
         }
 
@@ -306,11 +320,15 @@ public sealed class TrueTypeFont
         {
             endPts[i] = ReadUInt16(p);
             p += 2;
+            if (i > 0 && endPts[i] < endPts[i - 1])
+                throw new InvalidDataException("A contour ends before it begins.");
         }
 
         int numPoints = numberOfContours > 0 ? endPts[numberOfContours - 1] + 1 : 0;
         if (numPoints <= 0)
             return;
+
+        remaining -= numberOfContours + numPoints;
 
         int instructionLength = ReadUInt16(p);
         p += 2 + (uint)instructionLength;
@@ -392,7 +410,7 @@ public sealed class TrueTypeFont
     }
 
     private void AppendCompositeGlyph(uint p, List<PointF[]> output,
-        float pdx, float pdy, float pa, float pb, float pc, float pd, int depth)
+        float pdx, float pdy, float pa, float pb, float pc, float pd, int depth, ref int remaining)
     {
         const int ARG_1_AND_2_ARE_WORDS = 0x0001;
         const int ARGS_ARE_XY_VALUES = 0x0002;
@@ -403,6 +421,9 @@ public sealed class TrueTypeFont
 
         while (true)
         {
+            if (--remaining < 0)
+                throw new InvalidDataException("The glyph has more points than a glyph can have.");
+
             int flags = ReadUInt16(p); p += 2;
             int componentGlyph = ReadUInt16(p); p += 2;
 
@@ -452,7 +473,7 @@ public sealed class TrueTypeFont
             float cdx = pa * dx + pc * dy + pdx;
             float cdy = pb * dx + pd * dy + pdy;
 
-            AppendGlyphContours(componentGlyph, output, cdx, cdy, ca, cb, cc, cd, depth + 1);
+            AppendGlyphContours(componentGlyph, output, cdx, cdy, ca, cb, cc, cd, depth + 1, ref remaining);
 
             if ((flags & MORE_COMPONENTS) == 0)
                 break;

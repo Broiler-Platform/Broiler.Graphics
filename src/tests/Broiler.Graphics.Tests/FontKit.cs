@@ -2,6 +2,8 @@ using Broiler.Graphics.Tests.Shared;
 using Broiler.Graphics.Text;
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
 using System.Linq;
 
 namespace Broiler.Graphics.Tests;
@@ -61,4 +63,123 @@ internal static class FontKit
 
     public static int[] GlyphRanges(params (int First, int Last)[] ranges) =>
         [2, ranges.Length, .. ranges.SelectMany(static range => new[] { range.First, range.Last, 0 })];
+
+    /// <summary>The outlines of a font as <c>glyf</c> has them, for <see cref="SquareGlyphFont.Build"/> with long offsets.</summary>
+    public static (string Tag, byte[]? Data)[] Outlines(params int[][] glyphs)
+    {
+        var offsets = new List<int> { 0, 0 };
+        foreach (int[] glyph in glyphs)
+        {
+            int end = (((offsets[^2] << 16) | offsets[^1]) + (glyph.Length * 2));
+            offsets.AddRange([end >> 16, end & 0xFFFF]);
+        }
+
+        return [("glyf", Bytes(glyphs.SelectMany(static glyph => glyph))), ("loca", Bytes(offsets)), ("maxp", Bytes([0, 0x5000, glyphs.Length]))];
+    }
+
+    /// <summary>The square of <see cref="SquareGlyphFont"/> as a glyph for <see cref="Outlines"/>.</summary>
+    public static readonly int[] Square = [1, 0, -200, 1000, 800, 3, 0, 0x0101, 0x0101, 0, 0, 1000, 0, -200, 1000, 0, -1000];
+
+    /// <summary>A glyph made of others, each moved by a distance.</summary>
+    public static int[] Composite(params (int Glyph, int X, int Y)[] parts) =>
+        [-1, 0, 0, 0, 0, .. parts.SelectMany((part, i) => new[] { i < parts.Length - 1 ? 0x23 : 3, part.Glyph, part.X, part.Y })];
+
+    /// <summary>
+    /// A font whose outlines are PostScript charstrings. Subroutine n is called by the byte 32 + n, then 10
+    /// for a local one or 29 for a global one.
+    /// </summary>
+    public static byte[] PostScript(byte[][] glyphs, byte[][]? local = null, byte[][]? global = null)
+    {
+        byte[] name = Index(["A"u8.ToArray()]);
+        byte[] globals = Index(global ?? []);
+        byte[] charStrings = Index(glyphs);
+
+        // The top dictionary is 17 bytes, in an index of 7 more; behind it there are no strings, in 2.
+        int charStringsAt = 4 + name.Length + 24 + 2 + globals.Length;
+        byte[] top = [.. Long(charStringsAt), 17, .. Long(4), .. Long(charStringsAt + charStrings.Length), 18];
+        byte[] cff = [1, 0, 4, 2, .. name, .. Index([top]), 0, 0, .. globals, .. charStrings, 28, 0, 4, 19, .. Index(local ?? [])];
+        return SquareGlyphFont.Build(more: [("CFF ", cff), ("glyf", null), ("loca", null)]);
+    }
+
+    /// <summary>A PostScript font whose glyphs come from several fonts, as in Chinese and Japanese ones.</summary>
+    /// <param name="select">Says which font each glyph is from.</param>
+    /// <param name="fonts">The list of the fonts and whatever belongs to it, given where it begins.</param>
+    public static byte[] PostScriptOfFonts(byte[][] glyphs, byte[] select, Func<int, byte[]> fonts)
+    {
+        byte[] name = Index(["A"u8.ToArray()]);
+        byte[] charStrings = Index(glyphs);
+
+        // The top dictionary is 37 bytes, in an index of 7 more; behind it there are no strings and no subroutines.
+        int charStringsAt = 4 + name.Length + 44 + 4;
+        int selectAt = charStringsAt + charStrings.Length;
+        int fontsAt = selectAt + select.Length;
+        byte[] top = [.. Long(0), .. Long(0), .. Long(0), 12, 30, .. Long(charStringsAt), 17, .. Long(fontsAt), 12, 36, .. Long(selectAt), 12, 37];
+        byte[] cff = [1, 0, 4, 2, .. name, .. Index([top]), 0, 0, 0, 0, .. charStrings, .. select, .. fonts(fontsAt)];
+        return SquareGlyphFont.Build(more: [("CFF ", cff), ("glyf", null), ("loca", null)]);
+    }
+
+    /// <summary>The fonts for <see cref="PostScriptOfFonts"/>, each with subroutines of its own.</summary>
+    public static byte[] Fonts(int at, params byte[][][] local)
+    {
+        // Each font is a dictionary of 11 bytes, that says where the one with its subroutines is.
+        int next = at + 3 + (2 * (local.Length + 1)) + (11 * local.Length);
+        var fonts = new List<byte[]>();
+        var subroutines = new List<byte>();
+        foreach (byte[][] own in local)
+        {
+            fonts.Add([.. Long(4), .. Long(next + subroutines.Count), 18]);
+            subroutines.AddRange([28, 0, 4, 19, .. Index(own)]);
+        }
+
+        return [.. Index([.. fonts]), .. subroutines];
+    }
+
+    /// <summary>A 32-bit number in a dictionary.</summary>
+    private static byte[] Long(int value) => [29, .. Int(value)];
+
+    /// <summary>A list of byte strings as PostScript fonts have it, with offsets of 2 bytes.</summary>
+    private static byte[] Index(byte[][] items)
+    {
+        if (items.Length == 0)
+            return [0, 0];
+
+        var offsets = new List<int> { 1 };
+        foreach (byte[] item in items)
+            offsets.Add(offsets[^1] + item.Length);
+
+        return [.. Bytes([items.Length]), 2, .. Bytes(offsets), .. items.SelectMany(static item => item)];
+    }
+
+    /// <summary>A 16-bit number in a charstring.</summary>
+    public static byte[] Number(int value) => [28, (byte)(value >> 8), (byte)value];
+
+    /// <summary>The square as a charstring: move, then lines up, right and down.</summary>
+    public static readonly byte[] SquareCharString =
+        [.. Number(0), .. Number(-200), 21, .. Number(1000), .. Number(1000), .. Number(-1000), 7, 14];
+
+    /// <summary>A font packed as a web font (WOFF 1.0), each table on its own.</summary>
+    public static byte[] Woff(byte[] font)
+    {
+        int count = (font[4] << 8) | font[5];
+        var directory = new List<byte>();
+        var tables = new List<byte>();
+        for (int i = 0; i < count; i++)
+        {
+            Span<byte> record = font.AsSpan(12 + (i * 16), 16);
+            byte[] table = font[ReadInt(record[8..])..][..ReadInt(record[12..])];
+            using var packed = new MemoryStream();
+            using (var deflate = new ZLibStream(packed, CompressionLevel.Optimal, leaveOpen: true))
+                deflate.Write(table);
+
+            byte[] stored = packed.Length < table.Length ? packed.ToArray() : table;
+            directory.AddRange([.. record[..4], .. Int(44 + (count * 20) + tables.Count), .. Int(stored.Length), .. Int(table.Length), .. record[4..8]]);
+            tables.AddRange(stored);
+        }
+
+        return [.. "wOFF"u8, .. font[..4], .. Int(44 + directory.Count + tables.Count), .. font[4..6], 0, 0, .. new byte[28], .. directory, .. tables];
+    }
+
+    public static byte[] Int(int value) => [(byte)(value >> 24), (byte)(value >> 16), (byte)(value >> 8), (byte)value];
+
+    private static int ReadInt(ReadOnlySpan<byte> bytes) => (bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3];
 }

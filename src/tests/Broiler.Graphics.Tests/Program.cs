@@ -32,6 +32,7 @@ internal static class Program
         FontEmbeddingRightsTests.Register(tests);
         CharacterMapTests.Register(tests);
         LayoutTableTests.Register(tests);
+        DamagedFontTests.Register(tests);
         FontProgramInspectorTests.Register(tests);
         ApngTests.Register(tests);
         TextMeasurementConcurrencyTests.Register(tests);
