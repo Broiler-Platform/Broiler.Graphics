@@ -40,6 +40,8 @@ internal static class Program
             ("opengl native replay accepts solid rect subset", OpenGlNativeReplayAcceptsSolidRectSubset),
             ("opengl native replay rejects unsupported commands", OpenGlNativeReplayRejectsUnsupportedCommands),
             ("opengl x11 window surface is linux-only", OpenGlX11WindowSurfaceIsLinuxOnly),
+            ("opengl surface stays on the gpu when another is disposed", OpenGlSurfaceOutlivesAnother),
+            ("opengl frame replayed on the gpu is not blank without readback", OpenGlReplayedFrameIsNotBlankWithoutReadback),
             ("vulkan render-to-image matches managed baseline", VulkanRenderToImageMatchesManagedBaseline),
             ("vulkan surface stores cpu-present frame", VulkanSurfaceStoresCpuPresentFrame),
             ("vulkan strict device creation is linux-only", VulkanStrictDeviceCreationIsLinuxOnly),
@@ -250,6 +252,72 @@ internal static class Program
         AssertThrows<PlatformNotSupportedException>(
             () => renderer.CreateX11WindowSurface(BSurfaceDescriptor.Default(new BSize(8, 8))),
             "Linux");
+    }
+
+    /// <summary>
+    /// Offscreen surfaces share the process's one default EGL display, and disposing a surface used to
+    /// terminate it, which takes every other context on it along. RenderToImage disposes one too.
+    /// </summary>
+    private static void OpenGlSurfaceOutlivesAnother()
+    {
+        BSurfaceDescriptor descriptor = BSurfaceDescriptor.Default(new BSize(8, 8));
+        BFrameContext frame = new(BColor.White);
+        var list = new BRenderList();
+        list.FillRect(new BRect(1, 1, 4, 4), new BColor(255, 0, 0, 128)); // translucent: drawn on the CPU and uploaded
+
+        using LinuxOpenGlRenderer renderer = new();
+        using LinuxOpenGlSurface survivor = (LinuxOpenGlSurface)renderer.CreateSurface(descriptor);
+        if (IsWithoutDriver(survivor))
+            return;
+
+        using (IBroilerSurface other = renderer.CreateSurface(descriptor))
+            renderer.Render(other, list, frame);
+        renderer.Render(survivor, list, frame);
+        AssertTrue(survivor.IsGpuBacked, "Disposing a surface should leave the others alone. " + survivor.Diagnostic);
+
+        renderer.RenderToImage(list, descriptor, frame).Dispose();
+        renderer.Render(survivor, list, frame);
+        AssertTrue(survivor.IsGpuBacked, "RenderToImage should leave live surfaces alone. " + survivor.Diagnostic);
+
+        using BBitmap pixels = survivor.ReadToBitmap();
+        AssertEqual(new BColor(255, 127, 127), pixels.GetPixel(2, 2), "The survivor should still draw.");
+    }
+
+    /// <summary>
+    /// A list the GPU replays itself leaves no copy with the CPU, so with readback switched off there
+    /// was nothing to answer with, and the answer was an empty picture.
+    /// </summary>
+    private static void OpenGlReplayedFrameIsNotBlankWithoutReadback()
+    {
+        BSurfaceDescriptor descriptor = BSurfaceDescriptor.Default(new BSize(8, 8));
+        BFrameContext frame = new(BColor.White);
+        var list = new BRenderList();
+        list.FillRect(new BRect(1, 1, 4, 4), BColor.Red);
+
+        using LinuxOpenGlRenderer renderer = new(new LinuxOpenGlRendererOptions(EnableGpuReadbackForRenderToImage: false));
+        using LinuxOpenGlSurface surface = (LinuxOpenGlSurface)renderer.CreateSurface(descriptor);
+        if (IsWithoutDriver(surface))
+            return;
+
+        using BBitmap image = renderer.RenderToImage(list, descriptor, frame);
+        AssertEqual(BColor.Red, image.GetPixel(2, 2), "RenderToImage should return what was drawn.");
+        AssertEqual(BColor.White, image.GetPixel(7, 7), "RenderToImage should return the background.");
+
+        renderer.Render(surface, list, frame);
+        AssertTrue(surface.Diagnostic.Contains("native command replay", StringComparison.Ordinal), surface.Diagnostic);
+        using BBitmap pixels = surface.ReadToBitmap();
+        AssertEqual(BColor.Red, pixels.GetPixel(2, 2), "A live surface should return what was drawn.");
+        AssertEqual(BColor.White, pixels.GetPixel(7, 7), "A live surface should return the background.");
+    }
+
+    /// <summary>Whether there is no EGL driver here to test with, saying so if there is not.</summary>
+    private static bool IsWithoutDriver(LinuxOpenGlSurface surface)
+    {
+        if (surface.IsGpuBacked)
+            return false;
+
+        Console.WriteLine($"     (not tested, no EGL driver: {surface.Diagnostic})");
+        return true;
     }
 
     private static void VulkanRenderToImageMatchesManagedBaseline()

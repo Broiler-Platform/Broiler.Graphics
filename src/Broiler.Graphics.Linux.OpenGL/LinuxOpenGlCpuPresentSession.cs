@@ -11,6 +11,8 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
     private readonly IntPtr _context;
     private readonly IntPtr _surface;
     private readonly LinuxOpenGlFunctions _gl;
+    private readonly SwapIntervalProc? _swapInterval;
+    private readonly bool _ownsDisplay;
     private uint _texture;
     private uint _framebuffer;
     private int _width;
@@ -23,6 +25,7 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
         IntPtr surface,
         LinuxOpenGlFunctions gl,
         LinuxOpenGlDriverInfo driverInfo,
+        bool ownsDisplay,
         int width,
         int height)
     {
@@ -30,6 +33,8 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
         _context = context;
         _surface = surface;
         _gl = gl;
+        _swapInterval = LoadSwapInterval();
+        _ownsDisplay = ownsDisplay;
         DriverInfo = driverInfo;
         _width = width;
         _height = height;
@@ -87,11 +92,7 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
         {
             EnsureFramebuffer(bitmap.Width, bitmap.Height);
             Upload(bitmap);
-            BlitToDefaultFramebuffer(targetWidth, targetHeight);
-            if (LinuxEglNative.SwapBuffers(_display, _surface) == LinuxEglNative.EGL_FALSE)
-                throw EglFailure("eglSwapBuffers");
-
-            _gl.Flush();
+            BlitAndSwap(targetWidth, targetHeight, vsync);
             _gl.ThrowIfError("OpenGL present");
         }
         finally
@@ -127,11 +128,7 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
             }
 
             _gl.Disable(LinuxOpenGlFunctions.GL_SCISSOR_TEST);
-            BlitToDefaultFramebuffer(targetWidth, targetHeight);
-            if (LinuxEglNative.SwapBuffers(_display, _surface) == LinuxEglNative.EGL_FALSE)
-                throw EglFailure("eglSwapBuffers");
-
-            _gl.Flush();
+            BlitAndSwap(targetWidth, targetHeight, vsync);
             _gl.ThrowIfError("OpenGL native replay");
         }
         finally
@@ -197,14 +194,24 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
                 _texture = 0;
             }
 
-            LinuxEglNative.MakeCurrent(_display, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
-            if (_surface != IntPtr.Zero)
-                LinuxEglNative.DestroySurface(_display, _surface);
-            if (_context != IntPtr.Zero)
-                LinuxEglNative.DestroyContext(_display, _context);
-
-            LinuxEglNative.Terminate(_display);
+            Release(_display, _surface, _context, _ownsDisplay);
         }
+    }
+
+    /// <summary>
+    /// Gives back what a session took from EGL. The display only if it was opened for this session, as
+    /// a window's is: the default one is shared by every offscreen session in the process, and
+    /// terminating it would take their contexts along.
+    /// </summary>
+    private static void Release(IntPtr display, IntPtr surface, IntPtr context, bool ownsDisplay)
+    {
+        LinuxEglNative.MakeCurrent(display, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        if (surface != IntPtr.Zero)
+            LinuxEglNative.DestroySurface(display, surface);
+        if (context != IntPtr.Zero)
+            LinuxEglNative.DestroyContext(display, context);
+        if (ownsDisplay)
+            LinuxEglNative.Terminate(display);
     }
 
     private static LinuxOpenGlCpuPresentSession CreatePbuffer(int width, int height)
@@ -236,6 +243,9 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
         if (display == IntPtr.Zero)
             throw EglFailure("eglGetDisplay");
 
+        bool ownsDisplay = nativeWindow.NativeDisplay != IntPtr.Zero;
+        IntPtr surface = IntPtr.Zero;
+        IntPtr context = IntPtr.Zero;
         try
         {
             if (LinuxEglNative.Initialize(display, out _, out _) == LinuxEglNative.EGL_FALSE)
@@ -245,11 +255,11 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
                 throw EglFailure("eglBindAPI(EGL_OPENGL_API)");
 
             IntPtr config = ChooseConfig(display, surfaceType);
-            IntPtr surface = createSurface(display, config, nativeWindow with { Width = width, Height = height });
+            surface = createSurface(display, config, nativeWindow with { Width = width, Height = height });
             if (surface == IntPtr.Zero)
                 throw EglFailure(surfaceType == LinuxEglNative.EGL_WINDOW_BIT ? "eglCreateWindowSurface" : "eglCreatePbufferSurface");
 
-            IntPtr context = CreateContext(display, config);
+            context = CreateContext(display, config);
             if (LinuxEglNative.MakeCurrent(display, surface, surface, context) == LinuxEglNative.EGL_FALSE)
                 throw EglFailure("eglMakeCurrent");
 
@@ -262,11 +272,11 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
             // the next eglMakeCurrent fail with EGL_BAD_ACCESS. Each public
             // operation re-binds and releases around its own GL work.
             LinuxEglNative.MakeCurrent(display, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
-            return new LinuxOpenGlCpuPresentSession(display, context, surface, gl, driverInfo, width, height);
+            return new LinuxOpenGlCpuPresentSession(display, context, surface, gl, driverInfo, ownsDisplay, width, height);
         }
         catch
         {
-            LinuxEglNative.Terminate(display);
+            Release(display, surface, context, ownsDisplay);
             throw;
         }
     }
@@ -426,6 +436,29 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
 
     private void SetClearColor(BColor color) =>
         _gl.ClearColor(color.Rf, color.Gf, color.Bf, color.Af);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int SwapIntervalProc(IntPtr display, int interval);
+
+    /// <summary>
+    /// <c>eglSwapInterval</c>, which Broiler.Native does not bind. Null from a driver that will not
+    /// look up its core functions, which leaves it at EGL's default of one, waiting for the display.
+    /// </summary>
+    private static SwapIntervalProc? LoadSwapInterval()
+    {
+        IntPtr address = LinuxEglNative.GetProcAddress("eglSwapInterval");
+        return address == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<SwapIntervalProc>(address);
+    }
+
+    private void BlitAndSwap(int targetWidth, int targetHeight, bool vsync)
+    {
+        BlitToDefaultFramebuffer(targetWidth, targetHeight);
+        _swapInterval?.Invoke(_display, vsync ? 1 : 0);
+        if (LinuxEglNative.SwapBuffers(_display, _surface) == LinuxEglNative.EGL_FALSE)
+            throw EglFailure("eglSwapBuffers");
+
+        _gl.Flush();
+    }
 
     private void BlitToDefaultFramebuffer(int targetWidth, int targetHeight)
     {

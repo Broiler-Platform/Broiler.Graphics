@@ -28,6 +28,9 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
     private LinuxOpenGlCpuPresentSession? _session;
     private BSurfaceDescriptor _descriptor;
     private BBitmap? _lastFrame;
+
+    // The GPU drew the last frame from its commands, so the CPU has no copy of it.
+    private bool _frameIsOnGpuOnly;
     private readonly BCpuFrameBuffer _cpuFrame = new();
 
     private string _diagnostic = "X11/EGL window surface has not been initialized.";
@@ -99,6 +102,7 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
             _lastFrame?.Dispose();
             _lastFrame = null;
             _session.ReplayNative(plan, PixelWidth, PixelHeight, vsync);
+            _frameIsOnGpuOnly = true;
             _diagnostic = "Presented through X11/EGL/OpenGL native command replay. " + diagnostic + " " + _session.DriverInfo.ToDiagnosticString();
             return true;
         }
@@ -180,6 +184,7 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
         ArgumentNullException.ThrowIfNull(bitmap);
 
         bitmap.CopyTo(ref _lastFrame);
+        _frameIsOnGpuOnly = false;
 
         if (_session is null)
             return;
@@ -201,7 +206,7 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        if (_session is not null && _options.EnableGpuReadbackForRenderToImage)
+        if (_session is not null && (_options.EnableGpuReadbackForRenderToImage || _frameIsOnGpuOnly))
         {
             try
             {

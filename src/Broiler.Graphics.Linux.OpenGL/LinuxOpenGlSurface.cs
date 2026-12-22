@@ -12,6 +12,9 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
     private BSurfaceDescriptor _descriptor;
     private LinuxOpenGlCpuPresentSession? _session;
     private BBitmap? _lastFrame;
+
+    // The GPU drew the last frame from its commands, so the CPU has no copy of it.
+    private bool _frameIsOnGpuOnly;
     private readonly BCpuFrameBuffer _cpuFrame = new();
 
     private string _diagnostic = "OpenGL presentation has not been initialized.";
@@ -71,6 +74,7 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
             _lastFrame?.Dispose();
             _lastFrame = null;
             _session.ReplayNative(plan, PixelWidth, PixelHeight, vsync);
+            _frameIsOnGpuOnly = true;
             _diagnostic = "Presented through OpenGL native command replay. " + diagnostic + " " + _session.DriverInfo.ToDiagnosticString();
             return true;
         }
@@ -89,6 +93,7 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
         _descriptor = ValidateDescriptor(_descriptor with { Size = size, DpiScale = dpiScale });
         _lastFrame?.Dispose();
         _lastFrame = null;
+        _frameIsOnGpuOnly = false;
         RecreateSession();
     }
 
@@ -98,6 +103,7 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
         ArgumentNullException.ThrowIfNull(bitmap);
 
         bitmap.CopyTo(ref _lastFrame);
+        _frameIsOnGpuOnly = false;
 
         if (_session is null)
             return;
@@ -118,7 +124,7 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        if (_session is not null && _options.EnableGpuReadbackForRenderToImage)
+        if (_session is not null && (_options.EnableGpuReadbackForRenderToImage || _frameIsOnGpuOnly))
         {
             try
             {
