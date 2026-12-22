@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using static Broiler.Graphics.Text.FontBinaryReader;
 
@@ -12,11 +13,34 @@ namespace Broiler.Graphics.Text;
 /// <param name="table">Where the table begins in it.</param>
 internal sealed class LayoutTableReader(byte[] data, uint table)
 {
-    public uint ReadUInt16(uint offset) => (uint)ReadU16(data, (int)offset);
+    /// <summary>
+    /// How many values are read before the table counts as damaged. Of 500 real fonts, none needs more than
+    /// 180,000. But the lists are nested and can share their parts, so with three wrong counts inside each
+    /// other a table of a few KB asks for trillions.
+    /// </summary>
+    private const int MaxValues = 2_000_000;
+
+    private int _remaining = MaxValues;
+
+    public uint ReadUInt16(uint offset)
+    {
+        CountValue();
+        return (uint)ReadU16(data, (int)offset);
+    }
 
     public int ReadInt16(uint offset) => (short)ReadUInt16(offset);
 
-    public uint ReadUInt32(uint offset) => ReadU32(data, (int)offset);
+    public uint ReadUInt32(uint offset)
+    {
+        CountValue();
+        return ReadU32(data, (int)offset);
+    }
+
+    private void CountValue()
+    {
+        if (--_remaining < 0)
+            throw new InvalidDataException("The table has more values than any font needs.");
+    }
 
     /// <summary>What a 16-bit offset from <paramref name="start"/> points to.</summary>
     public uint Follow(uint start, uint offsetAt) => start + ReadUInt16(offsetAt);
@@ -151,7 +175,10 @@ internal sealed class LayoutTableReader(byte[] data, uint table)
     {
         uint last = ReadUInt16(range + 2);
         for (uint glyph = ReadUInt16(range); glyph <= last; glyph++)
+        {
+            CountValue();
             glyphs.Add((int)glyph);
+        }
     }
 
     private string ReadTag(uint offset) =>

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 
 namespace Broiler.Graphics.Text;
@@ -12,6 +13,9 @@ internal sealed class GposTable
     private const uint MarkToBase = 4;
     private const uint MarkToMark = 6;
     private const uint Extension = 9;
+
+    /// <summary>All of them are tried for every mark. The most any of 500 real fonts has is 98.</summary>
+    private const int MaxSubtables = 2000;
 
     private readonly List<Attachment> _toBases = [];
     private readonly List<Attachment> _toMarks = [];
@@ -29,6 +33,9 @@ internal sealed class GposTable
                     _toBases.Add(new Attachment(reader, subtable));
                 else if (type == MarkToMark)
                     _toMarks.Add(new Attachment(reader, subtable));
+
+                if (_toBases.Count + _toMarks.Count > MaxSubtables)
+                    throw new InvalidDataException("The font has more ways to place marks than any font needs.");
             }
         }
     }

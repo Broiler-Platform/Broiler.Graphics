@@ -16,6 +16,8 @@ internal static class LayoutTableTests
         tests.Add(("The name of an icon is one ligature", FindsLongLigatures));
         tests.Add(("Features count in any script and language that uses them", GathersTheFeaturesOfAllScripts));
         tests.Add(("Marks are known from GDEF and placed as GPOS says", PlacesMarks));
+        tests.Add(("A layout table larger than any in use is read to its end", ReadsLargeTables));
+        tests.Add(("Layout tables that ask for endless work are left out", GivesUpEndlessTables));
     }
 
     private static void ReplacesGlyphs()
@@ -141,5 +143,49 @@ internal static class LayoutTableTests
         }
 
         static int[] Anchor(int x, int y) => [1, x, y];
+    }
+
+    /// <summary>650,000 glyphs in ten lookups. The largest table of 500 real fonts names 180,000.</summary>
+    private static void ReadsLargeTables()
+    {
+        TrueTypeFont font = Load(("GSUB", Layout([.. Enumerable.Range(1, 10).Select(static i =>
+            ($"ss{i:00}", Lookup(1, Table(1, GlyphRanges((0, 0xFFFE)), i))))])));
+
+        AssertEx.AreEqual(1001, font.ApplySingleSubstitution("ss01", 1000));
+        AssertEx.AreEqual(1010, font.ApplySingleSubstitution("ss10", 1000));
+    }
+
+    /// <summary>
+    /// Lists inside lists that all claim to be as long as they can, and find their parts in the same place:
+    /// a few hundred KB that would keep a reader busy for years, or need more memory than there is. Or
+    /// that make every glyph of a text take as long as a page.
+    /// </summary>
+    private static void GivesUpEndlessTables()
+    {
+        int[] everything = [.. Enumerable.Repeat(0xFFFF, 200_000)];
+        int[] everyGlyph = [2, 1, 0, 0xFFFE, 0];
+        int[] markOnItself = Table(1, Glyphs(1), Glyphs(1), 1, Table(1, 0, new[] { 1, 0, 0 }), Table(1, new[] { 1, 0, 0 }));
+        int[] everyGlyphAgain = [2, 0xFFFF, .. Enumerable.Repeat<int[]>([0, 0xFFFE, 3], 0xFFFF).SelectMany(static range => range)];
+        foreach ((string what, string tag, byte[] table) in new[]
+        {
+            ("scripts with languages with features", "GSUB", Bytes([1, 0, 10, 10, 10, .. everything, .. everything])),
+            ("scripts with languages with features", "GPOS", Bytes([1, 0, 10, 10, 10, .. everything, .. everything])),
+            ("ligatures of ligatures", "GSUB", Layout(("test", Lookup(4, [1, 6, 0xFFFF, .. everyGlyph, .. everything])))),
+            ("glyphs that repeat", "GSUB", Layout(("test", Lookup(1, [1, 6, 1, .. everyGlyphAgain])))),
+            ("anchors for every class", "GPOS", Layout(("mark", Lookup(4, [1, 12, 12, 0xFFFF, 22, 22, .. everyGlyph, .. everything])))),
+            ("ways to place a mark", "GPOS", Layout(("mark", [4, 0, 3000, .. Enumerable.Repeat(6006, 3000), .. markOnItself]))),
+            ("classes that repeat", "GDEF", Bytes([1, 0, 12, 0, 0, 0, .. everyGlyphAgain])),
+        })
+        {
+            TrueTypeFont font = Load((tag, table));
+            AssertEx.FinishesWithin(TimeSpan.FromSeconds(10), $"Reading {what} in {tag}", () =>
+            {
+                AssertEx.AreEqual(1, font.ApplySingleSubstitution("test", 1));
+                AssertEx.IsFalse(font.TryApplyLigature("test", [1, 0xFFFF], 0, out _, out _));
+                AssertEx.IsFalse(font.TryGetMarkToBaseAnchor(1, 1, out _, out _));
+                AssertEx.IsFalse(font.IsMarkGlyph(1));
+                AssertEx.AreEqual(1, font.GetGlyphContours(font.GetGlyphIndex('X')).Count, "The rest of the font is used without it.");
+            });
+        }
     }
 }

@@ -18,6 +18,12 @@ internal sealed class GsubTable
     private const uint Ligature = 4;
     private const uint Extension = 7;
 
+    /// <summary>
+    /// The most glyphs a ligature is made of, as in HarfBuzz. The names of icons have up to 43 letters. In a
+    /// damaged table most ligatures claim to be made of tens of thousands.
+    /// </summary>
+    private const uint MaxComponents = 64;
+
     private readonly Dictionary<string, Feature> _features = new(StringComparer.Ordinal);
 
     public GsubTable(LayoutTableReader reader)
@@ -98,6 +104,9 @@ internal sealed class GsubTable
                 uint ligature = reader.Follow(set, set + 2 + (j * 2));
                 int glyph = (int)reader.ReadUInt16(ligature);
                 uint components = reader.ReadUInt16(ligature + 2);
+                if (components > MaxComponents)
+                    continue;
+
                 int node = first;
                 for (uint k = 1; k < components; k++)
                     node = feature.Follow(node, (int)reader.ReadUInt16(ligature + 2 + (k * 2)));
