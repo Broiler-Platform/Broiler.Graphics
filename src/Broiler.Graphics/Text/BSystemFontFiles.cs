@@ -1,6 +1,7 @@
 using Broiler.Graphics.Imaging;
 using Broiler.Graphics.Rendering;
 using System;
+using System.Collections.Concurrent;
 
 namespace Broiler.Graphics.Text;
 
@@ -8,6 +9,10 @@ namespace Broiler.Graphics.Text;
 /// Resolves a font family to a file on this machine. Returns false when the host has no face for
 /// that family, which leaves the caller on its own fallback.
 /// </summary>
+/// <remarks>
+/// The file may be a collection (<c>.ttc</c>) holding other families too: the face is looked up in
+/// it by the family and style that were asked for.
+/// </remarks>
 public delegate bool BFontFileResolver(string? family, bool bold, bool italic, out string path);
 
 /// <summary>
@@ -32,10 +37,10 @@ public delegate bool BFontFileResolver(string? family, bool bold, bool italic, o
 /// </remarks>
 public static class BSystemFontFiles
 {
-    private static volatile BFontFileResolver? _resolver;
+    private static volatile Registration? _current;
 
     /// <summary>Whether a resolver has been registered.</summary>
-    public static bool HasResolver => _resolver is not null;
+    public static bool HasResolver => _current is not null;
 
     /// <summary>
     /// Registers the process-wide resolver. Last call wins; a composition root that wants a
@@ -44,31 +49,44 @@ public static class BSystemFontFiles
     public static void Use(BFontFileResolver resolver)
     {
         ArgumentNullException.ThrowIfNull(resolver);
-        _resolver = resolver;
+        if (_current?.Resolver != resolver)
+            _current = new Registration(resolver);
     }
 
     /// <summary>Removes the registered resolver, restoring the single-fallback-face behaviour.</summary>
-    public static void Clear() => _resolver = null;
+    public static void Clear() => _current = null;
 
-    internal static bool TryResolve(string? family, bool bold, bool italic, out string path)
+    /// <summary>The registered resolver, or null.</summary>
+    internal static Registration? Current => _current;
+
+    /// <summary>
+    /// A resolver and the faces loaded on its word. They are kept together because the next resolver
+    /// may answer differently: kept by family alone, the faces of the first one used to stay for the
+    /// life of the process.
+    /// </summary>
+    internal sealed class Registration(BFontFileResolver resolver)
     {
-        BFontFileResolver? resolver = _resolver;
-        if (resolver is null || string.IsNullOrWhiteSpace(family))
-        {
-            path = string.Empty;
-            return false;
-        }
+        public BFontFileResolver Resolver { get; } = resolver;
 
-        try
+        /// <summary>
+        /// Null for a family the resolver has no face for. Concurrent because painting is not
+        /// confined to one thread, and this is populated on the read path.
+        /// </summary>
+        public ConcurrentDictionary<(string Family, bool Bold, bool Italic), FallbackSystemFont?> Faces { get; } = new();
+
+        public bool TryResolve(string family, bool bold, bool italic, out string path)
         {
-            return resolver(family, bold, italic, out path) && !string.IsNullOrEmpty(path);
-        }
-        catch (Exception)
-        {
-            // A resolver that throws must not take a frame down with it: the caller's fallback face
-            // still renders the run, which is strictly better than no page at all.
-            path = string.Empty;
-            return false;
+            try
+            {
+                return Resolver(family, bold, italic, out path) && !string.IsNullOrEmpty(path);
+            }
+            catch (Exception)
+            {
+                // A resolver that throws must not take a frame down with it: the caller's fallback
+                // face still renders the run, which is strictly better than no page at all.
+                path = string.Empty;
+                return false;
+            }
         }
     }
 }

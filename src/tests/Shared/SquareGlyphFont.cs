@@ -1,6 +1,8 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text;
 
 namespace Broiler.Graphics.Tests.Shared;
 
@@ -19,9 +21,15 @@ internal static class SquareGlyphFont
 {
     public const int UnitsPerEm = 1000;
 
-    public static byte[] Build()
+    /// <param name="advance">How far the square moves the pen, for telling one face from another.</param>
+    /// <param name="family">The family it goes by in a <c>name</c> table; none, and no table, when null.</param>
+    /// <param name="subfamily">Its style within the family, such as "Bold Italic".</param>
+    /// <param name="fileOffset">Where in the file the font will start, which is what its tables are found by.</param>
+    public static byte[] Build(int advance = UnitsPerEm, string? family = null, string subfamily = "Regular", int fileOffset = 0)
     {
         var tables = new List<(string Tag, byte[] Data)>();
+        if (family is not null)
+            tables.Add(("name", BuildNames(family, subfamily)));
 
         // head: unitsPerEm at 18, indexToLocFormat (0 = short offsets) at 50.
         byte[] head = new byte[54];
@@ -43,10 +51,10 @@ internal static class SquareGlyphFont
         BinaryPrimitives.WriteUInt16BigEndian(maxp.AsSpan(4), 2);
         tables.Add(("maxp", maxp));
 
-        // hmtx: both glyphs advance a full em.
+        // hmtx: .notdef advances a full em, the square as far as it was told to.
         byte[] hmtx = new byte[8];
         BinaryPrimitives.WriteUInt16BigEndian(hmtx.AsSpan(0), UnitsPerEm);
-        BinaryPrimitives.WriteUInt16BigEndian(hmtx.AsSpan(4), UnitsPerEm);
+        BinaryPrimitives.WriteUInt16BigEndian(hmtx.AsSpan(4), (ushort)advance);
         tables.Add(("hmtx", hmtx));
 
         // cmap: one (3,1) subtable, format 6, mapping 'X' to glyph 1.
@@ -101,7 +109,7 @@ internal static class SquareGlyphFont
         {
             for (int i = 0; i < 4; i++)
                 sfnt[record + i] = (byte)tag[i];
-            BinaryPrimitives.WriteUInt32BigEndian(sfnt.AsSpan(record + 8), (uint)offset);
+            BinaryPrimitives.WriteUInt32BigEndian(sfnt.AsSpan(record + 8), (uint)(fileOffset + offset));
             BinaryPrimitives.WriteUInt32BigEndian(sfnt.AsSpan(record + 12), (uint)data.Length);
             data.CopyTo(sfnt.AsSpan(offset));
 
@@ -110,5 +118,44 @@ internal static class SquareGlyphFont
         }
 
         return sfnt;
+    }
+
+    /// <summary>A font collection (<c>.ttc</c>): several faces in one file, behind a list of where each begins.</summary>
+    public static byte[] BuildCollection(params (int Advance, string Family, string Subfamily)[] faces)
+    {
+        int offset = 12 + (faces.Length * 4);
+        var file = new List<byte>();
+        var header = new byte[offset];
+        BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(0), 0x74746366); // 'ttcf'
+        BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(4), 0x00010000);
+        BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(8), (uint)faces.Length);
+        for (int i = 0; i < faces.Length; i++)
+        {
+            BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(12 + (i * 4)), (uint)(offset + file.Count));
+            file.AddRange(Build(faces[i].Advance, faces[i].Family, faces[i].Subfamily, offset + file.Count));
+        }
+
+        return [.. header, .. file];
+    }
+
+    /// <summary>A <c>name</c> table with the family (ID 1) and subfamily (ID 2), as Windows English records.</summary>
+    private static byte[] BuildNames(params string[] names)
+    {
+        byte[] table = new byte[6 + (names.Length * 12)];
+        BinaryPrimitives.WriteUInt16BigEndian(table.AsSpan(2), (ushort)names.Length);
+        BinaryPrimitives.WriteUInt16BigEndian(table.AsSpan(4), (ushort)table.Length);
+        byte[][] values = [.. names.Select(Encoding.BigEndianUnicode.GetBytes)];
+        for (int i = 0; i < names.Length; i++)
+        {
+            Span<byte> record = table.AsSpan(6 + (i * 12));
+            BinaryPrimitives.WriteUInt16BigEndian(record, 3);
+            BinaryPrimitives.WriteUInt16BigEndian(record[2..], 1);
+            BinaryPrimitives.WriteUInt16BigEndian(record[4..], 0x0409);
+            BinaryPrimitives.WriteUInt16BigEndian(record[6..], (ushort)(i + 1));
+            BinaryPrimitives.WriteUInt16BigEndian(record[8..], (ushort)values[i].Length);
+            BinaryPrimitives.WriteUInt16BigEndian(record[10..], (ushort)values.Take(i).Sum(value => value.Length));
+        }
+
+        return [.. table, .. values.SelectMany(value => value)];
     }
 }

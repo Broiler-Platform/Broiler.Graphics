@@ -1,3 +1,9 @@
+using Broiler.Graphics.Color;
+using Broiler.Graphics.Geometry;
+using Broiler.Graphics.Imaging;
+using Broiler.Graphics.Rendering;
+using Broiler.Graphics.RenderList;
+using Broiler.Graphics.Tests.Shared;
 using Broiler.Graphics.Text;
 using System;
 using System.Collections.Generic;
@@ -28,6 +34,10 @@ internal static class SystemFontTests
         tests.Add(("Family list is sorted, deduplicated and blank-free", NormalizesFamilies));
         tests.Add(("An enumerator that throws yields an empty list", SwallowsEnumeratorFailure));
         tests.Add(("UseIfUnset yields to an enumerator already registered", UseIfUnsetYields));
+        tests.Add(("A family in a collection is measured and drawn in its own face", FamilyInCollectionUsesItsFace));
+        tests.Add(("A collection known by another name still answers with the style asked for", AliasedCollectionKeepsTheStyle));
+        tests.Add(("A new font file resolver replaces the faces of the one before", NewResolverTakesEffect));
+        tests.Add(("Registering the same resolver again keeps the faces it has loaded", SameResolverKeepsItsFaces));
     }
 
     private static void ReadsFamilyAndSubfamily()
@@ -121,6 +131,101 @@ internal static class SystemFontTests
 
         AssertEx.IsTrue(!took, "the second enumerator was refused");
         AssertEx.AreEqual("Alpha", BSystemFonts.GetFamilies()[0]);
+    }
+
+    // ── Font files behind a resolver ─────────────────────────────────────────
+
+    /// <summary>
+    /// A resolver names a file and no more, and a host may keep several families in one: MS Gothic
+    /// and MS PGothic, which is not monospaced, are both in <c>msgothic.ttc</c>. Whichever was asked
+    /// for, the first face in the file used to be drawn.
+    /// </summary>
+    private static void FamilyInCollectionUsesItsFace()
+    {
+        using TempFont file = TempFont.Write(SquareGlyphFont.BuildCollection(
+            (1000, "Broiler Sans", "Regular"),
+            (1100, "Broiler Sans", "Bold"),
+            (600, "Broiler Mono", "Regular"),
+            (700, "Broiler Mono", "Bold Oblique")));
+        using FontFileRegistration registration = FontFileRegistration.Of(file.Path);
+
+        AssertEx.AreEqual(1000.0, Advance("Broiler Sans"));
+        AssertEx.AreEqual(1100.0, Advance("Broiler Sans", BFontWeight.Bold));
+        AssertEx.AreEqual(600.0, Advance("Broiler Mono"));
+        AssertEx.AreEqual(600.0, Advance("broiler mono "), "Family names are matched as the font list matches them.");
+        AssertEx.AreEqual(700.0, Advance("Broiler Mono", BFontWeight.Bold, BFontSlant.Italic));
+        AssertEx.AreEqual(600.0, Advance("Broiler Mono", BFontWeight.Bold), "Without a bold face, the regular one is next.");
+
+        // Drawn as it was measured: the second square starts where the first one's advance ends.
+        var list = new BRenderList();
+        list.DrawText(new BTextRun("XX", new BFontStyle("Broiler Mono", 10), BColor.Black), new BPoint(0, 0));
+        using var renderer = new BImageRenderer();
+        using BBitmap bitmap = renderer.RenderToImage(list, BSurfaceDescriptor.Default(new BSize(24, 10)), new BFrameContext(BColor.White));
+        AssertEx.AreEqual(BColor.Black, bitmap.GetPixel(15, 5));
+        AssertEx.AreEqual(BColor.White, bitmap.GetPixel(16, 5));
+    }
+
+    /// <summary>
+    /// A host may send a family it does not have ("sans-serif") to a file that has never heard of
+    /// it. The file's own family then stands in, in the style that was asked for.
+    /// </summary>
+    private static void AliasedCollectionKeepsTheStyle()
+    {
+        using TempFont file = TempFont.Write(SquareGlyphFont.BuildCollection(
+            (1000, "Broiler Sans", "Regular"), (600, "Broiler Mono", "Bold"), (1100, "Broiler Sans", "Bold")));
+        using FontFileRegistration registration = FontFileRegistration.Of(file.Path);
+
+        AssertEx.AreEqual(1000.0, Advance("sans-serif"));
+        AssertEx.AreEqual(1100.0, Advance("sans-serif", BFontWeight.Bold));
+    }
+
+    private static void NewResolverTakesEffect()
+    {
+        using TempFont first = TempFont.Write(SquareGlyphFont.Build(advance: 900));
+        using TempFont second = TempFont.Write(SquareGlyphFont.Build(advance: 500));
+
+        using (FontFileRegistration.Of(first.Path))
+            AssertEx.AreEqual(900.0, Advance("Broiler Swap"));
+
+        using (FontFileRegistration.Of(second.Path))
+            AssertEx.AreEqual(500.0, Advance("Broiler Swap"));
+
+        // Replaced outright, as BSystemFontFiles.Use promises, and not only after a Clear.
+        using (FontFileRegistration.Of(second.Path))
+        {
+            BSystemFontFiles.Use((string? family, bool bold, bool italic, out string path) => (path = first.Path).Length > 0);
+            AssertEx.AreEqual(900.0, Advance("Broiler Swap"));
+        }
+    }
+
+    private static void SameResolverKeepsItsFaces()
+    {
+        using TempFont file = TempFont.Write(SquareGlyphFont.Build());
+        BFontFileResolver resolver = (string? family, bool bold, bool italic, out string path) => (path = file.Path).Length > 0;
+        using FontFileRegistration registration = FontFileRegistration.Of(resolver);
+        FallbackSystemFont? loaded = FallbackSystemFont.For("Broiler Sans", false, false);
+        BSystemFontFiles.Use(resolver);
+
+        AssertEx.IsTrue(loaded is not null && ReferenceEquals(loaded, FallbackSystemFont.For("Broiler Sans", false, false)));
+    }
+
+    /// <summary>The advance of the square glyph, in thousandths of an em.</summary>
+    private static double Advance(string family, BFontWeight weight = BFontWeight.Normal, BFontSlant slant = BFontSlant.Normal) =>
+        BTextMeasurer.MeasureAdvance("X", new BFontStyle(family, 1000, weight, slant));
+
+    /// <summary>Has every family resolve to one file, until disposed. The registration is process-wide.</summary>
+    private sealed class FontFileRegistration : IDisposable
+    {
+        internal static FontFileRegistration Of(string file) =>
+            Of((string? family, bool bold, bool italic, out string path) => (path = file).Length > 0);
+
+        internal static FontFileRegistration Of(BFontFileResolver resolver)
+        {
+            BSystemFontFiles.Use(resolver);
+            return new FontFileRegistration();
+        }
+
+        public void Dispose() => BSystemFontFiles.Clear();
     }
 
     private static byte[] BuildFont(params (int Platform, int Encoding, int Language, int NameId, string Value)[] records) =>

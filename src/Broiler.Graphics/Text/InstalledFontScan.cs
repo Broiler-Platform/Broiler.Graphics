@@ -55,12 +55,40 @@ internal sealed class InstalledFontScan
         if (string.IsNullOrWhiteSpace(family) || !_families.TryGetValue(family.Trim(), out FaceFiles? faces))
             return false;
 
-        string? resolved = faces.Pick(bold, italic);
+        FaceLocation? resolved = faces.Pick(bold, italic);
         if (resolved is null)
             return false;
 
-        path = resolved;
+        path = resolved.Path;
         return true;
+    }
+
+    /// <summary>
+    /// Which of a font file's faces to draw a family in, by its place in the file.
+    /// </summary>
+    /// <remarks>
+    /// A <see cref="BFontFileResolver"/> answers with a file, and a collection holds several faces,
+    /// often of several families. The face is chosen among them as the scan chooses among files, so
+    /// a file the scan resolved to gives the very face it meant. A family the file does not name —
+    /// a host's alias for it — is taken to mean the file's first.
+    /// </remarks>
+    internal static int FindFace(string path, string family, bool bold, bool italic)
+    {
+        FontNameTable.FaceName[] names = FontNameTable.Read(path);
+        if (names.Length == 0)
+            return 0;
+
+        family = family.Trim();
+        if (!names.Any(IsOfFamily))
+            family = names[0].Family;
+
+        var faces = new FaceFiles();
+        foreach (FontNameTable.FaceName name in names.Where(IsOfFamily))
+            faces.Add(name, path);
+
+        return faces.Pick(bold, italic)?.Index ?? 0;
+
+        bool IsOfFamily(FontNameTable.FaceName name) => name.Family.Equals(family, StringComparison.OrdinalIgnoreCase);
     }
 
     private static InstalledFontScan Scan()
@@ -83,8 +111,7 @@ internal sealed class InstalledFontScan
                         families[face.Family] = entry;
                     }
 
-                    (bool bold, bool italic) = ReadFace(face.Subfamily);
-                    entry.SetIfAbsent(bold, italic, file);
+                    entry.Add(face, file);
                 }
             }
         }
@@ -177,29 +204,34 @@ internal sealed class InstalledFontScan
             subfamily.Contains("italic", StringComparison.OrdinalIgnoreCase) ||
             subfamily.Contains("oblique", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>A font file, and the face in it when it is a collection.</summary>
+    private sealed record FaceLocation(string Path, int Index);
+
     /// <summary>The four faces of one family, each optional.</summary>
     private sealed class FaceFiles
     {
-        private string? _regular;
-        private string? _bold;
-        private string? _italic;
-        private string? _boldItalic;
+        private FaceLocation? _regular;
+        private FaceLocation? _bold;
+        private FaceLocation? _italic;
+        private FaceLocation? _boldItalic;
 
-        internal void SetIfAbsent(bool bold, bool italic, string path)
+        /// <summary>Notes where a face is, unless the family already has one in its style.</summary>
+        internal void Add(FontNameTable.FaceName face, string path)
         {
-            switch (bold, italic)
+            var location = new FaceLocation(path, face.Index);
+            switch (ReadFace(face.Subfamily))
             {
                 case (true, true):
-                    _boldItalic ??= path;
+                    _boldItalic ??= location;
                     break;
                 case (true, false):
-                    _bold ??= path;
+                    _bold ??= location;
                     break;
                 case (false, true):
-                    _italic ??= path;
+                    _italic ??= location;
                     break;
                 default:
-                    _regular ??= path;
+                    _regular ??= location;
                     break;
             }
         }
@@ -209,7 +241,7 @@ internal sealed class InstalledFontScan
         /// text in the regular face is wrong but recoverable, while returning nothing sends the
         /// family to an unrelated host font and moves every glyph on the line.
         /// </summary>
-        internal string? Pick(bool bold, bool italic) => (bold, italic) switch
+        internal FaceLocation? Pick(bool bold, bool italic) => (bold, italic) switch
         {
             (true, true) => _boldItalic ?? _bold ?? _italic ?? _regular,
             (true, false) => _bold ?? _regular ?? _boldItalic,
