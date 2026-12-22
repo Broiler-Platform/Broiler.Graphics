@@ -25,13 +25,13 @@ internal sealed class FallbackSystemFont
     // once through a plain Dictionary tore its buckets and threw
     // IndexOutOfRangeException from inside TryInsert.
     //
-    // The contour caches carry the same hazard and were left out when the four
+    // The outline caches carry the same hazard and were left out when the four
     // below were converted: TryGetGlyph populates them on the read path exactly
     // the way Resolve populates these, so a glyph first rasterised on two threads
     // at once tore the same way. They are last here because they are the ones a
     // *painting* thread hits, which is the thread this phase is adding.
-    private readonly ConcurrentDictionary<int, IReadOnlyList<PointF[]>> _regularContours = new();
-    private readonly ConcurrentDictionary<int, IReadOnlyList<PointF[]>> _boldContours = new();
+    private readonly ConcurrentDictionary<int, GlyphOutline> _regularOutlines = new();
+    private readonly ConcurrentDictionary<int, GlyphOutline> _boldOutlines = new();
     private readonly ConcurrentDictionary<int, int> _regularGlyphIndex = new();
     private readonly ConcurrentDictionary<int, int> _boldGlyphIndex = new();
     private readonly ConcurrentDictionary<int, int> _regularAdvance = new();
@@ -101,28 +101,28 @@ internal sealed class FallbackSystemFont
         return font.RegularPath + bold;
     }
 
-    public bool TryGetGlyph(int codepoint, bool bold, out IReadOnlyList<PointF[]> contours, out int advanceWidth, out int unitsPerEm)
+    public bool TryGetGlyph(int codepoint, bool bold, out GlyphOutline outline, out int advanceWidth, out int unitsPerEm)
     {
         (int glyphIndex, int advance, int upem) = Resolve(codepoint, bold);
         unitsPerEm = upem;
         advanceWidth = advance;
         if (glyphIndex <= 0)
         {
-            contours = [];
+            outline = GlyphOutline.Empty;
             return false;
         }
 
-        ConcurrentDictionary<int, IReadOnlyList<PointF[]>> cache = bold ? _boldContours : _regularContours;
-        if (!cache.TryGetValue(glyphIndex, out IReadOnlyList<PointF[]>? cached))
+        ConcurrentDictionary<int, GlyphOutline> cache = bold ? _boldOutlines : _regularOutlines;
+        if (!cache.TryGetValue(glyphIndex, out GlyphOutline? cached))
         {
-            cached = (bold ? _bold : _regular).GetGlyphContours(glyphIndex);
+            cached = new GlyphOutline((bold ? _bold : _regular).GetGlyphContours(glyphIndex));
             // GetOrAdd rather than the indexer: outlining is pure, so two threads
             // racing on one glyph produce equal contours, and returning whichever
             // was published first keeps every caller on one instance.
             cached = cache.GetOrAdd(glyphIndex, cached);
         }
 
-        contours = cached;
+        outline = cached;
         return true;
     }
 
@@ -320,4 +320,37 @@ internal sealed class FallbackSystemFont
             return null;
         }
     }
+}
+
+/// <summary>A glyph's closed contours, in font units, and the box around them.</summary>
+internal sealed class GlyphOutline
+{
+    public static GlyphOutline Empty { get; } = new([]);
+
+    public GlyphOutline(IReadOnlyList<PointF[]> contours)
+    {
+        Contours = contours;
+
+        float minX = float.PositiveInfinity;
+        float minY = float.PositiveInfinity;
+        float maxX = float.NegativeInfinity;
+        float maxY = float.NegativeInfinity;
+        foreach (PointF[] contour in contours)
+        {
+            foreach (PointF point in contour)
+            {
+                minX = Math.Min(minX, point.X);
+                minY = Math.Min(minY, point.Y);
+                maxX = Math.Max(maxX, point.X);
+                maxY = Math.Max(maxY, point.Y);
+            }
+        }
+
+        Bounds = minX <= maxX ? RectangleF.FromLTRB(minX, minY, maxX, maxY) : RectangleF.Empty;
+    }
+
+    public IReadOnlyList<PointF[]> Contours { get; }
+
+    /// <summary>Empty for a glyph that draws nothing, such as a space.</summary>
+    public RectangleF Bounds { get; }
 }

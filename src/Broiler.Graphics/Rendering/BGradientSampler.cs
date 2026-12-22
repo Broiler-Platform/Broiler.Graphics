@@ -1,4 +1,4 @@
-using Broiler.Graphics.Color;
+using Broiler.Graphics.Imaging;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -45,12 +45,12 @@ internal static class BGradientSampler
             new PointF(cx + (sin * halfDiag), cy - (cos * halfDiag)));
     }
 
-    internal static BColor SampleGradientColor(IReadOnlyList<BColor> colors, IReadOnlyList<float> positions, float t)
+    internal static BRgba SampleGradientColor(ReadOnlySpan<BRgba> colors, ReadOnlySpan<float> positions, float t)
     {
         if (t <= positions[0])
             return colors[0];
 
-        for (int i = 1; i < colors.Count; i++)
+        for (int i = 1; i < colors.Length; i++)
         {
             if (t > positions[i])
                 continue;
@@ -67,7 +67,7 @@ internal static class BGradientSampler
         return colors[^1];
     }
 
-    private static BColor Lerp(BColor start, BColor end, float t) =>
+    private static BRgba Lerp(BRgba start, BRgba end, float t) =>
         new(
             LerpChannel(start.R, end.R, t),
             LerpChannel(start.G, end.G, t),

@@ -33,6 +33,7 @@ internal static class Program
         TextMeasurementConcurrencyTests.Register(tests);
         RenderPathConcurrencyTests.Register(tests);
         RasterBandParallelismTests.Register(tests);
+        RasterReferenceTests.Register(tests);
         SystemFontTests.Register(tests);
         FontFaceTextTests.Register(tests);
         TextBaselineTests.Register(tests);

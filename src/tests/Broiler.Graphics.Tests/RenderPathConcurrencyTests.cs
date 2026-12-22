@@ -225,12 +225,12 @@ internal static class RenderPathConcurrencyTests
             {
                 int codepoint = 0x0100 + (step * Threads) + index;
                 bool bold = (index & 1) == 1;
-                if (!font.TryGetGlyph(codepoint, bold, out IReadOnlyList<PointF[]> contours, out _, out _))
+                if (!font.TryGetGlyph(codepoint, bold, out GlyphOutline outline, out _, out _))
                     continue;
 
                 // A torn read hands back another key's list or a null; both show
                 // up here without needing a per-codepoint expectation table.
-                if (contours is null)
+                if (outline?.Contours is null)
                     failures.Add($"U+{codepoint:X4} returned null contours");
             }
         });
@@ -245,11 +245,11 @@ internal static class RenderPathConcurrencyTests
 
         for (int codepoint = 0x0100; codepoint < 0x0100 + 64; codepoint++)
         {
-            if (!font.TryGetGlyph(codepoint, bold: false, out IReadOnlyList<PointF[]> contours, out _, out _))
+            if (!font.TryGetGlyph(codepoint, bold: false, out GlyphOutline outline, out _, out _))
                 continue;
 
             int expected = TotalPoints(reference.GetGlyphContours(reference.GetGlyphIndex(codepoint)));
-            AssertEx.AreEqual(expected, TotalPoints(contours), $"Cached contours for U+{codepoint:X4} must match a cold parse.");
+            AssertEx.AreEqual(expected, TotalPoints(outline.Contours), $"Cached contours for U+{codepoint:X4} must match a cold parse.");
         }
     }
 

@@ -51,6 +51,7 @@ internal static class RasterBandParallelismTests
         tests.Add(("A budget of one splits no fill at all", BudgetOfOneSplitsNothing));
         tests.Add(("A budget of two splits no fill either, by the measured floor", BudgetOfTwoSplitsNothing));
         tests.Add(("A budget above the floor does split a large fill", BudgetAboveFloorSplits));
+        tests.Add(("A fill is split by what it costs, not by how many pixels it covers", OnlyCostlyFillsSplit));
         tests.Add(("Bands never write outside the fill's clipped bounds", BandsStayInsideTheClip));
 
         tests.Add(("Clip narrowing keeps every pixel the clip admits", NarrowingMatchesMaskedReference));
@@ -69,8 +70,8 @@ internal static class RasterBandParallelismTests
     // ── The drawings every budget has to agree on ────────────────────────────
 
     /// <summary>
-    /// One entry per primitive that goes through the band partitioner, sized above the split
-    /// threshold so the parallel path is the one being compared rather than the inline path.
+    /// One entry per primitive that goes through the band partitioner. <see cref="RenderAt"/> has every
+    /// one of them split, so the parallel path is the one being compared rather than the inline path.
     /// </summary>
     private static IEnumerable<(string Name, Action<BCanvas> Draw)> Drawings()
     {
@@ -187,7 +188,7 @@ internal static class RasterBandParallelismTests
     // ── What the partitioner decided ─────────────────────────────────────────
 
     private static void BudgetOfOneSplitsNothing() =>
-        AssertSplitCount(budget: 1, expectedSplits: 0);
+        AssertSplitCount(budget: 1, Translucent, expectedSplits: 0);
 
     /// <summary>
     /// A two-way split measured slower than no split at all, so the partitioner refuses it; see
@@ -195,12 +196,19 @@ internal static class RasterBandParallelismTests
     /// rather than a speedup, which is the one result a parallel path must not produce.
     /// </summary>
     private static void BudgetOfTwoSplitsNothing() =>
-        AssertSplitCount(budget: 2, expectedSplits: 0);
+        AssertSplitCount(budget: 2, Translucent, expectedSplits: 0);
 
     private static void BudgetAboveFloorSplits() =>
-        AssertSplitCount(budget: 4, expectedSplits: 1);
+        AssertSplitCount(budget: 4, Translucent, expectedSplits: 1);
 
-    private static void AssertSplitCount(int budget, int expectedSplits)
+    /// <summary>
+    /// An opaque fill the size of this surface is over before a second thread has woken up to help
+    /// with it, although the same rectangle, blended, is worth four.
+    /// </summary>
+    private static void OnlyCostlyFillsSplit() =>
+        AssertSplitCount(budget: 4, Blue, expectedSplits: 0);
+
+    private static void AssertSplitCount(int budget, BColor color, int expectedSplits)
     {
         int configured = BRasterParallelism.MaxDegreeOfParallelism;
         BRasterParallelism.MaxDegreeOfParallelism = budget;
@@ -210,7 +218,7 @@ internal static class RasterBandParallelismTests
         {
             using var bitmap = new BBitmap(Width, Height);
             using BCanvas canvas = bitmap.OpenCanvas();
-            canvas.FillRect(Full, Blue);
+            canvas.FillRect(Full, color);
 
             (long inline, long split, _, _) = BRasterParallelism.Diagnostics;
             AssertEx.AreEqual(expectedSplits, (int)split, $"Wrong split count at a budget of {budget}.");
@@ -475,6 +483,8 @@ internal static class RasterBandParallelismTests
 
     private static BColor Blue => new(0x20, 0x40, 0xE0);
 
+    private static BColor Translucent => new(0x20, 0x40, 0xE0, 0x80);
+
     private static BColor Red => new(0xE0, 0x30, 0x30);
 
     private static BColor Green => new(0x20, 0xC0, 0x40);
@@ -488,10 +498,12 @@ internal static class RasterBandParallelismTests
         return bitmap.CopyRgba();
     }
 
+    /// <summary>Renders at a thread budget, with every fill large enough to use it.</summary>
     private static byte[] RenderAt(int budget, Action<BCanvas> draw)
     {
-        int configured = BRasterParallelism.MaxDegreeOfParallelism;
-        BRasterParallelism.MaxDegreeOfParallelism = budget;
+        (int configured, int area, int bandArea) =
+            (BRasterParallelism.MaxDegreeOfParallelism, BRasterParallelism.MinimumParallelArea, BRasterParallelism.MinimumBandArea);
+        (BRasterParallelism.MaxDegreeOfParallelism, BRasterParallelism.MinimumParallelArea, BRasterParallelism.MinimumBandArea) = (budget, 1, 1);
         try
         {
             using var bitmap = new BBitmap(Width, Height);
@@ -503,11 +515,12 @@ internal static class RasterBandParallelismTests
         }
         finally
         {
-            BRasterParallelism.MaxDegreeOfParallelism = configured;
+            (BRasterParallelism.MaxDegreeOfParallelism, BRasterParallelism.MinimumParallelArea, BRasterParallelism.MinimumBandArea) =
+                (configured, area, bandArea);
         }
     }
 
-    /// <summary>A glyph large enough to clear the split threshold, so the banded path is exercised.</summary>
+    /// <summary>A glyph large enough that every band has some of it.</summary>
     private static IReadOnlyList<PointF[]> BigGlyph() =>
     [
         [new PointF(30, 20), new PointF(290, 40), new PointF(240, 220), new PointF(40, 200)],
