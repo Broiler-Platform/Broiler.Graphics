@@ -38,13 +38,13 @@ public static class LinuxOpenGlNativeReplay
         ArgumentNullException.ThrowIfNull(renderList);
         renderList.Validate();
 
-        double dpiScale = IsPositiveFinite(descriptor.DpiScale) ? descriptor.DpiScale : 1.0;
-        int pixelWidth = ToPixelDimension(descriptor.Size.Width, dpiScale, nameof(descriptor));
-        int pixelHeight = ToPixelDimension(descriptor.Size.Height, dpiScale, nameof(descriptor));
+        descriptor = descriptor.Validated();
+        int pixelWidth = descriptor.PixelWidth;
+        int pixelHeight = descriptor.PixelHeight;
 
         // What else a frame holds decides whether the GPU replays it or the CPU draws it, so every pixel
         // has to come out the same. The geometry is therefore the CPU renderer's own.
-        BMatrix3x2 toDevice = BMatrix3x2.Scale(dpiScale, dpiScale);
+        BMatrix3x2 toDevice = BMatrix3x2.Scale(descriptor.DpiScale, descriptor.DpiScale);
         var target = new BPixelBox(0, 0, pixelWidth - 1, pixelHeight - 1);
         var clip = new BClipStack();
         var operations = new List<LinuxOpenGlNativeReplayOperation>();
@@ -115,19 +115,6 @@ public static class LinuxOpenGlNativeReplay
         BRenderCommand.PushTransform or BRenderCommand.PopTransform => "OpenGL native replay does not yet support render-list transforms; using CPU-present fallback.",
         _ => "OpenGL native replay encountered an unknown render command; using CPU-present fallback.",
     };
-
-    private static int ToPixelDimension(double dip, double dpiScale, string name)
-    {
-        double effectiveScale = IsPositiveFinite(dpiScale) ? dpiScale : 1.0;
-        double pixels = Math.Ceiling(dip * effectiveScale);
-        if (pixels <= 0 || pixels > int.MaxValue)
-            throw new ArgumentOutOfRangeException(name, "Surface pixel dimensions are outside the supported range.");
-
-        return (int)pixels;
-    }
-
-    private static bool IsPositiveFinite(double value) =>
-        value > 0 && !double.IsNaN(value) && !double.IsInfinity(value);
 }
 
 /// <summary>A render list as the GPU replays it: a cleared target, then one more clear per operation.</summary>

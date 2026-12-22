@@ -42,7 +42,7 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _title = string.IsNullOrWhiteSpace(title) ? DefaultTitle : title;
-        _descriptor = ValidateDescriptor(descriptor);
+        _descriptor = descriptor.Validated();
         CreateWindowAndSession();
     }
 
@@ -96,7 +96,7 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
 
         try
         {
-            _session.ReplayNative(plan, PixelWidth, PixelHeight, vsync);
+            _session.ReplayNative(plan, _descriptor.PixelWidth, _descriptor.PixelHeight, vsync);
             _cpuFrame.Forget();
             _diagnostic = "Presented through X11/EGL/OpenGL native command replay. " + diagnostic + " " + _session.DriverInfo.ToDiagnosticString();
             return true;
@@ -114,10 +114,10 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
     public void Resize(BSize size, double dpiScale)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        _descriptor = ValidateDescriptor(_descriptor with { Size = size, DpiScale = dpiScale });
+        _descriptor = (_descriptor with { Size = size, DpiScale = dpiScale }).Validated();
         if (_window != IntPtr.Zero)
         {
-            LinuxX11Native.ResizeWindow(_display, _window, (uint)PixelWidth, (uint)PixelHeight);
+            LinuxX11Native.ResizeWindow(_display, _window, (uint)_descriptor.PixelWidth, (uint)_descriptor.PixelHeight);
             LinuxX11Native.Flush(_display);
         }
     }
@@ -151,7 +151,7 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
 
         x = winX;
         y = winY;
-        inside = winX >= 0 && winY >= 0 && winX < PixelWidth && winY < PixelHeight;
+        inside = winX >= 0 && winY >= 0 && winX < _descriptor.PixelWidth && winY < _descriptor.PixelHeight;
         return true;
     }
 
@@ -183,7 +183,7 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
         if (BWindowSession.TryPresent(
             ref _session,
             () => LinuxOpenGlCpuPresentSession.CreateX11Window(_display, _window),
-            session => session.Present(bitmap, PixelWidth, PixelHeight, vsync),
+            session => session.Present(bitmap, _descriptor.PixelWidth, _descriptor.PixelHeight, vsync),
             out Exception? failure))
         {
             _diagnostic = "Presented through X11/EGL/OpenGL. " + _session.DriverInfo.ToDiagnosticString();
@@ -212,7 +212,7 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
             }
         }
 
-        return _cpuFrame.CopyFrame() ?? new BBitmap(PixelWidth, PixelHeight);
+        return _cpuFrame.CopyFrame() ?? new BBitmap(_descriptor.PixelWidth, _descriptor.PixelHeight);
     }
 
     public void Dispose()
@@ -251,8 +251,8 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
                 root,
                 0,
                 0,
-                (uint)PixelWidth,
-                (uint)PixelHeight,
+                (uint)_descriptor.PixelWidth,
+                (uint)_descriptor.PixelHeight,
                 0,
                 LinuxX11Native.BlackPixel(_display, screen),
                 LinuxX11Native.WhitePixel(_display, screen));
@@ -322,7 +322,7 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
             return;
         }
 
-        _descriptor = ValidateDescriptor(_descriptor with { Size = logicalSize });
+        _descriptor = (_descriptor with { Size = logicalSize }).Validated();
         _cpuFrame.Forget();
     }
 
@@ -432,31 +432,4 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
         _window = IntPtr.Zero;
         _display = IntPtr.Zero;
     }
-
-    private int PixelWidth => ToPixelDimension(_descriptor.Size.Width, _descriptor.DpiScale, nameof(Size));
-
-    private int PixelHeight => ToPixelDimension(_descriptor.Size.Height, _descriptor.DpiScale, nameof(Size));
-
-    private static BSurfaceDescriptor ValidateDescriptor(BSurfaceDescriptor descriptor)
-    {
-        if (!IsPositiveFinite(descriptor.Size.Width) || !IsPositiveFinite(descriptor.Size.Height))
-            throw new ArgumentOutOfRangeException(nameof(descriptor), "Surface size must be positive and finite.");
-
-        return descriptor with
-        {
-            DpiScale = IsPositiveFinite(descriptor.DpiScale) ? descriptor.DpiScale : 1.0,
-        };
-    }
-
-    private static int ToPixelDimension(double dip, double dpiScale, string name)
-    {
-        double pixels = Math.Ceiling(dip * dpiScale);
-        if (pixels <= 0 || pixels > int.MaxValue)
-            throw new ArgumentOutOfRangeException(name, "Surface pixel dimensions are outside the supported range.");
-
-        return (int)pixels;
-    }
-
-    private static bool IsPositiveFinite(double value) =>
-        value > 0 && !double.IsNaN(value) && !double.IsInfinity(value);
 }

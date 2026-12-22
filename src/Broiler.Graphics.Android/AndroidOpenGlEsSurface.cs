@@ -26,7 +26,7 @@ public sealed class AndroidOpenGlEsSurface : IAndroidPresentSurface
     internal AndroidOpenGlEsSurface(BSurfaceDescriptor descriptor, AndroidOpenGlEsRendererOptions options)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
-        _descriptor = AndroidSurfaceGeometry.Validate(descriptor);
+        _descriptor = descriptor.Validated();
         TryCreateSession();
     }
 
@@ -57,7 +57,7 @@ public sealed class AndroidOpenGlEsSurface : IAndroidPresentSurface
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        _descriptor = AndroidSurfaceGeometry.Validate(_descriptor with { Size = size, DpiScale = dpiScale });
+        _descriptor = (_descriptor with { Size = size, DpiScale = dpiScale }).Validated();
         _cpuFrame.Forget();
 
         _session?.Dispose();
@@ -77,7 +77,7 @@ public sealed class AndroidOpenGlEsSurface : IAndroidPresentSurface
 
         try
         {
-            _session.Present(bitmap, PixelWidth, PixelHeight, vsync);
+            _session.Present(bitmap, _descriptor.PixelWidth, _descriptor.PixelHeight, vsync);
             _diagnostic = "Presented through EGL/OpenGL ES (pbuffer). " + _session.DriverInfo.ToDiagnosticString();
         }
         catch (Exception exception) when (exception is not BDeviceLostException && _options.AllowCpuFallbackWhenOpenGlUnavailable)
@@ -106,7 +106,7 @@ public sealed class AndroidOpenGlEsSurface : IAndroidPresentSurface
             }
         }
 
-        return _cpuFrame.CopyFrame() ?? new BBitmap(PixelWidth, PixelHeight);
+        return _cpuFrame.CopyFrame() ?? new BBitmap(_descriptor.PixelWidth, _descriptor.PixelHeight);
     }
 
     public void Dispose()
@@ -118,10 +118,6 @@ public sealed class AndroidOpenGlEsSurface : IAndroidPresentSurface
         _cpuFrame.Dispose();
         _session?.Dispose();
     }
-
-    private int PixelWidth => AndroidSurfaceGeometry.ToPixels(_descriptor.Size.Width, _descriptor.DpiScale);
-
-    private int PixelHeight => AndroidSurfaceGeometry.ToPixels(_descriptor.Size.Height, _descriptor.DpiScale);
 
     private void TryCreateSession()
     {

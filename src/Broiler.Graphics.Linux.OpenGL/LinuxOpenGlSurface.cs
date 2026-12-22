@@ -19,7 +19,7 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
     internal LinuxOpenGlSurface(BSurfaceDescriptor descriptor, LinuxOpenGlRendererOptions options)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
-        _descriptor = ValidateDescriptor(descriptor);
+        _descriptor = descriptor.Validated();
         TryCreateSession();
     }
 
@@ -67,7 +67,7 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
 
         try
         {
-            _session.ReplayNative(plan, PixelWidth, PixelHeight, vsync);
+            _session.ReplayNative(plan, _descriptor.PixelWidth, _descriptor.PixelHeight, vsync);
             _cpuFrame.Forget();
             _diagnostic = "Presented through OpenGL native command replay. " + diagnostic + " " + _session.DriverInfo.ToDiagnosticString();
             return true;
@@ -76,7 +76,7 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
         {
             diagnostic = "OpenGL native command replay failed; using CPU-present fallback. " + exception.Message;
             _diagnostic = diagnostic;
-            RecreateSession(disableOnFailure: true);
+            DropSession();
             return false;
         }
     }
@@ -84,9 +84,9 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
     public void Resize(BSize size, double dpiScale)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        _descriptor = ValidateDescriptor(_descriptor with { Size = size, DpiScale = dpiScale });
+        _descriptor = (_descriptor with { Size = size, DpiScale = dpiScale }).Validated();
         _cpuFrame.Forget();
-        RecreateSession();
+        TryCreateSession();
     }
 
     public void Present(BBitmap bitmap, bool vsync)
@@ -101,13 +101,13 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
 
         try
         {
-            _session.Present(bitmap, PixelWidth, PixelHeight, vsync);
+            _session.Present(bitmap, _descriptor.PixelWidth, _descriptor.PixelHeight, vsync);
             _diagnostic = "Presented through EGL/OpenGL. " + _session.DriverInfo.ToDiagnosticString();
         }
         catch (Exception exception) when (_options.AllowCpuFallbackWhenOpenGlUnavailable)
         {
             _diagnostic = "OpenGL present failed; using CPU-present fallback. " + exception.Message;
-            RecreateSession(disableOnFailure: true);
+            DropSession();
         }
     }
 
@@ -128,7 +128,7 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
             }
         }
 
-        return _cpuFrame.CopyFrame() ?? new BBitmap(PixelWidth, PixelHeight);
+        return _cpuFrame.CopyFrame() ?? new BBitmap(_descriptor.PixelWidth, _descriptor.PixelHeight);
     }
 
     public void Dispose()
@@ -143,9 +143,7 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
 
     private void TryCreateSession()
     {
-        _session?.Dispose();
-        _session = null;
-
+        DropSession();
         if (!_options.TryCreateEglContext)
         {
             _diagnostic = "EGL/OpenGL context creation is disabled by renderer options.";
@@ -173,41 +171,9 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
             throw new LinuxOpenGlException(diagnostic);
     }
 
-    private void RecreateSession(bool disableOnFailure = false)
+    private void DropSession()
     {
         _session?.Dispose();
         _session = null;
-
-        if (disableOnFailure)
-            return;
-
-        TryCreateSession();
     }
-
-    private int PixelWidth => ToPixelDimension(_descriptor.Size.Width, _descriptor.DpiScale, nameof(Size));
-
-    private int PixelHeight => ToPixelDimension(_descriptor.Size.Height, _descriptor.DpiScale, nameof(Size));
-
-    private static BSurfaceDescriptor ValidateDescriptor(BSurfaceDescriptor descriptor)
-    {
-        if (!IsPositiveFinite(descriptor.Size.Width) || !IsPositiveFinite(descriptor.Size.Height))
-            throw new ArgumentOutOfRangeException(nameof(descriptor), "Surface size must be positive and finite.");
-
-        return descriptor with
-        {
-            DpiScale = IsPositiveFinite(descriptor.DpiScale) ? descriptor.DpiScale : 1.0,
-        };
-    }
-
-    private static int ToPixelDimension(double dip, double dpiScale, string name)
-    {
-        double pixels = Math.Ceiling(dip * dpiScale);
-        if (pixels <= 0 || pixels > int.MaxValue)
-            throw new ArgumentOutOfRangeException(name, "Surface pixel dimensions are outside the supported range.");
-
-        return (int)pixels;
-    }
-
-    private static bool IsPositiveFinite(double value) =>
-        value > 0 && !double.IsNaN(value) && !double.IsInfinity(value);
 }

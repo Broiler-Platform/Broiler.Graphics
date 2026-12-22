@@ -10,30 +10,27 @@ namespace Broiler.Graphics.Rendering;
 public sealed class BImageSurface : IBroilerSurface
 {
     private BBitmap _bitmap;
-    private BSize _size;
-    private double _dpiScale;
+    private BSurfaceDescriptor _descriptor;
     private bool _disposed;
 
     public BImageSurface(BSurfaceDescriptor descriptor)
     {
-        _size = ValidateSize(descriptor.Size);
-        _dpiScale = NormalizeDpiScale(descriptor.DpiScale);
-        _bitmap = new BBitmap(PixelWidth, PixelHeight);
+        _descriptor = descriptor.Validated();
+        _bitmap = new BBitmap(_descriptor.PixelWidth, _descriptor.PixelHeight);
     }
 
     /// <summary>Uses an explicit backing size supplied by a presentation target.</summary>
     internal BImageSurface(BSurfaceDescriptor descriptor, int pixelWidth, int pixelHeight)
     {
-        _size = ValidateSize(descriptor.Size);
-        _dpiScale = NormalizeDpiScale(descriptor.DpiScale);
+        _descriptor = descriptor.Validated();
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pixelWidth);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pixelHeight);
         _bitmap = new BBitmap(pixelWidth, pixelHeight);
     }
 
-    public BSize Size => _size;
+    public BSize Size => _descriptor.Size;
 
-    public double DpiScale => _dpiScale;
+    public double DpiScale => _descriptor.DpiScale;
 
     public BBitmap Bitmap
     {
@@ -48,16 +45,12 @@ public sealed class BImageSurface : IBroilerSurface
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        BSize newSize = ValidateSize(size);
-        double newDpiScale = NormalizeDpiScale(dpiScale);
-        var replacement = new BBitmap(
-            ToPixelDimension(newSize.Width, newDpiScale, nameof(size)),
-            ToPixelDimension(newSize.Height, newDpiScale, nameof(size)));
+        BSurfaceDescriptor resized = (_descriptor with { Size = size, DpiScale = dpiScale }).Validated();
+        var replacement = new BBitmap(resized.PixelWidth, resized.PixelHeight);
 
         BBitmap previous = _bitmap;
         _bitmap = replacement;
-        _size = newSize;
-        _dpiScale = newDpiScale;
+        _descriptor = resized;
         previous.Dispose();
     }
 
@@ -76,30 +69,5 @@ public sealed class BImageSurface : IBroilerSurface
 
         _disposed = true;
         _bitmap.Dispose();
-    }
-
-    private int PixelWidth => ToPixelDimension(_size.Width, _dpiScale, nameof(Size));
-
-    private int PixelHeight => ToPixelDimension(_size.Height, _dpiScale, nameof(Size));
-
-    private static BSize ValidateSize(BSize size)
-    {
-        if (!IsPositiveFinite(size.Width) || !IsPositiveFinite(size.Height))
-            throw new ArgumentOutOfRangeException(nameof(size), "Surface size must be positive and finite.");
-
-        return size;
-    }
-
-    private static double NormalizeDpiScale(double dpiScale) => IsPositiveFinite(dpiScale) ? dpiScale : 1.0;
-
-    private static bool IsPositiveFinite(double value) => value > 0 && !double.IsNaN(value) && !double.IsInfinity(value);
-
-    private static int ToPixelDimension(double dip, double dpiScale, string name)
-    {
-        double pixels = Math.Ceiling(dip * dpiScale);
-        if (pixels <= 0 || pixels > int.MaxValue)
-            throw new ArgumentOutOfRangeException(name, "Surface pixel dimensions are outside the supported range.");
-
-        return (int)pixels;
     }
 }

@@ -12,8 +12,8 @@ using System.Reflection;
 namespace Broiler.Graphics.Android.Tests;
 
 /// <summary>
-/// Covers the parts of the Android presentation backend that run without a GPU: geometry, EGL
-/// attribute construction, the dependency probe, and the surface state machine.
+/// Covers the parts of the Android presentation backend that run without a GPU: EGL attribute
+/// construction, the dependency probe, and the surface state machine.
 ///
 /// What it deliberately does not cover is the native path — creating a context, uploading a
 /// texture, blitting, which also turns the picture the right way up, and reading pixels back all
@@ -26,9 +26,6 @@ internal static class Program
     {
         var tests = new List<(string Name, Action Body)>
         {
-            ("surface geometry scales logical size by density", GeometryScalesByDensity),
-            ("surface geometry repairs a bad density", GeometryRepairsBadDensity),
-            ("surface geometry rejects a non-positive size", GeometryRejectsBadSize),
             ("egl constants match the android values", EglConstantsMatchAndroid),
             ("a lost context is a lost device whichever call reports it", LostContextIsLostDevice),
             ("gles entry points are the es3 blit set", GlesEntryPointsAreEs3),
@@ -69,39 +66,6 @@ internal static class Program
             ? $"All {tests.Count} Android graphics tests passed."
             : $"{failures} of {tests.Count} Android graphics tests failed.");
         return failures;
-    }
-
-    // ---- geometry -----------------------------------------------------------------------------
-
-    private static void GeometryScalesByDensity()
-    {
-        AssertEqual(200, AndroidSurfaceGeometry.ToPixels(100, 2.0), "A 2x density doubles the pixel size.");
-        AssertEqual(100, AndroidSurfaceGeometry.ToPixels(100, 1.0), "A 1x density is unchanged.");
-
-        // Fractional densities are the norm on Android (2.625 on many phones); rounding down would
-        // leave a row of unpainted pixels at the edge of the surface.
-        AssertEqual(263, AndroidSurfaceGeometry.ToPixels(100, 2.625), "A fractional density rounds up.");
-    }
-
-    private static void GeometryRepairsBadDensity()
-    {
-        BSurfaceDescriptor repaired = AndroidSurfaceGeometry.Validate(
-            new BSurfaceDescriptor(new BSize(320, 480), 0));
-        AssertEqual(1.0, repaired.DpiScale, "A zero density is corrected to 1.0 rather than producing a zero-sized texture.");
-
-        BSurfaceDescriptor nan = AndroidSurfaceGeometry.Validate(
-            new BSurfaceDescriptor(new BSize(320, 480), double.NaN));
-        AssertEqual(1.0, nan.DpiScale, "A NaN density is corrected to 1.0.");
-    }
-
-    private static void GeometryRejectsBadSize()
-    {
-        AssertThrows<ArgumentOutOfRangeException>(
-            () => AndroidSurfaceGeometry.Validate(new BSurfaceDescriptor(new BSize(0, 480), 1.0)),
-            "A zero width is rejected.");
-        AssertThrows<ArgumentOutOfRangeException>(
-            () => AndroidSurfaceGeometry.Validate(new BSurfaceDescriptor(new BSize(320, double.PositiveInfinity), 1.0)),
-            "An infinite height is rejected.");
     }
 
     // ---- native contract ----------------------------------------------------------------------

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Broiler.Graphics.Geometry;
 using Broiler.Graphics.Rendering;
 using Broiler.Graphics.Windowing;
 
@@ -9,6 +10,42 @@ internal static class RenderOptionsTests
 {
     public static void Register(List<(string Name, Action Body)> tests)
     {
+        tests.Add(("BSurfaceDescriptor counts a started pixel as a whole one", () =>
+        {
+            AssertPixels(200, 100, 2.0);
+            AssertPixels(100, 100, 1.0);
+
+            // Rounding down would leave a visible unpainted strip along the edge.
+            AssertPixels(263, 100, 2.625);
+
+            static void AssertPixels(int expected, double size, double dpiScale)
+            {
+                var descriptor = new BSurfaceDescriptor(new BSize(size, size / 2), dpiScale);
+                AssertEx.AreEqual(expected, descriptor.PixelWidth);
+                AssertEx.AreEqual((expected + 1) / 2, descriptor.PixelHeight);
+            }
+        }));
+
+        tests.Add(("BSurfaceDescriptor repairs an unusable DPI scale", () =>
+        {
+            foreach (double scale in new[] { 0, -2, double.NaN, double.PositiveInfinity })
+            {
+                BSurfaceDescriptor repaired = new BSurfaceDescriptor(new BSize(320, 480), scale, BPixelFormat.Rgba8).Validated();
+                AssertEx.AreEqual(new BSurfaceDescriptor(new BSize(320, 480), 1, BPixelFormat.Rgba8), repaired);
+            }
+
+            var usable = new BSurfaceDescriptor(new BSize(320, 480), 1.5);
+            AssertEx.AreEqual(usable, usable.Validated());
+        }));
+
+        tests.Add(("BSurfaceDescriptor refuses a size without pixels, or with too many", () =>
+        {
+            foreach (double width in new[] { 0, -5, double.NaN, double.PositiveInfinity })
+                AssertEx.Throws<ArgumentOutOfRangeException>(() => new BSurfaceDescriptor(new BSize(width, 480), 1).Validated());
+
+            AssertEx.Throws<ArgumentOutOfRangeException>(() => _ = new BSurfaceDescriptor(new BSize(3e9, 1), 1).PixelWidth);
+        }));
+
         tests.Add(("BRenderOptions.Default has Antialias, VSync and SubpixelText enabled", () =>
         {
             var options = BRenderOptions.Default;

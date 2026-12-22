@@ -41,7 +41,7 @@ public sealed class AndroidOpenGlEsWindowSurface : IAndroidPresentSurface
     internal AndroidOpenGlEsWindowSurface(BSurfaceDescriptor descriptor, AndroidOpenGlEsRendererOptions options)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
-        _descriptor = AndroidSurfaceGeometry.Validate(descriptor);
+        _descriptor = descriptor.Validated();
     }
 
     BCpuFrameBuffer ICpuRenderSurface.CpuFrame
@@ -142,7 +142,7 @@ public sealed class AndroidOpenGlEsWindowSurface : IAndroidPresentSurface
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        _descriptor = AndroidSurfaceGeometry.Validate(_descriptor with { Size = size, DpiScale = dpiScale });
+        _descriptor = (_descriptor with { Size = size, DpiScale = dpiScale }).Validated();
         _cpuFrame.Forget();
 
         // A resize on Android arrives as surfaceChanged, which also hands back a native window.
@@ -169,7 +169,7 @@ public sealed class AndroidOpenGlEsWindowSurface : IAndroidPresentSurface
         if (BWindowSession.TryPresent(
             ref _session,
             () => AndroidOpenGlEsSession.CreateWindow(_nativeWindow, _options.PreferRgbaWindowFormat),
-            session => session.Present(bitmap, PixelWidth, PixelHeight, vsync),
+            session => session.Present(bitmap, _descriptor.PixelWidth, _descriptor.PixelHeight, vsync),
             out Exception? failure))
         {
             _diagnostic = "Presented through EGL/OpenGL ES. " + _session.DriverInfo.ToDiagnosticString();
@@ -197,7 +197,7 @@ public sealed class AndroidOpenGlEsWindowSurface : IAndroidPresentSurface
             }
         }
 
-        return _cpuFrame.CopyFrame() ?? new BBitmap(PixelWidth, PixelHeight);
+        return _cpuFrame.CopyFrame() ?? new BBitmap(_descriptor.PixelWidth, _descriptor.PixelHeight);
     }
 
     public void Dispose()
@@ -210,8 +210,4 @@ public sealed class AndroidOpenGlEsWindowSurface : IAndroidPresentSurface
         _session?.Dispose();
         _nativeWindow = IntPtr.Zero;
     }
-
-    private int PixelWidth => AndroidSurfaceGeometry.ToPixels(_descriptor.Size.Width, _descriptor.DpiScale);
-
-    private int PixelHeight => AndroidSurfaceGeometry.ToPixels(_descriptor.Size.Height, _descriptor.DpiScale);
 }
