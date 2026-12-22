@@ -20,13 +20,12 @@ namespace Broiler.Graphics.Tests;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <c>TextMeasurementConcurrencyTests</c> covers the two advance/glyph-index caches
-/// on <c>FallbackSystemFont</c>. This covers the rest of what the P0-c audit named
-/// — <c>FontsHandler</c>'s font caches and <c>BImageRenderer</c>'s image table —
-/// plus two the audit missed because a scan for shared dictionaries does not see
-/// them: <c>FallbackSystemFont</c>'s contour caches, which are populated on the
-/// read path exactly the way the advance caches were, and <c>TrueTypeFont</c>'s
-/// five lazily-parsed OpenType tables.
+/// <c>TextMeasurementConcurrencyTests</c> covers measuring text in the host's font.
+/// This covers the rest of what the P0-c audit named — <c>FontsHandler</c>'s font
+/// caches and <c>BImageRenderer</c>'s image table — plus two the audit missed
+/// because a scan for shared dictionaries does not see them: the outlines a
+/// <c>TrueTypeFont</c> keeps, which are populated on the read path, and its five
+/// lazily-parsed OpenType tables.
 /// </para>
 /// <para>
 /// The table one is the reason this file is worth more than a smoke test. The old
@@ -199,9 +198,8 @@ internal static class RenderPathConcurrencyTests
     // ── FallbackSystemFont / TrueTypeFont ────────────────────────────────────
 
     /// <summary>
-    /// The contour caches are the ones a *painting* thread hits, which is the
-    /// thread this phase adds. They were left as plain dictionaries when the
-    /// advance caches beside them were made concurrent.
+    /// The outlines are what a *painting* thread asks the host's font for, and the
+    /// font is a process-wide one.
     /// </summary>
     /// <remarks>
     /// Sized the way <c>TextMeasurementConcurrencyTests</c> sizes its own: enough
@@ -224,8 +222,7 @@ internal static class RenderPathConcurrencyTests
             for (int step = 0; step < CodepointsPerThread; step++)
             {
                 int codepoint = 0x0100 + (step * Threads) + index;
-                bool bold = (index & 1) == 1;
-                if (!font.TryGetGlyph(codepoint, bold, out GlyphOutline outline, out _, out _))
+                if (!font.TryGetGlyph(codepoint, out GlyphOutline outline, out _, out _))
                     continue;
 
                 // A torn read hands back another key's list or a null; both show
@@ -239,13 +236,13 @@ internal static class RenderPathConcurrencyTests
 
         // And the cache must still be a cache that answers correctly: every glyph
         // it now holds has to match a cold instance's outline for the same glyph.
-        TrueTypeFont? reference = TrueTypeFont.LoadFromFile(font.RegularPath);
+        TrueTypeFont? reference = TrueTypeFont.LoadFromFile(font.FilePath);
         if (reference is null)
             return;
 
         for (int codepoint = 0x0100; codepoint < 0x0100 + 64; codepoint++)
         {
-            if (!font.TryGetGlyph(codepoint, bold: false, out GlyphOutline outline, out _, out _))
+            if (!font.TryGetGlyph(codepoint, out GlyphOutline outline, out _, out _))
                 continue;
 
             int expected = TotalPoints(reference.GetGlyphContours(reference.GetGlyphIndex(codepoint)));
@@ -271,8 +268,8 @@ internal static class RenderPathConcurrencyTests
         if (shared is null)
             return; // No host font on this machine.
 
-        TrueTypeFont? warm = TrueTypeFont.LoadFromFile(shared.RegularPath);
-        TrueTypeFont? cold = TrueTypeFont.LoadFromFile(shared.RegularPath);
+        TrueTypeFont? warm = TrueTypeFont.LoadFromFile(shared.FilePath);
+        TrueTypeFont? cold = TrueTypeFont.LoadFromFile(shared.FilePath);
         if (warm is null || cold is null)
             return;
 
@@ -343,7 +340,7 @@ internal static class RenderPathConcurrencyTests
         if (shared is null)
             return; // No host font on this machine.
 
-        TrueTypeFont? warm = TrueTypeFont.LoadFromFile(shared.RegularPath);
+        TrueTypeFont? warm = TrueTypeFont.LoadFromFile(shared.FilePath);
         if (warm is null)
             return;
 
@@ -367,7 +364,7 @@ internal static class RenderPathConcurrencyTests
         // rounds — a single window is not a sample.
         for (int round = 0; round < 16; round++)
         {
-            TrueTypeFont? cold = TrueTypeFont.LoadFromFile(shared.RegularPath);
+            TrueTypeFont? cold = TrueTypeFont.LoadFromFile(shared.FilePath);
             if (cold is null)
                 continue;
 

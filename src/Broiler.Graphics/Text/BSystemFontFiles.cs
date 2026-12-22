@@ -2,6 +2,8 @@ using Broiler.Graphics.Imaging;
 using Broiler.Graphics.Rendering;
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
 
 namespace Broiler.Graphics.Text;
 
@@ -66,15 +68,48 @@ public static class BSystemFontFiles
     /// </summary>
     internal sealed class Registration(BFontFileResolver resolver)
     {
-        public BFontFileResolver Resolver { get; } = resolver;
+        // Concurrent because painting is not confined to one thread, and this is populated on the
+        // read path. Null for a family the resolver has no face for.
+        private readonly ConcurrentDictionary<(string Family, bool Bold, bool Italic), FallbackSystemFont?> _styles = new();
 
         /// <summary>
-        /// Null for a family the resolver has no face for. Concurrent because painting is not
-        /// confined to one thread, and this is populated on the read path.
+        /// Every face loaded so far, by where it is. Null for one that cannot be drawn.
         /// </summary>
-        public ConcurrentDictionary<(string Family, bool Bold, bool Italic), FallbackSystemFont?> Faces { get; } = new();
+        /// <remarks>
+        /// Styles are not files. A family without a bold face is drawn in its regular one, and a
+        /// collection holds all styles of several families: loaded for each style, a Chinese font
+        /// of 16 MB used to take 190 MB.
+        /// </remarks>
+        private readonly Dictionary<(string Path, int Index), FallbackSystemFont?> _faces = [];
 
-        public bool TryResolve(string family, bool bold, bool italic, out string path)
+        public BFontFileResolver Resolver { get; } = resolver;
+
+        /// <summary>The face to draw a family in, or null when there is none for it.</summary>
+        public FallbackSystemFont? GetFace(string family, bool bold, bool italic) =>
+            _styles.GetOrAdd((family, bold, italic), static (style, self) => self.FindFace(style.Family, style.Bold, style.Italic), this);
+
+        private FallbackSystemFont? FindFace(string family, bool bold, bool italic) =>
+            TryResolve(family, bold, italic, out string path)
+                ? LoadFace(path, InstalledFontScan.FindFace(path, family, bold, italic))
+                : null;
+
+        private FallbackSystemFont? LoadFace(string path, int index)
+        {
+            // Two threads that want the same file must not both read it.
+            lock (_faces)
+            {
+                if (!_faces.TryGetValue((path, index), out FallbackSystemFont? face))
+                {
+                    FallbackSystemFont? sameFile = _faces.Values.FirstOrDefault(loaded => loaded?.FilePath == path);
+                    face = FallbackSystemFont.Load(path, index, sameFile);
+                    _faces.Add((path, index), face);
+                }
+
+                return face;
+            }
+        }
+
+        private bool TryResolve(string family, bool bold, bool italic, out string path)
         {
             try
             {

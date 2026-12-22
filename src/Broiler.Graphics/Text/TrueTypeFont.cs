@@ -1,5 +1,4 @@
 using static Broiler.Graphics.Text.FontBinaryReader;
-using CmapLookup = Broiler.Graphics.Text.TrueTypeCmap.CmapLookup;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -32,7 +31,8 @@ public sealed class TrueTypeFont
     /// </summary>
     private readonly Dictionary<string, uint> _tableLengths;
     private readonly uint _glyfOffset;
-    private readonly uint[] _loca;          // glyph data offsets into glyf, length numGlyphs + 1
+    private readonly uint _locaOffset;
+    private readonly bool _longLoca;        // loca holds 32-bit offsets, or 16-bit ones that are halved
     private readonly int _numGlyphs;
     private readonly int _numHMetrics;
     private readonly uint _hmtxOffset;
@@ -45,9 +45,9 @@ public sealed class TrueTypeFont
     // have this table". The failure is therefore not a crash but a wrong render:
     // no ligatures, no mark positioning, or (for CFF) HasOutlines false and the
     // text drawn with the built-in block glyphs. ExecutionAndPublication keeps
-    // the parse once-only, and a null result stays cached instead of re-parsing
-    // on every call the way `_cmap ??= BuildCmap()` did for a font with no cmap.
-    private readonly Lazy<CmapLookup?> _cmap;
+    // the parse once-only, and a null result stays cached instead of being parsed
+    // for again on every call.
+    private readonly Lazy<TrueTypeCmap> _cmap;
     private readonly Lazy<GsubTable?> _gsub;
     private readonly Lazy<GposTable?> _gpos;
     private readonly Lazy<ClassDefTable?> _gdefClasses;
@@ -63,8 +63,7 @@ public sealed class TrueTypeFont
     /// re-walked <c>glyf</c> (or re-ran the CFF charstring interpreter), re-flattened its quadratic
     /// segments, and allocated a fresh contour array — for the <em>same</em> glyph index, thousands
     /// of times on a page of text. The result depends only on the glyph index and the font's
-    /// immutable bytes, so it is cacheable by construction; the sibling cache in
-    /// <c>FallbackSystemFont</c> has always done this and this one simply did not.
+    /// immutable bytes, so it is cacheable by construction.
     /// </para>
     /// <para>
     /// <b>Concurrent, because this instance is shared.</b> A <see cref="TrueTypeFont"/> lives in a
@@ -76,8 +75,7 @@ public sealed class TrueTypeFont
     /// </para>
     /// <para>
     /// <b>The cached list is shared, so callers must not mutate it.</b> Every caller already
-    /// transforms the font-unit points into its own arrays before drawing, which is what the
-    /// fallback font's cache has always relied on too.
+    /// transforms the font-unit points into its own arrays before drawing.
     /// </para>
     /// <para>
     /// <b>Unbounded on purpose.</b> The bound is the font's glyph count and, in practice, the far
@@ -85,14 +83,16 @@ public sealed class TrueTypeFont
     /// decision to save memory that a single page does not spend.
     /// </para>
     /// </remarks>
-    private readonly ConcurrentDictionary<int, List<PointF[]>> _glyphContours = new();
+    private readonly ConcurrentDictionary<int, GlyphOutline> _outlines = new();
 
     public int UnitsPerEm { get; }
     public int Ascender { get; }
     public int Descender { get; }       // typically negative
 
     /// <summary>True when the font has rasterisable outlines (glyf or CFF).</summary>
-    public bool HasOutlines => (_glyfOffset != 0 && _loca.Length > 1) || GetCff() != null;
+    public bool HasOutlines => HasGlyf || GetCff() != null;
+
+    private bool HasGlyf => _glyfOffset != 0 && _locaOffset != 0 && _numGlyphs > 0;
 
     /// <summary>
     /// What this font's <c>OS/2</c> table declares about embedding it.
@@ -142,7 +142,7 @@ public sealed class TrueTypeFont
         uint head = tables.GetValueOrDefault("head");
         UnitsPerEm = head != 0 ? ReadUInt16(head + 18) : 1000;
         if (UnitsPerEm <= 0) UnitsPerEm = 1000;
-        int indexToLocFormat = head != 0 ? ReadInt16(head + 50) : 0;
+        _longLoca = head != 0 && ReadUInt16(head + 50) != 0;
 
         uint hhea = tables.GetValueOrDefault("hhea");
         Ascender = hhea != 0 ? ReadInt16(hhea + 4) : (int)(UnitsPerEm * 0.8);
@@ -155,15 +155,14 @@ public sealed class TrueTypeFont
         _hmtxOffset = tables.GetValueOrDefault("hmtx");
         _glyfOffset = tables.GetValueOrDefault("glyf");
 
-        uint locaOffset = tables.GetValueOrDefault("loca");
-        _loca = ReadLoca(locaOffset, indexToLocFormat, _numGlyphs);
+        _locaOffset = tables.GetValueOrDefault("loca");
 
         // Assigned here rather than in a field initialiser because each factory
         // closes over `this`. The parse routines read only `_data` and `_tables`,
         // both of which are set above and never written again, and none of them
         // re-enters another accessor — so there is no lock-ordering hazard in
         // ExecutionAndPublication.
-        _cmap = new Lazy<CmapLookup?>(BuildCmap, LazyThreadSafetyMode.ExecutionAndPublication);
+        _cmap = new Lazy<TrueTypeCmap>(() => new TrueTypeCmap(_data, _tables.GetValueOrDefault("cmap")), LazyThreadSafetyMode.ExecutionAndPublication);
         _gsub = new Lazy<GsubTable?>(ParseGsubSafe, LazyThreadSafetyMode.ExecutionAndPublication);
         _gpos = new Lazy<GposTable?>(ParseGposSafe, LazyThreadSafetyMode.ExecutionAndPublication);
         _gdefClasses = new Lazy<ClassDefTable?>(ParseGdefClassesSafe, LazyThreadSafetyMode.ExecutionAndPublication);
@@ -220,7 +219,7 @@ public sealed class TrueTypeFont
     }
 
     /// <summary>Maps a Unicode code point to a glyph index (0 = .notdef / missing).</summary>
-    public int GetGlyphIndex(int codepoint) => _cmap.Value?.Map(codepoint) ?? 0;
+    public int GetGlyphIndex(int codepoint) => _cmap.Value.Map(codepoint);
 
     /// <summary>Horizontal advance for a glyph, in font design units.</summary>
     public int GetAdvanceWidth(int glyphIndex)
@@ -239,21 +238,20 @@ public sealed class TrueTypeFont
     /// an empty list.
     /// </summary>
     /// <remarks>
-    /// The returned list is cached and shared between callers (see <see cref="_glyphContours"/>);
+    /// The returned list is cached and shared between callers (see <see cref="_outlines"/>);
     /// treat it as read-only and transform into your own arrays before drawing.
     /// </remarks>
-    public List<PointF[]> GetGlyphContours(int glyphIndex)
-    {
-        if (_glyphContours.TryGetValue(glyphIndex, out var cached))
-            return cached;
+    public List<PointF[]> GetGlyphContours(int glyphIndex) => GetOutline(glyphIndex).Contours;
 
-        return _glyphContours.GetOrAdd(glyphIndex, ExtractGlyphContours(glyphIndex));
-    }
+    /// <summary>The same contours with the box around them.</summary>
+    internal GlyphOutline GetOutline(int glyphIndex) => _outlines.TryGetValue(glyphIndex, out GlyphOutline? cached)
+        ? cached
+        : _outlines.GetOrAdd(glyphIndex, new GlyphOutline(ExtractGlyphContours(glyphIndex)));
 
     private List<PointF[]> ExtractGlyphContours(int glyphIndex)
     {
         // glyf outlines take precedence; otherwise use CFF (PostScript) outlines.
-        if (_glyfOffset != 0 && _loca.Length > 1)
+        if (HasGlyf)
         {
             var result = new List<PointF[]>();
             AppendGlyphContours(glyphIndex, result, 0f, 0f, 1f, 0f, 0f, 1f, 0);
@@ -288,8 +286,8 @@ public sealed class TrueTypeFont
         if (depth > 8 || glyphIndex < 0 || glyphIndex >= _numGlyphs || _glyfOffset == 0)
             return;
 
-        uint start = _glyfOffset + _loca[glyphIndex];
-        uint end = _glyfOffset + _loca[glyphIndex + 1];
+        uint start = GetGlyphDataOffset(glyphIndex);
+        uint end = GetGlyphDataOffset(glyphIndex + 1);
         if (end <= start)
             return; // empty glyph
 
@@ -528,33 +526,12 @@ public sealed class TrueTypeFont
 
     private static PointF Midpoint(PointF a, PointF b) => new((a.X + b.X) * 0.5f, (a.Y + b.Y) * 0.5f);
 
-    // ── cmap parsing ──────────────────────────────────────────────────────
-
-    private CmapLookup? BuildCmap() =>
-        new TrueTypeCmap(_data, _tables.GetValueOrDefault("cmap")).Parse();
-
     // ── Low-level readers (big-endian) ────────────────────────────────────
 
-    private uint[] ReadLoca(uint locaOffset, int format, int numGlyphs)
-    {
-        if (locaOffset == 0 || numGlyphs <= 0)
-            return [];
-
-        var loca = new uint[numGlyphs + 1];
-        
-        if (format == 0) // short: offsets are stored /2
-        {
-            for (int i = 0; i <= numGlyphs; i++)
-                loca[i] = (uint)ReadUInt16(locaOffset + (uint)(i * 2)) * 2u;
-        }
-        else // long
-        {
-            for (int i = 0; i <= numGlyphs; i++)
-                loca[i] = ReadU32(_data, (int)locaOffset + i * 4);
-        }
-
-        return loca;
-    }
+    /// <summary>Where in the file a glyph's outline begins, and the one before it ends.</summary>
+    private uint GetGlyphDataOffset(int glyphIndex) => _glyfOffset + (_longLoca
+        ? ReadU32(_data, (int)_locaOffset + (glyphIndex * 4))
+        : (uint)ReadUInt16(_locaOffset + (uint)(glyphIndex * 2)) * 2);
 
     private int ReadUInt16(uint offset) => ReadU16(_data, (int)offset);
     private int ReadInt16(uint offset) => (short)ReadU16(_data, (int)offset);
@@ -573,6 +550,9 @@ public sealed class TrueTypeFont
             return null;
         }
     }
+
+    /// <summary>Another face of the collection this one is from. The two share the file's bytes.</summary>
+    internal TrueTypeFont? LoadSibling(int face) => Load(_data, face);
 
     // ── GSUB (glyph substitution) ─────────────────────────────────────────
 

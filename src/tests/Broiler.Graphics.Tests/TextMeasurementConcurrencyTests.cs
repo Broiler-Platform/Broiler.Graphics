@@ -7,10 +7,10 @@ namespace Broiler.Graphics.Tests;
 
 /// <summary>
 /// Text measurement runs on whatever thread asks for it, and the fallback font is a
-/// process-wide singleton with glyph and advance caches behind it.
+/// process-wide singleton that reads its character map on first use.
 /// </summary>
 /// <remarks>
-/// Those caches were plain <c>Dictionary</c> instances written without
+/// It once kept glyphs and advances in plain <c>Dictionary</c> instances written without
 /// synchronization, so two threads measuring at once tore the buckets and threw
 /// <c>IndexOutOfRangeException</c> from inside <c>Dictionary.TryInsert</c>. It
 /// surfaced as Broiler.UI's toolbar tests failing intermittently — xunit runs test
