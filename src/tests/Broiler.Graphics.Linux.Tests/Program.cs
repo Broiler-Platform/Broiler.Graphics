@@ -410,18 +410,24 @@ internal static class Program
         }
         catch (Exception exception) when (exception is LinuxOpenGlException or PlatformNotSupportedException)
         {
-            Console.WriteLine($"     (not tested, no X server or no EGL driver: {exception.Message})");
-            return true;
+            return Skip($"no X server or no EGL driver: {exception.Message}");
         }
     }
 
     /// <summary>Whether there is no EGL driver here to test with, saying so if there is not.</summary>
-    private static bool IsWithoutDriver(LinuxOpenGlSurface surface)
-    {
-        if (surface.IsGpuBacked)
-            return false;
+    private static bool IsWithoutDriver(LinuxOpenGlSurface surface) =>
+        !surface.IsGpuBacked && Skip($"no EGL driver: {surface.Diagnostic}");
 
-        Console.WriteLine($"     (not tested, no EGL driver: {surface.Diagnostic})");
+    /// <summary>
+    /// Says that a test cannot run here. That fails it where <c>BROILER_REQUIRE_OPENGL</c> is set, as
+    /// it is in CI, where nobody would notice that the driver has gone.
+    /// </summary>
+    private static bool Skip(string reason)
+    {
+        if (Environment.GetEnvironmentVariable("BROILER_REQUIRE_OPENGL") == "1")
+            throw new InvalidOperationException($"BROILER_REQUIRE_OPENGL is set, but there is {reason}");
+
+        Console.WriteLine($"     (not tested, {reason})");
         return true;
     }
 

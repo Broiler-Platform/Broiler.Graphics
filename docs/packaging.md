@@ -101,7 +101,7 @@ Upstream dependencies (`Broiler.Native.*`, `Broiler.Media.*`, `Broiler.Input.*`)
 The CI workflow runs on pushes to `main` and on pull requests:
 1. Matrix builds in `Release` configuration on `ubuntu-latest` and `windows-latest`.
 2. Runs Node.js unit tests for preview version calculation (`eng/resolve-preview-version.test.mjs`).
-3. Runs the test suite via `eng/run-tests.sh Release`.
+3. Runs the test suite via `eng/run-tests.sh Release`, on Linux with a software OpenGL driver and a virtual display.
 4. On `windows-latest`, runs `eng/pack.ps1` to produce and validate all 7 packages.
 5. Uploads the packages as the `nuget-packages` workflow artifact.
 

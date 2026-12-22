@@ -217,6 +217,16 @@ The test script automatically executes the core, WebAssembly, and Android test s
 and explicitly compiles and executes the platform-specific suite for the host operating system
 (Windows Direct2D or Linux).
 
+On Linux, the OpenGL tests need an EGL driver and an X server, and skip themselves with a note if
+either is missing. A software driver and a virtual display will do, which is what CI uses:
+
+```bash
+sudo apt-get install libegl1 xvfb
+LIBGL_ALWAYS_SOFTWARE=1 BROILER_REQUIRE_OPENGL=1 xvfb-run -a bash ./eng/run-tests.sh Release
+```
+
+With `BROILER_REQUIRE_OPENGL=1` they fail instead of skipping.
+
 ## Demos
 
 Run the Windows demo:
