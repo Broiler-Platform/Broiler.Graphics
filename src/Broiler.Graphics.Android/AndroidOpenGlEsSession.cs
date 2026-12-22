@@ -282,7 +282,7 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
             BlitToDefaultFramebuffer(targetWidth, targetHeight);
 
             if (AndroidEglNative.SwapBuffers(_display, _surface) == AndroidEglNative.EGL_FALSE)
-                throw EglFailure("eglSwapBuffers");
+                throw ContextFailure("eglSwapBuffers", AndroidEglNative.GetError());
 
             AndroidGlesNative.Flush();
             AndroidGlesNative.ThrowIfError("OpenGL ES present");
@@ -452,19 +452,20 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
 
     private void MakeCurrent()
     {
-        if (AndroidEglNative.MakeCurrent(_display, _surface, _surface, _context) != AndroidEglNative.EGL_FALSE)
-            return;
-
-        int error = AndroidEglNative.GetError();
-
-        // EGL_CONTEXT_LOST is the GPU equivalent of a device reset. Reporting it through the
-        // neutral BDeviceLostException lets a host recover the same way it would on any other
-        // backend, instead of parsing an Android-specific error code.
-        if (error == AndroidEglNative.EGL_CONTEXT_LOST)
-            throw new BDeviceLostException("The OpenGL ES context was lost and must be recreated.", error);
-
-        throw new AndroidOpenGlEsException($"eglMakeCurrent failed with EGL error 0x{error:X}.");
+        if (AndroidEglNative.MakeCurrent(_display, _surface, _surface, _context) == AndroidEglNative.EGL_FALSE)
+            throw ContextFailure("eglMakeCurrent", AndroidEglNative.GetError());
     }
+
+    /// <summary>What a failed call on a working context means to the host.</summary>
+    /// <remarks>
+    /// <c>EGL_CONTEXT_LOST</c> is the GPU equivalent of a device reset. Reporting it through the
+    /// neutral <see cref="BDeviceLostException"/> lets a host recover the same way it would on any
+    /// other backend, instead of parsing an Android-specific error code. Binding the context and
+    /// swapping its buffers can each be the first call to notice.
+    /// </remarks>
+    internal static Exception ContextFailure(string operation, int error) => error == AndroidEglNative.EGL_CONTEXT_LOST
+        ? new BDeviceLostException("The OpenGL ES context was lost and must be recreated.", error)
+        : new AndroidOpenGlEsException($"{operation} failed with EGL error 0x{error:X}.");
 
     private void ReleaseCurrent() =>
         AndroidEglNative.MakeCurrent(_display, AndroidEglNative.EGL_NO_SURFACE, AndroidEglNative.EGL_NO_SURFACE, AndroidEglNative.EGL_NO_CONTEXT);

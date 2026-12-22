@@ -31,6 +31,7 @@ internal static class Program
             ("pixel conversion actually flips rows", PixelConversionFlipsRows),
             ("pixel conversion rejects a mismatched buffer", PixelConversionRejectsMismatch),
             ("egl constants match the android values", EglConstantsMatchAndroid),
+            ("a lost context is a lost device whichever call reports it", LostContextIsLostDevice),
             ("gles entry points are the es3 blit set", GlesEntryPointsAreEs3),
             ("dependency probe reports every requirement", DependencyProbeReportsRequirements),
             ("window surface starts detached and unpresentable", WindowSurfaceStartsDetached),
@@ -230,6 +231,25 @@ internal static class Program
         // Detaching when nothing is attached is a no-op: surfaceDestroyed can arrive without a
         // matching surfaceCreated when an Activity is torn down early.
         surface.DetachNativeWindow();
+    }
+
+    /// <summary>
+    /// The host rebuilds on <see cref="BDeviceLostException"/> and on nothing else. eglSwapBuffers
+    /// used to report a lost context as any other error, which the surface takes as a reason to stop
+    /// presenting for good, without a word to the host.
+    /// </summary>
+    private static void LostContextIsLostDevice()
+    {
+        foreach (string operation in new[] { "eglMakeCurrent", "eglSwapBuffers" })
+        {
+            Exception lost = AndroidOpenGlEsSession.ContextFailure(operation, AndroidEglNative.EGL_CONTEXT_LOST);
+            AssertTrue(lost is BDeviceLostException { BackendCode: AndroidEglNative.EGL_CONTEXT_LOST }, $"{operation} should report a lost device.");
+
+            const int badSurface = 0x300D;
+            Exception other = AndroidOpenGlEsSession.ContextFailure(operation, badSurface);
+            AssertTrue(other is AndroidOpenGlEsException && other.Message.Contains(operation, StringComparison.Ordinal) && other.Message.Contains("300D", StringComparison.Ordinal),
+                $"{operation} should report any other error under its own name.");
+        }
     }
 
     // ---- renderer -------------------------------------------------------------------------------
