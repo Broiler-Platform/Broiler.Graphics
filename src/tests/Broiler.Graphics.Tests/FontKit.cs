@@ -119,19 +119,30 @@ internal static class FontKit
     }
 
     /// <summary>The fonts for <see cref="PostScriptOfFonts"/>, each with subroutines of its own.</summary>
-    public static byte[] Fonts(int at, params byte[][][] local)
+    public static byte[] Fonts(int at, params byte[][][] local) => Fonts(at, matrix: [], local);
+
+    /// <param name="matrix">What <see cref="Matrix"/> gives, to be stated by each of the fonts.</param>
+    public static byte[] Fonts(int at, byte[] matrix, params byte[][][] local)
     {
-        // Each font is a dictionary of 11 bytes, that says where the one with its subroutines is.
-        int next = at + 3 + (2 * (local.Length + 1)) + (11 * local.Length);
+        // Each font is a dictionary that says where the one with its subroutines is, in 11 bytes.
+        int next = at + 3 + (2 * (local.Length + 1)) + ((11 + matrix.Length) * local.Length);
         var fonts = new List<byte[]>();
         var subroutines = new List<byte>();
         foreach (byte[][] own in local)
         {
-            fonts.Add([.. Long(4), .. Long(next + subroutines.Count), 18]);
+            fonts.Add([.. matrix, .. Long(4), .. Long(next + subroutines.Count), 18]);
             subroutines.AddRange([28, 0, 4, 19, .. Index(own)]);
         }
 
         return [.. Index([.. fonts]), .. subroutines];
+    }
+
+    /// <summary>What a dictionary says of the size of a unit, in thousandths of an em from 1 to 9.</summary>
+    public static byte[] Matrix(int thousandths)
+    {
+        // As decimals, ".00n" and an end.
+        byte[] size = [30, 0xA0, (byte)thousandths, 0xFF];
+        return [.. size, 139, 139, .. size, 139, 139, 12, 7];
     }
 
     /// <summary>A 32-bit number in a dictionary.</summary>

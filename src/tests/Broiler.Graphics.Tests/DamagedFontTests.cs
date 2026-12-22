@@ -164,6 +164,10 @@ internal static class DamagedFontTests
             AssertEx.AreEqual("900 900 100 100 100 900 0", string.Join(' ', sizes), $"format {select[0]}");
         }
 
+        // The fonts can say how large their units are. Unifont does, and was drawn at a sixteenth of its size.
+        TrueTypeFont scaled = TrueTypeFont.Load(PostScriptOfFonts(glyphs, [0, 0, 0, 0, 0, 0, 0], at => Fonts(at, Matrix(4), [Box(100)]))) ?? throw new AssertException("No font.");
+        AssertEx.AreEqual(400f, scaled.GetOutline(0).Bounds.Width);
+
         static byte[] Box(int size) => [.. Number(size), .. Number(size), .. Number(-size), 7, 11];
     }
 

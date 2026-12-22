@@ -22,7 +22,7 @@ public sealed class CffFont
     private readonly Range[] _charStrings;
     private readonly Range[] _globalSubrs;
     private readonly Range[] _localSubrs;            // non-CID fonts
-    private Range[][] _fdLocalSubrs;        // CID fonts: per-FD local subrs
+    private (Range[] LocalSubrs, double UnitScale)[] _fds; // CID fonts: what each of the fonts inside has instead
     private byte[] _fdSelect;               // CID fonts: glyph → FD index
     private readonly int _globalBias;
     private readonly int _localBias;
@@ -58,12 +58,7 @@ public sealed class CffFont
 
             var top = ParseDict(topDicts[0]);
 
-            // FontMatrix[0] (default 0.001) maps charstring units to em; combine
-            // with unitsPerEm so output is in the font's design units.
-            double fontMatrix00 = top.TryGetValue(1207, out var fm) && fm.Length > 0 ? fm[0] : 0.001;
-            _unitScale = fontMatrix00 * unitsPerEm;
-            if (_unitScale <= 0 || double.IsNaN(_unitScale))
-                _unitScale = 1.0;
+            _unitScale = GetUnitScale(unitsPerEm, top);
 
             int charStringsOff = top.TryGetValue(17, out var cs) ? cffOffset + (int)cs[0] : 0;
             int q = charStringsOff;
@@ -72,7 +67,7 @@ public sealed class CffFont
             bool isCid = top.ContainsKey(1230); // ROS operator → CID-keyed
             if (isCid)
             {
-                ParseCidPrivate(top, cffOffset);
+                ParseCidPrivate(top, cffOffset, unitsPerEm);
             }
             else if (top.TryGetValue(18, out var priv) && priv.Length == 2)
             {
@@ -97,17 +92,14 @@ public sealed class CffFont
 
         Range[] local = _localSubrs;
         int localBias = _localBias;
-        if (_fdSelect != null && _fdLocalSubrs != null && gid < _fdSelect.Length)
+        double unitScale = _unitScale;
+        if (_fdSelect != null && _fds != null && gid < _fdSelect.Length && _fdSelect[gid] < _fds.Length)
         {
-            int fd = _fdSelect[gid];
-            if (fd >= 0 && fd < _fdLocalSubrs.Length)
-            {
-                local = _fdLocalSubrs[fd];
-                localBias = Bias(local?.Length ?? 0);
-            }
+            (local, unitScale) = _fds[_fdSelect[gid]];
+            localBias = Bias(local?.Length ?? 0);
         }
 
-        var interp = new Type2Interpreter(this, local, localBias);
+        var interp = new Type2Interpreter(this, local, localBias, unitScale);
         try
         {
             interp.Execute(_charStrings[gid]);
@@ -127,25 +119,43 @@ public sealed class CffFont
         return contours;
     }
 
+    /// <summary>
+    /// The size of a charstring's unit in units of the font. FontMatrix states it in ems: that of the font, of
+    /// the one inside it the glyph is from, or both together. Without any it is 0.001.
+    /// </summary>
+    private static double GetUnitScale(int unitsPerEm, params ReadOnlySpan<Dictionary<int, double[]>> dictionaries)
+    {
+        double? matrix = null;
+        foreach (Dictionary<int, double[]> dictionary in dictionaries)
+        {
+            if (dictionary.TryGetValue(1207, out double[] values) && values.Length > 0)
+                matrix = (matrix ?? 1) * values[0];
+        }
+
+        double scale = (matrix ?? 0.001) * unitsPerEm;
+        return scale > 0 ? scale : 1;
+    }
+
     // ── CID Private/FD parsing ───────────────────────────────────────────────
 
-    private void ParseCidPrivate(Dictionary<int, double[]> top, int cffOffset)
+    private void ParseCidPrivate(Dictionary<int, double[]> top, int cffOffset, int unitsPerEm)
     {
         if (!top.TryGetValue(1236, out var fdArrayOp) || !top.TryGetValue(1237, out var fdSelectOp))
             return;
 
         int fp = cffOffset + (int)fdArrayOp[0];
         var fdDicts = ReadIndex(ref fp);
-        var perFd = new Range[fdDicts.Length][];
+        var perFd = new (Range[] LocalSubrs, double UnitScale)[fdDicts.Length];
 
         for (int i = 0; i < fdDicts.Length; i++)
         {
             var fd = ParseDict(fdDicts[i]);
+            perFd[i].UnitScale = GetUnitScale(unitsPerEm, top, fd);
             if (fd.TryGetValue(18, out var priv) && priv.Length == 2)
-                perFd[i] = ParsePrivateLocalSubrs(cffOffset + (int)priv[1], (int)priv[0]);
+                perFd[i].LocalSubrs = ParsePrivateLocalSubrs(cffOffset + (int)priv[1], (int)priv[0]);
         }
 
-        _fdLocalSubrs = perFd;
+        _fds = perFd;
         _fdSelect = ParseFdSelect(cffOffset + (int)fdSelectOp[0], _charStrings.Length);
     }
 
@@ -335,7 +345,7 @@ public sealed class CffFont
 
     // ── Type 2 charstring interpreter ────────────────────────────────────────
 
-    private sealed class Type2Interpreter(CffFont font, Range[] localSubrs, int localBias)
+    private sealed class Type2Interpreter(CffFont font, Range[] localSubrs, int localBias, double unitScale)
     {
         private const int CurveSegments = 8;
 
@@ -706,6 +716,6 @@ public sealed class CffFont
             _sp = 0;
         }
 
-        private PointF Pt(double x, double y) => new((float)(x * font._unitScale), (float)(y * font._unitScale));
+        private PointF Pt(double x, double y) => new((float)(x * unitScale), (float)(y * unitScale));
     }
 }
