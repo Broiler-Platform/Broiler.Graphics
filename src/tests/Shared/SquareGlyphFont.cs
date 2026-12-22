@@ -25,16 +25,18 @@ internal static class SquareGlyphFont
     /// <param name="family">The family it goes by in a <c>name</c> table; none, and no table, when null.</param>
     /// <param name="subfamily">Its style within the family, such as "Bold Italic".</param>
     /// <param name="fileOffset">Where in the file the font will start, which is what its tables are found by.</param>
-    public static byte[] Build(int advance = UnitsPerEm, string? family = null, string subfamily = "Regular", int fileOffset = 0)
+    /// <param name="longOffsets">Whether glyphs are found by 32-bit offsets, as in a large font, or by halved 16-bit ones.</param>
+    public static byte[] Build(int advance = UnitsPerEm, string? family = null, string subfamily = "Regular", int fileOffset = 0, bool longOffsets = false)
     {
         var tables = new List<(string Tag, byte[] Data)>();
         if (family is not null)
             tables.Add(("name", BuildNames(family, subfamily)));
 
-        // head: unitsPerEm at 18, indexToLocFormat (0 = short offsets) at 50.
+        // head: unitsPerEm at 18, indexToLocFormat (0 = short offsets, 1 = long ones) at 50.
         byte[] head = new byte[54];
         BinaryPrimitives.WriteUInt32BigEndian(head.AsSpan(0), 0x00010000);
         BinaryPrimitives.WriteUInt16BigEndian(head.AsSpan(18), UnitsPerEm);
+        BinaryPrimitives.WriteUInt16BigEndian(head.AsSpan(50), (ushort)(longOffsets ? 1 : 0));
         tables.Add(("head", head));
 
         // hhea: ascender at 4, descender at 6, numberOfHMetrics at 34.
@@ -70,26 +72,36 @@ internal static class SquareGlyphFont
         BinaryPrimitives.WriteUInt16BigEndian(cmap.AsSpan(22), 1);
         tables.Add(("cmap", cmap));
 
-        // glyf: glyph 0 is empty; glyph 1 is one clockwise contour (0,-200) (0,800) (1000,800)
-        // (1000,-200), every point on the curve and every coordinate a 16-bit delta.
-        byte[] glyf = new byte[36];
-        BinaryPrimitives.WriteInt16BigEndian(glyf.AsSpan(0), 1);
-        BinaryPrimitives.WriteInt16BigEndian(glyf.AsSpan(2), 0);
-        BinaryPrimitives.WriteInt16BigEndian(glyf.AsSpan(4), -200);
-        BinaryPrimitives.WriteInt16BigEndian(glyf.AsSpan(6), UnitsPerEm);
-        BinaryPrimitives.WriteInt16BigEndian(glyf.AsSpan(8), 800);
-        BinaryPrimitives.WriteUInt16BigEndian(glyf.AsSpan(10), 3);
-        BinaryPrimitives.WriteUInt16BigEndian(glyf.AsSpan(12), 0);
+        // glyf: glyph 0 is a header without contours; glyph 1 is one clockwise contour (0,-200) (0,800)
+        // (1000,800) (1000,-200), every point on the curve and every coordinate a 16-bit delta.
+        const int SquareStart = 12;
+        byte[] glyf = new byte[SquareStart + 36];
+        Span<byte> square = glyf.AsSpan(SquareStart);
+        BinaryPrimitives.WriteInt16BigEndian(square, 1);
+        BinaryPrimitives.WriteInt16BigEndian(square[2..], 0);
+        BinaryPrimitives.WriteInt16BigEndian(square[4..], -200);
+        BinaryPrimitives.WriteInt16BigEndian(square[6..], UnitsPerEm);
+        BinaryPrimitives.WriteInt16BigEndian(square[8..], 800);
+        BinaryPrimitives.WriteUInt16BigEndian(square[10..], 3);
+        BinaryPrimitives.WriteUInt16BigEndian(square[12..], 0);
         for (int i = 0; i < 4; i++)
-            glyf[14 + i] = 0x01;
+            square[14 + i] = 0x01;
         short[] deltas = [0, 0, 1000, 0, -200, 1000, 0, -1000];
         for (int i = 0; i < deltas.Length; i++)
-            BinaryPrimitives.WriteInt16BigEndian(glyf.AsSpan(18 + (i * 2)), deltas[i]);
+            BinaryPrimitives.WriteInt16BigEndian(square[(18 + (i * 2))..], deltas[i]);
         tables.Add(("glyf", glyf));
 
-        // loca (short): glyph 0 spans nothing, glyph 1 the whole glyf table.
-        byte[] loca = new byte[6];
-        BinaryPrimitives.WriteUInt16BigEndian(loca.AsSpan(4), (ushort)(glyf.Length / 2));
+        // loca: where each glyph begins, and the last one ends.
+        byte[] loca = new byte[longOffsets ? 12 : 6];
+        int[] starts = [0, SquareStart, glyf.Length];
+        for (int i = 0; i < starts.Length; i++)
+        {
+            if (longOffsets)
+                BinaryPrimitives.WriteInt32BigEndian(loca.AsSpan(i * 4), starts[i]);
+            else
+                BinaryPrimitives.WriteUInt16BigEndian(loca.AsSpan(i * 2), (ushort)(starts[i] / 2));
+        }
+
         tables.Add(("loca", loca));
 
         tables.Sort(static (left, right) => string.CompareOrdinal(left.Tag, right.Tag));

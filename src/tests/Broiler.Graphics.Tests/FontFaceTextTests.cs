@@ -7,6 +7,7 @@ using Broiler.Graphics.Tests.Shared;
 using Broiler.Graphics.Text;
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 
 namespace Broiler.Graphics.Tests;
 
@@ -31,6 +32,7 @@ internal static class FontFaceTextTests
         tests.Add(("A run in a carried face follows the render transform", CarriedFaceFollowsTransform));
         tests.Add(("A run in a carried face is measured from its advances", CarriedFaceIsMeasuredFromItsAdvances));
         tests.Add(("One face per font program, and font styles carrying it compare equal", OneFacePerProgram));
+        tests.Add(("Glyphs are found by short offsets and by long ones", GlyphOffsetsAreShortOrLong));
         tests.Add(("Joiners and directional marks take no room in shaped text", FormatCharactersInShapedTextTakeNoRoom));
     }
 
@@ -123,5 +125,16 @@ internal static class FontFaceTextTests
             new BFontStyle("AcidAhemTest", 20) { Face = BFontFace.For(font) });
         AssertEx.AreNotEqual(new BFontStyle("AcidAhemTest", 20), new BFontStyle("AcidAhemTest", 20) { Face = first });
         AssertEx.IsTrue(BFontFace.For(null) is null, "no program, no face");
+    }
+
+    private static void GlyphOffsetsAreShortOrLong()
+    {
+        foreach (bool longOffsets in new[] { false, true })
+        {
+            TrueTypeFont font = TrueTypeFont.Load(SquareGlyphFont.Build(longOffsets: longOffsets)) ?? throw new AssertException("No font.");
+            AssertEx.AreEqual(RectangleF.FromLTRB(0, -200, 1000, 800), font.GetOutline(1).Bounds);
+            foreach (int glyph in new[] { -1, 0, 2, 65535 })
+                AssertEx.AreEqual(0, font.GetGlyphContours(glyph).Count, $"Glyph {glyph} draws nothing.");
+        }
     }
 }

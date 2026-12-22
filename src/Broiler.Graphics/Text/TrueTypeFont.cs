@@ -31,7 +31,8 @@ public sealed class TrueTypeFont
     /// </summary>
     private readonly Dictionary<string, uint> _tableLengths;
     private readonly uint _glyfOffset;
-    private readonly uint[] _loca;          // glyph data offsets into glyf, length numGlyphs + 1
+    private readonly uint _locaOffset;
+    private readonly bool _longLoca;        // loca holds 32-bit offsets, or 16-bit ones that are halved
     private readonly int _numGlyphs;
     private readonly int _numHMetrics;
     private readonly uint _hmtxOffset;
@@ -89,7 +90,9 @@ public sealed class TrueTypeFont
     public int Descender { get; }       // typically negative
 
     /// <summary>True when the font has rasterisable outlines (glyf or CFF).</summary>
-    public bool HasOutlines => (_glyfOffset != 0 && _loca.Length > 1) || GetCff() != null;
+    public bool HasOutlines => HasGlyf || GetCff() != null;
+
+    private bool HasGlyf => _glyfOffset != 0 && _locaOffset != 0 && _numGlyphs > 0;
 
     /// <summary>
     /// What this font's <c>OS/2</c> table declares about embedding it.
@@ -139,7 +142,7 @@ public sealed class TrueTypeFont
         uint head = tables.GetValueOrDefault("head");
         UnitsPerEm = head != 0 ? ReadUInt16(head + 18) : 1000;
         if (UnitsPerEm <= 0) UnitsPerEm = 1000;
-        int indexToLocFormat = head != 0 ? ReadInt16(head + 50) : 0;
+        _longLoca = head != 0 && ReadUInt16(head + 50) != 0;
 
         uint hhea = tables.GetValueOrDefault("hhea");
         Ascender = hhea != 0 ? ReadInt16(hhea + 4) : (int)(UnitsPerEm * 0.8);
@@ -152,8 +155,7 @@ public sealed class TrueTypeFont
         _hmtxOffset = tables.GetValueOrDefault("hmtx");
         _glyfOffset = tables.GetValueOrDefault("glyf");
 
-        uint locaOffset = tables.GetValueOrDefault("loca");
-        _loca = ReadLoca(locaOffset, indexToLocFormat, _numGlyphs);
+        _locaOffset = tables.GetValueOrDefault("loca");
 
         // Assigned here rather than in a field initialiser because each factory
         // closes over `this`. The parse routines read only `_data` and `_tables`,
@@ -249,7 +251,7 @@ public sealed class TrueTypeFont
     private List<PointF[]> ExtractGlyphContours(int glyphIndex)
     {
         // glyf outlines take precedence; otherwise use CFF (PostScript) outlines.
-        if (_glyfOffset != 0 && _loca.Length > 1)
+        if (HasGlyf)
         {
             var result = new List<PointF[]>();
             AppendGlyphContours(glyphIndex, result, 0f, 0f, 1f, 0f, 0f, 1f, 0);
@@ -284,8 +286,8 @@ public sealed class TrueTypeFont
         if (depth > 8 || glyphIndex < 0 || glyphIndex >= _numGlyphs || _glyfOffset == 0)
             return;
 
-        uint start = _glyfOffset + _loca[glyphIndex];
-        uint end = _glyfOffset + _loca[glyphIndex + 1];
+        uint start = GetGlyphDataOffset(glyphIndex);
+        uint end = GetGlyphDataOffset(glyphIndex + 1);
         if (end <= start)
             return; // empty glyph
 
@@ -526,26 +528,10 @@ public sealed class TrueTypeFont
 
     // ── Low-level readers (big-endian) ────────────────────────────────────
 
-    private uint[] ReadLoca(uint locaOffset, int format, int numGlyphs)
-    {
-        if (locaOffset == 0 || numGlyphs <= 0)
-            return [];
-
-        var loca = new uint[numGlyphs + 1];
-        
-        if (format == 0) // short: offsets are stored /2
-        {
-            for (int i = 0; i <= numGlyphs; i++)
-                loca[i] = (uint)ReadUInt16(locaOffset + (uint)(i * 2)) * 2u;
-        }
-        else // long
-        {
-            for (int i = 0; i <= numGlyphs; i++)
-                loca[i] = ReadU32(_data, (int)locaOffset + i * 4);
-        }
-
-        return loca;
-    }
+    /// <summary>Where in the file a glyph's outline begins, and the one before it ends.</summary>
+    private uint GetGlyphDataOffset(int glyphIndex) => _glyfOffset + (_longLoca
+        ? ReadU32(_data, (int)_locaOffset + (glyphIndex * 4))
+        : (uint)ReadUInt16(_locaOffset + (uint)(glyphIndex * 2)) * 2);
 
     private int ReadUInt16(uint offset) => ReadU16(_data, (int)offset);
     private int ReadInt16(uint offset) => (short)ReadU16(_data, (int)offset);
