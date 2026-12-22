@@ -66,7 +66,7 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
             return false;
         }
 
-        if (!LinuxOpenGlNativeReplay.TryCreatePlan(renderList, _descriptor, frameContext, out LinuxOpenGlNativeReplayPlan? plan, out diagnostic) || plan is null)
+        if (!LinuxOpenGlNativeReplay.TryCreatePlan(renderList, _descriptor, frameContext, out LinuxOpenGlNativeReplayPlan? plan, out diagnostic))
             return false;
 
         try

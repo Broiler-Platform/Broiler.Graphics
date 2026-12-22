@@ -42,6 +42,7 @@ internal static class Program
             ("opengl pixel conversion preserves top-down order", OpenGlPixelConversionPreservesTopDownOrder),
             ("opengl native replay accepts solid rect subset", OpenGlNativeReplayAcceptsSolidRectSubset),
             ("opengl native replay rejects unsupported commands", OpenGlNativeReplayRejectsUnsupportedCommands),
+            ("opengl native replay draws the pixels the cpu renderer draws", OpenGlNativeReplayMatchesCpuRenderer),
             ("opengl x11 window surface is linux-only", OpenGlX11WindowSurfaceIsLinuxOnly),
             ("opengl surface stays on the gpu when another is disposed", OpenGlSurfaceOutlivesAnother),
             ("opengl frame replayed on the gpu is not blank without readback", OpenGlReplayedFrameIsNotBlankWithoutReadback),
@@ -248,6 +249,76 @@ internal static class Program
         var textList = new BRenderList();
         textList.DrawText(new BTextRun("Phase 6"), new BPoint(0, 0));
         AssertUnsupportedNativeReplay(textList, "text");
+    }
+
+    /// <summary>
+    /// Whether the GPU replays a frame or the CPU draws it depends on what else is in it, so both have to
+    /// put a rectangle on the same pixels. Next to the edge of one they did not always agree.
+    /// </summary>
+    private static void OpenGlNativeReplayMatchesCpuRenderer()
+    {
+        using BImageRenderer cpu = new();
+        using LinuxOpenGlRenderer openGl = new();
+        using LinuxOpenGlSurface surface = (LinuxOpenGlSurface)openGl.CreateSurface(BSurfaceDescriptor.Default(new BSize(40, 30)));
+        if (IsWithoutDriver(surface))
+            return;
+
+        double[] scales = [1, 1.25, 1.5, 2];
+        for (int seed = 0; seed < 600; seed++)
+        {
+            if (seed % 150 == 0)
+                surface.Resize(new BSize(40, 30), scales[seed / 150]);
+
+            var random = new Random(seed);
+            BRenderList list = RandomOpaqueRectangles(random);
+            BFrameContext frame = new(new BColor(250, 240, 230, (byte)random.Next(256)));
+            openGl.Render(surface, list, frame);
+            AssertTrue(surface.Diagnostic.Contains("native command replay", StringComparison.Ordinal), surface.Diagnostic);
+
+            using BBitmap expected = cpu.RenderToImage(list, surface.Descriptor, frame);
+            using BBitmap actual = surface.ReadToBitmap();
+            for (int y = 0; y < expected.Height; y++)
+            {
+                for (int x = 0; x < expected.Width; x++)
+                    AssertEqual(expected.GetPixel(x, y), actual.GetPixel(x, y), $"List {seed} at scale {surface.DpiScale}, pixel {x}, {y}.");
+            }
+        }
+    }
+
+    /// <summary>A few fills, outlines and clips, at whole positions in every third list.</summary>
+    private static BRenderList RandomOpaqueRectangles(Random random)
+    {
+        bool whole = random.Next(3) == 0;
+        int clips = 0;
+        var list = new BRenderList();
+        for (int left = random.Next(1, 7); left > 0; left--)
+        {
+            var rect = new BRect(Number(40) - 5, Number(30) - 5, Number(25) + 0.5, Number(20) + 0.5);
+            var color = new BColor((byte)random.Next(256), (byte)random.Next(256), (byte)random.Next(256));
+            switch (random.Next(6))
+            {
+                case 0:
+                    list.PushClip(rect);
+                    clips++;
+                    break;
+                case 1 when clips > 0:
+                    list.PopClip();
+                    clips--;
+                    break;
+                case 2 or 3:
+                    list.StrokeRect(rect, color, Number(4) + 0.25);
+                    break;
+                default:
+                    list.FillRect(rect, color);
+                    break;
+            }
+        }
+
+        while (clips-- > 0)
+            list.PopClip();
+        return list;
+
+        double Number(int below) => whole ? random.Next(below) : Math.Round(random.NextDouble() * below, random.Next(1, 4));
     }
 
     private static void OpenGlX11WindowSurfaceIsLinuxOnly()

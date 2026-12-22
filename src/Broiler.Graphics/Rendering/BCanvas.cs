@@ -187,9 +187,7 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
 
     /// <summary>Paints the visible pixels an area in device space reaches into.</summary>
     private void Paint<TPainter>(RectangleF area, TPainter painter, double pixelCost = 1) where TPainter : struct, IPainter =>
-        Paint(Touching(area), painter, pixelCost);
-
-    private static BPixelBox Touching(RectangleF area) => BPixelBox.Touching(area.Left, area.Top, area.Right, area.Bottom);
+        Paint(BPixelBox.Touching(area), painter, pixelCost);
 
     // What a pixel costs, where blending one costs 1, to the nearest power of two. It only decides
     // whether a fill is worth several threads.
@@ -259,14 +257,8 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
 
     public void DrawRectangleStroke(RectangleF rect, BColor color, float strokeWidth = 1f)
     {
-        strokeWidth = Math.Max(1f, strokeWidth);
-        ReadOnlySpan<RectangleF> sides =
-        [
-            new(rect.X, rect.Y, rect.Width, strokeWidth),
-            new(rect.X, rect.Bottom - strokeWidth, rect.Width, strokeWidth),
-            new(rect.X, rect.Y, strokeWidth, rect.Height),
-            new(rect.Right - strokeWidth, rect.Y, strokeWidth, rect.Height),
-        ];
+        Span<RectangleF> sides = stackalloc RectangleF[4];
+        BRenderGeometry.GetOutline(rect, Math.Max(1f, strokeWidth), sides);
 
         int clips = _clip.Count;
         foreach (RectangleF side in sides)
@@ -277,7 +269,7 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
 
             // The sides share the corners. Each leaves out what those before it have covered, so that
             // a translucent colour is laid on once there.
-            BPixelBox covered = Narrow(Touching(Translate(side)));
+            BPixelBox covered = Narrow(BPixelBox.Touching(Translate(side)));
             if (!covered.IsEmpty)
                 _clip.Push(new ClipOperation(new RectangleF(covered.MinX, covered.MinY, covered.Width, covered.Height), IsExclude: true));
         }

@@ -1,5 +1,6 @@
 using Broiler.Graphics.Color;
 using Broiler.Graphics.Imaging;
+using Broiler.Graphics.Rendering;
 using System;
 using System.Runtime.InteropServices;
 
@@ -121,8 +122,8 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
             _gl.Enable(LinuxOpenGlFunctions.GL_SCISSOR_TEST);
             foreach (LinuxOpenGlNativeReplayOperation operation in plan.Operations)
             {
-                PixelRect rect = operation.Rect;
-                _gl.Scissor(rect.X, rect.Y, rect.Width, rect.Height);
+                BPixelBox box = operation.Box;
+                _gl.Scissor(box.MinX, box.MinY, box.Width, box.Height);
                 SetClearColor(operation.Color);
                 _gl.Clear(LinuxOpenGlFunctions.GL_COLOR_BUFFER_BIT);
             }
