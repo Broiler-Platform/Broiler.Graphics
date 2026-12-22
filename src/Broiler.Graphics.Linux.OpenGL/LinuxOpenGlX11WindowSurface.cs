@@ -290,10 +290,13 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
             _session = LinuxOpenGlCpuPresentSession.CreateX11Window(_display, _window, PixelWidth, PixelHeight);
             _diagnostic = "Created X11/EGL/OpenGL window surface. " + _session.DriverInfo.ToDiagnosticString();
         }
-        catch (Exception exception) when (_options.AllowCpuFallbackWhenOpenGlUnavailable)
+        catch (Exception exception)
         {
             _diagnostic = "Could not create X11/EGL/OpenGL window surface: " + exception.Message;
             DisposeNativeWindow();
+            if (!_options.AllowCpuFallbackWhenOpenGlUnavailable)
+                throw;
+
             throw new LinuxOpenGlException(_diagnostic, exception);
         }
     }

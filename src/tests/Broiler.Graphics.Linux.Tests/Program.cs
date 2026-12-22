@@ -3,6 +3,7 @@ using Broiler.Native.Linux.OpenGL;
 using Broiler.Graphics.Text;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using Broiler.Graphics.Color;
@@ -43,6 +44,7 @@ internal static class Program
             ("opengl surface stays on the gpu when another is disposed", OpenGlSurfaceOutlivesAnother),
             ("opengl frame replayed on the gpu is not blank without readback", OpenGlReplayedFrameIsNotBlankWithoutReadback),
             ("opengl window shows frames again after one fails", OpenGlWindowRecoversFromFailedFrame),
+            ("opengl window that cannot start leaves nothing behind", OpenGlWindowThatCannotStartLeavesNothing),
             ("vulkan render-to-image matches managed baseline", VulkanRenderToImageMatchesManagedBaseline),
             ("vulkan surface stores cpu-present frame", VulkanSurfaceStoresCpuPresentFrame),
             ("vulkan strict device creation is linux-only", VulkanStrictDeviceCreationIsLinuxOnly),
@@ -317,22 +319,13 @@ internal static class Program
     /// </summary>
     private static void OpenGlWindowRecoversFromFailedFrame()
     {
-        BSurfaceDescriptor descriptor = BSurfaceDescriptor.Default(new BSize(8, 8));
-        try
-        {
-            using LinuxOpenGlRenderer probe = new();
-            probe.CreateX11WindowSurface(descriptor).Dispose();
-        }
-        catch (Exception exception) when (exception is LinuxOpenGlException or PlatformNotSupportedException)
-        {
-            Console.WriteLine($"     (not tested, no X server or no EGL driver: {exception.Message})");
+        if (IsWithoutWindows())
             return;
-        }
 
         foreach (bool allowCpuFallback in new[] { true, false })
         {
             using LinuxOpenGlRenderer renderer = new(new LinuxOpenGlRendererOptions(AllowCpuFallbackWhenOpenGlUnavailable: allowCpuFallback));
-            using LinuxOpenGlX11WindowSurface window = renderer.CreateX11WindowSurface(descriptor);
+            using LinuxOpenGlX11WindowSurface window = renderer.CreateX11WindowSurface(BSurfaceDescriptor.Default(new BSize(8, 8)));
 
             // The GPU replays an opaque rectangle itself. A translucent one is drawn on the CPU and uploaded.
             TakeEglSurface(window);
@@ -370,6 +363,30 @@ internal static class Program
         }
     }
 
+    /// <summary>
+    /// A window that cannot show anything is not handed out, so nobody else can close it. Without the
+    /// CPU fallback nobody did: it stayed on the screen, and its connection to the X server open.
+    /// </summary>
+    private static void OpenGlWindowThatCannotStartLeavesNothing()
+    {
+        if (IsWithoutWindows())
+            return;
+
+        // X counts pixels in 16 bits. It has no window this wide, which leaves OpenGL nothing to start on.
+        BSurfaceDescriptor tooWide = BSurfaceDescriptor.Default(new BSize(65536, 8));
+        using LinuxOpenGlRenderer lenient = new();
+        using LinuxOpenGlRenderer strict = new(new LinuxOpenGlRendererOptions(AllowCpuFallbackWhenOpenGlUnavailable: false));
+
+        // The first failure opens some files that the driver keeps.
+        AssertThrows<LinuxOpenGlException>(() => lenient.CreateX11WindowSurface(tooWide), "failed");
+        int before = OpenFiles();
+        for (int i = 0; i < 3; i++)
+            AssertThrows<LinuxOpenGlException>(() => strict.CreateX11WindowSurface(tooWide), "failed");
+        AssertTrue(OpenFiles() <= before, $"Three windows that could not start left {OpenFiles() - before} connections open.");
+
+        static int OpenFiles() => Directory.GetFiles("/proc/self/fd").Length;
+    }
+
     /// <summary>Destroys the EGL surface a window draws on, so that its session fails from now on.</summary>
     private static void TakeEglSurface(LinuxOpenGlX11WindowSurface window)
     {
@@ -381,6 +398,22 @@ internal static class Program
 
     private static FieldInfo PrivateField(object owner, string name) =>
         owner.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance) ?? throw new MissingFieldException(owner.GetType().Name, name);
+
+    /// <summary>Whether no OpenGL window can be made here to test with, saying so if none can.</summary>
+    private static bool IsWithoutWindows()
+    {
+        try
+        {
+            using LinuxOpenGlRenderer renderer = new();
+            renderer.CreateX11WindowSurface(BSurfaceDescriptor.Default(new BSize(8, 8))).Dispose();
+            return false;
+        }
+        catch (Exception exception) when (exception is LinuxOpenGlException or PlatformNotSupportedException)
+        {
+            Console.WriteLine($"     (not tested, no X server or no EGL driver: {exception.Message})");
+            return true;
+        }
+    }
 
     /// <summary>Whether there is no EGL driver here to test with, saying so if there is not.</summary>
     private static bool IsWithoutDriver(LinuxOpenGlSurface surface)
