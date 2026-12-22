@@ -182,7 +182,7 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
 
         if (BWindowSession.TryPresent(
             ref _session,
-            () => LinuxOpenGlCpuPresentSession.CreateX11Window(_display, _window, PixelWidth, PixelHeight),
+            () => LinuxOpenGlCpuPresentSession.CreateX11Window(_display, _window),
             session => session.Present(bitmap, PixelWidth, PixelHeight, vsync),
             out Exception? failure))
         {
@@ -271,7 +271,7 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
             LinuxX11Native.MapWindow(_display, _window);
             LinuxX11Native.Flush(_display);
             TryFocusWindow();
-            _session = LinuxOpenGlCpuPresentSession.CreateX11Window(_display, _window, PixelWidth, PixelHeight);
+            _session = LinuxOpenGlCpuPresentSession.CreateX11Window(_display, _window);
             _diagnostic = "Created X11/EGL/OpenGL window surface. " + _session.DriverInfo.ToDiagnosticString();
         }
         catch (Exception exception)

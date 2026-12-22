@@ -489,8 +489,20 @@ internal static class Program
         using LinuxOpenGlRenderer renderer = new();
         using LinuxOpenGlX11WindowSurface window = renderer.CreateX11WindowSurface(BSurfaceDescriptor.Default(new BSize(24, 16)));
 
-        // The GPU replays opaque rectangles itself. A translucent one has the frame drawn on the CPU and uploaded.
-        foreach (byte alpha in new byte[] { 255, 128 })
+        AssertShows();
+        window.Resize(new BSize(37, 29), 1);
+        AssertShows();
+        window.Resize(new BSize(15, 20), 1);
+        AssertShows();
+
+        void AssertShows()
+        {
+            // The GPU replays opaque rectangles itself. A translucent one has the frame drawn on the CPU and uploaded.
+            AssertShowsWith(alpha: 255);
+            AssertShowsWith(alpha: 128);
+        }
+
+        void AssertShowsWith(byte alpha)
         {
             var list = new BRenderList();
             list.FillRect(new BRect(0, 0, 24, 3), BColor.Red);
@@ -511,7 +523,7 @@ internal static class Program
                 Thread.Sleep(20);
             }
 
-            AssertEqual("", difference, $"The window should show the frame (blue with alpha {alpha}).");
+            AssertEqual("", difference, $"The window should show the frame at {window.Size.Width} x {window.Size.Height} (blue with alpha {alpha}).");
         }
     }
 

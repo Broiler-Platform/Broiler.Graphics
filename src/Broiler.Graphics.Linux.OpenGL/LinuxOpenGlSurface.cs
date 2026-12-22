@@ -161,7 +161,7 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
             return;
         }
 
-        if (LinuxOpenGlCpuPresentSession.TryCreatePbuffer(PixelWidth, PixelHeight, out LinuxOpenGlCpuPresentSession? session, out string diagnostic))
+        if (LinuxOpenGlCpuPresentSession.TryCreateOffscreen(out LinuxOpenGlCpuPresentSession? session, out string diagnostic))
         {
             _session = session;
             _diagnostic = diagnostic;

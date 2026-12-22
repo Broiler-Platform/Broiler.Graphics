@@ -14,7 +14,7 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
     private readonly LinuxOpenGlFunctions _gl;
     private readonly SwapIntervalProc? _swapInterval;
     private readonly FinishProc? _finish;
-    private readonly bool _ownsDisplay;
+    private readonly bool _isWindow;
     private uint _texture;
     private uint _framebuffer;
     private int _width;
@@ -27,9 +27,7 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
         IntPtr surface,
         LinuxOpenGlFunctions gl,
         LinuxOpenGlDriverInfo driverInfo,
-        bool ownsDisplay,
-        int width,
-        int height)
+        bool isWindow)
     {
         _display = display;
         _context = context;
@@ -37,10 +35,8 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
         _gl = gl;
         _swapInterval = Load<SwapIntervalProc>("eglSwapInterval");
         _finish = Load<FinishProc>("glFinish");
-        _ownsDisplay = ownsDisplay;
+        _isWindow = isWindow;
         DriverInfo = driverInfo;
-        _width = width;
-        _height = height;
     }
 
     public LinuxOpenGlDriverInfo DriverInfo { get; }
@@ -48,18 +44,15 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
     /// <summary>Whether a frame has been drawn or uploaded, so that there is one to read back.</summary>
     public bool HasFrame => _texture != 0;
 
-    public static bool TryCreatePbuffer(
-        int width,
-        int height,
-        out LinuxOpenGlCpuPresentSession? session,
-        out string diagnostic)
+    /// <summary>Creates a session that shows its frames nowhere. They can be read back.</summary>
+    public static bool TryCreateOffscreen(out LinuxOpenGlCpuPresentSession? session, out string diagnostic)
     {
         session = null;
         diagnostic = string.Empty;
 
         try
         {
-            session = CreatePbuffer(width, height);
+            session = CreateOffscreen();
             diagnostic = "Created EGL pbuffer with desktop OpenGL context. " + session.DriverInfo.ToDiagnosticString();
             return true;
         }
@@ -70,11 +63,7 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
         }
     }
 
-    public static LinuxOpenGlCpuPresentSession CreateX11Window(
-        IntPtr nativeDisplay,
-        IntPtr nativeWindow,
-        int width,
-        int height)
+    public static LinuxOpenGlCpuPresentSession CreateX11Window(IntPtr nativeDisplay, IntPtr nativeWindow)
     {
         if (nativeDisplay == IntPtr.Zero)
             throw new ArgumentException("An X11 display handle is required.", nameof(nativeDisplay));
@@ -82,13 +71,12 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
             throw new ArgumentException("An X11 window handle is required.", nameof(nativeWindow));
 
         return Create(
-            width,
-            height,
+            nativeDisplay,
             LinuxEglNative.EGL_WINDOW_BIT,
-            static (display, config, state) => LinuxEglNative.CreateWindowSurface(display, config, state.NativeWindow, [LinuxEglNative.EGL_NONE]),
-            new NativeWindowState(nativeDisplay, nativeWindow));
+            (display, config) => LinuxEglNative.CreateWindowSurface(display, config, nativeWindow, [LinuxEglNative.EGL_NONE]));
     }
 
+    /// <summary>Uploads a frame drawn on the CPU and shows it in the window, if there is one, at the given size.</summary>
     public void Present(BBitmap bitmap, int targetWidth, int targetHeight, bool vsync)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -98,7 +86,7 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
         {
             EnsureFramebuffer(bitmap.Width, bitmap.Height);
             Upload(bitmap);
-            BlitAndSwap(targetWidth, targetHeight, vsync);
+            Show(targetWidth, targetHeight, vsync);
             _gl.ThrowIfError("OpenGL present");
         }
         finally
@@ -132,7 +120,7 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
             }
 
             _gl.Disable(LinuxOpenGlFunctions.GL_SCISSOR_TEST);
-            BlitAndSwap(targetWidth, targetHeight, vsync);
+            Show(targetWidth, targetHeight, vsync);
             _gl.ThrowIfError("OpenGL native replay");
         }
         finally
@@ -200,7 +188,7 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
                 _texture = 0;
             }
 
-            Release(_display, _surface, _context, _ownsDisplay);
+            Release(_display, _surface, _context, ownsDisplay: _isWindow);
         }
     }
 
@@ -220,36 +208,29 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
             LinuxEglNative.Terminate(display);
     }
 
-    private static LinuxOpenGlCpuPresentSession CreatePbuffer(int width, int height)
-    {
-        if (width <= 0)
-            throw new ArgumentOutOfRangeException(nameof(width));
-        if (height <= 0)
-            throw new ArgumentOutOfRangeException(nameof(height));
-
-        return Create(
-            width,
-            height,
-            LinuxEglNative.EGL_PBUFFER_BIT,
-            static (display, config, state) => LinuxEglNative.CreatePbufferSurface(
-                display,
-                config,
-                [LinuxEglNative.EGL_WIDTH, state.Width, LinuxEglNative.EGL_HEIGHT, state.Height, LinuxEglNative.EGL_NONE]),
-            new NativeWindowState(IntPtr.Zero, IntPtr.Zero, width, height));
-    }
+    /// <summary>
+    /// A context needs a surface to be made current, so an offscreen session has the smallest there is.
+    /// Its frames are drawn into a texture.
+    /// </summary>
+    private static LinuxOpenGlCpuPresentSession CreateOffscreen() => Create(
+        nativeDisplay: IntPtr.Zero,
+        LinuxEglNative.EGL_PBUFFER_BIT,
+        static (display, config) => LinuxEglNative.CreatePbufferSurface(
+            display,
+            config,
+            [LinuxEglNative.EGL_WIDTH, 1, LinuxEglNative.EGL_HEIGHT, 1, LinuxEglNative.EGL_NONE]));
 
     private static LinuxOpenGlCpuPresentSession Create(
-        int width,
-        int height,
+        IntPtr nativeDisplay,
         int surfaceType,
-        Func<IntPtr, IntPtr, NativeWindowState, IntPtr> createSurface,
-        NativeWindowState nativeWindow)
+        Func<IntPtr, IntPtr, IntPtr> createSurface)
     {
-        IntPtr display = LinuxEglNative.GetDisplay(nativeWindow.NativeDisplay);
+        IntPtr display = LinuxEglNative.GetDisplay(nativeDisplay);
         if (display == IntPtr.Zero)
             throw EglFailure("eglGetDisplay");
 
-        bool ownsDisplay = nativeWindow.NativeDisplay != IntPtr.Zero;
+        // A window brings an X display of its own, and EGL has one for each.
+        bool isWindow = surfaceType == LinuxEglNative.EGL_WINDOW_BIT;
         IntPtr surface = IntPtr.Zero;
         IntPtr context = IntPtr.Zero;
         try
@@ -261,9 +242,9 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
                 throw EglFailure("eglBindAPI(EGL_OPENGL_API)");
 
             IntPtr config = ChooseConfig(display, surfaceType);
-            surface = createSurface(display, config, nativeWindow with { Width = width, Height = height });
+            surface = createSurface(display, config);
             if (surface == IntPtr.Zero)
-                throw EglFailure(surfaceType == LinuxEglNative.EGL_WINDOW_BIT ? "eglCreateWindowSurface" : "eglCreatePbufferSurface");
+                throw EglFailure(isWindow ? "eglCreateWindowSurface" : "eglCreatePbufferSurface");
 
             context = CreateContext(display, config);
             if (LinuxEglNative.MakeCurrent(display, surface, surface, context) == LinuxEglNative.EGL_FALSE)
@@ -278,11 +259,11 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
             // the next eglMakeCurrent fail with EGL_BAD_ACCESS. Each public
             // operation re-binds and releases around its own GL work.
             LinuxEglNative.MakeCurrent(display, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
-            return new LinuxOpenGlCpuPresentSession(display, context, surface, gl, driverInfo, ownsDisplay, width, height);
+            return new LinuxOpenGlCpuPresentSession(display, context, surface, gl, driverInfo, isWindow);
         }
         catch
         {
-            Release(display, surface, context, ownsDisplay);
+            Release(display, surface, context, ownsDisplay: isWindow);
             throw;
         }
     }
@@ -339,25 +320,11 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
 
     private void EnsureFramebuffer(int width, int height)
     {
-        if (_texture != 0 && _framebuffer != 0 && width == _width && height == _height)
-            return;
-
-        if (_framebuffer != 0)
-        {
-            uint framebuffer = _framebuffer;
-            _gl.DeleteFramebuffers(1, ref framebuffer);
-            _framebuffer = 0;
-        }
-
-        if (_texture != 0)
-        {
-            uint texture = _texture;
-            _gl.DeleteTextures(1, ref texture);
-            _texture = 0;
-        }
-
         _width = width;
         _height = height;
+        if (_texture != 0)
+            return;
+
         _gl.GenTextures(1, out _texture);
         _gl.BindTexture(LinuxOpenGlFunctions.GL_TEXTURE_2D, _texture);
         _gl.TexParameteri(LinuxOpenGlFunctions.GL_TEXTURE_2D, LinuxOpenGlFunctions.GL_TEXTURE_MIN_FILTER, LinuxOpenGlFunctions.GL_LINEAR);
@@ -431,8 +398,11 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
         return address == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<TDelegate>(address);
     }
 
-    private void BlitAndSwap(int targetWidth, int targetHeight, bool vsync)
+    private void Show(int targetWidth, int targetHeight, bool vsync)
     {
+        if (!_isWindow)
+            return;
+
         BlitToDefaultFramebuffer(targetWidth, targetHeight);
         _swapInterval?.Invoke(_display, vsync ? 1 : 0);
         if (LinuxEglNative.SwapBuffers(_display, _surface) == LinuxEglNative.EGL_FALSE)
@@ -476,6 +446,4 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
 
     private static LinuxOpenGlException EglFailure(string operation) =>
         new($"{operation} failed with EGL error 0x{LinuxEglNative.GetError():X}.");
-
-    private readonly record struct NativeWindowState(IntPtr NativeDisplay, IntPtr NativeWindow, int Width = 0, int Height = 0);
 }

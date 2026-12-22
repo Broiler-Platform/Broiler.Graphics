@@ -131,7 +131,7 @@ public sealed class AndroidOpenGlEsSurface : IAndroidPresentSurface
             return;
         }
 
-        if (AndroidOpenGlEsSession.TryCreatePbuffer(PixelWidth, PixelHeight, out AndroidOpenGlEsSession? session, out string diagnostic))
+        if (AndroidOpenGlEsSession.TryCreateOffscreen(out AndroidOpenGlEsSession? session, out string diagnostic))
         {
             _session = session;
             _diagnostic = diagnostic;

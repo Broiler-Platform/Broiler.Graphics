@@ -27,6 +27,7 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
     private readonly IntPtr _display;
     private readonly IntPtr _config;
     private readonly IntPtr _context;
+    private readonly bool _isWindow;
     private IntPtr _surface;
     private uint _texture;
     private uint _framebuffer;
@@ -39,12 +40,14 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
         IntPtr config,
         IntPtr context,
         IntPtr surface,
-        AndroidOpenGlEsDriverInfo driverInfo)
+        AndroidOpenGlEsDriverInfo driverInfo,
+        bool isWindow)
     {
         _display = display;
         _config = config;
         _context = context;
         _surface = surface;
+        _isWindow = isWindow;
         DriverInfo = driverInfo;
     }
 
@@ -56,19 +59,15 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
     /// <summary>True when an EGL drawing surface is currently attached.</summary>
     public bool HasSurface => _surface != IntPtr.Zero;
 
-    /// <summary>Creates a session drawing to an off-screen pbuffer.</summary>
-    public static bool TryCreatePbuffer(
-        int width,
-        int height,
-        out AndroidOpenGlEsSession? session,
-        out string diagnostic)
+    /// <summary>Creates a session that shows its frames nowhere. They can be read back.</summary>
+    public static bool TryCreateOffscreen(out AndroidOpenGlEsSession? session, out string diagnostic)
     {
         session = null;
         diagnostic = string.Empty;
 
         try
         {
-            session = CreatePbuffer(width, height);
+            session = CreateOffscreen();
             diagnostic = "Created an EGL pbuffer with an OpenGL ES 3 context. " + session.DriverInfo.ToDiagnosticString();
             return true;
         }
@@ -108,19 +107,17 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
         }
     }
 
-    private static AndroidOpenGlEsSession CreatePbuffer(int width, int height)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
-
-        return Create(
-            AndroidEglNative.EGL_PBUFFER_BIT,
-            (display, config) => AndroidEglNative.CreatePbufferSurface(
-                display,
-                config,
-                [AndroidEglNative.EGL_WIDTH, width, AndroidEglNative.EGL_HEIGHT, height, AndroidEglNative.EGL_NONE]),
-            "eglCreatePbufferSurface");
-    }
+    /// <summary>
+    /// A context needs a surface to be made current, so an offscreen session has the smallest there is.
+    /// Its frames are uploaded into a texture.
+    /// </summary>
+    private static AndroidOpenGlEsSession CreateOffscreen() => Create(
+        AndroidEglNative.EGL_PBUFFER_BIT,
+        static (display, config) => AndroidEglNative.CreatePbufferSurface(
+            display,
+            config,
+            [AndroidEglNative.EGL_WIDTH, 1, AndroidEglNative.EGL_HEIGHT, 1, AndroidEglNative.EGL_NONE]),
+        "eglCreatePbufferSurface");
 
     /// <summary>Creates a session drawing to an <c>ANativeWindow</c>, or throws why it cannot.</summary>
     public static AndroidOpenGlEsSession CreateWindow(IntPtr nativeWindow, bool preferRgbaFormat)
@@ -173,7 +170,7 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
             // render loop may resume on a different thread, which would make the next
             // eglMakeCurrent fail with EGL_BAD_ACCESS. Every operation re-binds around its own work.
             AndroidEglNative.MakeCurrent(display, AndroidEglNative.EGL_NO_SURFACE, AndroidEglNative.EGL_NO_SURFACE, AndroidEglNative.EGL_NO_CONTEXT);
-            return new AndroidOpenGlEsSession(display, config, context, surface, driverInfo);
+            return new AndroidOpenGlEsSession(display, config, context, surface, driverInfo, isWindow: surfaceType == AndroidEglNative.EGL_WINDOW_BIT);
         }
         catch
         {
@@ -270,7 +267,7 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
         _surface = IntPtr.Zero;
     }
 
-    /// <summary>Uploads a CPU-rendered frame and blits it to the drawing surface.</summary>
+    /// <summary>Uploads a frame drawn on the CPU and shows it in the window, if there is one, at the given size.</summary>
     public void Present(BBitmap bitmap, int targetWidth, int targetHeight, bool vsync)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -282,15 +279,9 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
         MakeCurrent();
         try
         {
-            AndroidEglNative.SwapInterval(_display, vsync ? 1 : 0);
             EnsureFramebuffer(bitmap.Width, bitmap.Height);
             Upload(bitmap);
-            BlitToDefaultFramebuffer(targetWidth, targetHeight);
-
-            if (AndroidEglNative.SwapBuffers(_display, _surface) == AndroidEglNative.EGL_FALSE)
-                throw ContextFailure("eglSwapBuffers", AndroidEglNative.GetError());
-
-            AndroidGlesNative.Flush();
+            Show(targetWidth, targetHeight, vsync);
             AndroidGlesNative.ThrowIfError("OpenGL ES present");
         }
         finally
@@ -361,25 +352,10 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
 
     private void EnsureFramebuffer(int width, int height)
     {
-        if (_texture != 0 && _framebuffer != 0 && width == _textureWidth && height == _textureHeight)
-            return;
-
-        if (_framebuffer != 0)
-        {
-            uint framebuffer = _framebuffer;
-            AndroidGlesNative.DeleteFramebuffers(1, ref framebuffer);
-            _framebuffer = 0;
-        }
-
-        if (_texture != 0)
-        {
-            uint texture = _texture;
-            AndroidGlesNative.DeleteTextures(1, ref texture);
-            _texture = 0;
-        }
-
         _textureWidth = width;
         _textureHeight = height;
+        if (_texture != 0)
+            return;
 
         AndroidGlesNative.GenTextures(1, out _texture);
         AndroidGlesNative.BindTexture(AndroidGlesNative.GL_TEXTURE_2D, _texture);
@@ -430,6 +406,19 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
             throw new AndroidOpenGlEsException($"OpenGL ES framebuffer is incomplete: 0x{status:X}.");
 
         AndroidGlesNative.ThrowIfError("OpenGL ES texture upload");
+    }
+
+    private void Show(int targetWidth, int targetHeight, bool vsync)
+    {
+        if (!_isWindow)
+            return;
+
+        BlitToDefaultFramebuffer(targetWidth, targetHeight);
+        AndroidEglNative.SwapInterval(_display, vsync ? 1 : 0);
+        if (AndroidEglNative.SwapBuffers(_display, _surface) == AndroidEglNative.EGL_FALSE)
+            throw ContextFailure("eglSwapBuffers", AndroidEglNative.GetError());
+
+        AndroidGlesNative.Flush();
     }
 
     /// <summary>
