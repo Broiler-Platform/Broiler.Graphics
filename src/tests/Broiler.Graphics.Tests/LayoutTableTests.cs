@@ -1,7 +1,9 @@
 using Broiler.Graphics.Text;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Text;
 using static Broiler.Graphics.Tests.FontKit;
 
 namespace Broiler.Graphics.Tests;
@@ -18,6 +20,7 @@ internal static class LayoutTableTests
         tests.Add(("Marks are known from GDEF and placed as GPOS says", PlacesMarks));
         tests.Add(("A layout table larger than any in use is read to its end", ReadsLargeTables));
         tests.Add(("Layout tables that ask for endless work are left out", GivesUpEndlessTables));
+        tests.Add(("Installed fonts stay far below the limits", InstalledFontsStayFarBelowTheLimits));
     }
 
     private static void ReplacesGlyphs()
@@ -187,5 +190,97 @@ internal static class LayoutTableTests
                 AssertEx.AreEqual(1, font.GetGlyphContours(font.GetGlyphIndex('X')).Count, "The rest of the font is used without it.");
             });
         }
+    }
+
+    /// <summary>
+    /// A font that ran into a limit would lose its ligatures and marks without a word. So whatever fonts this
+    /// machine has, none may need even half of what is allowed.
+    /// </summary>
+    private static void InstalledFontsStayFarBelowTheLimits()
+    {
+        int count = 0;
+        (int Values, string Name) largest = (0, "none");
+        foreach (string file in InstalledFontFiles())
+        {
+            foreach ((string tag, byte[] table) in ReadLayoutTables(file))
+            {
+                var reader = new LayoutTableReader(table, 0);
+                try
+                {
+                    _ = tag switch { "GSUB" => new GsubTable(reader), "GPOS" => new GposTable(reader), _ => (object)reader.ReadMarks() };
+                }
+                catch (InvalidDataException exception)
+                {
+                    throw new AssertException($"{tag} of {file}: {exception.Message}");
+                }
+
+                count++;
+                if (reader.ValueCount > largest.Values)
+                    largest = (reader.ValueCount, $"{tag} of {Path.GetFileName(file)}");
+            }
+        }
+
+        Console.WriteLine(FormattableString.Invariant($"         ({count} tables; the largest, {largest.Name}, has {largest.Values:N0} values)"));
+        AssertEx.IsTrue(largest.Values < LayoutTableReader.MaxValues / 2, $"{largest.Name} comes close to the limit.");
+    }
+
+    private static IEnumerable<string> InstalledFontFiles()
+    {
+        var files = new HashSet<string>();
+        foreach (string family in BSystemFonts.GetFamilies())
+        {
+            for (int style = 0; style < 4; style++)
+            {
+                if (BSystemFonts.TryGetFontFile(family, bold: (style & 1) != 0, italic: (style & 2) != 0, out string path))
+                    files.Add(path);
+            }
+        }
+
+        return files;
+    }
+
+    /// <summary>
+    /// The layout tables of all faces in a file, and nothing else of it: all fonts of a machine together can
+    /// have a GB.
+    /// </summary>
+    private static List<(string Tag, byte[] Table)> ReadLayoutTables(string file)
+    {
+        var tables = new List<(string Tag, byte[] Table)>();
+        try
+        {
+            using FileStream stream = File.OpenRead(file);
+            byte[] start = Read(0, 12);
+            bool collection = start.AsSpan(0, 4).SequenceEqual("ttcf"u8);
+            byte[] faces = collection ? Read(12, 4 * (int)FontBinaryReader.ReadU32(start, 8)) : new byte[4];
+
+            // The faces of a collection mostly share their tables.
+            var seen = new HashSet<uint>();
+            for (int face = 0; face < faces.Length; face += 4)
+            {
+                uint directory = FontBinaryReader.ReadU32(faces, face);
+                byte[] records = Read(directory + 12, 16 * FontBinaryReader.ReadU16(Read(directory, 12), 4));
+                for (int record = 0; record < records.Length; record += 16)
+                {
+                    string tag = Encoding.ASCII.GetString(records, record, 4);
+                    uint offset = FontBinaryReader.ReadU32(records, record + 8);
+                    if (tag is "GSUB" or "GPOS" or "GDEF" && seen.Add(offset))
+                        tables.Add((tag, Read(offset, (int)FontBinaryReader.ReadU32(records, record + 12))));
+                }
+            }
+
+            byte[] Read(long position, int length)
+            {
+                var bytes = new byte[length];
+                stream.Position = position;
+                stream.ReadExactly(bytes);
+                return bytes;
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or OverflowException)
+        {
+            // Not a font that can be read, which is not what this is about.
+        }
+
+        return tables;
     }
 }

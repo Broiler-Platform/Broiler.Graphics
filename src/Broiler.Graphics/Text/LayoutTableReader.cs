@@ -18,9 +18,10 @@ internal sealed class LayoutTableReader(byte[] data, uint table)
     /// 180,000. But the lists are nested and can share their parts, so with three wrong counts inside each
     /// other a table of a few KB asks for trillions.
     /// </summary>
-    private const int MaxValues = 2_000_000;
+    public const int MaxValues = 2_000_000;
 
-    private int _remaining = MaxValues;
+    /// <summary>How many values have been read so far.</summary>
+    public int ValueCount { get; private set; }
 
     public uint ReadUInt16(uint offset)
     {
@@ -38,7 +39,7 @@ internal sealed class LayoutTableReader(byte[] data, uint table)
 
     private void CountValue()
     {
-        if (--_remaining < 0)
+        if (++ValueCount > MaxValues)
             throw new InvalidDataException("The table has more values than any font needs.");
     }
 
