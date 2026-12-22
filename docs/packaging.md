@@ -58,7 +58,7 @@ It validates:
 - Assembly binaries and XML documentation files for IntelliSense.
 - Snupkg symbol packages.
 
-Use Windows to pack the complete package set (as the Direct2D backend targets `net10.0-windows`).
+Use Windows to pack the complete package set (the Direct2D backend can only be tested there).
 The output directory must be empty before packing to prevent publishing stale artifacts; specify
 `-Output <directory>` for alternate locations. An optional `-Version 0.1.0-preview.N` parameter stamps
 assembly and package versions together.
