@@ -62,8 +62,7 @@ public sealed class TrueTypeFont
     /// re-walked <c>glyf</c> (or re-ran the CFF charstring interpreter), re-flattened its quadratic
     /// segments, and allocated a fresh contour array — for the <em>same</em> glyph index, thousands
     /// of times on a page of text. The result depends only on the glyph index and the font's
-    /// immutable bytes, so it is cacheable by construction; the sibling cache in
-    /// <c>FallbackSystemFont</c> has always done this and this one simply did not.
+    /// immutable bytes, so it is cacheable by construction.
     /// </para>
     /// <para>
     /// <b>Concurrent, because this instance is shared.</b> A <see cref="TrueTypeFont"/> lives in a
@@ -75,8 +74,7 @@ public sealed class TrueTypeFont
     /// </para>
     /// <para>
     /// <b>The cached list is shared, so callers must not mutate it.</b> Every caller already
-    /// transforms the font-unit points into its own arrays before drawing, which is what the
-    /// fallback font's cache has always relied on too.
+    /// transforms the font-unit points into its own arrays before drawing.
     /// </para>
     /// <para>
     /// <b>Unbounded on purpose.</b> The bound is the font's glyph count and, in practice, the far
@@ -84,7 +82,7 @@ public sealed class TrueTypeFont
     /// decision to save memory that a single page does not spend.
     /// </para>
     /// </remarks>
-    private readonly ConcurrentDictionary<int, List<PointF[]>> _glyphContours = new();
+    private readonly ConcurrentDictionary<int, GlyphOutline> _outlines = new();
 
     public int UnitsPerEm { get; }
     public int Ascender { get; }
@@ -238,16 +236,15 @@ public sealed class TrueTypeFont
     /// an empty list.
     /// </summary>
     /// <remarks>
-    /// The returned list is cached and shared between callers (see <see cref="_glyphContours"/>);
+    /// The returned list is cached and shared between callers (see <see cref="_outlines"/>);
     /// treat it as read-only and transform into your own arrays before drawing.
     /// </remarks>
-    public List<PointF[]> GetGlyphContours(int glyphIndex)
-    {
-        if (_glyphContours.TryGetValue(glyphIndex, out var cached))
-            return cached;
+    public List<PointF[]> GetGlyphContours(int glyphIndex) => GetOutline(glyphIndex).Contours;
 
-        return _glyphContours.GetOrAdd(glyphIndex, ExtractGlyphContours(glyphIndex));
-    }
+    /// <summary>The same contours with the box around them.</summary>
+    internal GlyphOutline GetOutline(int glyphIndex) => _outlines.TryGetValue(glyphIndex, out GlyphOutline? cached)
+        ? cached
+        : _outlines.GetOrAdd(glyphIndex, new GlyphOutline(ExtractGlyphContours(glyphIndex)));
 
     private List<PointF[]> ExtractGlyphContours(int glyphIndex)
     {

@@ -415,7 +415,7 @@ public sealed class BImageRenderer : IBroilerRenderer
     private static void DrawTextWithSystemFont(BCanvas canvas, BTextRun run, BPoint origin, double baselineOffset, double fontSize, bool bold, FallbackSystemFont font, ReplayState state)
     {
         // Cursive and right-to-left text is shaped: joined, and set in visual order.
-        if (font.ShapingFace(run.Text, bold) is { } shaping)
+        if (font.ShapingFace(run.Text) is { } shaping)
         {
             DrawTextWithFace(canvas, run, shaping, origin, baselineOffset, fontSize, state);
             return;
@@ -437,7 +437,7 @@ public sealed class BImageRenderer : IBroilerRenderer
                 continue;
             }
 
-            if (font.TryGetGlyph(ch, bold, out GlyphOutline outline, out int advanceWidth, out int unitsPerEm))
+            if (font.TryGetGlyph(ch, out GlyphOutline outline, out int advanceWidth, out int unitsPerEm))
             {
                 double scale = fontSize / unitsPerEm;
                 double step = advanceWidth > 0 ? advanceWidth * scale : blockAdvance;

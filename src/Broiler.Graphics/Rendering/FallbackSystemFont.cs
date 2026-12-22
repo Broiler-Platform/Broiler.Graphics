@@ -1,8 +1,6 @@
 using Broiler.Graphics.Text;
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -10,49 +8,27 @@ using System.Text;
 namespace Broiler.Graphics.Rendering;
 
 /// <summary>
-/// Discovers a real sans-serif TrueType/OpenType face from the host and exposes
-/// cached glyph outlines so <see cref="BImageRenderer"/> can rasterize genuine
-/// text instead of the built-in 5x7 block font. Discovery is best-effort: when
-/// no usable font is found (a truly font-less system) the provider is null and
-/// callers fall back to the block font.
+/// A real TrueType/OpenType face from the host, so <see cref="BImageRenderer"/> can rasterize genuine
+/// text instead of the built-in 5x7 block font: the one of the family that was asked for, or else a
+/// sans-serif face the host is found to have. Discovery is best-effort: when no usable font is found
+/// (a truly font-less system) there is none and callers fall back to the block font.
 /// </summary>
 internal sealed class FallbackSystemFont
 {
-    private readonly TrueTypeFont _regular;
-    private readonly TrueTypeFont _bold;
-    // Concurrent because the instance is a process-wide singleton (see LazyShared)
-    // and text measurement is not confined to one thread: two threads measuring at
-    // once through a plain Dictionary tore its buckets and threw
-    // IndexOutOfRangeException from inside TryInsert.
-    //
-    // The outline caches carry the same hazard and were left out when the four
-    // below were converted: TryGetGlyph populates them on the read path exactly
-    // the way Resolve populates these, so a glyph first rasterised on two threads
-    // at once tore the same way. They are last here because they are the ones a
-    // *painting* thread hits, which is the thread this phase is adding.
-    private readonly ConcurrentDictionary<int, GlyphOutline> _regularOutlines = new();
-    private readonly ConcurrentDictionary<int, GlyphOutline> _boldOutlines = new();
-    private readonly ConcurrentDictionary<int, int> _regularGlyphIndex = new();
-    private readonly ConcurrentDictionary<int, int> _boldGlyphIndex = new();
-    private readonly ConcurrentDictionary<int, int> _regularAdvance = new();
-    private readonly ConcurrentDictionary<int, int> _boldAdvance = new();
+    private readonly TrueTypeFont _font;
 
-    private FallbackSystemFont(TrueTypeFont regular, string regularPath, TrueTypeFont? bold, string? boldPath)
+    private FallbackSystemFont(TrueTypeFont font, string filePath)
     {
-        _regular = regular;
-        _bold = bold ?? regular;
-        RegularPath = regularPath;
-        BoldPath = boldPath;
+        _font = font;
+        FilePath = filePath;
     }
 
-    public string RegularPath { get; }
+    public string FilePath { get; }
 
-    public string? BoldPath { get; }
+    private static readonly Lazy<(FallbackSystemFont? Regular, FallbackSystemFont? Bold)> LazyShared = new(Discover);
 
-    private static readonly Lazy<FallbackSystemFont?> LazyShared = new(TryLoad, isThreadSafe: true);
-
-    /// <summary>The process-wide resolved font, or null when none could be loaded.</summary>
-    public static FallbackSystemFont? Shared => LazyShared.Value;
+    /// <summary>The process-wide face for a family the machine does not have, or null when none could be loaded.</summary>
+    public static FallbackSystemFont? Shared => LazyShared.Value.Regular;
 
     /// <summary>
     /// The host's face for <paramref name="family"/>, or <see cref="Shared"/> when the machine has
@@ -60,65 +36,41 @@ internal sealed class FallbackSystemFont
     /// </summary>
     /// <remarks>
     /// Measurement and drawing must call this with the same arguments and get the same face, which
-    /// is why the result is cached per (family, bold, italic) rather than recomputed: a resolver
+    /// is why the result is kept per (family, bold, italic) rather than recomputed: a resolver
     /// that answered differently between the measure and the draw would reintroduce exactly the
-    /// drift this exists to remove. Registering another resolver starts afresh. The returned
-    /// instance carries the resolved face as both its regular and bold slot, because the resolver
-    /// was already asked for the bold one — callers may keep passing their <c>bold</c> flag and it
-    /// is simply inert.
+    /// drift this exists to remove. Registering another resolver starts afresh.
     /// </remarks>
     public static FallbackSystemFont? For(string? family, bool bold, bool italic)
     {
-        if (string.IsNullOrWhiteSpace(family) || BSystemFontFiles.Current is not { } registration)
-            return Shared;
+        if (!string.IsNullOrWhiteSpace(family) && BSystemFontFiles.Current is { } registration &&
+            registration.Faces.GetOrAdd((family, bold, italic), static (key, source) => LoadFamily(source, key.Family, key.Bold, key.Italic), registration) is { } face)
+        {
+            return face;
+        }
 
-        return registration.Faces.GetOrAdd((family, bold, italic),
-            static (key, source) => TryLoadFamily(source, key.Family, key.Bold, key.Italic), registration) ?? Shared;
+        return bold ? LazyShared.Value.Bold ?? Shared : Shared;
     }
 
-    private static FallbackSystemFont? TryLoadFamily(BSystemFontFiles.Registration source, string family, bool bold, bool italic)
-    {
-        if (!source.TryResolve(family, bold, italic, out string path))
-            return null;
-
-        TrueTypeFont? face = TryLoadFace(path, InstalledFontScan.FindFace(path, family, bold, italic));
-        return face is null || !face.HasOutlines ? null : new FallbackSystemFont(face, path, face, path);
-    }
+    private static FallbackSystemFont? LoadFamily(BSystemFontFiles.Registration source, string family, bool bold, bool italic) =>
+        source.TryResolve(family, bold, italic, out string path) ? Load(path, InstalledFontScan.FindFace(path, family, bold, italic)) : null;
 
     /// <summary>A human-readable summary of what was resolved, for diagnostics/logging.</summary>
     public static string Describe()
     {
-        FallbackSystemFont? font = Shared;
-        if (font is null)
+        (FallbackSystemFont? regular, FallbackSystemFont? bold) = LazyShared.Value;
+        if (regular is null)
             return "none found on host; using built-in fallback bitmap font.";
 
-        string bold = font.BoldPath is null ? " (no bold variant; synthesizing from regular)" : "";
-        return font.RegularPath + bold;
+        return regular.FilePath + (bold is null ? " (no bold variant; synthesizing from regular)" : "");
     }
 
-    public bool TryGetGlyph(int codepoint, bool bold, out GlyphOutline outline, out int advanceWidth, out int unitsPerEm)
+    public bool TryGetGlyph(int codepoint, out GlyphOutline outline, out int advanceWidth, out int unitsPerEm)
     {
-        (int glyphIndex, int advance, int upem) = Resolve(codepoint, bold);
-        unitsPerEm = upem;
-        advanceWidth = advance;
-        if (glyphIndex <= 0)
-        {
-            outline = GlyphOutline.Empty;
-            return false;
-        }
-
-        ConcurrentDictionary<int, GlyphOutline> cache = bold ? _boldOutlines : _regularOutlines;
-        if (!cache.TryGetValue(glyphIndex, out GlyphOutline? cached))
-        {
-            cached = new GlyphOutline((bold ? _bold : _regular).GetGlyphContours(glyphIndex));
-            // GetOrAdd rather than the indexer: outlining is pure, so two threads
-            // racing on one glyph produce equal contours, and returning whichever
-            // was published first keeps every caller on one instance.
-            cached = cache.GetOrAdd(glyphIndex, cached);
-        }
-
-        outline = cached;
-        return true;
+        int glyph = _font.GetGlyphIndex(codepoint);
+        unitsPerEm = _font.UnitsPerEm;
+        advanceWidth = glyph > 0 ? _font.GetAdvanceWidth(glyph) : 0;
+        outline = glyph > 0 ? _font.GetOutline(glyph) : GlyphOutline.Empty;
+        return glyph > 0;
     }
 
     /// <summary>
@@ -128,13 +80,11 @@ internal sealed class FallbackSystemFont
     /// <paramref name="blockAdvance"/> for codepoints the font lacks (which are
     /// drawn with the block glyph).
     /// </summary>
-    public double GetAdvancePixels(int codepoint, bool bold, double sizePixels, double blockAdvance)
+    public double GetAdvancePixels(int codepoint, double sizePixels, double blockAdvance)
     {
-        (int glyphIndex, int advance, int upem) = Resolve(codepoint, bold);
-        if (glyphIndex <= 0)
-            return blockAdvance;
-
-        return advance > 0 ? advance * (sizePixels / upem) : blockAdvance;
+        int glyph = _font.GetGlyphIndex(codepoint);
+        int advance = glyph > 0 ? _font.GetAdvanceWidth(glyph) : 0;
+        return advance > 0 ? advance * (sizePixels / _font.UnitsPerEm) : blockAdvance;
     }
 
     /// <summary>
@@ -148,7 +98,7 @@ internal sealed class FallbackSystemFont
     /// tdf104649). The shaper joins the letters and puts the run in visual order. A run with a
     /// character the face lacks keeps the per-character path, which draws the block glyph for it.
     /// </remarks>
-    public BFontFace? ShapingFace(string text, bool bold)
+    public BFontFace? ShapingFace(string text)
     {
         if (!ComplexTextShaper.RequiresShaping(text))
             return null;
@@ -161,64 +111,35 @@ internal sealed class FallbackSystemFont
             if (Rune.IsValid(codepoint) && Rune.GetUnicodeCategory(new Rune(codepoint)) is
                     UnicodeCategory.SpaceSeparator or UnicodeCategory.Control or UnicodeCategory.Format)
                 continue;
-            if (Resolve(codepoint, bold).GlyphIndex <= 0)
+            if (_font.GetGlyphIndex(codepoint) <= 0)
                 return null;
         }
 
-        return BFontFace.For(bold ? _bold : _regular);
+        return BFontFace.For(_font);
     }
 
-    public BTextVerticalMetrics GetVerticalMetrics(double size, bool bold) =>
-        BFontFace.For(bold ? _bold : _regular)!.GetVerticalMetrics(size);
+    public BTextVerticalMetrics GetVerticalMetrics(double size) => BFontFace.For(_font)!.GetVerticalMetrics(size);
 
-    private (int GlyphIndex, int Advance, int UnitsPerEm) Resolve(int codepoint, bool bold)
-    {
-        TrueTypeFont face = bold ? _bold : _regular;
-        ConcurrentDictionary<int, int> glyphCache = bold ? _boldGlyphIndex : _regularGlyphIndex;
-        ConcurrentDictionary<int, int> advanceCache = bold ? _boldAdvance : _regularAdvance;
-
-        int unitsPerEm = face.UnitsPerEm > 0 ? face.UnitsPerEm : 1000;
-        if (!glyphCache.TryGetValue(codepoint, out int glyphIndex))
-        {
-            glyphIndex = face.GetGlyphIndex(codepoint);
-            glyphCache[codepoint] = glyphIndex;
-        }
-
-        int advance = 0;
-        if (glyphIndex > 0 && !advanceCache.TryGetValue(glyphIndex, out advance))
-        {
-            advance = face.GetAdvanceWidth(glyphIndex);
-            advanceCache[glyphIndex] = advance;
-        }
-
-        return (glyphIndex, advance, unitsPerEm);
-    }
-
-    private static FallbackSystemFont? TryLoad()
+    private static (FallbackSystemFont? Regular, FallbackSystemFont? Bold) Discover()
     {
         foreach ((string regular, string? bold) in EnumerateCandidates())
         {
-            TrueTypeFont? face = TryLoadFace(regular);
-            if (face is null || !face.HasOutlines)
-                continue;
-
-            TrueTypeFont? boldFace = bold is null ? null : TryLoadFace(bold);
-            if (boldFace is not null && !boldFace.HasOutlines)
-                boldFace = null;
-
-            return new FallbackSystemFont(face, regular, boldFace, boldFace is null ? null : bold);
+            if (Load(regular) is { } face)
+                return (face, bold is null ? null : Load(bold));
         }
 
-        return null;
+        return default;
     }
 
-    private static TrueTypeFont? TryLoadFace(string path, int index = 0)
+    /// <summary>A face of a font file, or null when there is none in it that can be drawn.</summary>
+    /// <param name="index">Which face, when the file is a collection.</param>
+    private static FallbackSystemFont? Load(string path, int index = 0)
     {
         try
         {
-            return File.Exists(path) ? TrueTypeFont.LoadFromFile(path, index) : null;
+            return TrueTypeFont.LoadFromFile(path, index) is { HasOutlines: true } font ? new FallbackSystemFont(font, path) : null;
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
+        catch (Exception exception) when (exception is UnauthorizedAccessException or InvalidDataException)
         {
             return null;
         }
@@ -315,37 +236,4 @@ internal sealed class FallbackSystemFont
             return null;
         }
     }
-}
-
-/// <summary>A glyph's closed contours, in font units, and the box around them.</summary>
-internal sealed class GlyphOutline
-{
-    public static GlyphOutline Empty { get; } = new([]);
-
-    public GlyphOutline(IReadOnlyList<PointF[]> contours)
-    {
-        Contours = contours;
-
-        float minX = float.PositiveInfinity;
-        float minY = float.PositiveInfinity;
-        float maxX = float.NegativeInfinity;
-        float maxY = float.NegativeInfinity;
-        foreach (PointF[] contour in contours)
-        {
-            foreach (PointF point in contour)
-            {
-                minX = Math.Min(minX, point.X);
-                minY = Math.Min(minY, point.Y);
-                maxX = Math.Max(maxX, point.X);
-                maxY = Math.Max(maxY, point.Y);
-            }
-        }
-
-        Bounds = minX <= maxX ? RectangleF.FromLTRB(minX, minY, maxX, maxY) : RectangleF.Empty;
-    }
-
-    public IReadOnlyList<PointF[]> Contours { get; }
-
-    /// <summary>Empty for a glyph that draws nothing, such as a space.</summary>
-    public RectangleF Bounds { get; }
 }

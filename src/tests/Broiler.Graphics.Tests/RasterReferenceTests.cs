@@ -287,8 +287,7 @@ internal static class RasterReferenceTests
 
     private static void TextMatchesReference()
     {
-        FallbackSystemFont? font = FallbackSystemFont.Shared;
-        if (font is null)
+        if (FallbackSystemFont.Shared is null)
         {
             Console.WriteLine("         (no host font; text not compared)");
             return;
@@ -300,11 +299,12 @@ internal static class RasterReferenceTests
             var origin = new BPoint(random.Next(-40, 60), random.Next(-20, 48) + random.NextDouble());
             list.DrawText(run, origin);
 
+            FallbackSystemFont font = FallbackSystemFont.For(run.Font.FamilyName, run.Font.Weight >= BFontWeight.Bold, italic: false)!;
             double penX = origin.X;
             double baseline = origin.Y + (run.Font.Size * 0.8);
             foreach (char character in run.Text)
             {
-                AssertEx.IsTrue(font.TryGetGlyph(character, run.Font.Weight >= BFontWeight.Bold, out GlyphOutline outline, out int advance, out int unitsPerEm));
+                AssertEx.IsTrue(font.TryGetGlyph(character, out GlyphOutline outline, out int advance, out int unitsPerEm));
                 double scale = run.Font.Size / unitsPerEm;
                 reference.FillGlyphContours(
                     [.. outline.Contours.Select(contour => ToDevice(contour, transform, p => new BPoint(penX + (p.X * scale), baseline - (p.Y * scale))))], run.Color);
@@ -315,7 +315,7 @@ internal static class RasterReferenceTests
 
     private static void CarriedFaceTextMatchesReference()
     {
-        if (FallbackSystemFont.Shared is not { } font || BFontFace.Load(File.ReadAllBytes(font.RegularPath)) is not { } face)
+        if (FallbackSystemFont.Shared is not { } font || BFontFace.Load(File.ReadAllBytes(font.FilePath)) is not { } face)
         {
             Console.WriteLine("         (no host font; text not compared)");
             return;
