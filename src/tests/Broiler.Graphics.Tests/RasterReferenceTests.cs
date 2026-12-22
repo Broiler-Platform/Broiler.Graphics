@@ -43,6 +43,7 @@ internal static class RasterReferenceTests
 
         tests.Add(("A clip's block of pixels is the pixels whose centres it contains", ClipBlockIsExact));
         tests.Add(("A clip whose corners overlap can cut a row in two", OverlappingCornersMatchReference));
+        tests.Add(("Thousands of edges in no order match the reference", TangledEdgesMatchReference));
         tests.Add(("Blending matches the reference for every colour, backdrop and alpha", BlendingMatchesReference));
         tests.Add(("Text matches its glyphs filled one by one by the reference", TextMatchesReference));
         tests.Add(("Text in a carried face matches its outline filled by the reference", CarriedFaceTextMatchesReference));
@@ -242,6 +243,45 @@ internal static class RasterReferenceTests
         }
 
         AssertSame(expected, bitmap, "overlapping corners");
+    }
+
+    /// <summary>
+    /// Edges are let in one by one, each at its place, until that is too much work and the line is sorted
+    /// instead. These slivers all start on one line and then cross each other: both take the other way.
+    /// </summary>
+    private static void TangledEdgesMatchReference()
+    {
+        var random = new Random(11);
+        PointF[][] slivers = [.. Enumerable.Range(0, 6000).Select(_ =>
+        {
+            (float top, float bottom) = (random.NextSingle() * Width, random.NextSingle() * Width);
+            return new PointF[] { new(top, 1), new(top + 0.02f, 1), new(bottom + 0.02f, Height - 1), new(bottom, Height - 1) };
+        })];
+
+        var reference = new ReferenceCanvas(Width, Height);
+        reference.FillGlyphContours(slivers, BColor.Red);
+        byte[] expected = reference.ToRgba();
+        AssertEx.IsTrue(expected.Where((_, i) => i % 4 == 3).Distinct().Count() > 50, "They cover parts of the pixels.");
+        foreach (int threads in (ReadOnlySpan<int>)[1, 4])
+        {
+            using var bitmap = new BBitmap(Width, Height);
+            WithThreads(threads, () =>
+            {
+                using BCanvas canvas = bitmap.OpenCanvas();
+                canvas.FillGlyphContours(slivers, BColor.Red);
+            });
+            AssertSame(expected, bitmap, $"slivers on {threads} thread(s)");
+        }
+
+        // Let in one by one, 120,000 edges on a single line would have to move three billion times.
+        PointF[][] flat = [.. Enumerable.Range(0, 60_000).Select(_ => random.NextSingle() * Width).Select(static x =>
+            new PointF[] { new(x, 1), new(x + 0.02f, 1), new(x + 0.02f, 1.3f), new(x, 1.3f) })];
+        AssertEx.FinishesWithin(TimeSpan.FromSeconds(1), "Filling a line", () =>
+        {
+            using var bitmap = new BBitmap(Width, Height);
+            using BCanvas canvas = bitmap.OpenCanvas();
+            canvas.FillGlyphContours(flat, BColor.Red);
+        });
     }
 
     // ── Blending ─────────────────────────────────────────────────────────────

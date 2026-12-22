@@ -119,6 +119,15 @@ internal sealed class BContourFiller
         private readonly Span<Crossing> _joining;
         private int _count;
 
+        /// <summary>
+        /// How many crossings may still move to let others in before the line is sorted instead. A line of
+        /// text needs a few hundred moves, and one of 2,000 Chinese characters 24,000. A shape with ten
+        /// thousand edges in no order would need millions, on every line.
+        /// </summary>
+        private int _moves;
+
+        private const int MaxMoves = 100_000;
+
         public Scanner(BContourFiller shape, BPixelBox band)
         {
             ReadOnlySpan<Edge> edges = shape._edges.AsSpan(0, shape._count);
@@ -189,6 +198,7 @@ internal sealed class BContourFiller
             // Edges seldom change places from one line to the next, so those that go on are nearly in
             // order already. So are those that start here, which come in the order of the text.
             int staying = 0;
+            _moves = MaxMoves;
             for (int i = 0; i < _count; i++)
             {
                 int edge = _crossing[i].Edge;
@@ -196,9 +206,16 @@ internal sealed class BContourFiller
                     Insert(_crossing, staying++, edge, y);
             }
 
+            if (_moves < 0)
+                Sort(_crossing[..staying]);
+
             int joining = 0;
+            _moves = MaxMoves;
             for (int edge = _starting[_line - _firstLine]; edge >= 0; edge = _following[edge])
                 Insert(_joining, joining++, edge, y);
+
+            if (_moves < 0)
+                Sort(_joining[..joining]);
 
             // The two are put together in one pass, from the right. Moving each newcomer into place on
             // its own would shift half a line of text for every edge.
@@ -211,15 +228,21 @@ internal sealed class BContourFiller
             }
         }
 
-        /// <summary>Puts an edge's crossing in its place among the first <paramref name="count"/>, which are in order.</summary>
-        private readonly void Insert(Span<Crossing> crossings, int count, int index, float y)
+        /// <summary>
+        /// Puts an edge's crossing in its place among the first <paramref name="count"/>, which are in order.
+        /// Not after too many moves: then it stays where it gets to.
+        /// </summary>
+        private void Insert(Span<Crossing> crossings, int count, int index, float y)
         {
             ref readonly Edge edge = ref _edges[index];
             float x = edge.X + ((y - edge.Y) / edge.DeltaY * edge.DeltaX);
-            for (; count > 0 && crossings[count - 1].X > x; count--)
+            for (; count > 0 && crossings[count - 1].X > x && --_moves >= 0; count--)
                 crossings[count] = crossings[count - 1];
             crossings[count] = new Crossing(x, edge.Winding, index);
         }
+
+        private static void Sort(Span<Crossing> crossings) =>
+            crossings.Sort(static (left, right) => left.X.CompareTo(right.X));
 
         /// <summary>Adds one line's share of the pixels between two crossings.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
