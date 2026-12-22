@@ -85,8 +85,13 @@ public sealed class BImageRenderer : IBroilerRenderer
             throw new ArgumentException("Surface was not created by this renderer.", nameof(surface));
 
         renderList.Validate();
-        var state = new ReplayState(imageSurface.DpiScale);
         using BCanvas canvas = imageSurface.Bitmap.OpenCanvas();
+        Replay(canvas, renderList, frameContext, imageSurface.DpiScale);
+    }
+
+    private void Replay(BCanvas canvas, BRenderList renderList, BFrameContext frameContext, double dpiScale)
+    {
+        var state = new ReplayState(dpiScale);
         canvas.Clear(frameContext.ClearColor);
 
         foreach (BRenderCommand command in renderList.Commands)
@@ -101,6 +106,25 @@ public sealed class BImageRenderer : IBroilerRenderer
         using var surface = new BImageSurface(descriptor);
         Render(surface, renderList, frameContext);
         return surface.DetachBitmap();
+    }
+
+    /// <summary>
+    /// Renders some rows of a surface, in the memory those rows take: the same pixels, to the byte,
+    /// as the whole surface would have there.
+    /// </summary>
+    /// <param name="width">The surface's width in pixels.</param>
+    /// <param name="top">Its first pixel row to render.</param>
+    /// <param name="rows">How many to render.</param>
+    internal BBitmap RenderRows(BRenderList renderList, double dpiScale, BFrameContext frameContext, int width, int top, int rows)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(renderList);
+
+        renderList.Validate();
+        var bitmap = new BBitmap(width, rows);
+        using var canvas = new BCanvas(bitmap, top);
+        Replay(canvas, renderList, frameContext, dpiScale);
+        return bitmap;
     }
 
     public void Dispose()

@@ -5,6 +5,7 @@ using Broiler.Graphics.Paging;
 using Broiler.Graphics.Rendering;
 using Broiler.Graphics.RenderList;
 using Broiler.Graphics.Resources;
+using Broiler.Graphics.Text;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -33,6 +34,7 @@ internal static class PagingTests
         tests.Add(("Image cache: clearing releases what was uploaded", CacheReleasesOnClear));
         tests.Add(("Rasterizer: page pixel size follows the resolution without an extra row", RasterPixelSize));
         tests.Add(("Rasterizer: bands stitch into exactly the whole page", BandsStitchIntoWholePage));
+        tests.Add(("Bands of a page of text are the rows of the whole page", BandsOfTextStitchIntoWholePage));
         tests.Add(("Rasterizer: a page's own image is drawn at the printer's resolution", RasterDrawsPageImage));
         tests.Add(("Rasterizing a page whole takes the memory of one page", WholePageIsNotCopied));
         tests.Add(("Page source: Select walks the requested pages lazily and skips missing ones", SourceSelectIsLazy));
@@ -215,13 +217,43 @@ internal static class PagingTests
         using BBitmap whole = BPageRasterizer.Render(page, 144, BColor.White);
         AssertEx.AreEqual(144, whole.Width);
         AssertEx.AreEqual(144, whole.Height);
+        AssertBandsStitch(page, 144, whole, [1, 7, 50, 143, 144, 500]);
+    }
 
-        foreach (int bandHeight in new[] { 1, 7, 50, 143, 144, 500 })
+    /// <summary>
+    /// Antialiasing shows a glyph that is off by a ten-thousandth of a pixel, which is what drawing a
+    /// band at the top of a surface of its own makes it: coordinates there are rounded more finely
+    /// than far down the page. So this needs a tall page, and everything that is antialiased or placed
+    /// between pixels.
+    /// </summary>
+    private static void BandsOfTextStitchIntoWholePage()
+    {
+        BFontFace face = FontFaceTextTests.LoadFace();
+        var builder = new BPageBuilder(new BSize(180, 700));
+        BImageHandle image = builder.AddImage(new BPixelBuffer(2, 2, [255, 0, 0, 255, 0, 0, 255, 90, 0, 255, 0, 200, 9, 9, 9, 255]));
+        for (int i = 0; i < 56; i++)
+        {
+            double y = 3.3 + (i * 12.37);
+            builder.Content.DrawText(new BTextRun("Sphinx of black quartz", new BFontStyle(string.Empty, 8.7), BColor.Black), new BPoint(7.1, y));
+            builder.Content.DrawText(new BTextRun("XXX", new BFontStyle("none", 5.3) { Face = face }, new BColor(20, 90, 200, 150)), new BPoint(120.7, y));
+            builder.Content.FillTriangle(new BPoint(140, y), new BPoint(150.3, y + 9.1), new BPoint(141.2, y + 10.7), BColor.Red);
+            builder.Content.FillRoundedRect(new BRect(152.2, y, 12.6, 9.4), new BColor(0, 128, 0, 99), 3.1, 2.2);
+            builder.Content.DrawImage(image, new BRect(0, 0, 2, 2), new BRect(167.3, y, 9.9, 8.8), 0.6);
+        }
+
+        BPage page = builder.Build();
+        using BBitmap whole = BPageRasterizer.Render(page, 150, BColor.White);
+        AssertBandsStitch(page, 150, whole, [97, 512]);
+    }
+
+    private static void AssertBandsStitch(BPage page, double dpi, BBitmap whole, int[] bandHeights)
+    {
+        foreach (int bandHeight in bandHeights)
         {
             var stitched = new byte[whole.Width * whole.Height * 4];
             int bands = 0;
             int nextTop = 0;
-            BPageRasterizer.RenderBands(page, 144, BColor.White, bandHeight, band =>
+            BPageRasterizer.RenderBands(page, dpi, BColor.White, bandHeight, band =>
             {
                 AssertEx.AreEqual(nextTop, band.Top, $"Band {bands} starts where the last ended.");
                 AssertEx.AreEqual(whole.Width, band.Pixels.Width);
@@ -232,7 +264,8 @@ internal static class PagingTests
 
             AssertEx.AreEqual(whole.Height, nextTop, $"Band height {bandHeight} covers every row.");
             AssertEx.AreEqual((whole.Height + bandHeight - 1) / bandHeight, bands);
-            AssertEx.IsTrue(whole.Rgba.SequenceEqual(stitched), $"Band height {bandHeight} reproduces the page.");
+            int same = whole.Rgba.CommonPrefixLength(stitched);
+            AssertEx.AreEqual(stitched.Length, same, $"Band height {bandHeight}: row {same / 4 / whole.Width} is not the page's.");
         }
     }
 

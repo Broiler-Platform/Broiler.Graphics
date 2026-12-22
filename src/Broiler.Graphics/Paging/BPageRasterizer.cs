@@ -43,10 +43,15 @@ public readonly struct BPageBand(int top, BBitmap pixels, int pageWidth, int pag
 /// few megabytes whatever the page, and a printer is fed in strips anyway.
 /// </para>
 /// <para>
-/// Each band replays the whole page translated up by the band's top, into a surface exactly
-/// as tall as the band. The page's coordinates are points and the surface scale is DPI/72,
-/// so a band boundary falls on a whole pixel row and adjacent bands meet without a seam or
-/// an overlap.
+/// Each band replays the whole page into a surface exactly as tall as the band. The page's
+/// coordinates are points and the surface scale is DPI/72, so a band boundary falls on a whole
+/// pixel row and adjacent bands meet without a seam or an overlap.
+/// </para>
+/// <para>
+/// The software renderer draws a band where it is on the page, and its bands are the rows of
+/// the whole page to the byte, whatever their height. Any other renderer only draws whole
+/// surfaces, so the page is moved up by the band's top instead; coordinates are then rounded
+/// from another origin, and the edge of a glyph can come out a shade different.
 /// </para>
 /// </remarks>
 public static class BPageRasterizer
@@ -119,18 +124,23 @@ public static class BPageRasterizer
         }
     }
 
-    /// <summary>Replays the page, moved up by <paramref name="top"/> rows, into a bitmap of <paramref name="rows"/>.</summary>
+    /// <summary>Replays the page into a bitmap of <paramref name="rows"/> rows, from <paramref name="top"/> on.</summary>
     private static BBitmap RenderRows(BPage page, double dpi, BColor background, int width, int top, int rows,
         IBroilerRenderer renderer, BPageImageCache images)
     {
         double scale = dpi / BPaperSize.PointsPerInch;
+        var frame = new BFrameContext(background, 0, BRenderOptions.Default);
         var list = new BRenderList();
+        if (renderer is BImageRenderer software)
+        {
+            images.AppendPage(page, list);
+            return software.RenderRows(list, scale, frame, width, top, rows);
+        }
+
         list.PushTransform(BMatrix3x2.Translation(0, -top / scale));
         images.AppendPage(page, list);
         list.PopTransform();
-
-        var descriptor = new BSurfaceDescriptor(new BSize(ToLogical(width, scale), ToLogical(rows, scale)), scale);
-        return renderer.RenderToImage(list, descriptor, new BFrameContext(background, 0, BRenderOptions.Default));
+        return renderer.RenderToImage(list, new BSurfaceDescriptor(new BSize(ToLogical(width, scale), ToLogical(rows, scale)), scale), frame);
     }
 
     private static double ValidateDpi(double dpi)

@@ -42,6 +42,13 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
     private PointF _translation;
     private float _scale = 1f;
 
+    /// <summary>
+    /// Draws on a surface taller than the bitmap, which holds the rows of it from
+    /// <paramref name="top"/> on. They come out as they would on the whole surface, to the byte.
+    /// </summary>
+    internal BCanvas(BBitmap bitmap, int top) : this(bitmap) =>
+        _root = new RasterTarget(bitmap, new BPixelBox(0, top, bitmap.Width - 1, top + bitmap.Height - 1));
+
     public void Save() => _stateStack.Push(new CanvasState(_translation, _scale, _clip.Count));
 
     public void Restore()
