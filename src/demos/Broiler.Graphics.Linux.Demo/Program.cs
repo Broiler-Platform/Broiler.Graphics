@@ -43,7 +43,8 @@ internal static class Program
 
     private static async Task RunOpenGlSmoke(LinuxDemoOptions options, CancellationToken cancellationToken)
     {
-        using LinuxOpenGlRenderer renderer = new();
+        // The artifacts compare what the GPU has with the CPU renderer's picture.
+        using LinuxOpenGlRenderer renderer = new(new LinuxOpenGlRendererOptions(EnableGpuReadbackForRenderToImage: true));
         BSurfaceDescriptor descriptor = BSurfaceDescriptor.Default(new BSize(320, 240));
         using IBroilerSurface surface = options.OpenWindow
             ? renderer.CreateX11WindowSurface(descriptor, "Broiler.Graphics Linux Phase 7")

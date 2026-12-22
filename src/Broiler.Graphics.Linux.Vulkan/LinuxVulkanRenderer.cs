@@ -83,6 +83,11 @@ public sealed class LinuxVulkanRenderer : IBroilerRenderer
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(renderList);
 
+        // The picture is the CPU renderer's either way. A device is only of use to a host that wants to
+        // be told if there is none.
+        if (_options.AllowCpuFallbackWhenVulkanUnavailable)
+            return _cpuRenderer.RenderToImage(renderList, descriptor, frameContext);
+
         using LinuxVulkanSurface surface = new(descriptor, _options);
         Render(surface, renderList, frameContext);
         return surface.ReadToBitmap();

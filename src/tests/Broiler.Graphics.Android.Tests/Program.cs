@@ -1,3 +1,4 @@
+using Broiler.Graphics.Color;
 using Broiler.Graphics.Geometry;
 using Broiler.Graphics.Imaging;
 using Broiler.Graphics.Rendering;
@@ -38,6 +39,7 @@ internal static class Program
             ("window surface rejects a null native window", WindowSurfaceRejectsNullWindow),
             ("renderer rejects a foreign surface", RendererRejectsForeignSurface),
             ("renderer disposes cleanly without a gpu", RendererDisposesWithoutGpu),
+            ("strict render-to-image needs a gpu", StrictRenderToImageNeedsGpu),
             ("android backend avoids android sdk references", BackendAvoidsAndroidSdkReferences),
             ("fallback font list covers android system fonts", FallbackFontCoversAndroid),
         };
@@ -259,6 +261,26 @@ internal static class Program
         AssertThrows<ArgumentException>(
             () => renderer.Render(foreign, new BRenderList(), BFrameContext.Default),
             "A surface from another renderer is rejected.");
+    }
+
+    /// <summary>The picture does not depend on the GPU, but a strict host is still told if there is none.</summary>
+    private static void StrictRenderToImageNeedsGpu()
+    {
+        using AndroidOpenGlEsRenderer lenient = new();
+        using AndroidOpenGlEsSurface surface = (AndroidOpenGlEsSurface)lenient.CreateSurface(Descriptor(4, 4, 1.0));
+        using AndroidOpenGlEsRenderer strict = new(new AndroidOpenGlEsRendererOptions(AllowCpuFallbackWhenOpenGlUnavailable: false));
+
+        // Mesa's development files are enough to start the backend on a desktop.
+        if (surface.IsGpuBacked)
+            Draw();
+        else
+            AssertThrows<AndroidOpenGlEsException>(Draw, "Without the fallback a missing GPU is reported.");
+
+        void Draw()
+        {
+            using BBitmap image = strict.RenderToImage(new BRenderList(), Descriptor(4, 4, 1.0), new BFrameContext(BColor.Red));
+            AssertEqual(BColor.Red, image.GetPixel(3, 3), "A strict host with a GPU gets the picture.");
+        }
     }
 
     private static void RendererDisposesWithoutGpu()

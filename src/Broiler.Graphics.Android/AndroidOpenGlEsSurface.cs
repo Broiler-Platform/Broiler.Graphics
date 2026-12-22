@@ -9,9 +9,9 @@ namespace Broiler.Graphics.Android;
 /// An off-screen Android surface backed by an EGL pbuffer.
 /// </summary>
 /// <remarks>
-/// This is the headless path: it backs <see cref="IBroilerRenderer.RenderToImage"/> and gives tests
-/// and capture tooling a real GPU round-trip without a window. The on-screen path is
-/// <see cref="AndroidOpenGlEsWindowSurface"/>.
+/// This is the headless path: it gives tests and capture tooling a real GPU round-trip without a
+/// window, and backs <see cref="IBroilerRenderer.RenderToImage"/> if the options ask for one. The
+/// on-screen path is <see cref="AndroidOpenGlEsWindowSurface"/>.
 /// </remarks>
 public sealed class AndroidOpenGlEsSurface : IAndroidPresentSurface
 {

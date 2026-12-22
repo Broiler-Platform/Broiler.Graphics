@@ -65,6 +65,33 @@ internal static class CpuPresentationTests
             Equal(BColor.Blue, result.GetPixel(0, 0));
         }));
 
+        tests.Add(($"{backend}: an image is the picture the CPU renderer draws", () =>
+        {
+            using var renderer = createRenderer();
+            using var cpu = new BImageRenderer();
+            var descriptor = new BSurfaceDescriptor(new BSize(20, 14), 1.5);
+            var frame = new BFrameContext(new BColor(250, 240, 230, 100));
+
+            // Once of what a GPU may draw itself, and once with something that it leaves to the CPU.
+            var list = new BRenderList();
+            list.FillRect(new BRect(1.2, 0.4, 9.7, 5.1), BColor.Red);
+            AssertSamePicture();
+            list.FillRoundedRect(new BRect(3, 2, 12, 9), new BColor(0, 0, 255, 128), 3, 3);
+            AssertSamePicture();
+
+            void AssertSamePicture()
+            {
+                using var expected = cpu.RenderToImage(list, descriptor, frame);
+                using var actual = renderer.RenderToImage(list, descriptor, frame);
+                Equal((expected.Width, expected.Height), (actual.Width, actual.Height));
+                for (int y = 0; y < expected.Height; y++)
+                {
+                    for (int x = 0; x < expected.Width; x++)
+                        Equal(expected.GetPixel(x, y), actual.GetPixel(x, y));
+                }
+            }
+        }));
+
         if (present is null)
             return;
 

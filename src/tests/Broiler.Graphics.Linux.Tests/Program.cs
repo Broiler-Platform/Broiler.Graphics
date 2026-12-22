@@ -3,6 +3,7 @@ using Broiler.Native.Linux.OpenGL;
 using Broiler.Graphics.Text;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -38,6 +39,7 @@ internal static class Program
             ("vulkan device info formats diagnostics", VulkanDeviceInfoFormatsDiagnostics),
             ("linux graphics assemblies avoid windows references", LinuxAssembliesAvoidWindowsReferences),
             ("opengl render-to-image matches managed baseline", OpenGlRenderToImageMatchesManagedBaseline),
+            ("opengl render-to-image needs opengl only when asked to use it", OpenGlRenderToImageNeedsOpenGlOnlyWhenAsked),
             ("opengl surface stores cpu-present frame", OpenGlSurfaceStoresCpuPresentFrame),
             ("opengl pixel conversion preserves top-down order", OpenGlPixelConversionPreservesTopDownOrder),
             ("opengl native replay accepts solid rect subset", OpenGlNativeReplayAcceptsSolidRectSubset),
@@ -53,6 +55,7 @@ internal static class Program
             ("vulkan render-to-image matches managed baseline", VulkanRenderToImageMatchesManagedBaseline),
             ("vulkan surface stores cpu-present frame", VulkanSurfaceStoresCpuPresentFrame),
             ("vulkan strict device creation is linux-only", VulkanStrictDeviceCreationIsLinuxOnly),
+            ("vulkan strict render-to-image needs a device", VulkanStrictRenderToImageNeedsDevice),
         };
 
         // Without a driver these all take the CPU fallback.
@@ -193,6 +196,54 @@ internal static class Program
         AssertEqual(expected.GetPixel(0, 0), actual.GetPixel(0, 0), "Clear pixel should match baseline.");
         AssertEqual(expected.GetPixel(2, 2), actual.GetPixel(2, 2), "Filled pixel should match baseline.");
         AssertEqual(expected.GetPixel(4, 4), actual.GetPixel(4, 4), "Clipped pixel should match baseline.");
+    }
+
+    /// <summary>
+    /// The CPU renderer draws the same picture without a detour through the GPU. A host can still ask
+    /// for one to see that OpenGL works, or ask to be told if it does not.
+    /// </summary>
+    private static void OpenGlRenderToImageNeedsOpenGlOnlyWhenAsked()
+    {
+        var list = new BRenderList();
+        list.FillRect(new BRect(1.2, 0.4, 9.7, 5.1), BColor.Red);
+        list.FillRoundedRect(new BRect(3, 2, 12, 9), new BColor(0, 0, 255, 128), 3, 3);
+        BSurfaceDescriptor descriptor = new(new BSize(20, 14), 1.5);
+        BFrameContext frame = new(BColor.White);
+        using BImageRenderer cpu = new();
+        using BBitmap expected = cpu.RenderToImage(list, descriptor, frame);
+
+        double direct = Draw(new());
+        double detour = Draw(new(EnableGpuReadbackForRenderToImage: true));
+
+        var strict = new LinuxOpenGlRendererOptions(AllowCpuFallbackWhenOpenGlUnavailable: false);
+        using LinuxOpenGlRenderer probe = new();
+        using LinuxOpenGlSurface surface = (LinuxOpenGlSurface)probe.CreateSurface(descriptor);
+        if (surface.IsGpuBacked)
+        {
+            // Starting OpenGL takes a hundred times as long as this little picture.
+            AssertTrue(direct * 5 < detour, $"RenderToImage should not start OpenGL unasked. It took {direct:F2} ms, and {detour:F2} ms by way of the GPU.");
+            Draw(strict);
+        }
+        else
+        {
+            AssertThrows<LinuxOpenGlException>(() => Draw(strict), "EGL");
+        }
+
+        // The fastest of a few times, in milliseconds.
+        double Draw(LinuxOpenGlRendererOptions options)
+        {
+            using LinuxOpenGlRenderer openGl = new(options);
+            double fastest = double.MaxValue;
+            for (int i = 0; i < 5; i++)
+            {
+                long start = Stopwatch.GetTimestamp();
+                using BBitmap actual = openGl.RenderToImage(list, descriptor, frame);
+                fastest = Math.Min(fastest, Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+                AssertTrue(expected.Rgba.SequenceEqual(actual.Rgba), $"The picture should be the CPU renderer's with {options}.");
+            }
+
+            return fastest;
+        }
     }
 
     private static void OpenGlSurfaceStoresCpuPresentFrame()
@@ -358,7 +409,7 @@ internal static class Program
         var list = new BRenderList();
         list.FillRect(new BRect(1, 1, 4, 4), new BColor(255, 0, 0, 128)); // translucent: drawn on the CPU and uploaded
 
-        using LinuxOpenGlRenderer renderer = new();
+        using LinuxOpenGlRenderer renderer = new(new LinuxOpenGlRendererOptions(EnableGpuReadbackForRenderToImage: true));
         using LinuxOpenGlSurface survivor = (LinuxOpenGlSurface)renderer.CreateSurface(descriptor);
         if (IsWithoutDriver(survivor))
             return;
@@ -662,6 +713,24 @@ internal static class Program
         AssertEqual(6, readback.Width, "Surface readback width should match descriptor.");
         AssertEqual(5, readback.Height, "Surface readback height should match descriptor.");
         AssertEqual(BColor.Green, readback.GetPixel(2, 2), "Rendered frame should be stored for readback.");
+    }
+
+    /// <summary>The picture does not depend on the device, but a strict host is still told if there is none.</summary>
+    private static void VulkanStrictRenderToImageNeedsDevice()
+    {
+        BSurfaceDescriptor descriptor = BSurfaceDescriptor.Default(new BSize(4, 4));
+        using LinuxVulkanRenderer probe = new();
+        using LinuxVulkanSurface surface = (LinuxVulkanSurface)probe.CreateSurface(descriptor);
+        using LinuxVulkanRenderer strict = new(new LinuxVulkanRendererOptions(AllowCpuFallbackWhenVulkanUnavailable: false));
+        if (surface.IsDeviceBacked)
+        {
+            using BBitmap image = strict.RenderToImage(new BRenderList(), descriptor, new BFrameContext(BColor.Red));
+            AssertEqual(BColor.Red, image.GetPixel(3, 3), "A strict host with a device should get the picture.");
+        }
+        else if (OperatingSystem.IsLinux())
+        {
+            AssertThrows<LinuxVulkanException>(() => strict.RenderToImage(new BRenderList(), descriptor, BFrameContext.Default), "Vulkan");
+        }
     }
 
     private static void VulkanStrictDeviceCreationIsLinuxOnly()
