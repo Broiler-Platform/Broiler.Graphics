@@ -3,6 +3,7 @@ using Broiler.Graphics.Imaging;
 using Broiler.Graphics.Rendering;
 using Broiler.Graphics.RenderList;
 using System;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -186,26 +187,19 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
         bitmap.CopyTo(ref _lastFrame);
         _frameIsOnGpuOnly = false;
 
-        // Only a session can show anything in the window, and one that fails may never work again: a
-        // lost context stays lost. The frame is then shown through a new one. If that fails too, the
-        // window keeps its last picture and the next frame tries again.
-        for (bool isNew = _session is null; ; isNew = true)
+        if (BWindowSession.TryPresent(
+            ref _session,
+            () => LinuxOpenGlCpuPresentSession.CreateX11Window(_display, _window, PixelWidth, PixelHeight),
+            session => session.Present(bitmap, PixelWidth, PixelHeight, vsync),
+            out Exception? failure))
         {
-            try
-            {
-                _session ??= LinuxOpenGlCpuPresentSession.CreateX11Window(_display, _window, PixelWidth, PixelHeight);
-                _session.Present(bitmap, PixelWidth, PixelHeight, vsync);
-                _diagnostic = "Presented through X11/EGL/OpenGL. " + _session.DriverInfo.ToDiagnosticString();
-                return;
-            }
-            catch (Exception exception) when (!isNew || _options.AllowCpuFallbackWhenOpenGlUnavailable)
-            {
-                _diagnostic = "X11/EGL/OpenGL present failed; the window does not show this frame. " + exception.Message;
-                DropSession();
-                if (isNew)
-                    return;
-            }
+            _diagnostic = "Presented through X11/EGL/OpenGL. " + _session.DriverInfo.ToDiagnosticString();
+            return;
         }
+
+        _diagnostic = "X11/EGL/OpenGL present failed; the window does not show this frame. " + failure.Message;
+        if (!_options.AllowCpuFallbackWhenOpenGlUnavailable)
+            ExceptionDispatchInfo.Throw(failure);
     }
 
     public BBitmap ReadToBitmap()
