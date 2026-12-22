@@ -26,7 +26,9 @@ internal static class SquareGlyphFont
     /// <param name="subfamily">Its style within the family, such as "Bold Italic".</param>
     /// <param name="fileOffset">Where in the file the font will start, which is what its tables are found by.</param>
     /// <param name="longOffsets">Whether glyphs are found by 32-bit offsets, as in a large font, or by halved 16-bit ones.</param>
-    public static byte[] Build(int advance = UnitsPerEm, string? family = null, string subfamily = "Regular", int fileOffset = 0, bool longOffsets = false)
+    /// <param name="more">Tables to add, to put in place of the font's own, or to leave out when null.</param>
+    public static byte[] Build(int advance = UnitsPerEm, string? family = null, string subfamily = "Regular", int fileOffset = 0, bool longOffsets = false,
+        params (string Tag, byte[]? Data)[] more)
     {
         var tables = new List<(string Tag, byte[] Data)>();
         if (family is not null)
@@ -104,6 +106,8 @@ internal static class SquareGlyphFont
 
         tables.Add(("loca", loca));
 
+        tables.RemoveAll(table => more.Any(other => other.Tag == table.Tag));
+        tables.AddRange(more.Where(static table => table.Data is not null).Select(static table => (table.Tag, table.Data!)));
         tables.Sort(static (left, right) => string.CompareOrdinal(left.Tag, right.Tag));
 
         int directory = 12 + (tables.Count * 16);
