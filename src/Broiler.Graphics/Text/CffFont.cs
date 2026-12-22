@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
+using System.IO;
 using System.Text;
 
 namespace Broiler.Graphics.Text;
@@ -26,6 +27,12 @@ public sealed class CffFont
     private readonly int _globalBias;
     private readonly int _localBias;
     private readonly double _unitScale;              // charstring units → font units
+
+    /// <summary>
+    /// How many bytes of lists and dictionaries are read before the font counts as damaged. The largest of
+    /// 155 real fonts has 430,000. But the lists can overlap, so a small font can ask for any number.
+    /// </summary>
+    private int _remaining = 4_000_000;
 
     public bool Ok { get; }
 
@@ -101,7 +108,16 @@ public sealed class CffFont
         }
 
         var interp = new Type2Interpreter(this, local, localBias);
-        interp.Execute(_charStrings[gid]);
+        try
+        {
+            interp.Execute(_charStrings[gid]);
+        }
+        catch (Exception exception) when (exception is IndexOutOfRangeException or InvalidDataException)
+        {
+            // Its data ends too early or never does. A damaged glyph draws nothing.
+            return contours;
+        }
+
         interp.Finish();
 
         foreach (var contour in interp.Contours)
@@ -158,14 +174,14 @@ public sealed class CffFont
         {
             int nRanges = U16(off + 1);
             int rp = off + 3;
+            int g = U16(rp);
 
             for (int r = 0; r < nRanges; r++)
             {
-                int first = U16(rp);
                 int fd = _data[rp + 2];
-                int next = U16(rp + 3);
+                int next = U16(rp + 3); // where the next range begins
 
-                for (int g = first; g < next && g < nGlyphs; g++)
+                for (; g < next && g < nGlyphs; g++)
                     sel[g] = (byte)fd;
 
                 rp += 3;
@@ -190,6 +206,10 @@ public sealed class CffFont
             return [];
 
         int offSize = _data[p++];
+        if (offSize is < 1 or > 4)
+            throw new InvalidDataException("Offsets have 1 to 4 bytes.");
+
+        Count((count + 1) * offSize);
         var offsets = new int[count + 1];
 
         for (int i = 0; i <= count; i++)
@@ -220,6 +240,7 @@ public sealed class CffFont
 
         while (p < range.End)
         {
+            Count(1);
             int b0 = _data[p];
             if (b0 <= 21) // operator
             {
@@ -281,6 +302,7 @@ public sealed class CffFont
         bool done = false;
         while (!done && p < _data.Length)
         {
+            Count(1);
             int b = _data[p++];
             foreach (int nibble in new[] { b >> 4, b & 0x0F })
             {
@@ -300,6 +322,13 @@ public sealed class CffFont
         return double.TryParse(sb.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : 0;
     }
 
+    private void Count(int bytes)
+    {
+        _remaining -= bytes;
+        if (_remaining < 0)
+            throw new InvalidDataException("The font lists more than it can have.");
+    }
+
     private static int Bias(int count) => count < 1240 ? 107 : count < 33900 ? 1131 : 32768;
 
     private int U16(int o) => (_data[o] << 8) | _data[o + 1];
@@ -309,6 +338,13 @@ public sealed class CffFont
     private sealed class Type2Interpreter(CffFont font, Range[] localSubrs, int localBias)
     {
         private const int CurveSegments = 8;
+
+        /// <summary>
+        /// How many steps a glyph is drawn in before it counts as damaged. Of 180 real fonts, none needs
+        /// more than 2,200. But subroutines can call each other, ten deep, any number of times.
+        /// </summary>
+        private int _remaining = 200_000;
+
         private readonly double[] _stack = new double[48];
         private int _sp;
         private double _x, _y;
@@ -339,6 +375,9 @@ public sealed class CffFont
 
             while (p < cs.End)
             {
+                if (--_remaining < 0)
+                    throw new InvalidDataException("The glyph has more steps than a glyph can have.");
+
                 int b0 = d[p++];
                 if (b0 >= 32 || b0 == 28)
                 {
