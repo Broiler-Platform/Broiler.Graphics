@@ -11,12 +11,13 @@ using System.Reflection;
 namespace Broiler.Graphics.Android.Tests;
 
 /// <summary>
-/// Covers the parts of the Android presentation backend that run without a GPU: geometry, pixel
-/// orientation, EGL attribute construction, the dependency probe, and the surface state machine.
+/// Covers the parts of the Android presentation backend that run without a GPU: geometry, EGL
+/// attribute construction, the dependency probe, and the surface state machine.
 ///
 /// What it deliberately does not cover is the native path — creating a context, uploading a
-/// texture, blitting, and reading pixels back all need a real EGL implementation. Those belong to
-/// the phase A1 hardware gate in the root roadmap and cannot be asserted here.
+/// texture, blitting, which also turns the picture the right way up, and reading pixels back all
+/// need a real EGL implementation. Those belong to the phase A1 hardware gate in the root roadmap
+/// and cannot be asserted here.
 /// </summary>
 internal static class Program
 {
@@ -27,9 +28,6 @@ internal static class Program
             ("surface geometry scales logical size by density", GeometryScalesByDensity),
             ("surface geometry repairs a bad density", GeometryRepairsBadDensity),
             ("surface geometry rejects a non-positive size", GeometryRejectsBadSize),
-            ("pixel conversion round-trips through bottom-up order", PixelConversionRoundTrips),
-            ("pixel conversion actually flips rows", PixelConversionFlipsRows),
-            ("pixel conversion rejects a mismatched buffer", PixelConversionRejectsMismatch),
             ("egl constants match the android values", EglConstantsMatchAndroid),
             ("a lost context is a lost device whichever call reports it", LostContextIsLostDevice),
             ("gles entry points are the es3 blit set", GlesEntryPointsAreEs3),
@@ -102,37 +100,6 @@ internal static class Program
         AssertThrows<ArgumentOutOfRangeException>(
             () => AndroidSurfaceGeometry.Validate(new BSurfaceDescriptor(new BSize(320, double.PositiveInfinity), 1.0)),
             "An infinite height is rejected.");
-    }
-
-    // ---- pixel orientation --------------------------------------------------------------------
-
-    private static void PixelConversionRoundTrips()
-    {
-        using BBitmap source = CreateGradient(4, 3);
-        byte[] bottomUp = AndroidGlesPixelConversion.ToBottomUpRgba(source);
-        using BBitmap roundTripped = AndroidGlesPixelConversion.FromBottomUpRgba(4, 3, bottomUp);
-
-        AssertTrue(source.Rgba.SequenceEqual(roundTripped.Rgba), "Converting to bottom-up and back is lossless.");
-    }
-
-    private static void PixelConversionFlipsRows()
-    {
-        // Broiler bitmaps are top-down; GL textures and glReadPixels are bottom-up. Getting this
-        // wrong renders the whole frame upside down, which no other assertion would catch.
-        using BBitmap source = CreateGradient(2, 2);
-        byte[] bottomUp = AndroidGlesPixelConversion.ToBottomUpRgba(source);
-
-        int rowBytes = 2 * BPixelBuffer.BytesPerPixel;
-        AssertTrue(
-            source.Rgba.Slice(0, rowBytes).SequenceEqual(bottomUp.AsSpan(rowBytes, rowBytes)),
-            "The first source row becomes the last row of the bottom-up buffer.");
-    }
-
-    private static void PixelConversionRejectsMismatch()
-    {
-        AssertThrows<ArgumentException>(
-            () => AndroidGlesPixelConversion.FromBottomUpRgba(4, 4, new byte[8]),
-            "A buffer that does not match the dimensions is rejected.");
     }
 
     // ---- native contract ----------------------------------------------------------------------

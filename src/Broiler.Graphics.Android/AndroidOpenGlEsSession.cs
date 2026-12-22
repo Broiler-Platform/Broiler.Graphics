@@ -304,12 +304,12 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        if (_textureWidth <= 0 || _textureHeight <= 0)
+        if (!HasFrame)
             throw new AndroidOpenGlEsException("Nothing has been presented, so there is no framebuffer to read.");
 
         MakeCurrent();
-        byte[] bottomUp = new byte[checked(_textureWidth * _textureHeight * BPixelBuffer.BytesPerPixel)];
-        GCHandle handle = GCHandle.Alloc(bottomUp, GCHandleType.Pinned);
+        byte[] pixels = new byte[checked(_textureWidth * _textureHeight * BPixelBuffer.BytesPerPixel)];
+        GCHandle handle = GCHandle.Alloc(pixels, GCHandleType.Pinned);
         try
         {
             AndroidGlesNative.BindFramebuffer(AndroidGlesNative.GL_READ_FRAMEBUFFER, _framebuffer);
@@ -330,7 +330,7 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
             ReleaseCurrent();
         }
 
-        return AndroidGlesPixelConversion.FromBottomUpRgba(_textureWidth, _textureHeight, bottomUp);
+        return new BBitmap(_textureWidth, _textureHeight, pixels, takeOwnership: true);
     }
 
     public void Dispose()
@@ -339,8 +339,6 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
             return;
 
         _disposed = true;
-        _uploadBuffer = [];
-
         Release(_display, _surface, _context);
         _surface = IntPtr.Zero;
     }
@@ -390,23 +388,15 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
         AndroidGlesNative.TexParameteri(AndroidGlesNative.GL_TEXTURE_2D, AndroidGlesNative.GL_TEXTURE_WRAP_S, AndroidGlesNative.GL_CLAMP_TO_EDGE);
         AndroidGlesNative.TexParameteri(AndroidGlesNative.GL_TEXTURE_2D, AndroidGlesNative.GL_TEXTURE_WRAP_T, AndroidGlesNative.GL_CLAMP_TO_EDGE);
         AndroidGlesNative.GenFramebuffers(1, out _framebuffer);
-        AndroidGlesNative.BindFramebuffer(AndroidGlesNative.GL_FRAMEBUFFER, _framebuffer);
-        AndroidGlesNative.FramebufferTexture2D(
-            AndroidGlesNative.GL_FRAMEBUFFER,
-            AndroidGlesNative.GL_COLOR_ATTACHMENT0,
-            AndroidGlesNative.GL_TEXTURE_2D,
-            _texture,
-            0);
     }
 
-    private byte[] _uploadBuffer = [];
-
+    /// <summary>
+    /// Fills the texture with a frame, top row first, as it is in the bitmap. The blit to the window
+    /// turns it over.
+    /// </summary>
     private void Upload(BBitmap bitmap)
     {
-        if (_uploadBuffer.Length != bitmap.Rgba.Length)
-            _uploadBuffer = new byte[bitmap.Rgba.Length];
-        AndroidGlesPixelConversion.CopyToBottomUpRgba(bitmap, _uploadBuffer);
-        GCHandle handle = GCHandle.Alloc(_uploadBuffer, GCHandleType.Pinned);
+        GCHandle pixels = bitmap.Pin();
         try
         {
             AndroidGlesNative.BindTexture(AndroidGlesNative.GL_TEXTURE_2D, _texture);
@@ -420,27 +410,32 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
                 0,
                 AndroidGlesNative.GL_RGBA,
                 AndroidGlesNative.GL_UNSIGNED_BYTE,
-                handle.AddrOfPinnedObject());
-            AndroidGlesNative.BindFramebuffer(AndroidGlesNative.GL_FRAMEBUFFER, _framebuffer);
-            AndroidGlesNative.FramebufferTexture2D(
-                AndroidGlesNative.GL_FRAMEBUFFER,
-                AndroidGlesNative.GL_COLOR_ATTACHMENT0,
-                AndroidGlesNative.GL_TEXTURE_2D,
-                _texture,
-                0);
-
-            uint status = AndroidGlesNative.CheckFramebufferStatus(AndroidGlesNative.GL_FRAMEBUFFER);
-            if (status != AndroidGlesNative.GL_FRAMEBUFFER_COMPLETE)
-                throw new AndroidOpenGlEsException($"OpenGL ES framebuffer is incomplete: 0x{status:X}.");
-
-            AndroidGlesNative.ThrowIfError("OpenGL ES texture upload");
+                pixels.AddrOfPinnedObject());
         }
         finally
         {
-            handle.Free();
+            pixels.Free();
         }
+
+        AndroidGlesNative.BindFramebuffer(AndroidGlesNative.GL_FRAMEBUFFER, _framebuffer);
+        AndroidGlesNative.FramebufferTexture2D(
+            AndroidGlesNative.GL_FRAMEBUFFER,
+            AndroidGlesNative.GL_COLOR_ATTACHMENT0,
+            AndroidGlesNative.GL_TEXTURE_2D,
+            _texture,
+            0);
+
+        uint status = AndroidGlesNative.CheckFramebufferStatus(AndroidGlesNative.GL_FRAMEBUFFER);
+        if (status != AndroidGlesNative.GL_FRAMEBUFFER_COMPLETE)
+            throw new AndroidOpenGlEsException($"OpenGL ES framebuffer is incomplete: 0x{status:X}.");
+
+        AndroidGlesNative.ThrowIfError("OpenGL ES texture upload");
     }
 
+    /// <summary>
+    /// Copies the frame to the window, bottom row first, since OpenGL counts a window's rows from the
+    /// bottom.
+    /// </summary>
     private void BlitToDefaultFramebuffer(int targetWidth, int targetHeight)
     {
         AndroidGlesNative.BindFramebuffer(AndroidGlesNative.GL_READ_FRAMEBUFFER, _framebuffer);
@@ -455,9 +450,9 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
             _textureWidth,
             _textureHeight,
             0,
-            0,
-            targetWidth,
             targetHeight,
+            targetWidth,
+            0,
             AndroidGlesNative.GL_COLOR_BUFFER_BIT,
             AndroidGlesNative.GL_NEAREST);
     }
