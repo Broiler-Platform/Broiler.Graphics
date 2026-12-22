@@ -119,7 +119,8 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
             "eglCreatePbufferSurface");
     }
 
-    private static AndroidOpenGlEsSession CreateWindow(IntPtr nativeWindow, bool preferRgbaFormat)
+    /// <summary>Creates a session drawing to an <c>ANativeWindow</c>, or throws why it cannot.</summary>
+    public static AndroidOpenGlEsSession CreateWindow(IntPtr nativeWindow, bool preferRgbaFormat)
     {
         return Create(
             AndroidEglNative.EGL_WINDOW_BIT,
@@ -142,6 +143,8 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
         if (display == AndroidEglNative.EGL_NO_DISPLAY)
             throw EglFailure("eglGetDisplay");
 
+        IntPtr surface = AndroidEglNative.EGL_NO_SURFACE;
+        IntPtr context = AndroidEglNative.EGL_NO_CONTEXT;
         try
         {
             if (AndroidEglNative.Initialize(display, out _, out _) == AndroidEglNative.EGL_FALSE)
@@ -153,11 +156,11 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
                 throw EglFailure("eglBindAPI(EGL_OPENGL_ES_API)");
 
             IntPtr config = ChooseConfig(display, surfaceType);
-            IntPtr surface = createSurface(display, config);
+            surface = createSurface(display, config);
             if (surface == AndroidEglNative.EGL_NO_SURFACE)
                 throw EglFailure(createSurfaceName);
 
-            IntPtr context = CreateContext(display, config);
+            context = CreateContext(display, config);
             if (AndroidEglNative.MakeCurrent(display, surface, surface, context) == AndroidEglNative.EGL_FALSE)
                 throw EglFailure("eglMakeCurrent");
 
@@ -171,7 +174,7 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
         }
         catch
         {
-            AndroidEglNative.Terminate(display);
+            Release(display, surface, context);
             throw;
         }
     }
@@ -282,7 +285,7 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
             BlitToDefaultFramebuffer(targetWidth, targetHeight);
 
             if (AndroidEglNative.SwapBuffers(_display, _surface) == AndroidEglNative.EGL_FALSE)
-                throw EglFailure("eglSwapBuffers");
+                throw ContextFailure("eglSwapBuffers", AndroidEglNative.GetError());
 
             AndroidGlesNative.Flush();
             AndroidGlesNative.ThrowIfError("OpenGL ES present");
@@ -335,18 +338,24 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
         _disposed = true;
         _uploadBuffer = [];
 
-        AndroidEglNative.MakeCurrent(_display, AndroidEglNative.EGL_NO_SURFACE, AndroidEglNative.EGL_NO_SURFACE, AndroidEglNative.EGL_NO_CONTEXT);
+        Release(_display, _surface, _context);
+        _surface = IntPtr.Zero;
+    }
 
-        if (_surface != IntPtr.Zero)
-        {
-            AndroidEglNative.DestroySurface(_display, _surface);
-            _surface = IntPtr.Zero;
-        }
+    /// <summary>
+    /// Gives back what a session took from EGL. Ending the display is not enough: Android counts who
+    /// uses it and cleans up after the last one only, and a window cannot get another surface while
+    /// it still has this one.
+    /// </summary>
+    private static void Release(IntPtr display, IntPtr surface, IntPtr context)
+    {
+        AndroidEglNative.MakeCurrent(display, AndroidEglNative.EGL_NO_SURFACE, AndroidEglNative.EGL_NO_SURFACE, AndroidEglNative.EGL_NO_CONTEXT);
+        if (surface != AndroidEglNative.EGL_NO_SURFACE)
+            AndroidEglNative.DestroySurface(display, surface);
+        if (context != AndroidEglNative.EGL_NO_CONTEXT)
+            AndroidEglNative.DestroyContext(display, context);
 
-        if (_context != IntPtr.Zero)
-            AndroidEglNative.DestroyContext(_display, _context);
-
-        AndroidEglNative.Terminate(_display);
+        AndroidEglNative.Terminate(display);
     }
 
     private void EnsureFramebuffer(int width, int height)
@@ -452,19 +461,20 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
 
     private void MakeCurrent()
     {
-        if (AndroidEglNative.MakeCurrent(_display, _surface, _surface, _context) != AndroidEglNative.EGL_FALSE)
-            return;
-
-        int error = AndroidEglNative.GetError();
-
-        // EGL_CONTEXT_LOST is the GPU equivalent of a device reset. Reporting it through the
-        // neutral BDeviceLostException lets a host recover the same way it would on any other
-        // backend, instead of parsing an Android-specific error code.
-        if (error == AndroidEglNative.EGL_CONTEXT_LOST)
-            throw new BDeviceLostException("The OpenGL ES context was lost and must be recreated.", error);
-
-        throw new AndroidOpenGlEsException($"eglMakeCurrent failed with EGL error 0x{error:X}.");
+        if (AndroidEglNative.MakeCurrent(_display, _surface, _surface, _context) == AndroidEglNative.EGL_FALSE)
+            throw ContextFailure("eglMakeCurrent", AndroidEglNative.GetError());
     }
+
+    /// <summary>What a failed call on a working context means to the host.</summary>
+    /// <remarks>
+    /// <c>EGL_CONTEXT_LOST</c> is the GPU equivalent of a device reset. Reporting it through the
+    /// neutral <see cref="BDeviceLostException"/> lets a host recover the same way it would on any
+    /// other backend, instead of parsing an Android-specific error code. Binding the context and
+    /// swapping its buffers can each be the first call to notice.
+    /// </remarks>
+    internal static Exception ContextFailure(string operation, int error) => error == AndroidEglNative.EGL_CONTEXT_LOST
+        ? new BDeviceLostException("The OpenGL ES context was lost and must be recreated.", error)
+        : new AndroidOpenGlEsException($"{operation} failed with EGL error 0x{error:X}.");
 
     private void ReleaseCurrent() =>
         AndroidEglNative.MakeCurrent(_display, AndroidEglNative.EGL_NO_SURFACE, AndroidEglNative.EGL_NO_SURFACE, AndroidEglNative.EGL_NO_CONTEXT);

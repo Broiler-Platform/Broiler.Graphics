@@ -31,10 +31,12 @@ internal static class Program
             ("pixel conversion actually flips rows", PixelConversionFlipsRows),
             ("pixel conversion rejects a mismatched buffer", PixelConversionRejectsMismatch),
             ("egl constants match the android values", EglConstantsMatchAndroid),
+            ("a lost context is a lost device whichever call reports it", LostContextIsLostDevice),
             ("gles entry points are the es3 blit set", GlesEntryPointsAreEs3),
             ("dependency probe reports every requirement", DependencyProbeReportsRequirements),
             ("window surface starts detached and unpresentable", WindowSurfaceStartsDetached),
             ("window surface drops frames while detached", WindowSurfaceDropsFramesWhileDetached),
+            ("window surface asks for a session with every frame while attached", WindowSurfaceAsksForSessionWhileAttached),
             ("window surface rejects a null native window", WindowSurfaceRejectsNullWindow),
             ("renderer rejects a foreign surface", RendererRejectsForeignSurface),
             ("renderer disposes cleanly without a gpu", RendererDisposesWithoutGpu),
@@ -218,6 +220,34 @@ internal static class Program
         AssertTrue(read.Rgba.SequenceEqual(frame.Rgba), "The retained frame is the one that was presented.");
     }
 
+    /// <summary>
+    /// A window whose session has failed is still there to be shown in. The surface used to take it for
+    /// a detached one and drop every frame, so it stayed frozen until the app was reopened.
+    /// </summary>
+    private static void WindowSurfaceAsksForSessionWhileAttached()
+    {
+        // Every session fails on a host without Android's libraries, and before it touches the window.
+        IntPtr window = new(1);
+        using BBitmap frame = CreateGradient(64, 64);
+
+        using AndroidOpenGlEsRenderer renderer = new();
+        using AndroidOpenGlEsWindowSurface surface = renderer.CreateWindowSurface(Descriptor(64, 64, 1.0));
+        surface.AttachNativeWindow(window);
+        surface.Present(frame, vsync: true);
+        AssertTrue(surface.Diagnostic.Contains("present failed", StringComparison.Ordinal), "The frame should have asked for a session. " + surface.Diagnostic);
+        using BBitmap read = surface.ReadToBitmap();
+        AssertTrue(read.Rgba.SequenceEqual(frame.Rgba), "The CPU frame is retained.");
+
+        surface.DetachNativeWindow();
+        surface.Present(frame, vsync: true);
+        AssertTrue(surface.Diagnostic.Contains("not presented", StringComparison.Ordinal), "A detached surface has no window to ask for. " + surface.Diagnostic);
+
+        using AndroidOpenGlEsRenderer strict = new(new AndroidOpenGlEsRendererOptions(AllowCpuFallbackWhenOpenGlUnavailable: false));
+        using AndroidOpenGlEsWindowSurface loud = strict.CreateWindowSurface(Descriptor(64, 64, 1.0));
+        AssertThrows<AndroidOpenGlEsException>(() => loud.AttachNativeWindow(window), "Without the fallback a window that cannot be shown in is reported.");
+        AssertThrows<Exception>(() => loud.Present(frame, vsync: true), "Without the fallback so is every frame that is not shown.");
+    }
+
     private static void WindowSurfaceRejectsNullWindow()
     {
         using AndroidOpenGlEsRenderer renderer = new(NoGpuOptions());
@@ -230,6 +260,24 @@ internal static class Program
         // Detaching when nothing is attached is a no-op: surfaceDestroyed can arrive without a
         // matching surfaceCreated when an Activity is torn down early.
         surface.DetachNativeWindow();
+    }
+
+    /// <summary>
+    /// The host rebuilds on <see cref="BDeviceLostException"/> and on nothing else. eglSwapBuffers
+    /// used to report a lost context as any other error, so the host never heard of it.
+    /// </summary>
+    private static void LostContextIsLostDevice()
+    {
+        foreach (string operation in new[] { "eglMakeCurrent", "eglSwapBuffers" })
+        {
+            Exception lost = AndroidOpenGlEsSession.ContextFailure(operation, AndroidEglNative.EGL_CONTEXT_LOST);
+            AssertTrue(lost is BDeviceLostException { BackendCode: AndroidEglNative.EGL_CONTEXT_LOST }, $"{operation} should report a lost device.");
+
+            const int badSurface = 0x300D;
+            Exception other = AndroidOpenGlEsSession.ContextFailure(operation, badSurface);
+            AssertTrue(other is AndroidOpenGlEsException && other.Message.Contains(operation, StringComparison.Ordinal) && other.Message.Contains("300D", StringComparison.Ordinal),
+                $"{operation} should report any other error under its own name.");
+        }
     }
 
     // ---- renderer -------------------------------------------------------------------------------

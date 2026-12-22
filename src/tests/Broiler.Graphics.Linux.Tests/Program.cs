@@ -3,6 +3,7 @@ using Broiler.Native.Linux.OpenGL;
 using Broiler.Graphics.Text;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using Broiler.Graphics.Color;
@@ -40,6 +41,10 @@ internal static class Program
             ("opengl native replay accepts solid rect subset", OpenGlNativeReplayAcceptsSolidRectSubset),
             ("opengl native replay rejects unsupported commands", OpenGlNativeReplayRejectsUnsupportedCommands),
             ("opengl x11 window surface is linux-only", OpenGlX11WindowSurfaceIsLinuxOnly),
+            ("opengl surface stays on the gpu when another is disposed", OpenGlSurfaceOutlivesAnother),
+            ("opengl frame replayed on the gpu is not blank without readback", OpenGlReplayedFrameIsNotBlankWithoutReadback),
+            ("opengl window shows frames again after one fails", OpenGlWindowRecoversFromFailedFrame),
+            ("opengl window that cannot start leaves nothing behind", OpenGlWindowThatCannotStartLeavesNothing),
             ("vulkan render-to-image matches managed baseline", VulkanRenderToImageMatchesManagedBaseline),
             ("vulkan surface stores cpu-present frame", VulkanSurfaceStoresCpuPresentFrame),
             ("vulkan strict device creation is linux-only", VulkanStrictDeviceCreationIsLinuxOnly),
@@ -250,6 +255,180 @@ internal static class Program
         AssertThrows<PlatformNotSupportedException>(
             () => renderer.CreateX11WindowSurface(BSurfaceDescriptor.Default(new BSize(8, 8))),
             "Linux");
+    }
+
+    /// <summary>
+    /// Offscreen surfaces share the process's one default EGL display, and disposing a surface used to
+    /// terminate it, which takes every other context on it along. RenderToImage disposes one too.
+    /// </summary>
+    private static void OpenGlSurfaceOutlivesAnother()
+    {
+        BSurfaceDescriptor descriptor = BSurfaceDescriptor.Default(new BSize(8, 8));
+        BFrameContext frame = new(BColor.White);
+        var list = new BRenderList();
+        list.FillRect(new BRect(1, 1, 4, 4), new BColor(255, 0, 0, 128)); // translucent: drawn on the CPU and uploaded
+
+        using LinuxOpenGlRenderer renderer = new();
+        using LinuxOpenGlSurface survivor = (LinuxOpenGlSurface)renderer.CreateSurface(descriptor);
+        if (IsWithoutDriver(survivor))
+            return;
+
+        using (IBroilerSurface other = renderer.CreateSurface(descriptor))
+            renderer.Render(other, list, frame);
+        renderer.Render(survivor, list, frame);
+        AssertTrue(survivor.IsGpuBacked, "Disposing a surface should leave the others alone. " + survivor.Diagnostic);
+
+        renderer.RenderToImage(list, descriptor, frame).Dispose();
+        renderer.Render(survivor, list, frame);
+        AssertTrue(survivor.IsGpuBacked, "RenderToImage should leave live surfaces alone. " + survivor.Diagnostic);
+
+        using BBitmap pixels = survivor.ReadToBitmap();
+        AssertEqual(new BColor(255, 127, 127), pixels.GetPixel(2, 2), "The survivor should still draw.");
+    }
+
+    /// <summary>
+    /// A list the GPU replays itself leaves no copy with the CPU, so with readback switched off there
+    /// was nothing to answer with, and the answer was an empty picture.
+    /// </summary>
+    private static void OpenGlReplayedFrameIsNotBlankWithoutReadback()
+    {
+        BSurfaceDescriptor descriptor = BSurfaceDescriptor.Default(new BSize(8, 8));
+        BFrameContext frame = new(BColor.White);
+        var list = new BRenderList();
+        list.FillRect(new BRect(1, 1, 4, 4), BColor.Red);
+
+        using LinuxOpenGlRenderer renderer = new(new LinuxOpenGlRendererOptions(EnableGpuReadbackForRenderToImage: false));
+        using LinuxOpenGlSurface surface = (LinuxOpenGlSurface)renderer.CreateSurface(descriptor);
+        if (IsWithoutDriver(surface))
+            return;
+
+        using BBitmap image = renderer.RenderToImage(list, descriptor, frame);
+        AssertEqual(BColor.Red, image.GetPixel(2, 2), "RenderToImage should return what was drawn.");
+        AssertEqual(BColor.White, image.GetPixel(7, 7), "RenderToImage should return the background.");
+
+        renderer.Render(surface, list, frame);
+        AssertTrue(surface.Diagnostic.Contains("native command replay", StringComparison.Ordinal), surface.Diagnostic);
+        using BBitmap pixels = surface.ReadToBitmap();
+        AssertEqual(BColor.Red, pixels.GetPixel(2, 2), "A live surface should return what was drawn.");
+        AssertEqual(BColor.White, pixels.GetPixel(7, 7), "A live surface should return the background.");
+    }
+
+    /// <summary>
+    /// One failed frame used to be a window's last: its session was dropped and never replaced, and a
+    /// window has no other way to show anything.
+    /// </summary>
+    private static void OpenGlWindowRecoversFromFailedFrame()
+    {
+        if (IsWithoutWindows())
+            return;
+
+        foreach (bool allowCpuFallback in new[] { true, false })
+        {
+            using LinuxOpenGlRenderer renderer = new(new LinuxOpenGlRendererOptions(AllowCpuFallbackWhenOpenGlUnavailable: allowCpuFallback));
+            using LinuxOpenGlX11WindowSurface window = renderer.CreateX11WindowSurface(BSurfaceDescriptor.Default(new BSize(8, 8)));
+
+            // The GPU replays an opaque rectangle itself. A translucent one is drawn on the CPU and uploaded.
+            TakeEglSurface(window);
+            AssertShows(BColor.Red, BColor.Red);
+            TakeEglSurface(window);
+            AssertShows(new BColor(0, 0, 255, 128), new BColor(127, 127, 255));
+
+            // While there is no new session to be had, every frame asks for one.
+            FieldInfo handle = PrivateField(window, "_window");
+            object id = handle.GetValue(window)!;
+            handle.SetValue(window, IntPtr.Zero);
+            TakeEglSurface(window);
+            if (allowCpuFallback)
+                Render(BColor.Red);
+            else
+                AssertThrows<ArgumentException>(() => Render(BColor.Red), "window handle");
+            AssertFalse(window.IsGpuBacked, "Nothing should have shown the frame. " + window.Diagnostic);
+            handle.SetValue(window, id);
+            AssertShows(BColor.Blue, BColor.Blue);
+
+            void Render(BColor color)
+            {
+                var list = new BRenderList();
+                list.FillRect(new BRect(1, 1, 4, 4), color);
+                renderer.Render(window, list, new BFrameContext(BColor.White));
+            }
+
+            void AssertShows(BColor color, BColor expected)
+            {
+                Render(color);
+                AssertTrue(window.IsGpuBacked, "The window should have a new session. " + window.Diagnostic);
+                using BBitmap pixels = window.ReadToBitmap();
+                AssertEqual(expected, pixels.GetPixel(2, 2), "The new session should show the frame.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// A window that cannot show anything is not handed out, so nobody else can close it. Without the
+    /// CPU fallback nobody did: it stayed on the screen, and its connection to the X server open.
+    /// </summary>
+    private static void OpenGlWindowThatCannotStartLeavesNothing()
+    {
+        if (IsWithoutWindows())
+            return;
+
+        // X counts pixels in 16 bits. It has no window this wide, which leaves OpenGL nothing to start on.
+        BSurfaceDescriptor tooWide = BSurfaceDescriptor.Default(new BSize(65536, 8));
+        using LinuxOpenGlRenderer lenient = new();
+        using LinuxOpenGlRenderer strict = new(new LinuxOpenGlRendererOptions(AllowCpuFallbackWhenOpenGlUnavailable: false));
+
+        // The first failure opens some files that the driver keeps.
+        AssertThrows<LinuxOpenGlException>(() => lenient.CreateX11WindowSurface(tooWide), "failed");
+        int before = OpenFiles();
+        for (int i = 0; i < 3; i++)
+            AssertThrows<LinuxOpenGlException>(() => strict.CreateX11WindowSurface(tooWide), "failed");
+        AssertTrue(OpenFiles() <= before, $"Three windows that could not start left {OpenFiles() - before} connections open.");
+
+        static int OpenFiles() => Directory.GetFiles("/proc/self/fd").Length;
+    }
+
+    /// <summary>Destroys the EGL surface a window draws on, so that its session fails from now on.</summary>
+    private static void TakeEglSurface(LinuxOpenGlX11WindowSurface window)
+    {
+        object session = PrivateField(window, "_session").GetValue(window)!;
+        LinuxEglNative.DestroySurface(
+            (IntPtr)PrivateField(session, "_display").GetValue(session)!,
+            (IntPtr)PrivateField(session, "_surface").GetValue(session)!);
+    }
+
+    private static FieldInfo PrivateField(object owner, string name) =>
+        owner.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance) ?? throw new MissingFieldException(owner.GetType().Name, name);
+
+    /// <summary>Whether no OpenGL window can be made here to test with, saying so if none can.</summary>
+    private static bool IsWithoutWindows()
+    {
+        try
+        {
+            using LinuxOpenGlRenderer renderer = new();
+            renderer.CreateX11WindowSurface(BSurfaceDescriptor.Default(new BSize(8, 8))).Dispose();
+            return false;
+        }
+        catch (Exception exception) when (exception is LinuxOpenGlException or PlatformNotSupportedException)
+        {
+            return Skip($"no X server or no EGL driver: {exception.Message}");
+        }
+    }
+
+    /// <summary>Whether there is no EGL driver here to test with, saying so if there is not.</summary>
+    private static bool IsWithoutDriver(LinuxOpenGlSurface surface) =>
+        !surface.IsGpuBacked && Skip($"no EGL driver: {surface.Diagnostic}");
+
+    /// <summary>
+    /// Says that a test cannot run here. That fails it where <c>BROILER_REQUIRE_OPENGL</c> is set, as
+    /// it is in CI, where nobody would notice that the driver has gone.
+    /// </summary>
+    private static bool Skip(string reason)
+    {
+        if (Environment.GetEnvironmentVariable("BROILER_REQUIRE_OPENGL") == "1")
+            throw new InvalidOperationException($"BROILER_REQUIRE_OPENGL is set, but there is {reason}");
+
+        Console.WriteLine($"     (not tested, {reason})");
+        return true;
     }
 
     private static void VulkanRenderToImageMatchesManagedBaseline()

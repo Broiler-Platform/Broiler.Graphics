@@ -58,7 +58,7 @@ It validates:
 - Assembly binaries and XML documentation files for IntelliSense.
 - Snupkg symbol packages.
 
-Use Windows to pack the complete package set (as the Direct2D backend targets `net10.0-windows`).
+Use Windows to pack the complete package set (the Direct2D backend can only be tested there).
 The output directory must be empty before packing to prevent publishing stale artifacts; specify
 `-Output <directory>` for alternate locations. An optional `-Version 0.1.0-preview.N` parameter stamps
 assembly and package versions together.
@@ -101,7 +101,7 @@ Upstream dependencies (`Broiler.Native.*`, `Broiler.Media.*`, `Broiler.Input.*`)
 The CI workflow runs on pushes to `main` and on pull requests:
 1. Matrix builds in `Release` configuration on `ubuntu-latest` and `windows-latest`.
 2. Runs Node.js unit tests for preview version calculation (`eng/resolve-preview-version.test.mjs`).
-3. Runs the test suite via `eng/run-tests.sh Release`.
+3. Runs the test suite via `eng/run-tests.sh Release`, on Linux with a software OpenGL driver and a virtual display.
 4. On `windows-latest`, runs `eng/pack.ps1` to produce and validate all 7 packages.
 5. Uploads the packages as the `nuget-packages` workflow artifact.
 

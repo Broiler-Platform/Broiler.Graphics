@@ -83,7 +83,7 @@ using (BCanvas canvas = bitmap.OpenCanvas())
 
     // Draw colored rectangles
     canvas.FillRect(new RectangleF(0, 0, 200, 150), BColor.FromRgba(0x21, 0x96, 0xF3, 0xFF));
-    canvas.StrokeRect(new RectangleF(0, 0, 200, 150), BColor.Black, strokeWidth: 2f);
+    canvas.DrawRectangleStroke(new RectangleF(0, 0, 200, 150), BColor.Black, strokeWidth: 2f);
 
     canvas.PopClip();
     canvas.Restore();
@@ -98,7 +98,8 @@ or custom providers:
 
 ```csharp
 using Broiler.Graphics.Imaging;
-using Broiler.Media.Image.Codecs;
+using Broiler.Media;
+using Broiler.Media.Image.Managed;
 
 // Inject concrete codecs into the core catalog
 BImageCodecs.Use(new MediaCodecCatalog(ManagedImageCodecs.CreateCodecs()));
@@ -106,25 +107,36 @@ BImageCodecs.Use(new MediaCodecCatalog(ManagedImageCodecs.CreateCodecs()));
 
 ### Windows Direct2D Presentation
 
-On Windows, `Broiler.Graphics.Windows` provides hardware-accelerated Direct2D rendering and windowing:
+On Windows, `Broiler.Graphics.Windows` provides hardware-accelerated Direct2D rendering and windowing.
+A window builds the render list of each frame, and Direct2D replays it. In an application that targets
+`net10.0-windows`:
 
 ```csharp
+using Broiler.Graphics.Color;
+using Broiler.Graphics.Geometry;
+using Broiler.Graphics.RenderList;
+using Broiler.Graphics.Text;
+using Broiler.Graphics.Windowing;
 using Broiler.Graphics.Windows;
 
-// Create a window with Direct2D presentation
-using var window = new Direct2DWindow(new WindowOptions
+using var window = new HelloWindow();
+window.Run();
+
+sealed class HelloWindow() : Direct2DWindow(new BWindowOptions
 {
     Title = "Broiler Graphics Application",
-    Width = 1024,
-    Height = 768
-});
-
-window.OnRender += (renderer, surface) =>
+    ClientWidth = 1024,
+    ClientHeight = 768,
+})
 {
-    // Render frames via Direct2D hardware acceleration
-};
-
-window.Run();
+    protected override BRenderList BuildRenderList(BSize clientSize)
+    {
+        var list = new BRenderList();
+        list.FillRect(new BRect(40, 40, 200, 150), BColor.FromRgba(0x21, 0x96, 0xF3, 0xFF));
+        list.DrawText(new BTextRun("Hello", new BFontStyle("Segoe UI", 24), BColor.Black), new BPoint(40, 210));
+        return list;
+    }
+}
 ```
 
 ## Packages
@@ -132,7 +144,7 @@ window.Run();
 | Package | Target | Role |
 | --- | --- | --- |
 | `Broiler.Graphics` | `net10.0` | Platform-neutral core: bitmaps, canvas, geometry, colour, deterministic CPU raster, text and fonts, render lists. Trimming- and AOT-friendly, fully safe code. |
-| `Broiler.Graphics.Windows` | `net10.0-windows` | Direct2D/DirectWrite backend, window and input integration, and the HWND-backed video presentation target. |
+| `Broiler.Graphics.Windows` | `net10.0` | Direct2D/DirectWrite backend, window and input integration, and the HWND-backed video presentation target. |
 | `Broiler.Graphics.Linux` | `net10.0` | Shared Linux runtime support: native library probing, dependency resolution, runtime diagnostics. |
 | `Broiler.Graphics.Linux.OpenGL` | `net10.0` | OpenGL/EGL presentation over Mesa/EGL, with pbuffer and opt-in X11 window surfaces. |
 | `Broiler.Graphics.Linux.Vulkan` | `net10.0` | Vulkan 1.2 loader/device path. Presentation is still CPU-present. |
@@ -204,6 +216,16 @@ node --test eng/resolve-preview-version.test.mjs
 The test script automatically executes the core, WebAssembly, and Android test suites,
 and explicitly compiles and executes the platform-specific suite for the host operating system
 (Windows Direct2D or Linux).
+
+On Linux, the OpenGL tests need an EGL driver and an X server, and skip themselves with a note if
+either is missing. A software driver and a virtual display will do, which is what CI uses:
+
+```bash
+sudo apt-get install libegl1 xvfb
+LIBGL_ALWAYS_SOFTWARE=1 BROILER_REQUIRE_OPENGL=1 xvfb-run -a bash ./eng/run-tests.sh Release
+```
+
+With `BROILER_REQUIRE_OPENGL=1` they fail instead of skipping.
 
 ## Demos
 

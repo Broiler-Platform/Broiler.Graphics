@@ -87,7 +87,9 @@ public sealed class LinuxOpenGlRenderer : IBroilerRenderer
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(renderList);
 
-        using LinuxOpenGlSurface surface = new(descriptor, _options);
+        // Without a readback the image is the CPU's copy of the frame, so the GPU may not draw it alone.
+        using LinuxOpenGlSurface surface = new(descriptor,
+            _options.EnableGpuReadbackForRenderToImage ? _options : _options with { EnableNativeCommandReplay = false });
         Render(surface, renderList, frameContext);
         return surface.ReadToBitmap();
     }

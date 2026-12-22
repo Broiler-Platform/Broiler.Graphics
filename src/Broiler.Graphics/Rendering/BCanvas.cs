@@ -42,6 +42,13 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
     private PointF _translation;
     private float _scale = 1f;
 
+    /// <summary>
+    /// Draws on a surface taller than the bitmap, which holds the rows of it from
+    /// <paramref name="top"/> on. They come out as they would on the whole surface, to the byte.
+    /// </summary>
+    internal BCanvas(BBitmap bitmap, int top) : this(bitmap) =>
+        _root = new RasterTarget(bitmap, new BPixelBox(0, top, bitmap.Width - 1, top + bitmap.Height - 1));
+
     public void Save() => _stateStack.Push(new CanvasState(_translation, _scale, _clip.Count));
 
     public void Restore()
@@ -180,7 +187,9 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
 
     /// <summary>Paints the visible pixels an area in device space reaches into.</summary>
     private void Paint<TPainter>(RectangleF area, TPainter painter, double pixelCost = 1) where TPainter : struct, IPainter =>
-        Paint(BPixelBox.Touching(area.Left, area.Top, area.Right, area.Bottom), painter, pixelCost);
+        Paint(Touching(area), painter, pixelCost);
+
+    private static BPixelBox Touching(RectangleF area) => BPixelBox.Touching(area.Left, area.Top, area.Right, area.Bottom);
 
     // What a pixel costs, where blending one costs 1, to the nearest power of two. It only decides
     // whether a fill is worth several threads.
@@ -233,14 +242,15 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
     {
         PointF p1 = Translate(start);
         PointF p2 = Translate(end);
-        float radius = Math.Max(0.5f, strokeWidth * _scale / 2f);
-
-        Paint(
-            BPixelBox.Touching(
-                Math.Min(p1.X, p2.X) - radius, Math.Min(p1.Y, p2.Y) - radius,
-                Math.Max(p1.X, p2.X) + radius, Math.Max(p1.Y, p2.Y) + radius),
-            new Shading<LineShader>(new LineShader(p1, p2, radius, color)));
+        float radius = LineRadius(strokeWidth);
+        Paint(LineBounds(p1, p2, radius), new Shading<LineShader>(new LineShader(p1, p2, radius, color)));
     }
+
+    private float LineRadius(float strokeWidth) => Math.Max(0.5f, strokeWidth * _scale / 2f);
+
+    private static BPixelBox LineBounds(PointF p1, PointF p2, float radius) => BPixelBox.Touching(
+        Math.Min(p1.X, p2.X) - radius, Math.Min(p1.Y, p2.Y) - radius,
+        Math.Max(p1.X, p2.X) + radius, Math.Max(p1.Y, p2.Y) + radius);
 
     private readonly struct LineShader(PointF start, PointF end, float radius, BRgba color) : IShader
     {
@@ -250,10 +260,29 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
     public void DrawRectangleStroke(RectangleF rect, BColor color, float strokeWidth = 1f)
     {
         strokeWidth = Math.Max(1f, strokeWidth);
-        FillRect(new RectangleF(rect.X, rect.Y, rect.Width, strokeWidth), color);
-        FillRect(new RectangleF(rect.X, rect.Bottom - strokeWidth, rect.Width, strokeWidth), color);
-        FillRect(new RectangleF(rect.X, rect.Y, strokeWidth, rect.Height), color);
-        FillRect(new RectangleF(rect.Right - strokeWidth, rect.Y, strokeWidth, rect.Height), color);
+        ReadOnlySpan<RectangleF> sides =
+        [
+            new(rect.X, rect.Y, rect.Width, strokeWidth),
+            new(rect.X, rect.Bottom - strokeWidth, rect.Width, strokeWidth),
+            new(rect.X, rect.Y, strokeWidth, rect.Height),
+            new(rect.Right - strokeWidth, rect.Y, strokeWidth, rect.Height),
+        ];
+
+        int clips = _clip.Count;
+        foreach (RectangleF side in sides)
+        {
+            FillRect(side, color);
+            if (color.A == 255)
+                continue;
+
+            // The sides share the corners. Each leaves out what those before it have covered, so that
+            // a translucent colour is laid on once there.
+            BPixelBox covered = Narrow(Touching(Translate(side)));
+            if (!covered.IsEmpty)
+                _clip.Push(new ClipOperation(new RectangleF(covered.MinX, covered.MinY, covered.Width, covered.Height), IsExclude: true));
+        }
+
+        _clip.PopTo(clips);
     }
 
     public void FillRoundedRect(RectangleF rect, BColor color, float radiusX, float radiusY)
@@ -428,11 +457,26 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
 
     public void DrawPathStroke(IReadOnlyList<PointF> points, BColor color, float strokeWidth = 1f)
     {
-        if (points == null || points.Count < 2)
+        if (points == null || points.Count < 2 || color.A == 0)
             return;
+
+        // Segments overlap where they join, and wherever the path crosses itself. A translucent one is
+        // drawn opaque in a layer that has its alpha, so that the colour is laid on once there.
+        bool layered = color.A != 255;
+        if (layered)
+        {
+            BPixelBox bounds = BPixelBox.Empty;
+            for (int i = 1; i < points.Count; i++)
+                bounds = bounds.Union(LineBounds(Translate(points[i - 1]), Translate(points[i]), LineRadius(strokeWidth)));
+            PushLayer(color.A / 255f, BlendMode.normal, bounds);
+            color = new BColor(color.R, color.G, color.B);
+        }
 
         for (int i = 1; i < points.Count; i++)
             DrawLine(points[i - 1], points[i], color, strokeWidth);
+
+        if (layered)
+            PopLayer();
     }
 
     public void FillRectTiled(BBitmap source, RectangleF destRect, RectangleF srcRect, PointF tileOrigin)
@@ -574,21 +618,22 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
 
     // ── Layers ───────────────────────────────────────────────────────────────
 
-    public void SaveOpacityLayer(float opacity) => PushLayer(opacity, BlendMode.normal);
+    public void SaveOpacityLayer(float opacity) => PushLayer(opacity, BlendMode.normal, BPixelBox.Everything);
 
     public void RestoreOpacityLayer() => PopLayer();
 
-    public void SaveBlendLayer(BlendMode? blendMode) => PushLayer(1f, blendMode ?? BlendMode.normal);
+    public void SaveBlendLayer(BlendMode? blendMode) => PushLayer(1f, blendMode ?? BlendMode.normal, BPixelBox.Everything);
 
     public void RestoreBlendLayer() => PopLayer();
 
     /// <summary>
-    /// Starts a layer that holds the pixels the clip now admits. What is drawn elsewhere before the
-    /// layer is popped is lost, whatever becomes of the clip in the meantime.
+    /// Starts a layer that holds the pixels the clip now admits, within <paramref name="bounds"/>. What
+    /// is drawn elsewhere before the layer is popped is lost, whatever becomes of the clip in the
+    /// meantime.
     /// </summary>
-    private void PushLayer(float opacity, BlendMode blendMode)
+    private void PushLayer(float opacity, BlendMode blendMode, BPixelBox bounds)
     {
-        BPixelBox box = Narrow(BPixelBox.Everything);
+        BPixelBox box = Narrow(bounds);
         _layerStack.Push(new LayerState(new RasterTarget(box.IsEmpty ? null : new BBitmap(box.Width, box.Height), box), opacity, blendMode));
     }
 

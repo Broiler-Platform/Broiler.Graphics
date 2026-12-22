@@ -3,6 +3,7 @@ using Broiler.Graphics.Imaging;
 using Broiler.Graphics.Rendering;
 using Broiler.Graphics.RenderList;
 using System;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -28,6 +29,9 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
     private LinuxOpenGlCpuPresentSession? _session;
     private BSurfaceDescriptor _descriptor;
     private BBitmap? _lastFrame;
+
+    // The GPU drew the last frame from its commands, so the CPU has no copy of it.
+    private bool _frameIsOnGpuOnly;
     private readonly BCpuFrameBuffer _cpuFrame = new();
 
     private string _diagnostic = "X11/EGL window surface has not been initialized.";
@@ -99,15 +103,16 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
             _lastFrame?.Dispose();
             _lastFrame = null;
             _session.ReplayNative(plan, PixelWidth, PixelHeight, vsync);
+            _frameIsOnGpuOnly = true;
             _diagnostic = "Presented through X11/EGL/OpenGL native command replay. " + diagnostic + " " + _session.DriverInfo.ToDiagnosticString();
             return true;
         }
-        catch (Exception exception) when (_options.AllowCpuFallbackWhenOpenGlUnavailable)
+        catch (Exception exception)
         {
+            // The renderer now draws the frame on the CPU, and Present shows it in a new session.
             diagnostic = "X11/EGL/OpenGL native command replay failed; using CPU-present fallback. " + exception.Message;
             _diagnostic = diagnostic;
-            _session.Dispose();
-            _session = null;
+            DropSession();
             return false;
         }
     }
@@ -180,28 +185,28 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
         ArgumentNullException.ThrowIfNull(bitmap);
 
         bitmap.CopyTo(ref _lastFrame);
+        _frameIsOnGpuOnly = false;
 
-        if (_session is null)
-            return;
-
-        try
+        if (BWindowSession.TryPresent(
+            ref _session,
+            () => LinuxOpenGlCpuPresentSession.CreateX11Window(_display, _window, PixelWidth, PixelHeight),
+            session => session.Present(bitmap, PixelWidth, PixelHeight, vsync),
+            out Exception? failure))
         {
-            _session.Present(bitmap, PixelWidth, PixelHeight, vsync);
             _diagnostic = "Presented through X11/EGL/OpenGL. " + _session.DriverInfo.ToDiagnosticString();
+            return;
         }
-        catch (Exception exception) when (_options.AllowCpuFallbackWhenOpenGlUnavailable)
-        {
-            _diagnostic = "X11/EGL/OpenGL present failed; preserving CPU-present fallback. " + exception.Message;
-            _session.Dispose();
-            _session = null;
-        }
+
+        _diagnostic = "X11/EGL/OpenGL present failed; the window does not show this frame. " + failure.Message;
+        if (!_options.AllowCpuFallbackWhenOpenGlUnavailable)
+            ExceptionDispatchInfo.Throw(failure);
     }
 
     public BBitmap ReadToBitmap()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        if (_session is not null && _options.EnableGpuReadbackForRenderToImage)
+        if (_session is not null && (_options.EnableGpuReadbackForRenderToImage || _frameIsOnGpuOnly))
         {
             try
             {
@@ -279,10 +284,13 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
             _session = LinuxOpenGlCpuPresentSession.CreateX11Window(_display, _window, PixelWidth, PixelHeight);
             _diagnostic = "Created X11/EGL/OpenGL window surface. " + _session.DriverInfo.ToDiagnosticString();
         }
-        catch (Exception exception) when (_options.AllowCpuFallbackWhenOpenGlUnavailable)
+        catch (Exception exception)
         {
             _diagnostic = "Could not create X11/EGL/OpenGL window surface: " + exception.Message;
             DisposeNativeWindow();
+            if (!_options.AllowCpuFallbackWhenOpenGlUnavailable)
+                throw;
+
             throw new LinuxOpenGlException(_diagnostic, exception);
         }
     }
@@ -417,10 +425,15 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
         LinuxX11Native.Sync(_display, LinuxX11Native.False);
     }
 
-    private void DisposeNativeWindow()
+    private void DropSession()
     {
         _session?.Dispose();
         _session = null;
+    }
+
+    private void DisposeNativeWindow()
+    {
+        DropSession();
 
         if (_display != IntPtr.Zero && _window != IntPtr.Zero)
             LinuxX11Native.DestroyWindow(_display, _window);

@@ -67,6 +67,15 @@ jobs:
           fi
           dotnet build Broiler.Graphics.slnx -c Release --nologo "${args[@]}"
 
+      # Without a driver and a display the OpenGL tests skip themselves. Here they have to run.
+      - name: Set up a software OpenGL driver and a virtual display
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libegl1 xvfb
+          Xvfb :99 -noreset -screen 0 1280x1024x24 &> /dev/null &
+          printf '%s\n' DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 BROILER_REQUIRE_OPENGL=1 >> "$GITHUB_ENV"
+
       - name: Test
         run: bash ./eng/run-tests.sh Release
 

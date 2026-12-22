@@ -51,10 +51,6 @@ internal sealed class FallbackSystemFont
 
     private static readonly Lazy<FallbackSystemFont?> LazyShared = new(TryLoad, isThreadSafe: true);
 
-    // Concurrent for the same reason the glyph caches are: painting is not confined to one thread,
-    // and this is populated on the read path.
-    private static readonly ConcurrentDictionary<(string Family, bool Bold, bool Italic), FallbackSystemFont?> ByFamily = new();
-
     /// <summary>The process-wide resolved font, or null when none could be loaded.</summary>
     public static FallbackSystemFont? Shared => LazyShared.Value;
 
@@ -66,27 +62,26 @@ internal sealed class FallbackSystemFont
     /// Measurement and drawing must call this with the same arguments and get the same face, which
     /// is why the result is cached per (family, bold, italic) rather than recomputed: a resolver
     /// that answered differently between the measure and the draw would reintroduce exactly the
-    /// drift this exists to remove. The returned instance carries the resolved face as both its
-    /// regular and bold slot, because the resolver was already asked for the bold one — callers may
-    /// keep passing their <c>bold</c> flag and it is simply inert.
+    /// drift this exists to remove. Registering another resolver starts afresh. The returned
+    /// instance carries the resolved face as both its regular and bold slot, because the resolver
+    /// was already asked for the bold one — callers may keep passing their <c>bold</c> flag and it
+    /// is simply inert.
     /// </remarks>
     public static FallbackSystemFont? For(string? family, bool bold, bool italic)
     {
-        if (string.IsNullOrWhiteSpace(family) || !BSystemFontFiles.HasResolver)
+        if (string.IsNullOrWhiteSpace(family) || BSystemFontFiles.Current is not { } registration)
             return Shared;
 
-        FallbackSystemFont? resolved = 
-            ByFamily.GetOrAdd((family, bold, italic), static key => TryLoadFamily(key.Family, key.Bold, key.Italic));
-
-        return resolved ?? Shared;
+        return registration.Faces.GetOrAdd((family, bold, italic),
+            static (key, source) => TryLoadFamily(source, key.Family, key.Bold, key.Italic), registration) ?? Shared;
     }
 
-    private static FallbackSystemFont? TryLoadFamily(string family, bool bold, bool italic)
+    private static FallbackSystemFont? TryLoadFamily(BSystemFontFiles.Registration source, string family, bool bold, bool italic)
     {
-        if (!BSystemFontFiles.TryResolve(family, bold, italic, out string path))
+        if (!source.TryResolve(family, bold, italic, out string path))
             return null;
 
-        TrueTypeFont? face = TryLoadFace(path);
+        TrueTypeFont? face = TryLoadFace(path, InstalledFontScan.FindFace(path, family, bold, italic));
         return face is null || !face.HasOutlines ? null : new FallbackSystemFont(face, path, face, path);
     }
 
@@ -217,11 +212,11 @@ internal sealed class FallbackSystemFont
         return null;
     }
 
-    private static TrueTypeFont? TryLoadFace(string path)
+    private static TrueTypeFont? TryLoadFace(string path, int index = 0)
     {
         try
         {
-            return File.Exists(path) ? TrueTypeFont.LoadFromFile(path) : null;
+            return File.Exists(path) ? TrueTypeFont.LoadFromFile(path, index) : null;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
         {

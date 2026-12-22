@@ -12,8 +12,8 @@ namespace Broiler.Graphics.WebAssembly.Tests;
 /// <summary>
 /// Pixel conformance between the CPU oracle (<c>BImageRenderer</c>) and the planned
 /// direct-Canvas op stream replayed through <see cref="Canvas2DReferenceRasterizer"/>,
-/// for the coordinate-exact subset (solid fills, rectangular clips, transforms, nearest
-/// image blit) on integer device coordinates. This is the "backend command-coverage suite
+/// for the coordinate-exact subset (solid fills, rectangle outlines, rectangular clips, transforms,
+/// nearest image blit) on integer device coordinates. This is the "backend command-coverage suite
 /// shared with the CPU oracle" for the part that is deterministic off-browser; rounded/stroke/
 /// text antialiasing and translucent compositing are covered by the browser-runtime gate.
 /// </summary>
@@ -24,6 +24,8 @@ internal static class OracleConformanceTests
         tests.Add(("Direct-canvas plan matches CPU oracle at DPR 1", () => RunScene(40, 30, 1.0)));
         tests.Add(("Direct-canvas plan matches CPU oracle at DPR 2", () => RunScene(20, 15, 2.0)));
         tests.Add(("Clip/transform interleaving matches CPU oracle", RunInterleaving));
+        tests.Add(("Rectangle outlines match CPU oracle at DPR 1", () => RunOutlines(1.0)));
+        tests.Add(("Rectangle outlines match CPU oracle at DPR 2", () => RunOutlines(2.0)));
         tests.Add(("Rotated and sheared fills use pixel-exact CPU fallback", TransformedFallbackMatchesOracle));
         tests.Add(("CPU fallback respects explicit backing dimensions", FallbackUsesBackingDimensions));
     }
@@ -58,6 +60,34 @@ internal static class OracleConformanceTests
         reference.Replay(frame);
 
         AssertBitmapsEqual(oracle, reference.Rgba, backingWidth, backingHeight);
+    }
+
+    /// <summary>
+    /// Outlines are four bands in both renderers, and both have to lay a translucent colour on once
+    /// where the bands meet: at the corners, and all over when they are thicker than the rectangle.
+    /// </summary>
+    private static void RunOutlines(double dpr)
+    {
+        var scene = new BRenderList();
+        scene.StrokeRect(new BRect(2, 2, 20, 12), BColor.Red, 2);
+        scene.StrokeRect(new BRect(6, 5, 28, 20), new BColor(0, 0, 0, 96), 3);
+        scene.StrokeRect(new BRect(24, 8, 10, 2), new BColor(0, 0, 255, 160), 4);
+        scene.PushClip(new BRect(3, 10, 12, 18));
+        scene.PushTransform(BMatrix3x2.Translation(1, 12));
+        scene.StrokeRect(new BRect(0, 0, 16, 10), new BColor(0, 160, 0, 128), 1);
+        scene.PopTransform();
+        scene.PopClip();
+        scene.Validate();
+
+        using var cpu = new BImageRenderer();
+        int width = (int)(40 * dpr), height = (int)(30 * dpr);
+        byte[] oracle = RenderOracle(cpu, scene, 40, 30, dpr, BColor.White);
+
+        CanvasFrame frame = new CanvasFramePlanner().Plan(scene, width, height, dpr, BColor.White);
+        var reference = new Canvas2DReferenceRasterizer(width, height, BColor.White.ToArgb());
+        reference.Replay(frame);
+
+        AssertBitmapsEqual(oracle, reference.Rgba, width, height);
     }
 
     private static void RunInterleaving()

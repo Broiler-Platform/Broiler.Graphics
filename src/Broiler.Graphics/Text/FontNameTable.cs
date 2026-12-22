@@ -29,8 +29,8 @@ internal static class FontNameTable
     /// <summary>The face within the family (name ID 2): "Regular", "Bold Italic", and so on.</summary>
     private const int NameIdSubfamily = 2;
 
-    /// <summary>A name table record, decoded far enough to rank it against the others.</summary>
-    internal readonly record struct FaceName(string Family, string Subfamily);
+    /// <summary>A face's names, and its place among the fonts of its file.</summary>
+    internal readonly record struct FaceName(string Family, string Subfamily, int Index);
 
     /// <summary>
     /// Reads every face in <paramref name="path"/>. Returns an empty array for anything that is not
@@ -71,13 +71,13 @@ internal static class FontNameTable
             int found = 0;
             Span<byte> offset = stackalloc byte[4];
 
-            for (uint index = 0; index < fonts; index++)
+            for (int index = 0; index < fonts; index++)
             {
                 if (!TryReadAt(stream, 12 + index * 4, offset))
                     break;
 
                 if (TryReadFace(stream, ReadUInt32(offset), out FaceName name))
-                    names[found++] = name;
+                    names[found++] = name with { Index = index };
             }
 
             return found == names.Length ? names : names[..found];
@@ -153,7 +153,7 @@ internal static class FontNameTable
         if (string.IsNullOrWhiteSpace(family))
             return false;
 
-        name = new FaceName(family, subfamily ?? string.Empty);
+        name = new FaceName(family, subfamily ?? string.Empty, Index: 0);
         return true;
     }
 

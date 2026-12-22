@@ -171,7 +171,11 @@ public sealed class TrueTypeFont
     }
 
     /// <summary>Parses a font file's bytes; returns <c>null</c> when the data is not a recognised sfnt container.</summary>
-    public static TrueTypeFont? Load(byte[] data)
+    /// <remarks>The first face, when the file is a collection.</remarks>
+    public static TrueTypeFont? Load(byte[] data) => Load(data, face: 0);
+
+    /// <param name="face">Which face of a collection to parse, from 0; anything else holds only one.</param>
+    internal static TrueTypeFont? Load(byte[] data, int face)
     {
         if (data == null || data.Length < 12)
             return null;
@@ -186,12 +190,13 @@ public sealed class TrueTypeFont
 
         uint version = ReadU32(data, 0);
         // 0x00010000 = TrueType, 'true'/'typ1' = legacy Mac, 'OTTO' = CFF-based OpenType.
-        // 'ttcf' = font collection (use the first face).
+        // 'ttcf' = font collection: a count, then where each face's table directory begins.
         uint tableDirOffset = 0;
         if (version == 0x74746366u) // 'ttcf'
         {
-            if (data.Length < 16) return null;
-            tableDirOffset = ReadU32(data, 12); // offset of first font
+            int entry = 12 + (face * 4);
+            if ((uint)face >= ReadU32(data, 8) || entry + 4 > data.Length) return null;
+            tableDirOffset = ReadU32(data, entry);
         }
 
         int numTables = ReadU16(data, (int)tableDirOffset + 4);
@@ -555,11 +560,13 @@ public sealed class TrueTypeFont
     private int ReadInt16(uint offset) => (short)ReadU16(_data, (int)offset);
     private float ReadF2Dot14(uint offset) => (short)ReadU16(_data, (int)offset) / 16384f;
 
-    public static TrueTypeFont? LoadFromFile(string path)
+    public static TrueTypeFont? LoadFromFile(string path) => LoadFromFile(path, face: 0);
+
+    internal static TrueTypeFont? LoadFromFile(string path, int face)
     {
         try
         {
-            return File.Exists(path) ? Load(File.ReadAllBytes(path)) : null;
+            return File.Exists(path) ? Load(File.ReadAllBytes(path), face) : null;
         }
         catch (IOException)
         {
