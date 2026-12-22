@@ -42,17 +42,11 @@ internal sealed class FallbackSystemFont
     /// </remarks>
     public static FallbackSystemFont? For(string? family, bool bold, bool italic)
     {
-        if (!string.IsNullOrWhiteSpace(family) && BSystemFontFiles.Current is { } registration &&
-            registration.Faces.GetOrAdd((family, bold, italic), static (key, source) => LoadFamily(source, key.Family, key.Bold, key.Italic), registration) is { } face)
-        {
+        if (!string.IsNullOrWhiteSpace(family) && BSystemFontFiles.Current?.GetFace(family, bold, italic) is { } face)
             return face;
-        }
 
         return bold ? LazyShared.Value.Bold ?? Shared : Shared;
     }
-
-    private static FallbackSystemFont? LoadFamily(BSystemFontFiles.Registration source, string family, bool bold, bool italic) =>
-        source.TryResolve(family, bold, italic, out string path) ? Load(path, InstalledFontScan.FindFace(path, family, bold, italic)) : null;
 
     /// <summary>A human-readable summary of what was resolved, for diagnostics/logging.</summary>
     public static string Describe()
@@ -133,11 +127,13 @@ internal sealed class FallbackSystemFont
 
     /// <summary>A face of a font file, or null when there is none in it that can be drawn.</summary>
     /// <param name="index">Which face, when the file is a collection.</param>
-    private static FallbackSystemFont? Load(string path, int index = 0)
+    /// <param name="sameFile">A face that has been loaded from this file, which is then not read again.</param>
+    internal static FallbackSystemFont? Load(string path, int index = 0, FallbackSystemFont? sameFile = null)
     {
         try
         {
-            return TrueTypeFont.LoadFromFile(path, index) is { HasOutlines: true } font ? new FallbackSystemFont(font, path) : null;
+            TrueTypeFont? font = sameFile is null ? TrueTypeFont.LoadFromFile(path, index) : sameFile._font.LoadSibling(index);
+            return font is { HasOutlines: true } ? new FallbackSystemFont(font, path) : null;
         }
         catch (Exception exception) when (exception is UnauthorizedAccessException or InvalidDataException)
         {

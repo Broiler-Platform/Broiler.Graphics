@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 
 namespace Broiler.Graphics.Tests;
 
@@ -38,6 +39,9 @@ internal static class SystemFontTests
         tests.Add(("A collection known by another name still answers with the style asked for", AliasedCollectionKeepsTheStyle));
         tests.Add(("A new font file resolver replaces the faces of the one before", NewResolverTakesEffect));
         tests.Add(("Registering the same resolver again keeps the faces it has loaded", SameResolverKeepsItsFaces));
+        tests.Add(("Styles and families that come from one file share it", FontFilesAreLoadedOnce));
+        tests.Add(("Threads that ask for a font at the same time get the same one", ThreadsShareFontFiles));
+        tests.Add(("A font file that cannot be drawn is looked at once", UnusableFontFilesAreLookedAtOnce));
     }
 
     private static void ReadsFamilyAndSubfamily()
@@ -207,6 +211,58 @@ internal static class SystemFontTests
         BSystemFontFiles.Use(resolver);
 
         AssertEx.IsTrue(loaded is not null && ReferenceEquals(loaded, FallbackSystemFont.For("Broiler Sans", false, false)));
+    }
+
+    /// <summary>
+    /// A family rarely has a file for each style, and a collection holds several families. The file
+    /// used to be loaded for each of them, which made 190 MB of a Chinese font of 16 MB.
+    /// </summary>
+    private static void FontFilesAreLoadedOnce()
+    {
+        using TempFont file = TempFont.Write(SquareGlyphFont.BuildCollection(
+            (1000, "Broiler Sans", "Regular"), (1100, "Broiler Sans", "Bold"), (600, "Broiler Mono", "Regular")));
+        using FontFileRegistration registration = FontFileRegistration.Of(file.Path);
+
+        FallbackSystemFont? regular = FallbackSystemFont.For("Broiler Sans", bold: false, italic: false);
+        AssertEx.IsTrue(regular is not null && ReferenceEquals(regular, FallbackSystemFont.For("Broiler Sans", bold: false, italic: true)),
+            "Without an italic face, italic text is drawn in the regular one, not in a copy of it.");
+        AssertEx.IsTrue(ReferenceEquals(regular, FallbackSystemFont.For("broiler sans ", bold: false, italic: false)), "However the family is spelled.");
+
+        // The faces that are asked for later come from what was read then, not from the file as it is now.
+        File.WriteAllBytes(file.Path, SquareGlyphFont.BuildCollection(
+            (1, "Broiler Sans", "Regular"), (2, "Broiler Sans", "Bold"), (3, "Broiler Mono", "Regular")));
+        AssertEx.AreEqual(1100.0, Advance("Broiler Sans", BFontWeight.Bold));
+        AssertEx.AreEqual(600.0, Advance("Broiler Mono"));
+        AssertEx.AreEqual(600.0, Advance("Broiler Mono", BFontWeight.Bold, BFontSlant.Italic));
+    }
+
+    private static void ThreadsShareFontFiles()
+    {
+        using TempFont file = TempFont.Write(SquareGlyphFont.Build());
+        for (int round = 0; round < 20; round++)
+        {
+            // Another registration, so that the font is new to all threads.
+            using FontFileRegistration registration = FontFileRegistration.Of(file.Path);
+            var faces = new FallbackSystemFont?[64];
+            Parallel.For(0, faces.Length, i => faces[i] = FallbackSystemFont.For($"Broiler {i}", bold: i % 2 == 0, italic: i % 3 == 0));
+            AssertEx.AreEqual(1, faces.Distinct().Count());
+        }
+    }
+
+    /// <summary>An emoji font has pictures and no outlines, and can be 10 MB. It used to be read for each style.</summary>
+    private static void UnusableFontFilesAreLookedAtOnce()
+    {
+        byte[] font = SquareGlyphFont.Build();
+        font.AsSpan(12, font.Length - 12).Replace((byte)'g', (byte)'x'); // No glyf table, so nothing to draw.
+        using TempFont file = TempFont.Write(font);
+        int asked = 0;
+        using FontFileRegistration registration = FontFileRegistration.Of((string? family, bool bold, bool italic, out string path) => { asked++; path = file.Path; return true; });
+
+        FallbackSystemFont? found = FallbackSystemFont.For("Broiler Pictures", bold: false, italic: false);
+        File.WriteAllBytes(file.Path, SquareGlyphFont.Build());
+        AssertEx.IsTrue(ReferenceEquals(FallbackSystemFont.Shared, found), "The host's own font stands in.");
+        AssertEx.IsTrue(ReferenceEquals(found, FallbackSystemFont.For("Broiler Pictures", bold: false, italic: true)), "The file is not read for another style.");
+        AssertEx.AreEqual(2, asked, "One question for each style.");
     }
 
     /// <summary>The advance of the square glyph, in thousandths of an em.</summary>

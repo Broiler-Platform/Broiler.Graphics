@@ -551,6 +551,9 @@ public sealed class TrueTypeFont
         }
     }
 
+    /// <summary>Another face of the collection this one is from. The two share the file's bytes.</summary>
+    internal TrueTypeFont? LoadSibling(int face) => Load(_data, face);
+
     // ── GSUB (glyph substitution) ─────────────────────────────────────────
 
     /// <summary>
