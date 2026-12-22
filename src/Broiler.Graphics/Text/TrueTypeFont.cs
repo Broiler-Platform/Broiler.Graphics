@@ -583,7 +583,9 @@ public sealed class TrueTypeFont
     /// substituted glyph or the input glyph when the feature does not apply.
     /// </summary>
     public int ApplySingleSubstitution(string featureTag, int glyph) =>
-        _gsub.Value is { } gsub ? gsub.ApplySingle(featureTag, glyph) : glyph;
+        GetFeature(featureTag) is { } feature && feature.Singles.TryGetValue(glyph, out int substitute) ? substitute : glyph;
+
+    internal GsubTable.Feature? GetFeature(string tag) => _gsub.Value?.GetFeature(tag);
 
     /// <summary>
     /// Try to substitute a ligature (GSUB type 4) for the glyph sequence starting
@@ -593,8 +595,8 @@ public sealed class TrueTypeFont
     /// </summary>
     public bool TryApplyLigature(string featureTag, IReadOnlyList<int> glyphs, int pos, out int ligature, out int componentCount)
     {
-        if (_gsub.Value is { } gsub)
-            return gsub.TryLigate(featureTag, glyphs, pos, out ligature, out componentCount);
+        if (GetFeature(featureTag) is { } feature)
+            return feature.TryLigate(glyphs, pos, glyphs.Count, out ligature, out componentCount);
 
         ligature = componentCount = 0;
         return false;

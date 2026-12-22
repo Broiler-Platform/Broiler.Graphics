@@ -72,9 +72,27 @@ public static class ComplexTextShaper
     /// </summary>
     public static List<ShapedGlyph> Shape(TrueTypeFont font, string text, string fontFeatures = null)
     {
+        return Shape(text, FindInFont, fontFeatures).ConvertAll(static glyph => glyph.Glyph);
+
+        TrueTypeFont FindInFont(int codepoint, out int glyph)
+        {
+            glyph = font.GetGlyphIndex(codepoint);
+            return font;
+        }
+    }
+
+    /// <summary>Finds the font that draws a character, and its glyph there. Null when there is none.</summary>
+    internal delegate TrueTypeFont GlyphFinder(int codepoint, out int glyph);
+
+    /// <summary>
+    /// Shapes text whose characters come from several fonts. Letters join across fonts, while ligatures and marks
+    /// are a matter of one, because the number of a glyph means something else in another.
+    /// </summary>
+    internal static List<RunGlyph> Shape(string text, GlyphFinder find, string fontFeatures = null)
+    {
         var codepoints = ToCodepoints(text);
         int n = codepoints.Count;
-        var result = new List<ShapedGlyph>(n);
+        var result = new List<RunGlyph>(n);
         if (n == 0)
             return result;
 
@@ -92,38 +110,41 @@ public static class ComplexTextShaper
 
         // 2. Map to glyphs, apply the per-glyph form feature, and assign a bidi
         //    level to each glyph (carried through ligature merging/reordering).
+        var fonts = new List<TrueTypeFont>(n);
         var glyphs = new List<int>(n);
         var levels = new List<int>(n);
         for (int i = 0; i < n; i++)
         {
-            // Joiners and directional marks steer the forms above and draw nothing:
-            // a font's glyph for ZWNJ or the right-to-left mark, where it has one, is
-            // a visible placeholder.
-            if (IsInvisibleFormatCharacter(codepoints[i]))
+            // Joiners and directional marks steer the forms above and draw nothing.
+            if (BlankCharacters.IsInvisible(codepoints[i]))
                 continue;
 
-            int glyph = font.GetGlyphIndex(codepoints[i]);
-            glyph = forms[i] switch
+            TrueTypeFont font = find(codepoints[i], out int glyph);
+            if (font != null)
             {
-                ArabicForm.Initial => font.ApplySingleSubstitution("init", glyph),
-                ArabicForm.Medial => font.ApplySingleSubstitution("medi", glyph),
-                ArabicForm.Final => font.ApplySingleSubstitution("fina", glyph),
-                ArabicForm.Isolated => font.ApplySingleSubstitution("isol", glyph),
-                _ => glyph,
-            };
+                glyph = forms[i] switch
+                {
+                    ArabicForm.Initial => font.ApplySingleSubstitution("init", glyph),
+                    ArabicForm.Medial => font.ApplySingleSubstitution("medi", glyph),
+                    ArabicForm.Final => font.ApplySingleSubstitution("fina", glyph),
+                    ArabicForm.Isolated => font.ApplySingleSubstitution("isol", glyph),
+                    _ => glyph,
+                };
 
-            // Author-requested features (e.g. stylistic sets "ss05") applied as
-            // single substitutions on top of any contextual form.
-            if (featureTags != null)
-                foreach (var tag in featureTags)
-                    glyph = font.ApplySingleSubstitution(tag, glyph);
+                // Author-requested features (e.g. stylistic sets "ss05") applied as
+                // single substitutions on top of any contextual form.
+                if (featureTags != null)
+                    foreach (var tag in featureTags)
+                        glyph = font.ApplySingleSubstitution(tag, glyph);
+            }
 
+            fonts.Add(font);
             glyphs.Add(glyph);
             levels.Add(ResolveLevel(codepoints[i], baseRtl));
         }
 
         // 3. Ligatures over the (form-substituted) logical glyph buffer.
-        ApplyLigatures(font, glyphs, levels);
+        ApplyLigatures(fonts, glyphs, levels);
         int m = glyphs.Count;
 
         // 4. Advances and mark classification.  Combining marks carry no
@@ -132,8 +153,8 @@ public static class ComplexTextShaper
         var isMark = new bool[m];
         for (int k = 0; k < m; k++)
         {
-            isMark[k] = font.IsMarkGlyph(glyphs[k]);
-            advances[k] = isMark[k] ? 0 : font.GetAdvanceWidth(glyphs[k]);
+            isMark[k] = fonts[k]?.IsMarkGlyph(glyphs[k]) == true;
+            advances[k] = isMark[k] ? 0 : fonts[k]?.GetAdvanceWidth(glyphs[k]) ?? 0;
         }
 
         // 5. GPOS mark attachment (logical order): each mark attaches to the
@@ -148,8 +169,9 @@ public static class ComplexTextShaper
             if (!isMark[i] || i == 0)
                 continue;
 
+            TrueTypeFont font = fonts[i];
             int prev = i - 1;
-            if (isMark[prev] && font.TryGetMarkToMarkAnchor(glyphs[prev], glyphs[i], out int mdx, out int mdy))
+            if (isMark[prev] && fonts[prev] == font && font.TryGetMarkToMarkAnchor(glyphs[prev], glyphs[i], out int mdx, out int mdy))
             {
                 attachTarget[i] = prev;
                 anchorDx[i] = mdx;
@@ -160,7 +182,7 @@ public static class ComplexTextShaper
             int b = prev;
             while (b >= 0 && isMark[b])
                 b--;
-            if (b >= 0 && font.TryGetMarkToBaseAnchor(glyphs[b], glyphs[i], out int bdx, out int bdy))
+            if (b >= 0 && fonts[b] == font && font.TryGetMarkToBaseAnchor(glyphs[b], glyphs[i], out int bdx, out int bdy))
             {
                 attachTarget[i] = b;
                 anchorDx[i] = bdx;
@@ -200,7 +222,7 @@ public static class ComplexTextShaper
         for (int v = 0; v < m; v++)
         {
             int idx = order[v];
-            result.Add(new ShapedGlyph(glyphs[idx], advances[idx], xOffset[v], yOffset[v]));
+            result.Add(new RunGlyph(fonts[idx], 0, new ShapedGlyph(glyphs[idx], advances[idx], xOffset[v], yOffset[v])));
         }
         return result;
     }
@@ -269,20 +291,32 @@ public static class ComplexTextShaper
 
     private static readonly string[] LigatureFeatures = ["rlig", "calt", "liga"];
 
-    private static void ApplyLigatures(TrueTypeFont font, List<int> glyphs, List<int> levels)
+    private static void ApplyLigatures(List<TrueTypeFont> fonts, List<int> glyphs, List<int> levels)
     {
-        foreach (string feature in LigatureFeatures)
+        foreach (string tag in LigatureFeatures)
         {
-            int i = 0;
-            while (i < glyphs.Count)
+            for (int i = 0; i < glyphs.Count;)
             {
-                if (font.TryApplyLigature(feature, glyphs, i, out int lig, out int count) && count > 1)
+                // On to the next glyphs that are from one font.
+                TrueTypeFont font = fonts[i];
+                int end = i + 1;
+                while (end < glyphs.Count && fonts[end] == font)
+                    end++;
+
+                GsubTable.Feature feature = font?.GetFeature(tag);
+                for (; feature != null && i < end; i++)
                 {
-                    glyphs[i] = lig;
-                    glyphs.RemoveRange(i + 1, count - 1);
-                    levels.RemoveRange(i + 1, count - 1);
+                    if (feature.TryLigate(glyphs, i, end, out int ligature, out int count) && count > 1)
+                    {
+                        glyphs[i] = ligature;
+                        fonts.RemoveRange(i + 1, count - 1);
+                        glyphs.RemoveRange(i + 1, count - 1);
+                        levels.RemoveRange(i + 1, count - 1);
+                        end -= count - 1;
+                    }
                 }
-                i++;
+
+                i = end;
             }
         }
     }
@@ -352,9 +386,6 @@ public static class ComplexTextShaper
         (cp >= 0xFB1D && cp <= 0xFB4F) ||   // Hebrew presentation forms
         (cp >= 0xFB50 && cp <= 0xFDFF) ||   // Arabic presentation forms-A
         (cp >= 0xFE70 && cp <= 0xFEFF);     // Arabic presentation forms-B
-
-    private static bool IsInvisibleFormatCharacter(int cp) =>
-        cp is >= 0x200B and <= 0x200F or >= 0x202A and <= 0x202E or >= 0x2066 and <= 0x2069 or 0x2060 or 0xFEFF;
 
     private static bool IsArabicJoiner(int cp) =>
         (cp >= 0x0600 && cp <= 0x06FF) || cp == 0x200D;

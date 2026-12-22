@@ -85,6 +85,43 @@ internal static class FontKit
         [-1, 0, 0, 0, 0, .. parts.SelectMany((part, i) => new[] { i < parts.Length - 1 ? 0x23 : 3, part.Glyph, part.X, part.Y })];
 
     /// <summary>
+    /// A font of boxes, which stand on the baseline and leave a tenth of an em free to the next one. A box can
+    /// have no character, for a layout table to put in place of others, or no height, which leaves the glyph empty.
+    /// </summary>
+    /// <param name="family">The family it goes by, in the style that <paramref name="bold"/> says.</param>
+    /// <param name="claimed">Characters that the font says it has, without a glyph to show for them.</param>
+    public static byte[] Boxes(string family, IEnumerable<(int Character, int Advance, int Height)> boxes,
+        bool bold = false, int unitsPerEm = 1000, (int First, int Last)? claimed = null, params (string Tag, byte[]? Data)[] more)
+    {
+        (int Character, int Advance, int Height)[] all = [(-1, NoGlyphAdvance * unitsPerEm / 1000, 0), .. boxes];
+        List<int[]> groups = [.. all.Index().Where(static box => box.Item.Character >= 0).Select(static box => Group(box.Item.Character, box.Item.Character, box.Index))];
+        if (claimed is { } range)
+            groups.Add(Group(range.First, range.Last, all.Length));
+
+        int[] head = new int[27];
+        (head[9], head[22], head[25]) = (unitsPerEm, bold ? 1 : 0, 1);
+        int[] hhea = new int[18];
+        (hhea[2], hhea[3], hhea[17]) = (unitsPerEm * 4 / 5, -unitsPerEm / 5, all.Length);
+        (string Tag, byte[]? Data)[] tables =
+        [
+            ("head", Bytes(head)),
+            ("hhea", Bytes(hhea)),
+            ("hmtx", Bytes(all.SelectMany(static box => new[] { box.Advance, 0 }))),
+            ("cmap", Bytes([0, 1, 3, 10, 0, 12, 12, 0, 0, 16 + (groups.Count * 12), 0, 0, groups.Count >> 16, groups.Count & 0xFFFF, .. groups.SelectMany(static group => group)])),
+            .. Outlines([.. all.Select(box => box.Height == 0 ? [] : Box(box.Advance - (unitsPerEm / 10), box.Height))]),
+        ];
+        return SquareGlyphFont.Build(family: family, subfamily: bold ? "Bold" : "Regular",
+            more: [.. tables.Where(table => more.All(other => other.Tag != table.Tag)), .. more]);
+
+        static int[] Group(int first, int last, int glyph) => [first >> 16, first & 0xFFFF, last >> 16, last & 0xFFFF, 0, glyph];
+
+        static int[] Box(int width, int height) => [1, 0, 0, width, height, 3, 0, 0x0101, 0x0101, 0, 0, width, 0, 0, height, 0, -height];
+    }
+
+    /// <summary>How wide a character is that a font of <see cref="Boxes"/> does not have, in thousandths of an em.</summary>
+    public const int NoGlyphAdvance = 250;
+
+    /// <summary>
     /// A font whose outlines are PostScript charstrings. Subroutine n is called by the byte 32 + n, then 10
     /// for a local one or 29 for a global one.
     /// </summary>

@@ -382,7 +382,7 @@ internal static class SystemFontTests
     }
 
     /// <summary>A font file that deletes itself, so a failing assertion leaves no litter behind.</summary>
-    private sealed class TempFont : IDisposable
+    internal sealed class TempFont : IDisposable
     {
         private TempFont(string path) => Path = path;
 

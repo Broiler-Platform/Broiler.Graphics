@@ -100,7 +100,7 @@ public static class BTextMeasurer
             return vertical.GetVerticalMetrics(font);
         bool bold = font.Weight >= BFontWeight.Bold;
         var system = FallbackSystemFont.For(font.FamilyName, bold, font.Slant != BFontSlant.Normal);
-        return system?.GetVerticalMetrics(font.Size)
+        return system?.Face.GetVerticalMetrics(font.Size)
             ?? new BTextVerticalMetrics(font.Size * 0.8, font.Size * 0.2);
     }
 
@@ -117,23 +117,8 @@ public static class BTextMeasurer
             // real host font backs rendering, use its glyph advances; otherwise every
             // glyph is drawn with the fixed-width block font. The family is resolved the
             // same way the renderer resolves it, so both land on one face.
-            double blockAdvance = Math.Max(1.0, size * 0.62);
-            FallbackSystemFont? realFont = FallbackSystemFont.For(font.FamilyName, bold, italic);
-            if (realFont?.ShapingFace(text) is { } shaping)
-                return Math.Round(shaping.MeasureAdvance(text.Replace("\r", "").Replace("\n", ""), size), 2);
-
-            double advance = 0;
-            foreach (char character in text)
-            {
-                if (character is '\r' or '\n')
-                    continue;
-
-                advance += realFont is not null
-                    ? realFont.GetAdvancePixels(character, size, blockAdvance)
-                    : blockAdvance;
-            }
-
-            return Math.Round(advance, 2);
+            BFontFace? face = FallbackSystemFont.For(font.FamilyName, bold, italic)?.Face;
+            return Math.Round(RunGlyphs.Measure(text, face, size, BBlockFont.GetAdvance(size)), 2);
         }
 
         public double GetLineHeight(BFontStyle font) => Math.Ceiling(font.Size * 1.25);

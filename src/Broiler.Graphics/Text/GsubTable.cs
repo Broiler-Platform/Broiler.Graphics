@@ -44,33 +44,8 @@ internal sealed class GsubTable
         }
     }
 
-    /// <summary>The glyph a feature puts in place of another, or the same one when it has none.</summary>
-    public int ApplySingle(string tag, int glyph) =>
-        _features.TryGetValue(tag, out Feature? feature) && feature.Singles.TryGetValue(glyph, out int substitute) ? substitute : glyph;
-
-    /// <summary>The ligature a feature makes of the glyphs from <paramref name="position"/>, and how many it takes.</summary>
-    public bool TryLigate(string tag, IReadOnlyList<int> glyphs, int position, out int ligature, out int count)
-    {
-        ligature = 0;
-        count = 0;
-        if (!_features.TryGetValue(tag, out Feature? feature))
-            return false;
-
-        // Of all ligatures that fit, the one the font lists first. As a rule that is the longest.
-        int best = int.MaxValue;
-        int node = 0;
-        for (int i = position; i < glyphs.Count && feature.Next.TryGetValue((node, glyphs[i]), out node); i++)
-        {
-            if (feature.Ligatures.TryGetValue(node, out (int Order, int Glyph) found) && found.Order < best)
-            {
-                best = found.Order;
-                ligature = found.Glyph;
-                count = i + 1 - position;
-            }
-        }
-
-        return count > 0;
-    }
+    /// <summary>What a feature does, or null when the font does not have it.</summary>
+    public Feature? GetFeature(string tag) => _features.GetValueOrDefault(tag);
 
     private static void ReadSingles(LayoutTableReader reader, uint subtable, Feature feature)
     {
@@ -120,7 +95,7 @@ internal sealed class GsubTable
     /// What a feature does, with all its lookups together. The first one that has something to say about a
     /// glyph counts.
     /// </summary>
-    private sealed class Feature
+    internal sealed class Feature
     {
         public Dictionary<int, int> Singles { get; } = [];
 
@@ -140,6 +115,27 @@ internal sealed class GsubTable
                 Next[(node, glyph)] = next = Next.Count + 1;
 
             return next;
+        }
+
+        /// <summary>The ligature made of the glyphs from <paramref name="position"/> to before <paramref name="end"/>, and how many it takes.</summary>
+        public bool TryLigate(IReadOnlyList<int> glyphs, int position, int end, out int ligature, out int count)
+        {
+            // Of all ligatures that fit, the one the font lists first. As a rule that is the longest.
+            ligature = 0;
+            count = 0;
+            int best = int.MaxValue;
+            int node = 0;
+            for (int i = position; i < end && Next.TryGetValue((node, glyphs[i]), out node); i++)
+            {
+                if (Ligatures.TryGetValue(node, out (int Order, int Glyph) found) && found.Order < best)
+                {
+                    best = found.Order;
+                    ligature = found.Glyph;
+                    count = i + 1 - position;
+                }
+            }
+
+            return count > 0;
         }
     }
 }

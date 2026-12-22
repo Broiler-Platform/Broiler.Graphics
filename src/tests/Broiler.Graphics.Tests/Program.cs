@@ -42,6 +42,7 @@ internal static class Program
         RasterReferenceTests.Register(tests);
         SystemFontTests.Register(tests);
         FontFaceTextTests.Register(tests);
+        TextRunTests.Register(tests);
         TextBaselineTests.Register(tests);
         ImageSamplingTests.Register(tests);
         PagingTests.Register(tests);
