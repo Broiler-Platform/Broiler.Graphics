@@ -3,9 +3,12 @@ using Broiler.Native.Linux.OpenGL;
 using Broiler.Graphics.Text;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Threading;
 using Broiler.Graphics.Color;
 using Broiler.Graphics.Geometry;
 using Broiler.Graphics.Imaging;
@@ -36,26 +39,46 @@ internal static class Program
             ("vulkan device info formats diagnostics", VulkanDeviceInfoFormatsDiagnostics),
             ("linux graphics assemblies avoid windows references", LinuxAssembliesAvoidWindowsReferences),
             ("opengl render-to-image matches managed baseline", OpenGlRenderToImageMatchesManagedBaseline),
+            ("opengl render-to-image needs opengl only when asked to use it", OpenGlRenderToImageNeedsOpenGlOnlyWhenAsked),
             ("opengl surface stores cpu-present frame", OpenGlSurfaceStoresCpuPresentFrame),
             ("opengl pixel conversion preserves top-down order", OpenGlPixelConversionPreservesTopDownOrder),
             ("opengl native replay accepts solid rect subset", OpenGlNativeReplayAcceptsSolidRectSubset),
             ("opengl native replay rejects unsupported commands", OpenGlNativeReplayRejectsUnsupportedCommands),
+            ("opengl native replay draws the pixels the cpu renderer draws", OpenGlNativeReplayMatchesCpuRenderer),
             ("opengl x11 window surface is linux-only", OpenGlX11WindowSurfaceIsLinuxOnly),
             ("opengl surface stays on the gpu when another is disposed", OpenGlSurfaceOutlivesAnother),
             ("opengl frame replayed on the gpu is not blank without readback", OpenGlReplayedFrameIsNotBlankWithoutReadback),
+            ("opengl frame read back is the last one", OpenGlReadsBackTheLastFrame),
+            ("opengl window shows the frame the right way up", OpenGlWindowShowsTheFrame),
             ("opengl window shows frames again after one fails", OpenGlWindowRecoversFromFailedFrame),
             ("opengl window that cannot start leaves nothing behind", OpenGlWindowThatCannotStartLeavesNothing),
             ("vulkan render-to-image matches managed baseline", VulkanRenderToImageMatchesManagedBaseline),
             ("vulkan surface stores cpu-present frame", VulkanSurfaceStoresCpuPresentFrame),
             ("vulkan strict device creation is linux-only", VulkanStrictDeviceCreationIsLinuxOnly),
+            ("vulkan strict render-to-image needs a device", VulkanStrictRenderToImageNeedsDevice),
         };
 
-        Broiler.Graphics.Tests.Shared.CpuPresentationTests.Register(tests, "OpenGL CPU fallback",
-            () => new LinuxOpenGlRenderer(new LinuxOpenGlRendererOptions(TryCreateEglContext: false)),
-            surface => ((LinuxOpenGlSurface)surface).ReadToBitmap());
-        Broiler.Graphics.Tests.Shared.CpuPresentationTests.Register(tests, "Vulkan CPU fallback",
-            () => new LinuxVulkanRenderer(new LinuxVulkanRendererOptions(TryCreateVulkanDevice: false)),
-            surface => ((LinuxVulkanSurface)surface).ReadToBitmap());
+        // Without a driver these all take the CPU fallback.
+        foreach ((string name, LinuxOpenGlRendererOptions options) in new (string, LinuxOpenGlRendererOptions)[]
+        {
+            ("OpenGL CPU fallback", new(TryCreateEglContext: false)),
+            ("OpenGL read from the GPU", new(EnableGpuReadbackForRenderToImage: true)),
+            ("OpenGL read from the CPU", new(EnableGpuReadbackForRenderToImage: false)),
+        })
+        {
+            Broiler.Graphics.Tests.Shared.CpuPresentationTests.Register(tests, name,
+                () => new LinuxOpenGlRenderer(options),
+                surface => ((LinuxOpenGlSurface)surface).ReadToBitmap(),
+                (surface, bitmap) => ((LinuxOpenGlSurface)surface).Present(bitmap, vsync: true));
+        }
+
+        foreach ((string name, bool device) in new[] { ("Vulkan CPU fallback", false), ("Vulkan", true) })
+        {
+            Broiler.Graphics.Tests.Shared.CpuPresentationTests.Register(tests, name,
+                () => new LinuxVulkanRenderer(new LinuxVulkanRendererOptions(TryCreateVulkanDevice: device)),
+                surface => ((LinuxVulkanSurface)surface).ReadToBitmap(),
+                (surface, bitmap) => ((LinuxVulkanSurface)surface).Present(bitmap, vsync: true));
+        }
 
         int failures = 0;
         foreach ((string name, Action body) in tests)
@@ -175,6 +198,54 @@ internal static class Program
         AssertEqual(expected.GetPixel(4, 4), actual.GetPixel(4, 4), "Clipped pixel should match baseline.");
     }
 
+    /// <summary>
+    /// The CPU renderer draws the same picture without a detour through the GPU. A host can still ask
+    /// for one to see that OpenGL works, or ask to be told if it does not.
+    /// </summary>
+    private static void OpenGlRenderToImageNeedsOpenGlOnlyWhenAsked()
+    {
+        var list = new BRenderList();
+        list.FillRect(new BRect(1.2, 0.4, 9.7, 5.1), BColor.Red);
+        list.FillRoundedRect(new BRect(3, 2, 12, 9), new BColor(0, 0, 255, 128), 3, 3);
+        BSurfaceDescriptor descriptor = new(new BSize(20, 14), 1.5);
+        BFrameContext frame = new(BColor.White);
+        using BImageRenderer cpu = new();
+        using BBitmap expected = cpu.RenderToImage(list, descriptor, frame);
+
+        double direct = Draw(new());
+        double detour = Draw(new(EnableGpuReadbackForRenderToImage: true));
+
+        var strict = new LinuxOpenGlRendererOptions(AllowCpuFallbackWhenOpenGlUnavailable: false);
+        using LinuxOpenGlRenderer probe = new();
+        using LinuxOpenGlSurface surface = (LinuxOpenGlSurface)probe.CreateSurface(descriptor);
+        if (surface.IsGpuBacked)
+        {
+            // Starting OpenGL takes a hundred times as long as this little picture.
+            AssertTrue(direct * 5 < detour, $"RenderToImage should not start OpenGL unasked. It took {direct:F2} ms, and {detour:F2} ms by way of the GPU.");
+            Draw(strict);
+        }
+        else
+        {
+            AssertThrows<LinuxOpenGlException>(() => Draw(strict), "EGL");
+        }
+
+        // The fastest of a few times, in milliseconds.
+        double Draw(LinuxOpenGlRendererOptions options)
+        {
+            using LinuxOpenGlRenderer openGl = new(options);
+            double fastest = double.MaxValue;
+            for (int i = 0; i < 5; i++)
+            {
+                long start = Stopwatch.GetTimestamp();
+                using BBitmap actual = openGl.RenderToImage(list, descriptor, frame);
+                fastest = Math.Min(fastest, Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+                AssertTrue(expected.Rgba.SequenceEqual(actual.Rgba), $"The picture should be the CPU renderer's with {options}.");
+            }
+
+            return fastest;
+        }
+    }
+
     private static void OpenGlSurfaceStoresCpuPresentFrame()
     {
         using LinuxOpenGlRenderer openGl = new(new LinuxOpenGlRendererOptions(TryCreateEglContext: false));
@@ -246,6 +317,76 @@ internal static class Program
         AssertUnsupportedNativeReplay(textList, "text");
     }
 
+    /// <summary>
+    /// Whether the GPU replays a frame or the CPU draws it depends on what else is in it, so both have to
+    /// put a rectangle on the same pixels. Next to the edge of one they did not always agree.
+    /// </summary>
+    private static void OpenGlNativeReplayMatchesCpuRenderer()
+    {
+        using BImageRenderer cpu = new();
+        using LinuxOpenGlRenderer openGl = new();
+        using LinuxOpenGlSurface surface = (LinuxOpenGlSurface)openGl.CreateSurface(BSurfaceDescriptor.Default(new BSize(40, 30)));
+        if (IsWithoutDriver(surface))
+            return;
+
+        double[] scales = [1, 1.25, 1.5, 2];
+        for (int seed = 0; seed < 600; seed++)
+        {
+            if (seed % 150 == 0)
+                surface.Resize(new BSize(40, 30), scales[seed / 150]);
+
+            var random = new Random(seed);
+            BRenderList list = RandomOpaqueRectangles(random);
+            BFrameContext frame = new(new BColor(250, 240, 230, (byte)random.Next(256)));
+            openGl.Render(surface, list, frame);
+            AssertTrue(surface.Diagnostic.Contains("native command replay", StringComparison.Ordinal), surface.Diagnostic);
+
+            using BBitmap expected = cpu.RenderToImage(list, surface.Descriptor, frame);
+            using BBitmap actual = surface.ReadToBitmap();
+            for (int y = 0; y < expected.Height; y++)
+            {
+                for (int x = 0; x < expected.Width; x++)
+                    AssertEqual(expected.GetPixel(x, y), actual.GetPixel(x, y), $"List {seed} at scale {surface.DpiScale}, pixel {x}, {y}.");
+            }
+        }
+    }
+
+    /// <summary>A few fills, outlines and clips, at whole positions in every third list.</summary>
+    private static BRenderList RandomOpaqueRectangles(Random random)
+    {
+        bool whole = random.Next(3) == 0;
+        int clips = 0;
+        var list = new BRenderList();
+        for (int left = random.Next(1, 7); left > 0; left--)
+        {
+            var rect = new BRect(Number(40) - 5, Number(30) - 5, Number(25) + 0.5, Number(20) + 0.5);
+            var color = new BColor((byte)random.Next(256), (byte)random.Next(256), (byte)random.Next(256));
+            switch (random.Next(6))
+            {
+                case 0:
+                    list.PushClip(rect);
+                    clips++;
+                    break;
+                case 1 when clips > 0:
+                    list.PopClip();
+                    clips--;
+                    break;
+                case 2 or 3:
+                    list.StrokeRect(rect, color, Number(4) + 0.25);
+                    break;
+                default:
+                    list.FillRect(rect, color);
+                    break;
+            }
+        }
+
+        while (clips-- > 0)
+            list.PopClip();
+        return list;
+
+        double Number(int below) => whole ? random.Next(below) : Math.Round(random.NextDouble() * below, random.Next(1, 4));
+    }
+
     private static void OpenGlX11WindowSurfaceIsLinuxOnly()
     {
         if (OperatingSystem.IsLinux())
@@ -268,7 +409,7 @@ internal static class Program
         var list = new BRenderList();
         list.FillRect(new BRect(1, 1, 4, 4), new BColor(255, 0, 0, 128)); // translucent: drawn on the CPU and uploaded
 
-        using LinuxOpenGlRenderer renderer = new();
+        using LinuxOpenGlRenderer renderer = new(new LinuxOpenGlRendererOptions(EnableGpuReadbackForRenderToImage: true));
         using LinuxOpenGlSurface survivor = (LinuxOpenGlSurface)renderer.CreateSurface(descriptor);
         if (IsWithoutDriver(survivor))
             return;
@@ -312,6 +453,121 @@ internal static class Program
         AssertEqual(BColor.Red, pixels.GetPixel(2, 2), "A live surface should return what was drawn.");
         AssertEqual(BColor.White, pixels.GetPixel(7, 7), "A live surface should return the background.");
     }
+
+    /// <summary>
+    /// Mesa's software driver answered one read in a few dozen with an older frame, if the GPU had drawn
+    /// the new one itself. It draws on threads of its own, and reading did not always wait for them.
+    /// </summary>
+    private static void OpenGlReadsBackTheLastFrame()
+    {
+        using LinuxOpenGlRenderer renderer = new();
+        using LinuxOpenGlSurface surface = (LinuxOpenGlSurface)renderer.CreateSurface(BSurfaceDescriptor.Default(new BSize(200, 200)));
+        if (IsWithoutDriver(surface))
+            return;
+
+        for (int i = 0; i < 400; i++)
+        {
+            var color = new BColor((byte)(i * 37), (byte)(i * 91), (byte)(i * 13), (byte)(i * 53));
+            var list = new BRenderList();
+            list.FillRect(new BRect(0, 0, 1, 1), BColor.Red);
+            renderer.Render(surface, list, new BFrameContext(color));
+            using BBitmap pixels = surface.ReadToBitmap();
+            AssertEqual(color, pixels.GetPixel(100, 100), $"Frame {i}.");
+        }
+    }
+
+    /// <summary>
+    /// Compares the window on the X screen with the CPU renderer's picture. Reading a frame back does
+    /// not show what became of it on the way to the window, which counts its rows from the bottom.
+    /// </summary>
+    private static void OpenGlWindowShowsTheFrame()
+    {
+        if (IsWithoutWindows())
+            return;
+
+        using BImageRenderer cpu = new();
+        using LinuxOpenGlRenderer renderer = new();
+        using LinuxOpenGlX11WindowSurface window = renderer.CreateX11WindowSurface(BSurfaceDescriptor.Default(new BSize(24, 16)));
+
+        AssertShows();
+        window.Resize(new BSize(37, 29), 1);
+        AssertShows();
+        window.Resize(new BSize(15, 20), 1);
+        AssertShows();
+
+        void AssertShows()
+        {
+            // The GPU replays opaque rectangles itself. A translucent one has the frame drawn on the CPU and uploaded.
+            AssertShowsWith(alpha: 255);
+            AssertShowsWith(alpha: 128);
+        }
+
+        void AssertShowsWith(byte alpha)
+        {
+            var list = new BRenderList();
+            list.FillRect(new BRect(0, 0, 24, 3), BColor.Red);
+            list.FillRect(new BRect(1, 5, 7, 4), new BColor(0, 0, 255, alpha));
+            BFrameContext frame = new(BColor.White);
+
+            // A window manager may take its time to show the window, and give it another size.
+            string difference = "";
+            for (int attempt = 0; attempt < 100; attempt++)
+            {
+                window.ProcessPendingEvents();
+                renderer.Render(window, list, frame);
+                using BBitmap expected = cpu.RenderToImage(list, window.Descriptor, frame);
+                difference = CompareWithScreen(window, expected);
+                if (difference.Length == 0)
+                    break;
+
+                Thread.Sleep(20);
+            }
+
+            AssertEqual("", difference, $"The window should show the frame at {window.Size.Width} x {window.Size.Height} (blue with alpha {alpha}).");
+        }
+    }
+
+    /// <summary>What the screen shows of a window that a bitmap does not, or nothing if they are the same.</summary>
+    private static string CompareWithScreen(LinuxOpenGlX11WindowSurface window, BBitmap expected)
+    {
+        IntPtr display = (IntPtr)PrivateField(window, "_display").GetValue(window)!;
+        IntPtr id = (IntPtr)PrivateField(window, "_window").GetValue(window)!;
+        LinuxX11Native.Sync(display, LinuxX11Native.False);
+        IntPtr image = XGetImage(display, id, 0, 0, (uint)expected.Width, (uint)expected.Height, UIntPtr.MaxValue, ZPixmap);
+        if (image == IntPtr.Zero)
+            return "The window is not on the screen.";
+
+        try
+        {
+            for (int y = 0; y < expected.Height; y++)
+            {
+                for (int x = 0; x < expected.Width; x++)
+                {
+                    ulong pixel = XGetPixel(image, x, y);
+                    var shown = new BColor((byte)(pixel >> 16), (byte)(pixel >> 8), (byte)pixel);
+                    if (shown != expected.GetPixel(x, y))
+                        return $"Pixel {x}, {y} is {shown} instead of {expected.GetPixel(x, y)}.";
+                }
+            }
+
+            return "";
+        }
+        finally
+        {
+            XDestroyImage(image);
+        }
+    }
+
+    private const int ZPixmap = 2;
+
+    [DllImport("libX11.so.6")]
+    private static extern IntPtr XGetImage(IntPtr display, IntPtr window, int x, int y, uint width, uint height, UIntPtr planes, int format);
+
+    [DllImport("libX11.so.6")]
+    private static extern nuint XGetPixel(IntPtr image, int x, int y);
+
+    [DllImport("libX11.so.6")]
+    private static extern int XDestroyImage(IntPtr image);
 
     /// <summary>
     /// One failed frame used to be a window's last: its session was dropped and never replaced, and a
@@ -469,6 +725,24 @@ internal static class Program
         AssertEqual(6, readback.Width, "Surface readback width should match descriptor.");
         AssertEqual(5, readback.Height, "Surface readback height should match descriptor.");
         AssertEqual(BColor.Green, readback.GetPixel(2, 2), "Rendered frame should be stored for readback.");
+    }
+
+    /// <summary>The picture does not depend on the device, but a strict host is still told if there is none.</summary>
+    private static void VulkanStrictRenderToImageNeedsDevice()
+    {
+        BSurfaceDescriptor descriptor = BSurfaceDescriptor.Default(new BSize(4, 4));
+        using LinuxVulkanRenderer probe = new();
+        using LinuxVulkanSurface surface = (LinuxVulkanSurface)probe.CreateSurface(descriptor);
+        using LinuxVulkanRenderer strict = new(new LinuxVulkanRendererOptions(AllowCpuFallbackWhenVulkanUnavailable: false));
+        if (surface.IsDeviceBacked)
+        {
+            using BBitmap image = strict.RenderToImage(new BRenderList(), descriptor, new BFrameContext(BColor.Red));
+            AssertEqual(BColor.Red, image.GetPixel(3, 3), "A strict host with a device should get the picture.");
+        }
+        else if (OperatingSystem.IsLinux())
+        {
+            AssertThrows<LinuxVulkanException>(() => strict.RenderToImage(new BRenderList(), descriptor, BFrameContext.Default), "Vulkan");
+        }
     }
 
     private static void VulkanStrictDeviceCreationIsLinuxOnly()

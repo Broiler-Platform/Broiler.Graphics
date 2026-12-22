@@ -1,9 +1,10 @@
 using Broiler.Graphics.Geometry;
 using System;
+using System.Drawing;
 
 namespace Broiler.Graphics.Rendering;
 
-/// <summary>Device-space geometry shared by CPU and browser replay.</summary>
+/// <summary>Device-space geometry shared by the CPU, OpenGL and browser replays.</summary>
 internal static class BRenderGeometry
 {
     internal static bool IsAxisAligned(BMatrix3x2 transform) =>
@@ -24,6 +25,26 @@ internal static class BRenderGeometry
         return BRect.FromLTRB(left, top, right, bottom);
     }
 
+    /// <summary>The upright rectangle the raster replay draws for one, in its precision.</summary>
+    internal static RectangleF ToDeviceRectangle(BMatrix3x2 transform, BRect rect) =>
+        ToRectangleF(ToDeviceAabb(transform, rect));
+
+    internal static RectangleF ToRectangleF(BRect rect) =>
+        new((float)rect.X, (float)rect.Y, (float)rect.Width, (float)rect.Height);
+
+    /// <summary>How wide the raster replay draws a stroke: never less than a pixel.</summary>
+    internal static float ToDeviceStroke(BMatrix3x2 transform, double thickness) =>
+        (float)Math.Max(1.0, thickness * AverageScale(transform));
+
+    /// <summary>The four bands that make up a rectangle's outline. They share its corners.</summary>
+    internal static void GetOutline(RectangleF rect, float strokeWidth, Span<RectangleF> bands)
+    {
+        bands[0] = new(rect.X, rect.Y, rect.Width, strokeWidth);
+        bands[1] = new(rect.X, rect.Bottom - strokeWidth, rect.Width, strokeWidth);
+        bands[2] = new(rect.X, rect.Y, strokeWidth, rect.Height);
+        bands[3] = new(rect.Right - strokeWidth, rect.Y, strokeWidth, rect.Height);
+    }
+
     /// <summary>Average scale used by the raster replay for radii and stroke widths.</summary>
     internal static double AverageScale(BMatrix3x2 transform)
     {
@@ -41,4 +62,13 @@ internal static class BRenderGeometry
         && double.IsFinite(rect.Y)
         && double.IsFinite(rect.Width)
         && double.IsFinite(rect.Height);
+
+    /// <inheritdoc cref="IsDrawable(BRect)"/>
+    internal static bool IsDrawable(RectangleF rect) =>
+        rect.Width > 0
+        && rect.Height > 0
+        && float.IsFinite(rect.X)
+        && float.IsFinite(rect.Y)
+        && float.IsFinite(rect.Width)
+        && float.IsFinite(rect.Height);
 }

@@ -32,7 +32,6 @@ public sealed class AndroidOpenGlEsWindowSurface : IAndroidPresentSurface
     private readonly AndroidOpenGlEsRendererOptions _options;
     private BSurfaceDescriptor _descriptor;
     private AndroidOpenGlEsSession? _session;
-    private BBitmap? _lastFrame;
     private readonly BCpuFrameBuffer _cpuFrame = new();
 
     private IntPtr _nativeWindow;
@@ -42,7 +41,7 @@ public sealed class AndroidOpenGlEsWindowSurface : IAndroidPresentSurface
     internal AndroidOpenGlEsWindowSurface(BSurfaceDescriptor descriptor, AndroidOpenGlEsRendererOptions options)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
-        _descriptor = AndroidSurfaceGeometry.Validate(descriptor);
+        _descriptor = descriptor.Validated();
     }
 
     BCpuFrameBuffer ICpuRenderSurface.CpuFrame
@@ -143,9 +142,8 @@ public sealed class AndroidOpenGlEsWindowSurface : IAndroidPresentSurface
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        _descriptor = AndroidSurfaceGeometry.Validate(_descriptor with { Size = size, DpiScale = dpiScale });
-        _lastFrame?.Dispose();
-        _lastFrame = null;
+        _descriptor = (_descriptor with { Size = size, DpiScale = dpiScale }).Validated();
+        _cpuFrame.Forget();
 
         // A resize on Android arrives as surfaceChanged, which also hands back a native window.
         // Rebinding it refreshes the EGL surface's buffer geometry for the new size.
@@ -158,7 +156,7 @@ public sealed class AndroidOpenGlEsWindowSurface : IAndroidPresentSurface
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(bitmap);
 
-        bitmap.CopyTo(ref _lastFrame);
+        _cpuFrame.Keep(bitmap);
 
         if (_nativeWindow == IntPtr.Zero || !_options.TryCreateEglContext)
         {
@@ -171,7 +169,7 @@ public sealed class AndroidOpenGlEsWindowSurface : IAndroidPresentSurface
         if (BWindowSession.TryPresent(
             ref _session,
             () => AndroidOpenGlEsSession.CreateWindow(_nativeWindow, _options.PreferRgbaWindowFormat),
-            session => session.Present(bitmap, PixelWidth, PixelHeight, vsync),
+            session => session.Present(bitmap, _descriptor.PixelWidth, _descriptor.PixelHeight, vsync),
             out Exception? failure))
         {
             _diagnostic = "Presented through EGL/OpenGL ES. " + _session.DriverInfo.ToDiagnosticString();
@@ -187,22 +185,19 @@ public sealed class AndroidOpenGlEsWindowSurface : IAndroidPresentSurface
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        if (_session is { HasSurface: true } && _options.EnableGpuReadbackForRenderToImage)
+        if (_session is { HasSurface: true, HasFrame: true } && (_options.EnableGpuReadbackForRenderToImage || !_cpuFrame.HasFrame))
         {
             try
             {
                 return _session.ReadToBitmap();
             }
-            catch (Exception exception) when (_options.AllowCpuFallbackWhenOpenGlUnavailable && _lastFrame is not null)
+            catch (Exception exception) when (_options.AllowCpuFallbackWhenOpenGlUnavailable && _cpuFrame.HasFrame)
             {
                 _diagnostic = "OpenGL ES readback failed; returning the CPU frame. " + exception.Message;
             }
         }
 
-        if (_lastFrame is not null)
-            return _lastFrame.Copy();
-
-        return new BBitmap(PixelWidth, PixelHeight);
+        return _cpuFrame.CopyFrame() ?? new BBitmap(_descriptor.PixelWidth, _descriptor.PixelHeight);
     }
 
     public void Dispose()
@@ -213,11 +208,6 @@ public sealed class AndroidOpenGlEsWindowSurface : IAndroidPresentSurface
         _disposed = true;
         _cpuFrame.Dispose();
         _session?.Dispose();
-        _lastFrame?.Dispose();
         _nativeWindow = IntPtr.Zero;
     }
-
-    private int PixelWidth => AndroidSurfaceGeometry.ToPixels(_descriptor.Size.Width, _descriptor.DpiScale);
-
-    private int PixelHeight => AndroidSurfaceGeometry.ToPixels(_descriptor.Size.Height, _descriptor.DpiScale);
 }

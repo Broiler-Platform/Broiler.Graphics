@@ -1,4 +1,5 @@
 using Broiler.Graphics.Geometry;
+using System;
 
 namespace Broiler.Graphics.Rendering;
 
@@ -18,6 +19,36 @@ public enum BPixelFormat
 public readonly record struct BSurfaceDescriptor(BSize Size, double DpiScale, BPixelFormat PixelFormat = BPixelFormat.Bgra8, bool EnableTransparency = false)
 {
     public static BSurfaceDescriptor Default(BSize size) => new(size, 1.0);
+
+    /// <summary>The width in pixels. One that is only started counts as a whole one.</summary>
+    internal int PixelWidth => ToPixels(Size.Width);
+
+    /// <inheritdoc cref="PixelWidth"/>
+    internal int PixelHeight => ToPixels(Size.Height);
+
+    /// <summary>
+    /// This descriptor as a surface can use it. One without a positive, finite size is refused. A DPI
+    /// scale that is not usable becomes 1, rather than a texture without pixels that fails much later
+    /// with an obscure error.
+    /// </summary>
+    internal BSurfaceDescriptor Validated()
+    {
+        if (!IsPositiveFinite(Size.Width) || !IsPositiveFinite(Size.Height))
+            throw new ArgumentOutOfRangeException(nameof(Size), "Surface size must be positive and finite.");
+
+        return IsPositiveFinite(DpiScale) ? this : this with { DpiScale = 1.0 };
+    }
+
+    private int ToPixels(double length)
+    {
+        double pixels = Math.Ceiling(length * DpiScale);
+        if (pixels <= 0 || pixels > int.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(Size), "Surface pixel dimensions are outside the supported range.");
+
+        return (int)pixels;
+    }
+
+    private static bool IsPositiveFinite(double value) => value > 0 && double.IsFinite(value);
 }
 
 /// <summary>

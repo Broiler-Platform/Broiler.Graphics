@@ -11,8 +11,9 @@ namespace Broiler.Graphics.Tests.Shared;
 /// <summary>Behavior contracts shared by the real CPU and CPU-presentation backends.</summary>
 internal static class CpuPresentationTests
 {
+    /// <param name="present">Shows a caller's bitmap on a surface; none for a backend that cannot.</param>
     internal static void Register(List<(string Name, Action Body)> tests, string backend,
-        Func<IBroilerRenderer> createRenderer, Func<IBroilerSurface, BBitmap> read)
+        Func<IBroilerRenderer> createRenderer, Func<IBroilerSurface, BBitmap> read, Action<IBroilerSurface, BBitmap>? present = null)
     {
         tests.Add(($"{backend}: repeated frames preserve snapshots and isolate surfaces", () =>
         {
@@ -62,6 +63,94 @@ internal static class CpuPresentationTests
             other.Render(surface, list, BFrameContext.Default);
             using var result = read(surface);
             Equal(BColor.Blue, result.GetPixel(0, 0));
+        }));
+
+        tests.Add(($"{backend}: an image is the picture the CPU renderer draws", () =>
+        {
+            using var renderer = createRenderer();
+            using var cpu = new BImageRenderer();
+            var descriptor = new BSurfaceDescriptor(new BSize(20, 14), 1.5);
+            var frame = new BFrameContext(new BColor(250, 240, 230, 100));
+
+            // Once of what a GPU may draw itself, and once with something that it leaves to the CPU.
+            var list = new BRenderList();
+            list.FillRect(new BRect(1.2, 0.4, 9.7, 5.1), BColor.Red);
+            AssertSamePicture();
+            list.FillRoundedRect(new BRect(3, 2, 12, 9), new BColor(0, 0, 255, 128), 3, 3);
+            AssertSamePicture();
+
+            void AssertSamePicture()
+            {
+                using var expected = cpu.RenderToImage(list, descriptor, frame);
+                using var actual = renderer.RenderToImage(list, descriptor, frame);
+                Equal((expected.Width, expected.Height), (actual.Width, actual.Height));
+                for (int y = 0; y < expected.Height; y++)
+                {
+                    for (int x = 0; x < expected.Width; x++)
+                        Equal(expected.GetPixel(x, y), actual.GetPixel(x, y));
+                }
+            }
+        }));
+
+        if (present is null)
+            return;
+
+        tests.Add(($"{backend}: what is read back is what was shown last", () =>
+        {
+            using var renderer = createRenderer();
+            using var surface = renderer.CreateSurface(BSurfaceDescriptor.Default(new BSize(4, 3)));
+            var nothing = new BColor(0, 0, 0, 0);
+            AssertReads(4, 3, nothing);
+
+            // Drawn by the backend itself if it can, then by the CPU.
+            Draw(BColor.Red);
+            AssertReads(4, 3, BColor.Red);
+            Draw(new BColor(0, 0, 255, 128));
+            AssertReads(4, 3, new BColor(127, 127, 255));
+
+            // A bitmap that was presented stays the caller's, who may draw on it and dispose it.
+            var bitmap = new BBitmap(4, 3);
+            Fill(BColor.Green);
+            present(surface, bitmap);
+            AssertReads(4, 3, BColor.Green);
+            Fill(BColor.Black);
+            AssertReads(4, 3, BColor.Green);
+            bitmap.Dispose();
+            AssertReads(4, 3, BColor.Green);
+
+            Draw(new BColor(255, 0, 0, 128));
+            AssertReads(4, 3, new BColor(255, 127, 127));
+            Draw(BColor.Blue);
+            AssertReads(4, 3, BColor.Blue);
+
+            surface.Resize(new BSize(2, 5), 2);
+            AssertReads(4, 10, nothing);
+            Draw(new BColor(0, 0, 255, 128));
+            AssertReads(4, 10, new BColor(127, 127, 255));
+
+            void Draw(BColor color)
+            {
+                var list = new BRenderList();
+                list.FillRect(new BRect(0, 0, 9, 9), color);
+                renderer.Render(surface, list, new BFrameContext(BColor.White));
+            }
+
+            void Fill(BColor color)
+            {
+                for (int y = 0; y < bitmap.Height; y++)
+                {
+                    for (int x = 0; x < bitmap.Width; x++)
+                        bitmap.SetPixel(x, y, color);
+                }
+            }
+
+            void AssertReads(int width, int height, BColor color)
+            {
+                using BBitmap pixels = read(surface);
+                Equal((width, height), (pixels.Width, pixels.Height));
+                Equal(color, pixels.GetPixel(0, 0));
+                Equal(color, pixels.GetPixel(width - 1, height - 1));
+            }
         }));
     }
 

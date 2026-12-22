@@ -9,16 +9,15 @@ namespace Broiler.Graphics.Android;
 /// An off-screen Android surface backed by an EGL pbuffer.
 /// </summary>
 /// <remarks>
-/// This is the headless path: it backs <see cref="IBroilerRenderer.RenderToImage"/> and gives tests
-/// and capture tooling a real GPU round-trip without a window. The on-screen path is
-/// <see cref="AndroidOpenGlEsWindowSurface"/>.
+/// This is the headless path: it gives tests and capture tooling a real GPU round-trip without a
+/// window, and backs <see cref="IBroilerRenderer.RenderToImage"/> if the options ask for one. The
+/// on-screen path is <see cref="AndroidOpenGlEsWindowSurface"/>.
 /// </remarks>
 public sealed class AndroidOpenGlEsSurface : IAndroidPresentSurface
 {
     private readonly AndroidOpenGlEsRendererOptions _options;
     private BSurfaceDescriptor _descriptor;
     private AndroidOpenGlEsSession? _session;
-    private BBitmap? _lastFrame;
     private readonly BCpuFrameBuffer _cpuFrame = new();
 
     private string _diagnostic = "OpenGL ES presentation has not been initialized.";
@@ -27,7 +26,7 @@ public sealed class AndroidOpenGlEsSurface : IAndroidPresentSurface
     internal AndroidOpenGlEsSurface(BSurfaceDescriptor descriptor, AndroidOpenGlEsRendererOptions options)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
-        _descriptor = AndroidSurfaceGeometry.Validate(descriptor);
+        _descriptor = descriptor.Validated();
         TryCreateSession();
     }
 
@@ -58,9 +57,8 @@ public sealed class AndroidOpenGlEsSurface : IAndroidPresentSurface
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        _descriptor = AndroidSurfaceGeometry.Validate(_descriptor with { Size = size, DpiScale = dpiScale });
-        _lastFrame?.Dispose();
-        _lastFrame = null;
+        _descriptor = (_descriptor with { Size = size, DpiScale = dpiScale }).Validated();
+        _cpuFrame.Forget();
 
         _session?.Dispose();
         _session = null;
@@ -72,14 +70,14 @@ public sealed class AndroidOpenGlEsSurface : IAndroidPresentSurface
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(bitmap);
 
-        bitmap.CopyTo(ref _lastFrame);
+        _cpuFrame.Keep(bitmap);
 
         if (_session is null)
             return;
 
         try
         {
-            _session.Present(bitmap, PixelWidth, PixelHeight, vsync);
+            _session.Present(bitmap, _descriptor.PixelWidth, _descriptor.PixelHeight, vsync);
             _diagnostic = "Presented through EGL/OpenGL ES (pbuffer). " + _session.DriverInfo.ToDiagnosticString();
         }
         catch (Exception exception) when (exception is not BDeviceLostException && _options.AllowCpuFallbackWhenOpenGlUnavailable)
@@ -96,22 +94,19 @@ public sealed class AndroidOpenGlEsSurface : IAndroidPresentSurface
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        if (_session is not null && _options.EnableGpuReadbackForRenderToImage)
+        if (_session is { HasFrame: true } && (_options.EnableGpuReadbackForRenderToImage || !_cpuFrame.HasFrame))
         {
             try
             {
                 return _session.ReadToBitmap();
             }
-            catch (Exception exception) when (_options.AllowCpuFallbackWhenOpenGlUnavailable && _lastFrame is not null)
+            catch (Exception exception) when (_options.AllowCpuFallbackWhenOpenGlUnavailable && _cpuFrame.HasFrame)
             {
                 _diagnostic = "OpenGL ES readback failed; returning the CPU frame. " + exception.Message;
             }
         }
 
-        if (_lastFrame is not null)
-            return _lastFrame.Copy();
-
-        return new BBitmap(PixelWidth, PixelHeight);
+        return _cpuFrame.CopyFrame() ?? new BBitmap(_descriptor.PixelWidth, _descriptor.PixelHeight);
     }
 
     public void Dispose()
@@ -122,12 +117,7 @@ public sealed class AndroidOpenGlEsSurface : IAndroidPresentSurface
         _disposed = true;
         _cpuFrame.Dispose();
         _session?.Dispose();
-        _lastFrame?.Dispose();
     }
-
-    private int PixelWidth => AndroidSurfaceGeometry.ToPixels(_descriptor.Size.Width, _descriptor.DpiScale);
-
-    private int PixelHeight => AndroidSurfaceGeometry.ToPixels(_descriptor.Size.Height, _descriptor.DpiScale);
 
     private void TryCreateSession()
     {
@@ -137,7 +127,7 @@ public sealed class AndroidOpenGlEsSurface : IAndroidPresentSurface
             return;
         }
 
-        if (AndroidOpenGlEsSession.TryCreatePbuffer(PixelWidth, PixelHeight, out AndroidOpenGlEsSession? session, out string diagnostic))
+        if (AndroidOpenGlEsSession.TryCreateOffscreen(out AndroidOpenGlEsSession? session, out string diagnostic))
         {
             _session = session;
             _diagnostic = diagnostic;

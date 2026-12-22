@@ -28,10 +28,6 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
     private IntPtr _wmDeleteWindow;
     private LinuxOpenGlCpuPresentSession? _session;
     private BSurfaceDescriptor _descriptor;
-    private BBitmap? _lastFrame;
-
-    // The GPU drew the last frame from its commands, so the CPU has no copy of it.
-    private bool _frameIsOnGpuOnly;
     private readonly BCpuFrameBuffer _cpuFrame = new();
 
     private string _diagnostic = "X11/EGL window surface has not been initialized.";
@@ -46,7 +42,7 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _title = string.IsNullOrWhiteSpace(title) ? DefaultTitle : title;
-        _descriptor = ValidateDescriptor(descriptor);
+        _descriptor = descriptor.Validated();
         CreateWindowAndSession();
     }
 
@@ -95,15 +91,13 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
             return false;
         }
 
-        if (!LinuxOpenGlNativeReplay.TryCreatePlan(renderList, _descriptor, frameContext, out LinuxOpenGlNativeReplayPlan? plan, out diagnostic) || plan is null)
+        if (!LinuxOpenGlNativeReplay.TryCreatePlan(renderList, _descriptor, frameContext, out LinuxOpenGlNativeReplayPlan? plan, out diagnostic))
             return false;
 
         try
         {
-            _lastFrame?.Dispose();
-            _lastFrame = null;
-            _session.ReplayNative(plan, PixelWidth, PixelHeight, vsync);
-            _frameIsOnGpuOnly = true;
+            _session.ReplayNative(plan, _descriptor.PixelWidth, _descriptor.PixelHeight, vsync);
+            _cpuFrame.Forget();
             _diagnostic = "Presented through X11/EGL/OpenGL native command replay. " + diagnostic + " " + _session.DriverInfo.ToDiagnosticString();
             return true;
         }
@@ -120,10 +114,10 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
     public void Resize(BSize size, double dpiScale)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        _descriptor = ValidateDescriptor(_descriptor with { Size = size, DpiScale = dpiScale });
+        _descriptor = (_descriptor with { Size = size, DpiScale = dpiScale }).Validated();
         if (_window != IntPtr.Zero)
         {
-            LinuxX11Native.ResizeWindow(_display, _window, (uint)PixelWidth, (uint)PixelHeight);
+            LinuxX11Native.ResizeWindow(_display, _window, (uint)_descriptor.PixelWidth, (uint)_descriptor.PixelHeight);
             LinuxX11Native.Flush(_display);
         }
     }
@@ -157,7 +151,7 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
 
         x = winX;
         y = winY;
-        inside = winX >= 0 && winY >= 0 && winX < PixelWidth && winY < PixelHeight;
+        inside = winX >= 0 && winY >= 0 && winX < _descriptor.PixelWidth && winY < _descriptor.PixelHeight;
         return true;
     }
 
@@ -184,13 +178,12 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(bitmap);
 
-        bitmap.CopyTo(ref _lastFrame);
-        _frameIsOnGpuOnly = false;
+        _cpuFrame.Keep(bitmap);
 
         if (BWindowSession.TryPresent(
             ref _session,
-            () => LinuxOpenGlCpuPresentSession.CreateX11Window(_display, _window, PixelWidth, PixelHeight),
-            session => session.Present(bitmap, PixelWidth, PixelHeight, vsync),
+            () => LinuxOpenGlCpuPresentSession.CreateX11Window(_display, _window),
+            session => session.Present(bitmap, _descriptor.PixelWidth, _descriptor.PixelHeight, vsync),
             out Exception? failure))
         {
             _diagnostic = "Presented through X11/EGL/OpenGL. " + _session.DriverInfo.ToDiagnosticString();
@@ -206,22 +199,20 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        if (_session is not null && (_options.EnableGpuReadbackForRenderToImage || _frameIsOnGpuOnly))
+        // A frame that the GPU drew itself is only there.
+        if (_session is { HasFrame: true } && (_options.EnableGpuReadbackForRenderToImage || !_cpuFrame.HasFrame))
         {
             try
             {
                 return _session.ReadToBitmap();
             }
-            catch (Exception exception) when (_options.AllowCpuFallbackWhenOpenGlUnavailable && _lastFrame is not null)
+            catch (Exception exception) when (_options.AllowCpuFallbackWhenOpenGlUnavailable && _cpuFrame.HasFrame)
             {
                 _diagnostic = "X11/EGL/OpenGL readback failed; returning CPU-present fallback. " + exception.Message;
             }
         }
 
-        if (_lastFrame is not null)
-            return _lastFrame.Copy();
-
-        return new BBitmap(PixelWidth, PixelHeight);
+        return _cpuFrame.CopyFrame() ?? new BBitmap(_descriptor.PixelWidth, _descriptor.PixelHeight);
     }
 
     public void Dispose()
@@ -232,7 +223,6 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
         _disposed = true;
         _cpuFrame.Dispose();
         _session?.Dispose();
-        _lastFrame?.Dispose();
 
         if (_display != IntPtr.Zero && _window != IntPtr.Zero)
             LinuxX11Native.DestroyWindow(_display, _window);
@@ -261,8 +251,8 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
                 root,
                 0,
                 0,
-                (uint)PixelWidth,
-                (uint)PixelHeight,
+                (uint)_descriptor.PixelWidth,
+                (uint)_descriptor.PixelHeight,
                 0,
                 LinuxX11Native.BlackPixel(_display, screen),
                 LinuxX11Native.WhitePixel(_display, screen));
@@ -281,7 +271,7 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
             LinuxX11Native.MapWindow(_display, _window);
             LinuxX11Native.Flush(_display);
             TryFocusWindow();
-            _session = LinuxOpenGlCpuPresentSession.CreateX11Window(_display, _window, PixelWidth, PixelHeight);
+            _session = LinuxOpenGlCpuPresentSession.CreateX11Window(_display, _window);
             _diagnostic = "Created X11/EGL/OpenGL window surface. " + _session.DriverInfo.ToDiagnosticString();
         }
         catch (Exception exception)
@@ -332,9 +322,8 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
             return;
         }
 
-        _descriptor = ValidateDescriptor(_descriptor with { Size = logicalSize });
-        _lastFrame?.Dispose();
-        _lastFrame = null;
+        _descriptor = (_descriptor with { Size = logicalSize }).Validated();
+        _cpuFrame.Forget();
     }
 
     /// <summary>The window's title, as the window manager currently has it.</summary>
@@ -443,31 +432,4 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
         _window = IntPtr.Zero;
         _display = IntPtr.Zero;
     }
-
-    private int PixelWidth => ToPixelDimension(_descriptor.Size.Width, _descriptor.DpiScale, nameof(Size));
-
-    private int PixelHeight => ToPixelDimension(_descriptor.Size.Height, _descriptor.DpiScale, nameof(Size));
-
-    private static BSurfaceDescriptor ValidateDescriptor(BSurfaceDescriptor descriptor)
-    {
-        if (!IsPositiveFinite(descriptor.Size.Width) || !IsPositiveFinite(descriptor.Size.Height))
-            throw new ArgumentOutOfRangeException(nameof(descriptor), "Surface size must be positive and finite.");
-
-        return descriptor with
-        {
-            DpiScale = IsPositiveFinite(descriptor.DpiScale) ? descriptor.DpiScale : 1.0,
-        };
-    }
-
-    private static int ToPixelDimension(double dip, double dpiScale, string name)
-    {
-        double pixels = Math.Ceiling(dip * dpiScale);
-        if (pixels <= 0 || pixels > int.MaxValue)
-            throw new ArgumentOutOfRangeException(name, "Surface pixel dimensions are outside the supported range.");
-
-        return (int)pixels;
-    }
-
-    private static bool IsPositiveFinite(double value) =>
-        value > 0 && !double.IsNaN(value) && !double.IsInfinity(value);
 }

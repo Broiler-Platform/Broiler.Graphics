@@ -16,9 +16,9 @@ namespace Broiler.Graphics.Android;
 /// than show a stale frame.
 /// </param>
 /// <param name="EnableGpuReadbackForRenderToImage">
-/// Read pixels back from the GPU for <see cref="IBroilerRenderer.RenderToImage"/> rather than
-/// returning the CPU frame that was uploaded. Readback exercises the real pipeline, which is what
-/// makes it useful as a presentation check.
+/// Send the picture of <see cref="IBroilerRenderer.RenderToImage"/> through the GPU and read it back,
+/// and read a surface's frame from there too. The pixels are the same as the CPU has already, so this
+/// is a check that presentation works, and it starts OpenGL ES for every picture.
 /// </param>
 /// <param name="PreferRgbaWindowFormat">
 /// Ask the native window for an RGBA_8888 buffer geometry. Leave it on unless the host has already
@@ -27,7 +27,7 @@ namespace Broiler.Graphics.Android;
 public sealed record AndroidOpenGlEsRendererOptions(
     bool TryCreateEglContext = true,
     bool AllowCpuFallbackWhenOpenGlUnavailable = true,
-    bool EnableGpuReadbackForRenderToImage = true,
+    bool EnableGpuReadbackForRenderToImage = false,
     bool PreferRgbaWindowFormat = true)
 {
     public static AndroidOpenGlEsRendererOptions Default { get; } = new();

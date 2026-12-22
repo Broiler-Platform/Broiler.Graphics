@@ -37,7 +37,10 @@ public sealed class AndroidOpenGlEsRenderer : IBroilerRenderer
     public static IReadOnlyList<AndroidNativeLibraryStatus> CheckDependencies() =>
         AndroidGraphicsDependencies.CheckPresentationBaseline();
 
-    /// <summary>Creates an off-screen surface. Used by <see cref="RenderToImage"/> and by tests.</summary>
+    /// <summary>
+    /// Creates an off-screen surface. Used by tests, and by <see cref="RenderToImage"/> if the options
+    /// ask for the GPU.
+    /// </summary>
     public IBroilerSurface CreateSurface(BSurfaceDescriptor descriptor)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -91,6 +94,10 @@ public sealed class AndroidOpenGlEsRenderer : IBroilerRenderer
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(renderList);
+
+        // The CPU renderer draws the same picture, unless the host wants to see OpenGL ES work, or fail.
+        if (!_options.EnableGpuReadbackForRenderToImage && _options.AllowCpuFallbackWhenOpenGlUnavailable)
+            return _cpuRenderer.RenderToImage(renderList, descriptor, frameContext);
 
         using AndroidOpenGlEsSurface surface = new(descriptor, _options);
         Render(surface, renderList, frameContext);

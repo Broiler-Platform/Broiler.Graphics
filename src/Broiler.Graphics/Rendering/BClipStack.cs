@@ -25,6 +25,9 @@ internal readonly record struct BPixelBox(int MinX, int MinY, int MaxX, int MaxY
     public static BPixelBox Touching(double left, double top, double right, double bottom) =>
         new((int)Math.Floor(left), (int)Math.Floor(top), (int)(Math.Ceiling(right) - 1), (int)(Math.Ceiling(bottom) - 1));
 
+    /// <inheritdoc cref="Touching(double, double, double, double)"/>
+    public static BPixelBox Touching(RectangleF area) => Touching(area.Left, area.Top, area.Right, area.Bottom);
+
     /// <summary>
     /// The pixels whose centres a rectangle contains: exactly those, by the comparisons
     /// <see cref="RectangleF.Contains(float, float)"/> makes.

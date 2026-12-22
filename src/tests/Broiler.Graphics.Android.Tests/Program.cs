@@ -1,3 +1,4 @@
+using Broiler.Graphics.Color;
 using Broiler.Graphics.Geometry;
 using Broiler.Graphics.Imaging;
 using Broiler.Graphics.Rendering;
@@ -11,12 +12,13 @@ using System.Reflection;
 namespace Broiler.Graphics.Android.Tests;
 
 /// <summary>
-/// Covers the parts of the Android presentation backend that run without a GPU: geometry, pixel
-/// orientation, EGL attribute construction, the dependency probe, and the surface state machine.
+/// Covers the parts of the Android presentation backend that run without a GPU: EGL attribute
+/// construction, the dependency probe, and the surface state machine.
 ///
 /// What it deliberately does not cover is the native path — creating a context, uploading a
-/// texture, blitting, and reading pixels back all need a real EGL implementation. Those belong to
-/// the phase A1 hardware gate in the root roadmap and cannot be asserted here.
+/// texture, blitting, which also turns the picture the right way up, and reading pixels back all
+/// need a real EGL implementation. Those belong to the phase A1 hardware gate in the root roadmap
+/// and cannot be asserted here.
 /// </summary>
 internal static class Program
 {
@@ -24,12 +26,6 @@ internal static class Program
     {
         var tests = new List<(string Name, Action Body)>
         {
-            ("surface geometry scales logical size by density", GeometryScalesByDensity),
-            ("surface geometry repairs a bad density", GeometryRepairsBadDensity),
-            ("surface geometry rejects a non-positive size", GeometryRejectsBadSize),
-            ("pixel conversion round-trips through bottom-up order", PixelConversionRoundTrips),
-            ("pixel conversion actually flips rows", PixelConversionFlipsRows),
-            ("pixel conversion rejects a mismatched buffer", PixelConversionRejectsMismatch),
             ("egl constants match the android values", EglConstantsMatchAndroid),
             ("a lost context is a lost device whichever call reports it", LostContextIsLostDevice),
             ("gles entry points are the es3 blit set", GlesEntryPointsAreEs3),
@@ -40,13 +36,15 @@ internal static class Program
             ("window surface rejects a null native window", WindowSurfaceRejectsNullWindow),
             ("renderer rejects a foreign surface", RendererRejectsForeignSurface),
             ("renderer disposes cleanly without a gpu", RendererDisposesWithoutGpu),
+            ("strict render-to-image needs a gpu", StrictRenderToImageNeedsGpu),
             ("android backend avoids android sdk references", BackendAvoidsAndroidSdkReferences),
             ("fallback font list covers android system fonts", FallbackFontCoversAndroid),
         };
 
         Broiler.Graphics.Tests.Shared.CpuPresentationTests.Register(tests, "Android pbuffer",
             () => new AndroidOpenGlEsRenderer(NoGpuOptions()),
-            surface => ((AndroidOpenGlEsSurface)surface).ReadToBitmap());
+            surface => ((AndroidOpenGlEsSurface)surface).ReadToBitmap(),
+            (surface, bitmap) => ((AndroidOpenGlEsSurface)surface).Present(bitmap, vsync: true));
 
         int failures = 0;
         foreach ((string name, Action body) in tests)
@@ -68,70 +66,6 @@ internal static class Program
             ? $"All {tests.Count} Android graphics tests passed."
             : $"{failures} of {tests.Count} Android graphics tests failed.");
         return failures;
-    }
-
-    // ---- geometry -----------------------------------------------------------------------------
-
-    private static void GeometryScalesByDensity()
-    {
-        AssertEqual(200, AndroidSurfaceGeometry.ToPixels(100, 2.0), "A 2x density doubles the pixel size.");
-        AssertEqual(100, AndroidSurfaceGeometry.ToPixels(100, 1.0), "A 1x density is unchanged.");
-
-        // Fractional densities are the norm on Android (2.625 on many phones); rounding down would
-        // leave a row of unpainted pixels at the edge of the surface.
-        AssertEqual(263, AndroidSurfaceGeometry.ToPixels(100, 2.625), "A fractional density rounds up.");
-    }
-
-    private static void GeometryRepairsBadDensity()
-    {
-        BSurfaceDescriptor repaired = AndroidSurfaceGeometry.Validate(
-            new BSurfaceDescriptor(new BSize(320, 480), 0));
-        AssertEqual(1.0, repaired.DpiScale, "A zero density is corrected to 1.0 rather than producing a zero-sized texture.");
-
-        BSurfaceDescriptor nan = AndroidSurfaceGeometry.Validate(
-            new BSurfaceDescriptor(new BSize(320, 480), double.NaN));
-        AssertEqual(1.0, nan.DpiScale, "A NaN density is corrected to 1.0.");
-    }
-
-    private static void GeometryRejectsBadSize()
-    {
-        AssertThrows<ArgumentOutOfRangeException>(
-            () => AndroidSurfaceGeometry.Validate(new BSurfaceDescriptor(new BSize(0, 480), 1.0)),
-            "A zero width is rejected.");
-        AssertThrows<ArgumentOutOfRangeException>(
-            () => AndroidSurfaceGeometry.Validate(new BSurfaceDescriptor(new BSize(320, double.PositiveInfinity), 1.0)),
-            "An infinite height is rejected.");
-    }
-
-    // ---- pixel orientation --------------------------------------------------------------------
-
-    private static void PixelConversionRoundTrips()
-    {
-        using BBitmap source = CreateGradient(4, 3);
-        byte[] bottomUp = AndroidGlesPixelConversion.ToBottomUpRgba(source);
-        using BBitmap roundTripped = AndroidGlesPixelConversion.FromBottomUpRgba(4, 3, bottomUp);
-
-        AssertTrue(source.Rgba.SequenceEqual(roundTripped.Rgba), "Converting to bottom-up and back is lossless.");
-    }
-
-    private static void PixelConversionFlipsRows()
-    {
-        // Broiler bitmaps are top-down; GL textures and glReadPixels are bottom-up. Getting this
-        // wrong renders the whole frame upside down, which no other assertion would catch.
-        using BBitmap source = CreateGradient(2, 2);
-        byte[] bottomUp = AndroidGlesPixelConversion.ToBottomUpRgba(source);
-
-        int rowBytes = 2 * BPixelBuffer.BytesPerPixel;
-        AssertTrue(
-            source.Rgba.Slice(0, rowBytes).SequenceEqual(bottomUp.AsSpan(rowBytes, rowBytes)),
-            "The first source row becomes the last row of the bottom-up buffer.");
-    }
-
-    private static void PixelConversionRejectsMismatch()
-    {
-        AssertThrows<ArgumentException>(
-            () => AndroidGlesPixelConversion.FromBottomUpRgba(4, 4, new byte[8]),
-            "A buffer that does not match the dimensions is rejected.");
     }
 
     // ---- native contract ----------------------------------------------------------------------
@@ -291,6 +225,26 @@ internal static class Program
         AssertThrows<ArgumentException>(
             () => renderer.Render(foreign, new BRenderList(), BFrameContext.Default),
             "A surface from another renderer is rejected.");
+    }
+
+    /// <summary>The picture does not depend on the GPU, but a strict host is still told if there is none.</summary>
+    private static void StrictRenderToImageNeedsGpu()
+    {
+        using AndroidOpenGlEsRenderer lenient = new();
+        using AndroidOpenGlEsSurface surface = (AndroidOpenGlEsSurface)lenient.CreateSurface(Descriptor(4, 4, 1.0));
+        using AndroidOpenGlEsRenderer strict = new(new AndroidOpenGlEsRendererOptions(AllowCpuFallbackWhenOpenGlUnavailable: false));
+
+        // Mesa's development files are enough to start the backend on a desktop.
+        if (surface.IsGpuBacked)
+            Draw();
+        else
+            AssertThrows<AndroidOpenGlEsException>(Draw, "Without the fallback a missing GPU is reported.");
+
+        void Draw()
+        {
+            using BBitmap image = strict.RenderToImage(new BRenderList(), Descriptor(4, 4, 1.0), new BFrameContext(BColor.Red));
+            AssertEqual(BColor.Red, image.GetPixel(3, 3), "A strict host with a GPU gets the picture.");
+        }
     }
 
     private static void RendererDisposesWithoutGpu()

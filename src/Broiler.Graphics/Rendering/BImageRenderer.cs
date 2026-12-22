@@ -272,7 +272,7 @@ public sealed class BImageRenderer : IBroilerRenderer
         if (!IsDrawable(rect))
             return;
 
-        canvas.DrawRectangleStroke(rect, command.Color, (float)Math.Max(1.0, command.Thickness * CurrentAverageScale(state)));
+        canvas.DrawRectangleStroke(rect, command.Color, BRenderGeometry.ToDeviceStroke(state.Effective, command.Thickness));
     }
 
     private static void FillRoundedRect(BCanvas canvas, BRenderCommand.FillRoundedRect command, ReplayState state)
@@ -314,7 +314,7 @@ public sealed class BImageRenderer : IBroilerRenderer
         if (!command.Image.IsValid || !_images.TryGetValue(command.Image.Handle.Id, out BBitmap? image))
             throw new ArgumentException($"Image #{command.Image.Handle.Id} was not created by this renderer.", nameof(command));
 
-        RectangleF source = ToRectangleF(command.Source);
+        RectangleF source = BRenderGeometry.ToRectangleF(command.Source);
         if (!IsDrawable(source))
             source = new RectangleF(0, 0, image.Width, image.Height);
 
@@ -516,20 +516,10 @@ public sealed class BImageRenderer : IBroilerRenderer
     }
 
     private static RectangleF TransformRect(BRect rect, ReplayState state) =>
-        ToRectangleF(BRenderGeometry.ToDeviceAabb(state.Effective, rect));
+        BRenderGeometry.ToDeviceRectangle(state.Effective, rect);
 
     private static double CurrentAverageScale(ReplayState state) =>
         BRenderGeometry.AverageScale(state.Effective);
 
-    private static RectangleF ToRectangleF(BRect rect) =>
-        new((float)rect.X, (float)rect.Y, (float)rect.Width, (float)rect.Height);
-
-    private static bool IsDrawable(RectangleF rect) =>
-        rect.Width > 0
-        && rect.Height > 0
-        && float.IsFinite(rect.X)
-        && float.IsFinite(rect.Y)
-        && float.IsFinite(rect.Width)
-        && float.IsFinite(rect.Height);
-
+    private static bool IsDrawable(RectangleF rect) => BRenderGeometry.IsDrawable(rect);
 }

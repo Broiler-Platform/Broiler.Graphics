@@ -11,10 +11,6 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
     private readonly LinuxOpenGlRendererOptions _options;
     private BSurfaceDescriptor _descriptor;
     private LinuxOpenGlCpuPresentSession? _session;
-    private BBitmap? _lastFrame;
-
-    // The GPU drew the last frame from its commands, so the CPU has no copy of it.
-    private bool _frameIsOnGpuOnly;
     private readonly BCpuFrameBuffer _cpuFrame = new();
 
     private string _diagnostic = "OpenGL presentation has not been initialized.";
@@ -23,7 +19,7 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
     internal LinuxOpenGlSurface(BSurfaceDescriptor descriptor, LinuxOpenGlRendererOptions options)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
-        _descriptor = ValidateDescriptor(descriptor);
+        _descriptor = descriptor.Validated();
         TryCreateSession();
     }
 
@@ -66,15 +62,13 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
             return false;
         }
 
-        if (!LinuxOpenGlNativeReplay.TryCreatePlan(renderList, _descriptor, frameContext, out LinuxOpenGlNativeReplayPlan? plan, out diagnostic) || plan is null)
+        if (!LinuxOpenGlNativeReplay.TryCreatePlan(renderList, _descriptor, frameContext, out LinuxOpenGlNativeReplayPlan? plan, out diagnostic))
             return false;
 
         try
         {
-            _lastFrame?.Dispose();
-            _lastFrame = null;
-            _session.ReplayNative(plan, PixelWidth, PixelHeight, vsync);
-            _frameIsOnGpuOnly = true;
+            _session.ReplayNative(plan, _descriptor.PixelWidth, _descriptor.PixelHeight, vsync);
+            _cpuFrame.Forget();
             _diagnostic = "Presented through OpenGL native command replay. " + diagnostic + " " + _session.DriverInfo.ToDiagnosticString();
             return true;
         }
@@ -82,7 +76,7 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
         {
             diagnostic = "OpenGL native command replay failed; using CPU-present fallback. " + exception.Message;
             _diagnostic = diagnostic;
-            RecreateSession(disableOnFailure: true);
+            DropSession();
             return false;
         }
     }
@@ -90,11 +84,9 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
     public void Resize(BSize size, double dpiScale)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        _descriptor = ValidateDescriptor(_descriptor with { Size = size, DpiScale = dpiScale });
-        _lastFrame?.Dispose();
-        _lastFrame = null;
-        _frameIsOnGpuOnly = false;
-        RecreateSession();
+        _descriptor = (_descriptor with { Size = size, DpiScale = dpiScale }).Validated();
+        _cpuFrame.Forget();
+        TryCreateSession();
     }
 
     public void Present(BBitmap bitmap, bool vsync)
@@ -102,21 +94,20 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(bitmap);
 
-        bitmap.CopyTo(ref _lastFrame);
-        _frameIsOnGpuOnly = false;
+        _cpuFrame.Keep(bitmap);
 
         if (_session is null)
             return;
 
         try
         {
-            _session.Present(bitmap, PixelWidth, PixelHeight, vsync);
+            _session.Present(bitmap, _descriptor.PixelWidth, _descriptor.PixelHeight, vsync);
             _diagnostic = "Presented through EGL/OpenGL. " + _session.DriverInfo.ToDiagnosticString();
         }
         catch (Exception exception) when (_options.AllowCpuFallbackWhenOpenGlUnavailable)
         {
             _diagnostic = "OpenGL present failed; using CPU-present fallback. " + exception.Message;
-            RecreateSession(disableOnFailure: true);
+            DropSession();
         }
     }
 
@@ -124,22 +115,20 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        if (_session is not null && (_options.EnableGpuReadbackForRenderToImage || _frameIsOnGpuOnly))
+        // A frame that the GPU drew itself is only there.
+        if (_session is { HasFrame: true } && (_options.EnableGpuReadbackForRenderToImage || !_cpuFrame.HasFrame))
         {
             try
             {
                 return _session.ReadToBitmap();
             }
-            catch (Exception exception) when (_options.AllowCpuFallbackWhenOpenGlUnavailable && _lastFrame is not null)
+            catch (Exception exception) when (_options.AllowCpuFallbackWhenOpenGlUnavailable && _cpuFrame.HasFrame)
             {
                 _diagnostic = "OpenGL readback failed; returning CPU-present fallback. " + exception.Message;
             }
         }
 
-        if (_lastFrame is not null)
-            return _lastFrame.Copy();
-
-        return new BBitmap(PixelWidth, PixelHeight);
+        return _cpuFrame.CopyFrame() ?? new BBitmap(_descriptor.PixelWidth, _descriptor.PixelHeight);
     }
 
     public void Dispose()
@@ -150,14 +139,11 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
         _disposed = true;
         _cpuFrame.Dispose();
         _session?.Dispose();
-        _lastFrame?.Dispose();
     }
 
     private void TryCreateSession()
     {
-        _session?.Dispose();
-        _session = null;
-
+        DropSession();
         if (!_options.TryCreateEglContext)
         {
             _diagnostic = "EGL/OpenGL context creation is disabled by renderer options.";
@@ -173,7 +159,7 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
             return;
         }
 
-        if (LinuxOpenGlCpuPresentSession.TryCreatePbuffer(PixelWidth, PixelHeight, out LinuxOpenGlCpuPresentSession? session, out string diagnostic))
+        if (LinuxOpenGlCpuPresentSession.TryCreateOffscreen(out LinuxOpenGlCpuPresentSession? session, out string diagnostic))
         {
             _session = session;
             _diagnostic = diagnostic;
@@ -185,41 +171,9 @@ public sealed class LinuxOpenGlSurface : ILinuxOpenGlPresentSurface
             throw new LinuxOpenGlException(diagnostic);
     }
 
-    private void RecreateSession(bool disableOnFailure = false)
+    private void DropSession()
     {
         _session?.Dispose();
         _session = null;
-
-        if (disableOnFailure)
-            return;
-
-        TryCreateSession();
     }
-
-    private int PixelWidth => ToPixelDimension(_descriptor.Size.Width, _descriptor.DpiScale, nameof(Size));
-
-    private int PixelHeight => ToPixelDimension(_descriptor.Size.Height, _descriptor.DpiScale, nameof(Size));
-
-    private static BSurfaceDescriptor ValidateDescriptor(BSurfaceDescriptor descriptor)
-    {
-        if (!IsPositiveFinite(descriptor.Size.Width) || !IsPositiveFinite(descriptor.Size.Height))
-            throw new ArgumentOutOfRangeException(nameof(descriptor), "Surface size must be positive and finite.");
-
-        return descriptor with
-        {
-            DpiScale = IsPositiveFinite(descriptor.DpiScale) ? descriptor.DpiScale : 1.0,
-        };
-    }
-
-    private static int ToPixelDimension(double dip, double dpiScale, string name)
-    {
-        double pixels = Math.Ceiling(dip * dpiScale);
-        if (pixels <= 0 || pixels > int.MaxValue)
-            throw new ArgumentOutOfRangeException(name, "Surface pixel dimensions are outside the supported range.");
-
-        return (int)pixels;
-    }
-
-    private static bool IsPositiveFinite(double value) =>
-        value > 0 && !double.IsNaN(value) && !double.IsInfinity(value);
 }
