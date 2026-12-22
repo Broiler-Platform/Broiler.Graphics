@@ -1,35 +1,79 @@
 using System;
-using System.Collections.Generic;
 using static Broiler.Graphics.Text.FontBinaryReader;
 
 namespace Broiler.Graphics.Text;
 
-/// <summary>Chooses and decodes TrueType character-to-glyph mappings.</summary>
-internal sealed class TrueTypeCmap(byte[] data, uint tableOffset)
+/// <summary>A font's character map, its <c>cmap</c> table: the glyph of every character it has.</summary>
+/// <remarks>
+/// The table lists ranges of characters, and a Japanese font can have 10,000 of them. They are laid
+/// out here once, as blocks of 256 glyphs, so that finding a character is a matter of nanoseconds in
+/// every font, and no caller needs to remember what it found.
+/// </remarks>
+internal sealed class TrueTypeCmap
 {
-    private readonly byte[] _data = data;
+    private const int LastCodepoint = 0x10FFFF;
 
-    private int ReadUInt16(uint offset) => ReadU16(_data, (int)offset);
-    private int ReadInt16(uint offset) => (short)ReadU16(_data, (int)offset);
+    private readonly byte[] _data;
 
-    internal CmapLookup? Parse()
+    /// <summary>
+    /// Glyphs by plane, by block of 256 characters and by character. A block is null when the font
+    /// has none of its characters.
+    /// </summary>
+    private readonly ushort[]?[]?[] _planes = new ushort[17][][];
+
+    /// <summary>
+    /// How many more characters are read. A sound table names each one once at most; ranges that
+    /// repeat each other, as a hostile font can have them, would keep the reader busy for minutes.
+    /// </summary>
+    private int _remaining = LastCodepoint + 1;
+
+    /// <param name="data">The font file.</param>
+    /// <param name="table">Where its <c>cmap</c> table is; 0 when it has none, which leaves the map empty.</param>
+    public TrueTypeCmap(byte[] data, uint table)
     {
-        uint cmap = tableOffset;
-        if (cmap == 0)
-            return null;
+        _data = data;
+        uint subtable = table == 0 ? 0 : ChooseSubtable(table);
+        if (subtable == 0)
+            return;
 
-        int numTables = ReadUInt16(cmap + 2);
+        switch (ReadUInt16(subtable))
+        {
+            case 0:
+                for (uint code = 0; code < 256; code++)
+                    Add(code, subtable + 6 + code < _data.Length ? _data[subtable + 6 + code] : 0u);
+                break;
+            case 4:
+                ReadSegments(subtable);
+                break;
+            case 6:
+                uint first = ReadUInt16(subtable + 6);
+                uint count = ReadUInt16(subtable + 8);
+                for (uint i = 0; i < count; i++)
+                    Add(first + i, ReadUInt16(subtable + 10 + (i * 2)));
+                break;
+            case 12:
+                ReadGroups(subtable);
+                break;
+        }
+    }
+
+    /// <summary>The glyph of a character, or 0 when the font has none for it.</summary>
+    public int Map(int codepoint) =>
+        codepoint is >= 0 and <= LastCodepoint && _planes[codepoint >> 16]?[(codepoint >> 8) & 0xFF] is { } block
+            ? block[codepoint & 0xFF]
+            : 0;
+
+    private uint ChooseSubtable(uint cmap)
+    {
+        int numTables = (int)ReadUInt16(cmap + 2);
         uint bestOffset = 0;
         int bestScore = -1;
         for (int i = 0; i < numTables; i++)
         {
             uint rec = cmap + 4 + (uint)(i * 8);
-            int platformId = ReadUInt16(rec);
-            int encodingId = ReadUInt16(rec + 2);
-            uint subOffset = cmap + ReadU32(_data, (int)rec + 4);
 
             // Prefer full Unicode (3,10) > BMP Unicode (3,1) > Unicode (0,*) > symbol (3,0).
-            int score = (platformId, encodingId) switch
+            int score = (ReadUInt16(rec), ReadUInt16(rec + 2)) switch
             {
                 (3, 10) => 5,
                 (0, 6) => 4,
@@ -42,128 +86,74 @@ internal sealed class TrueTypeCmap(byte[] data, uint tableOffset)
             if (score > bestScore)
             {
                 bestScore = score;
-                bestOffset = subOffset;
+                bestOffset = cmap + ReadUInt32(rec + 4);
             }
         }
 
-        if (bestOffset == 0)
-            return null;
-
-        int format = ReadUInt16(bestOffset);
-        return format switch
-        {
-            0 => ParseCmapFormat0(bestOffset),
-            4 => ParseCmapFormat4(bestOffset),
-            6 => ParseCmapFormat6(bestOffset),
-            12 => ParseCmapFormat12(bestOffset),
-            _ => null,
-        };
+        return bestOffset;
     }
 
-    private CmapLookup ParseCmapFormat0(uint offset)
+    /// <summary>Format 4: ranges of characters below U+FFFF.</summary>
+    private void ReadSegments(uint offset)
     {
-        var map = new Dictionary<int, int>(256);
-        for (int i = 0; i < 256; i++)
-            map[i] = _data[offset + 6 + i];
-        return new CmapLookup(map, null);
-    }
-
-    private CmapLookup ParseCmapFormat6(uint offset)
-    {
-        int first = ReadUInt16(offset + 6);
-        int count = ReadUInt16(offset + 8);
-        var map = new Dictionary<int, int>(count);
-        for (int i = 0; i < count; i++)
-            map[first + i] = ReadUInt16(offset + 10 + (uint)(i * 2));
-        return new CmapLookup(map, null);
-    }
-
-    private CmapLookup ParseCmapFormat4(uint offset)
-    {
-        int segCountX2 = ReadUInt16(offset + 6);
-        int segCount = segCountX2 / 2;
+        uint segCountX2 = ReadUInt16(offset + 6);
         uint endCodes = offset + 14;
-        uint startCodes = endCodes + (uint)segCountX2 + 2; // +2 reservedPad
-        uint idDeltas = startCodes + (uint)segCountX2;
-        uint idRangeOffsets = idDeltas + (uint)segCountX2;
+        uint startCodes = endCodes + segCountX2 + 2; // +2 reservedPad
+        uint idDeltas = startCodes + segCountX2;
+        uint idRangeOffsets = idDeltas + segCountX2;
 
-        var map = new Dictionary<int, int>();
-        for (int s = 0; s < segCount; s++)
+        for (uint s = 0; s + 1 < segCountX2; s += 2)
         {
-            int end = ReadUInt16(endCodes + (uint)(s * 2));
-            int start = ReadUInt16(startCodes + (uint)(s * 2));
-            int idDelta = ReadInt16(idDeltas + (uint)(s * 2));
-            int idRangeOffset = ReadUInt16(idRangeOffsets + (uint)(s * 2));
+            uint start = ReadUInt16(startCodes + s);
+            uint end = Math.Min(ReadUInt16(endCodes + s), 0xFFFE); // The last segment ends the table and maps nothing.
+            uint idDelta = ReadUInt16(idDeltas + s);
+            uint idRangeOffset = ReadUInt16(idRangeOffsets + s);
 
-            if (start == 0xFFFF)
-                continue;
-
-            for (int code = start; code <= end && code != 0xFFFF; code++)
+            for (uint code = start; code <= end && _remaining-- > 0; code++)
             {
-                int glyph;
-                if (idRangeOffset == 0)
+                uint glyph = code;
+                if (idRangeOffset != 0)
                 {
-                    glyph = (code + idDelta) & 0xFFFF;
-                }
-                else
-                {
-                    uint glyphAddr = idRangeOffsets + (uint)(s * 2) + (uint)idRangeOffset + (uint)((code - start) * 2);
-                    if (glyphAddr + 1 >= _data.Length)
+                    glyph = ReadUInt16(idRangeOffsets + s + idRangeOffset + ((code - start) * 2));
+                    if (glyph == 0)
                         continue;
-                    int g = ReadUInt16(glyphAddr);
-                    glyph = g == 0 ? 0 : (g + idDelta) & 0xFFFF;
                 }
-                if (glyph != 0)
-                    map[code] = glyph;
+
+                Add(code, (glyph + idDelta) & 0xFFFF);
             }
         }
-
-        return new CmapLookup(map, null);
     }
 
-    private CmapLookup ParseCmapFormat12(uint offset)
+    /// <summary>Format 12: ranges of any characters.</summary>
+    private void ReadGroups(uint offset)
     {
-        uint nGroups = ReadU32(_data, (int)offset + 12);
-        var groups = new List<(uint start, uint end, uint startGlyph)>((int)Math.Min(nGroups, 100000));
-        uint baseAddr = offset + 16;
-
-        for (uint i = 0; i < nGroups; i++)
+        uint count = ReadUInt32(offset + 12);
+        for (uint i = 0; i < count; i++)
         {
-            uint g = baseAddr + i * 12;
-
-            if (g + 12 > _data.Length)
+            uint group = offset + 16 + (i * 12);
+            if (group + 12L > _data.Length)
                 break;
 
-            uint startChar = ReadU32(_data, (int)g);
-            uint endChar = ReadU32(_data, (int)g + 4);
-            uint startGlyph = ReadU32(_data, (int)g + 8);
-
-            groups.Add((startChar, endChar, startGlyph));
+            uint start = ReadUInt32(group);
+            uint end = Math.Min(ReadUInt32(group + 4), LastCodepoint);
+            uint startGlyph = ReadUInt32(group + 8);
+            for (uint code = start; code <= end && _remaining-- > 0; code++)
+                Add(code, startGlyph + (code - start));
         }
-
-        return new CmapLookup(null, groups);
     }
 
-    /// <summary>Resolved cmap supporting either a sparse map or format-12 ranges.</summary>
-    internal sealed class CmapLookup(Dictionary<int, int>? map, List<(uint start, uint end, uint startGlyph)>? groups)
+    /// <summary>Notes the glyph of a character, unless an earlier range has given it one.</summary>
+    private void Add(uint codepoint, uint glyph)
     {
-        public int Map(int codepoint)
-        {
-            if (map != null)
-                return map.TryGetValue(codepoint, out int g) ? g : 0;
+        if (glyph is 0 or > 0xFFFF)
+            return;
 
-            if (groups != null)
-            {
-                uint cp = (uint)codepoint;
-
-                foreach (var (start, end, startGlyph) in groups)
-                {
-                    if (cp >= start && cp <= end)
-                        return (int)(startGlyph + (cp - start));
-                }
-            }
-
-            return 0;
-        }
+        ushort[]?[] plane = _planes[codepoint >> 16] ??= new ushort[256][];
+        ushort[] block = plane[(codepoint >> 8) & 0xFF] ??= new ushort[256];
+        if (block[codepoint & 0xFF] == 0)
+            block[codepoint & 0xFF] = (ushort)glyph;
     }
+
+    private uint ReadUInt16(uint offset) => (uint)ReadU16(_data, (int)offset);
+    private uint ReadUInt32(uint offset) => ReadU32(_data, (int)offset);
 }

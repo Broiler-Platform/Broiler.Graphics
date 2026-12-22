@@ -1,5 +1,4 @@
 using static Broiler.Graphics.Text.FontBinaryReader;
-using CmapLookup = Broiler.Graphics.Text.TrueTypeCmap.CmapLookup;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -45,9 +44,9 @@ public sealed class TrueTypeFont
     // have this table". The failure is therefore not a crash but a wrong render:
     // no ligatures, no mark positioning, or (for CFF) HasOutlines false and the
     // text drawn with the built-in block glyphs. ExecutionAndPublication keeps
-    // the parse once-only, and a null result stays cached instead of re-parsing
-    // on every call the way `_cmap ??= BuildCmap()` did for a font with no cmap.
-    private readonly Lazy<CmapLookup?> _cmap;
+    // the parse once-only, and a null result stays cached instead of being parsed
+    // for again on every call.
+    private readonly Lazy<TrueTypeCmap> _cmap;
     private readonly Lazy<GsubTable?> _gsub;
     private readonly Lazy<GposTable?> _gpos;
     private readonly Lazy<ClassDefTable?> _gdefClasses;
@@ -163,7 +162,7 @@ public sealed class TrueTypeFont
         // both of which are set above and never written again, and none of them
         // re-enters another accessor — so there is no lock-ordering hazard in
         // ExecutionAndPublication.
-        _cmap = new Lazy<CmapLookup?>(BuildCmap, LazyThreadSafetyMode.ExecutionAndPublication);
+        _cmap = new Lazy<TrueTypeCmap>(() => new TrueTypeCmap(_data, _tables.GetValueOrDefault("cmap")), LazyThreadSafetyMode.ExecutionAndPublication);
         _gsub = new Lazy<GsubTable?>(ParseGsubSafe, LazyThreadSafetyMode.ExecutionAndPublication);
         _gpos = new Lazy<GposTable?>(ParseGposSafe, LazyThreadSafetyMode.ExecutionAndPublication);
         _gdefClasses = new Lazy<ClassDefTable?>(ParseGdefClassesSafe, LazyThreadSafetyMode.ExecutionAndPublication);
@@ -220,7 +219,7 @@ public sealed class TrueTypeFont
     }
 
     /// <summary>Maps a Unicode code point to a glyph index (0 = .notdef / missing).</summary>
-    public int GetGlyphIndex(int codepoint) => _cmap.Value?.Map(codepoint) ?? 0;
+    public int GetGlyphIndex(int codepoint) => _cmap.Value.Map(codepoint);
 
     /// <summary>Horizontal advance for a glyph, in font design units.</summary>
     public int GetAdvanceWidth(int glyphIndex)
@@ -527,11 +526,6 @@ public sealed class TrueTypeFont
     }
 
     private static PointF Midpoint(PointF a, PointF b) => new((a.X + b.X) * 0.5f, (a.Y + b.Y) * 0.5f);
-
-    // ── cmap parsing ──────────────────────────────────────────────────────
-
-    private CmapLookup? BuildCmap() =>
-        new TrueTypeCmap(_data, _tables.GetValueOrDefault("cmap")).Parse();
 
     // ── Low-level readers (big-endian) ────────────────────────────────────
 
