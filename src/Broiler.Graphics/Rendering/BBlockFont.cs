@@ -1,3 +1,5 @@
+using System;
+
 namespace Broiler.Graphics.Rendering;
 
 /// <summary>Cached ASCII glyph patterns for hosts without usable fonts.</summary>
@@ -5,7 +7,13 @@ internal static class BBlockFont
 {
     private static readonly string[][] Patterns = BuildPatterns();
 
-    internal static string[] GetPattern(char character) => Patterns[character < 128 ? character : 0];
+    /// <summary>Stands for all characters without a pattern of their own, which look like a question mark.</summary>
+    internal const int Unknown = 0;
+
+    internal static string[] GetPattern(int codepoint) => Patterns[codepoint < 128 ? codepoint : Unknown];
+
+    /// <summary>How far each of the glyphs moves the pen.</summary>
+    internal static double GetAdvance(double size) => Math.Max(1.0, size * 0.62);
 
     private static string[][] BuildPatterns()
     {

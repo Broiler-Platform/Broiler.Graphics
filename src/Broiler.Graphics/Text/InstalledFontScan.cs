@@ -32,14 +32,26 @@ internal sealed class InstalledFontScan
     /// </summary>
     private const int MaxFilesScanned = 4096;
 
-    private static readonly Lazy<InstalledFontScan> LazyShared = new(Scan, isThreadSafe: true);
+    private static readonly Lazy<InstalledFontScan> LazyShared = new(
+        static () => new InstalledFontScan(FontDirectories().SelectMany(EnumerateFontFiles).Take(MaxFilesScanned)), isThreadSafe: true);
 
-    private readonly Dictionary<string, FaceFiles> _families;
+    private readonly Dictionary<string, FaceFiles> _families = new(StringComparer.OrdinalIgnoreCase);
 
-    private InstalledFontScan(Dictionary<string, FaceFiles> families)
+    /// <param name="files">The font files. Of two that have the same face, the first one counts.</param>
+    internal InstalledFontScan(IEnumerable<string> files)
     {
-        _families = families;
-        Families = [.. families.Keys.OrderBy(static family => family, StringComparer.OrdinalIgnoreCase)];
+        foreach (string file in files)
+        {
+            foreach (FontNameTable.FaceName face in FontNameTable.Read(file))
+            {
+                if (!_families.TryGetValue(face.Family, out FaceFiles? faces))
+                    _families.Add(face.Family, faces = new FaceFiles());
+
+                faces.Add(face, file);
+            }
+        }
+
+        Families = [.. _families.Keys.OrderBy(static family => family, StringComparer.OrdinalIgnoreCase)];
     }
 
     /// <summary>The process-wide scan, run once on first use.</summary>
@@ -47,6 +59,9 @@ internal sealed class InstalledFontScan
 
     /// <summary>Every family found, ordered by name.</summary>
     internal IReadOnlyList<string> Families { get; }
+
+    /// <summary>Where the faces of a family are, which has to be one of <see cref="Families"/>.</summary>
+    internal FaceFiles GetFaces(string family) => _families[family];
 
     /// <summary>The file holding the closest face this family has to the one asked for.</summary>
     internal bool TryResolve(string? family, bool bold, bool italic, out string path)
@@ -89,34 +104,6 @@ internal sealed class InstalledFontScan
         return faces.Pick(bold, italic)?.Index ?? 0;
 
         bool IsOfFamily(FontNameTable.FaceName name) => name.Family.Equals(family, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static InstalledFontScan Scan()
-    {
-        var families = new Dictionary<string, FaceFiles>(StringComparer.OrdinalIgnoreCase);
-        int budget = MaxFilesScanned;
-
-        foreach (string directory in FontDirectories())
-        {
-            foreach (string file in EnumerateFontFiles(directory))
-            {
-                if (budget-- <= 0)
-                    return new InstalledFontScan(families);
-
-                foreach (FontNameTable.FaceName face in FontNameTable.Read(file))
-                {
-                    if (!families.TryGetValue(face.Family, out FaceFiles? entry))
-                    {
-                        entry = new FaceFiles();
-                        families[face.Family] = entry;
-                    }
-
-                    entry.Add(face, file);
-                }
-            }
-        }
-
-        return new InstalledFontScan(families);
     }
 
     /// <summary>
@@ -205,10 +192,10 @@ internal sealed class InstalledFontScan
             subfamily.Contains("oblique", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>A font file, and the face in it when it is a collection.</summary>
-    private sealed record FaceLocation(string Path, int Index);
+    internal sealed record FaceLocation(string Path, int Index);
 
     /// <summary>The four faces of one family, each optional.</summary>
-    private sealed class FaceFiles
+    internal sealed class FaceFiles
     {
         private FaceLocation? _regular;
         private FaceLocation? _bold;

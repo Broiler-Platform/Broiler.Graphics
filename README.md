@@ -105,6 +105,24 @@ using Broiler.Media.Image.Managed;
 BImageCodecs.Use(new MediaCodecCatalog(ManagedImageCodecs.CreateCodecs()));
 ```
 
+### Using Installed Fonts
+
+On Linux and Android, and for images on every system, the core draws text itself. It uses one default
+font for all families until it is told to look for the installed ones:
+
+```csharp
+using Broiler.Graphics.Text;
+
+BSystemFonts.InstallFontFileResolver();
+```
+
+A character that the font of a text does not have is drawn, and measured, in another installed font that
+has it. If there is none, it is drawn as a question mark. That includes emoji on a machine whose emoji font
+has pictures instead of outlines, such as Noto Color Emoji.
+
+Which font is chosen depends on the machine. For output that must be the same everywhere, set
+`BSystemFontFiles.ReplaceMissingCharacters` to `false`.
+
 ### Windows Direct2D Presentation
 
 On Windows, `Broiler.Graphics.Windows` provides hardware-accelerated Direct2D rendering and windowing.

@@ -344,9 +344,9 @@ public sealed class BImageRenderer : IBroilerRenderer
 
         // A face the run carries is the one its layout measured (a web font), which no family name
         // would find on this machine: draw its own outlines.
-        if (run.Font.Face is { } face)
+        if (run.Font.Face is { } carried)
         {
-            DrawTextWithFace(canvas, run, face, command.Origin, run.Baseline, fontSize, state);
+            FillRun(canvas, carried.GetRunOutline(run.Text, fontSize, command.Origin, run.Baseline), run.Color, state);
             return;
         }
 
@@ -358,25 +358,22 @@ public sealed class BImageRenderer : IBroilerRenderer
         // family matters because whoever laid this text out measured it in that family: drawing it
         // in another makes each run the wrong width for the space reserved for it. Must stay in
         // step with BTextMeasurer's fallback provider, which resolves the same way.
-        FallbackSystemFont? font = FallbackSystemFont.For(run.Font.FamilyName, bold, italic);
+        BFontFace? face = FallbackSystemFont.For(run.Font.FamilyName, bold, italic)?.Face;
         // The baseline is the layout's when the run states one: the text was placed so that its
         // baseline lies there, and images and the next line stand on it. Otherwise 0.8em, which is
         // what BTextMeasurer reports to a caller laying text out with it.
         double baseline = run.Baseline ?? (fontSize * 0.8);
-        if (font is not null)
-            DrawTextWithSystemFont(canvas, run, command.Origin, baseline, fontSize, bold, font, state);
+        if (face is not null && ComplexTextShaper.RequiresShaping(run.Text))
+            DrawShapedText(canvas, run, face, command.Origin, baseline, fontSize, bold, state);
         else
-            DrawTextWithBlockFont(canvas, run, command.Origin, baseline, fontSize, bold, state);
+            DrawTextByCharacter(canvas, run, face, command.Origin, baseline, fontSize, bold, state);
     }
 
-    private static void DrawTextWithFace(BCanvas canvas, BTextRun run, BFontFace face, BPoint origin, double? baseline, double fontSize, ReplayState state)
+    /// <summary>Fills the outlines of a run at once, so that glyphs that overlap (a mark on its base) are covered once.</summary>
+    private static void FillRun(BCanvas canvas, List<PointF[]> outline, BColor color, ReplayState state)
     {
-        List<PointF[]> outline = face.GetRunOutline(run.Text, fontSize, origin, baseline);
-        if (outline.Count == 0)
-            return;
-
-        // One fill for the whole run, so glyphs that overlap (a mark on its base) are covered once.
-        canvas.FillContours(outline, new RunToDevice(state.Effective), run.Color);
+        if (outline.Count > 0)
+            canvas.FillContours(outline, new RunToDevice(state.Effective), color);
     }
 
     private readonly struct RunToDevice(BMatrix3x2 transform) : IPointMap
@@ -389,80 +386,43 @@ public sealed class BImageRenderer : IBroilerRenderer
         }
     }
 
-    private static void DrawTextWithBlockFont(BCanvas canvas, BTextRun run, BPoint origin, double baseline, double fontSize, bool bold, ReplayState state)
+    /// <summary>Draws cursive and right-to-left text: joined, and set in visual order.</summary>
+    private static void DrawShapedText(BCanvas canvas, BTextRun run, BFontFace face, BPoint origin, double baseline, double fontSize, bool bold, ReplayState state)
     {
-        double advance = Math.Max(1.0, fontSize * 0.62);
-        double glyphHeight = fontSize;
-        double glyphWidth = Math.Max(1.0, fontSize * 0.54);
-        double penX = origin.X;
-
-        // A block glyph is one em tall with its foot 0.2em below the baseline.
-        double top = origin.Y + baseline - (fontSize * 0.8);
-
-        foreach (char ch in run.Text)
-        {
-            if (ch is '\r' or '\n')
-            {
-                penX = origin.X;
-                continue;
-            }
-
-            if (char.IsWhiteSpace(ch))
-            {
-                penX += advance;
-                continue;
-            }
-
-            DrawFallbackGlyph(canvas, ch, penX, top, glyphWidth, glyphHeight, run.Color, bold, state);
-            penX += advance;
-        }
+        var missing = new List<double>();
+        FillRun(canvas, face.GetRunOutline(run.Text, fontSize, origin, baseline, missing, BBlockFont.GetAdvance(fontSize)), run.Color, state);
+        foreach (double penX in missing)
+            DrawBlockGlyph(canvas, BBlockFont.Unknown, penX, origin.Y + baseline, fontSize, run.Color, bold, state);
     }
 
-    private static void DrawTextWithSystemFont(BCanvas canvas, BTextRun run, BPoint origin, double baselineOffset, double fontSize, bool bold, FallbackSystemFont font, ReplayState state)
+    /// <param name="face">Null on a system without fonts, where all characters are block glyphs.</param>
+    private static void DrawTextByCharacter(BCanvas canvas, BTextRun run, BFontFace? face, BPoint origin, double baselineOffset, double fontSize, bool bold, ReplayState state)
     {
-        // Cursive and right-to-left text is shaped: joined, and set in visual order.
-        if (font.ShapingFace(run.Text) is { } shaping)
-        {
-            DrawTextWithFace(canvas, run, shaping, origin, baselineOffset, fontSize, state);
-            return;
-        }
-
-        double blockAdvance = Math.Max(1.0, fontSize * 0.62);
-        double glyphHeight = fontSize;
-        double glyphWidth = Math.Max(1.0, fontSize * 0.54);
         double baseline = origin.Y + baselineOffset;
-        double blockTop = baseline - (fontSize * 0.8);
         double penX = origin.X;
-        BMatrix3x2 transform = state.Effective;
 
-        foreach (char ch in run.Text)
+        foreach ((TrueTypeFont? font, int codepoint, ShapedGlyph glyph) in new RunGlyphs(run.Text, face))
         {
-            if (ch is '\r' or '\n')
+            bool isSpace = BlankCharacters.IsSpace(codepoint);
+            if (BlankCharacters.IsLineBreak(codepoint))
             {
                 penX = origin.X;
-                continue;
             }
-
-            if (font.TryGetGlyph(ch, out GlyphOutline outline, out int advanceWidth, out int unitsPerEm))
+            else if (font is not null)
             {
-                double scale = fontSize / unitsPerEm;
-                double step = advanceWidth > 0 ? advanceWidth * scale : blockAdvance;
-                if (!char.IsWhiteSpace(ch))
-                    FillGlyph(canvas, outline, new GlyphToDevice(transform, penX, baseline, scale), run.Color);
+                double scale = fontSize / font.UnitsPerEm;
+                if (!isSpace)
+                    FillGlyph(canvas, font.GetOutline(glyph.Glyph), new GlyphToDevice(state.Effective, penX, baseline, scale), run.Color);
 
-                penX += step;
-                continue;
+                penX += glyph.Advance * scale;
             }
-
-            // The real font has no glyph for this codepoint: use the block glyph.
-            if (char.IsWhiteSpace(ch))
+            else
             {
-                penX += blockAdvance;
-                continue;
-            }
+                if (!isSpace)
+                    DrawBlockGlyph(canvas, codepoint, penX, baseline, fontSize, run.Color, bold, state);
 
-            DrawFallbackGlyph(canvas, ch, penX, blockTop, glyphWidth, glyphHeight, run.Color, bold, state);
-            penX += blockAdvance;
+                penX += BBlockFont.GetAdvance(fontSize);
+            }
         }
     }
 
@@ -495,11 +455,13 @@ public sealed class BImageRenderer : IBroilerRenderer
         }
     }
 
-    private static void DrawFallbackGlyph(BCanvas canvas, char ch, double x, double y, double width, double height, BColor color, bool bold, ReplayState state)
+    /// <summary>Draws a character that no font has. A block glyph is one em tall, with its foot 0.2em below the baseline.</summary>
+    private static void DrawBlockGlyph(BCanvas canvas, int codepoint, double x, double baseline, double fontSize, BColor color, bool bold, ReplayState state)
     {
-        string[] pattern = BBlockFont.GetPattern(ch);
-        double cellW = width / 5.0;
-        double cellH = height / 7.0;
+        string[] pattern = BBlockFont.GetPattern(codepoint);
+        double y = baseline - (fontSize * 0.8);
+        double cellW = Math.Max(1.0, fontSize * 0.54) / 5.0;
+        double cellH = fontSize / 7.0;
         double inflate = bold ? Math.Max(1.0, cellW * 0.18) : 0.0;
 
         for (int row = 0; row < pattern.Length; row++)

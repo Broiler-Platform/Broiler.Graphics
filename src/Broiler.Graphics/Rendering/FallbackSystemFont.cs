@@ -1,9 +1,7 @@
 using Broiler.Graphics.Text;
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
-using System.Text;
 
 namespace Broiler.Graphics.Rendering;
 
@@ -15,13 +13,15 @@ namespace Broiler.Graphics.Rendering;
 /// </summary>
 internal sealed class FallbackSystemFont
 {
-    private readonly TrueTypeFont _font;
-
-    private FallbackSystemFont(TrueTypeFont font, string filePath)
+    private FallbackSystemFont(BFontFace face, string filePath)
     {
-        _font = font;
+        Face = face;
         FilePath = filePath;
     }
+
+    public BFontFace Face { get; }
+
+    public TrueTypeFont Font => Face.Font;
 
     public string FilePath { get; }
 
@@ -42,7 +42,7 @@ internal sealed class FallbackSystemFont
     /// </remarks>
     public static FallbackSystemFont? For(string? family, bool bold, bool italic)
     {
-        if (!string.IsNullOrWhiteSpace(family) && BSystemFontFiles.Current?.GetFace(family, bold, italic) is { } face)
+        if (!string.IsNullOrWhiteSpace(family) && BSystemFontFiles.GetFace(family, bold, italic) is { } face)
             return face;
 
         return bold ? LazyShared.Value.Bold ?? Shared : Shared;
@@ -57,62 +57,6 @@ internal sealed class FallbackSystemFont
 
         return regular.FilePath + (bold is null ? " (no bold variant; synthesizing from regular)" : "");
     }
-
-    public bool TryGetGlyph(int codepoint, out GlyphOutline outline, out int advanceWidth, out int unitsPerEm)
-    {
-        int glyph = _font.GetGlyphIndex(codepoint);
-        unitsPerEm = _font.UnitsPerEm;
-        advanceWidth = glyph > 0 ? _font.GetAdvanceWidth(glyph) : 0;
-        outline = glyph > 0 ? _font.GetOutline(glyph) : GlyphOutline.Empty;
-        return glyph > 0;
-    }
-
-    /// <summary>
-    /// Horizontal advance in pixels for a codepoint, mirroring exactly how
-    /// <see cref="BImageRenderer"/> advances the pen so text measurement and
-    /// rendering agree (caret/hit-test/selection alignment). Falls back to
-    /// <paramref name="blockAdvance"/> for codepoints the font lacks (which are
-    /// drawn with the block glyph).
-    /// </summary>
-    public double GetAdvancePixels(int codepoint, double sizePixels, double blockAdvance)
-    {
-        int glyph = _font.GetGlyphIndex(codepoint);
-        int advance = glyph > 0 ? _font.GetAdvanceWidth(glyph) : 0;
-        return advance > 0 ? advance * (sizePixels / _font.UnitsPerEm) : blockAdvance;
-    }
-
-    /// <summary>
-    /// The face to shape <paramref name="text"/> with, when it is a cursive or right-to-left run
-    /// (<see cref="ComplexTextShaper.RequiresShaping(string)"/>) whose every character this face
-    /// draws; otherwise null, and the run is drawn a character at a time.
-    /// </summary>
-    /// <remarks>
-    /// Drawn a character at a time, Arabic and Persian letters came out in their isolated forms
-    /// and in reading order from the left, so a right-to-left word read backwards (a Persian DOCX,
-    /// tdf104649). The shaper joins the letters and puts the run in visual order. A run with a
-    /// character the face lacks keeps the per-character path, which draws the block glyph for it.
-    /// </remarks>
-    public BFontFace? ShapingFace(string text)
-    {
-        if (!ComplexTextShaper.RequiresShaping(text))
-            return null;
-
-        for (int i = 0; i < text.Length;)
-        {
-            int codepoint = UnicodeCodepointReader.ReadCodePoint(text, i, out int next);
-            i = next;
-            // Spaces, controls and format characters (a right-to-left mark) draw no ink.
-            if (Rune.IsValid(codepoint) && Rune.GetUnicodeCategory(new Rune(codepoint)) is
-                    UnicodeCategory.SpaceSeparator or UnicodeCategory.Control or UnicodeCategory.Format)
-                continue;
-            if (_font.GetGlyphIndex(codepoint) <= 0)
-                return null;
-        }
-
-        return BFontFace.For(_font);
-    }
-
-    public BTextVerticalMetrics GetVerticalMetrics(double size) => BFontFace.For(_font)!.GetVerticalMetrics(size);
 
     private static (FallbackSystemFont? Regular, FallbackSystemFont? Bold) Discover()
     {
@@ -132,8 +76,8 @@ internal sealed class FallbackSystemFont
     {
         try
         {
-            TrueTypeFont? font = sameFile is null ? TrueTypeFont.LoadFromFile(path, index) : sameFile._font.LoadSibling(index);
-            return font is { HasOutlines: true } ? new FallbackSystemFont(font, path) : null;
+            TrueTypeFont? font = sameFile is null ? TrueTypeFont.LoadFromFile(path, index) : sameFile.Font.LoadSibling(index);
+            return BFontFace.For(font) is { } face ? new FallbackSystemFont(face, path) : null;
         }
         catch (Exception exception) when (exception is UnauthorizedAccessException or InvalidDataException)
         {

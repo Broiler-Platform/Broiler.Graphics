@@ -50,11 +50,14 @@ internal static class CharacterMapTests
                 expected[code] = glyph;
 
             TrueTypeCmap map = Read(subtable, platform, encoding);
+            CharacterSet all = map.GetCharacters();
             for (int code = 0; code < expected.Length; code++)
             {
-                if (map.Map(code) != expected[code])
-                    AssertEx.AreEqual(expected[code], map.Map(code), $"U+{code:X4} in format {subtable[0]}");
+                if (map.Map(code) != expected[code] || all.Contains(code) != (expected[code] > 0))
+                    AssertEx.AreEqual((expected[code], expected[code] > 0), (map.Map(code), all.Contains(code)), $"U+{code:X4} in format {subtable[0]}");
             }
+
+            AssertEx.AreEqual(expected.Count(static glyph => glyph > 0), all.Count);
         }
     }
 
@@ -70,7 +73,7 @@ internal static class CharacterMapTests
         foreach (int code in new[] { 0x110000, int.MaxValue, -1, int.MinValue })
             AssertEx.AreEqual(0, groups.Map(code), $"{code}");
 
-        AssertEx.AreEqual(0, new TrueTypeCmap(new byte[64], 0).Map('A'), "A font without the table has no characters.");
+        AssertEx.AreEqual(0, new TrueTypeCmap(new byte[64], null).Map('A'), "A font without the table has no characters.");
     }
 
     /// <summary>

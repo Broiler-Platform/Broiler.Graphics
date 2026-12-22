@@ -34,6 +34,11 @@ namespace Broiler.Graphics.Text;
 /// That is how the managed text measurer of Broiler.HTML places and measures a registered font, so a
 /// run drawn here lands in the space its layout reserved for it.
 /// </para>
+/// <para>
+/// <b>Characters it does not have</b> come from an installed font that does, unless
+/// <see cref="BSystemFontFiles.ReplaceMissingCharacters"/> says otherwise. They are measured in that font
+/// too, so whoever measures the text with <see cref="MeasureAdvance"/> knows how wide it is drawn.
+/// </para>
 /// </remarks>
 public sealed class BFontFace
 {
@@ -84,19 +89,29 @@ public sealed class BFontFace
         return top < bottom ? new BTextVerticalMetrics(-top, bottom) : new(0.8, 0.2);
     }
 
-    private int UnitsPerEm => Font.UnitsPerEm > 0 ? Font.UnitsPerEm : 1000;
+    /// <summary>
+    /// The font that draws a character where text is set in this face, and its glyph there: this font's, or else an
+    /// installed one's. Null when none has the character.
+    /// </summary>
+    internal TrueTypeFont? FindGlyph(int codepoint, out int glyph)
+    {
+        glyph = Font.GetGlyphIndex(codepoint);
+        return glyph > 0 ? Font : FindReplacement(codepoint, out glyph);
+    }
+
+    private TrueTypeFont? FindReplacement(int codepoint, out int glyph)
+    {
+        TrueTypeFont? replacement = BSystemFontFiles.GetReplacement(codepoint, Font.IsBold, Font.IsItalic);
+        glyph = replacement?.GetGlyphIndex(codepoint) ?? 0;
+        return replacement;
+    }
 
     /// <summary>The pen advance of <paramref name="text"/> at <paramref name="size"/>, in the size's unit.</summary>
     public double MeasureAdvance(string text, double size)
     {
         ArgumentNullException.ThrowIfNull(text);
 
-        double scale = size / UnitsPerEm;
-        double advance = 0;
-        foreach (var glyph in Glyphs(text))
-            advance += glyph.Advance * scale;
-
-        return advance;
+        return RunGlyphs.Measure(text, this, size, GetMissingAdvance(size));
     }
 
     /// <summary>
@@ -110,22 +125,27 @@ public sealed class BFontFace
     /// transform it draws the run with. Glyphs with no outline (spaces) contribute nothing but their
     /// advance.
     /// </remarks>
-    public List<PointF[]> GetRunOutline(string text, double size, BPoint origin, double? baseline = null)
+    public List<PointF[]> GetRunOutline(string text, double size, BPoint origin, double? baseline = null) =>
+        GetRunOutline(text, size, origin, baseline, missing: [], GetMissingAdvance(size));
+
+    /// <param name="missing">Is given where the pen is at each character that no font has.</param>
+    /// <param name="missingAdvance">How far such a character moves it.</param>
+    internal List<PointF[]> GetRunOutline(string text, double size, BPoint origin, double? baseline, List<double> missing, double missingAdvance)
     {
         ArgumentNullException.ThrowIfNull(text);
 
         var outline = new List<PointF[]>();
-        double scale = size / UnitsPerEm;
-        double baselineY = origin.Y + (baseline ?? (Font.Ascender * scale));
+        double baselineY = origin.Y + (baseline ?? (Font.Ascender * (size / Font.UnitsPerEm)));
         double penX = origin.X;
 
-        foreach ((int glyph, int advance, int xOffset, int yOffset) in Glyphs(text))
+        foreach ((TrueTypeFont? font, int codepoint, ShapedGlyph glyph) in new RunGlyphs(text, this))
         {
-            if (glyph > 0)
+            if (font is not null)
             {
-                double glyphX = penX + (xOffset * scale);
-                double glyphY = baselineY - (yOffset * scale);
-                foreach (PointF[] contour in Font.GetGlyphContours(glyph))
+                double scale = size / font.UnitsPerEm;
+                double glyphX = penX + (glyph.XOffset * scale);
+                double glyphY = baselineY - (glyph.YOffset * scale);
+                foreach (PointF[] contour in font.GetGlyphContours(glyph.Glyph))
                 {
                     // The cached contour is shared (TrueTypeFont.GetGlyphContours), so it is copied,
                     // and font units are y-up while the run's space is y-down.
@@ -139,32 +159,19 @@ public sealed class BFontFace
 
                     outline.Add(points);
                 }
-            }
 
-            penX += advance * scale;
+                penX += glyph.Advance * scale;
+            }
+            else if (!BlankCharacters.IsLineBreak(codepoint))
+            {
+                missing.Add(penX);
+                penX += missingAdvance;
+            }
         }
 
         return outline;
     }
 
-    /// <summary>The run's glyphs in visual order with their advances and offsets, in font units.</summary>
-    private IEnumerable<(int Glyph, int Advance, int XOffset, int YOffset)> Glyphs(string text)
-    {
-        if (ComplexTextShaper.RequiresShaping(text))
-        {
-            foreach (ShapedGlyph shaped in ComplexTextShaper.Shape(Font, text))
-                yield return (shaped.Glyph, shaped.Advance, shaped.XOffset, shaped.YOffset);
-
-            yield break;
-        }
-
-        for (int i = 0; i < text.Length;)
-        {
-            int codepoint = UnicodeCodepointReader.ReadCodePoint(text, i, out int next);
-            i = next;
-
-            int glyph = Font.GetGlyphIndex(codepoint);
-            yield return (glyph, Font.GetAdvanceWidth(glyph), 0, 0);
-        }
-    }
+    /// <summary>What the font states for characters it does not have.</summary>
+    private double GetMissingAdvance(double size) => Font.GetAdvanceWidth(0) * (size / Font.UnitsPerEm);
 }
