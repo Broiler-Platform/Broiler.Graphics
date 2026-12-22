@@ -42,6 +42,7 @@ internal static class Program
             ("opengl x11 window surface is linux-only", OpenGlX11WindowSurfaceIsLinuxOnly),
             ("opengl surface stays on the gpu when another is disposed", OpenGlSurfaceOutlivesAnother),
             ("opengl frame replayed on the gpu is not blank without readback", OpenGlReplayedFrameIsNotBlankWithoutReadback),
+            ("opengl window shows frames again after one fails", OpenGlWindowRecoversFromFailedFrame),
             ("vulkan render-to-image matches managed baseline", VulkanRenderToImageMatchesManagedBaseline),
             ("vulkan surface stores cpu-present frame", VulkanSurfaceStoresCpuPresentFrame),
             ("vulkan strict device creation is linux-only", VulkanStrictDeviceCreationIsLinuxOnly),
@@ -309,6 +310,77 @@ internal static class Program
         AssertEqual(BColor.Red, pixels.GetPixel(2, 2), "A live surface should return what was drawn.");
         AssertEqual(BColor.White, pixels.GetPixel(7, 7), "A live surface should return the background.");
     }
+
+    /// <summary>
+    /// One failed frame used to be a window's last: its session was dropped and never replaced, and a
+    /// window has no other way to show anything.
+    /// </summary>
+    private static void OpenGlWindowRecoversFromFailedFrame()
+    {
+        BSurfaceDescriptor descriptor = BSurfaceDescriptor.Default(new BSize(8, 8));
+        try
+        {
+            using LinuxOpenGlRenderer probe = new();
+            probe.CreateX11WindowSurface(descriptor).Dispose();
+        }
+        catch (Exception exception) when (exception is LinuxOpenGlException or PlatformNotSupportedException)
+        {
+            Console.WriteLine($"     (not tested, no X server or no EGL driver: {exception.Message})");
+            return;
+        }
+
+        foreach (bool allowCpuFallback in new[] { true, false })
+        {
+            using LinuxOpenGlRenderer renderer = new(new LinuxOpenGlRendererOptions(AllowCpuFallbackWhenOpenGlUnavailable: allowCpuFallback));
+            using LinuxOpenGlX11WindowSurface window = renderer.CreateX11WindowSurface(descriptor);
+
+            // The GPU replays an opaque rectangle itself. A translucent one is drawn on the CPU and uploaded.
+            TakeEglSurface(window);
+            AssertShows(BColor.Red, BColor.Red);
+            TakeEglSurface(window);
+            AssertShows(new BColor(0, 0, 255, 128), new BColor(127, 127, 255));
+
+            // While there is no new session to be had, every frame asks for one.
+            FieldInfo handle = PrivateField(window, "_window");
+            object id = handle.GetValue(window)!;
+            handle.SetValue(window, IntPtr.Zero);
+            TakeEglSurface(window);
+            if (allowCpuFallback)
+                Render(BColor.Red);
+            else
+                AssertThrows<ArgumentException>(() => Render(BColor.Red), "window handle");
+            AssertFalse(window.IsGpuBacked, "Nothing should have shown the frame. " + window.Diagnostic);
+            handle.SetValue(window, id);
+            AssertShows(BColor.Blue, BColor.Blue);
+
+            void Render(BColor color)
+            {
+                var list = new BRenderList();
+                list.FillRect(new BRect(1, 1, 4, 4), color);
+                renderer.Render(window, list, new BFrameContext(BColor.White));
+            }
+
+            void AssertShows(BColor color, BColor expected)
+            {
+                Render(color);
+                AssertTrue(window.IsGpuBacked, "The window should have a new session. " + window.Diagnostic);
+                using BBitmap pixels = window.ReadToBitmap();
+                AssertEqual(expected, pixels.GetPixel(2, 2), "The new session should show the frame.");
+            }
+        }
+    }
+
+    /// <summary>Destroys the EGL surface a window draws on, so that its session fails from now on.</summary>
+    private static void TakeEglSurface(LinuxOpenGlX11WindowSurface window)
+    {
+        object session = PrivateField(window, "_session").GetValue(window)!;
+        LinuxEglNative.DestroySurface(
+            (IntPtr)PrivateField(session, "_display").GetValue(session)!,
+            (IntPtr)PrivateField(session, "_surface").GetValue(session)!);
+    }
+
+    private static FieldInfo PrivateField(object owner, string name) =>
+        owner.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance) ?? throw new MissingFieldException(owner.GetType().Name, name);
 
     /// <summary>Whether there is no EGL driver here to test with, saying so if there is not.</summary>
     private static bool IsWithoutDriver(LinuxOpenGlSurface surface)
