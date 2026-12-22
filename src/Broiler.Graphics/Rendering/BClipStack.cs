@@ -37,6 +37,10 @@ internal readonly record struct BPixelBox(int MinX, int MinY, int MaxX, int MaxY
 
     public BPixelBox Intersect(BPixelBox other) => new(
         Math.Max(MinX, other.MinX), Math.Max(MinY, other.MinY), Math.Min(MaxX, other.MaxX), Math.Min(MaxY, other.MaxY));
+
+    /// <summary>The smallest block that holds both.</summary>
+    public BPixelBox Union(BPixelBox other) => IsEmpty ? other : other.IsEmpty ? this : new(
+        Math.Min(MinX, other.MinX), Math.Min(MinY, other.MinY), Math.Max(MaxX, other.MaxX), Math.Max(MaxY, other.MaxY));
 }
 
 /// <summary>

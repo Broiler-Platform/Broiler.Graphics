@@ -5,8 +5,8 @@ namespace Broiler.Graphics.WebAssembly.Tests;
 
 /// <summary>
 /// A managed, pixel-faithful model of the Canvas 2D replay module for the exact
-/// coordinate-exact subset — solid <c>FillRect</c>, rectangular clip set/clear, and
-/// nearest-sampled <c>DrawImage</c>. It uses the same pixel-coverage and clip rules as the
+/// coordinate-exact subset — solid <c>FillRect</c>, <c>StrokeRect</c>, rectangular clip set/clear,
+/// and nearest-sampled <c>DrawImage</c>. It uses the same pixel-coverage and clip rules as the
 /// CPU renderer's <c>BCanvas</c>, so on integer device coordinates it produces byte-identical
 /// output. The conformance suite replays a planned frame through this rasterizer and compares
 /// against the CPU oracle, validating the planner's device geometry, clip intersection, op
@@ -72,7 +72,14 @@ internal sealed class Canvas2DReferenceRasterizer
                 {
                     double x = s[i++], y = s[i++], w = s[i++], h = s[i++];
                     (byte r, byte g, byte b, byte a) = Unpack((uint)s[i++]);
-                    FillRect(x, y, w, h, r, g, b, a);
+                    Fill([(x, y, w, h)], r, g, b, a);
+                    break;
+                }
+                case CanvasReplayOp.StrokeRect:
+                {
+                    double x = s[i++], y = s[i++], w = s[i++], h = s[i++], t = s[i++];
+                    (byte r, byte g, byte b, byte a) = Unpack((uint)s[i++]);
+                    Fill([(x, y, w, t), (x, y + h - t, w, t), (x, y, t, h), (x + w - t, y, t, h)], r, g, b, a);
                     break;
                 }
                 case CanvasReplayOp.DrawImage:
@@ -90,18 +97,16 @@ internal sealed class Canvas2DReferenceRasterizer
         }
     }
 
-    private void FillRect(double x, double y, double w, double h, byte r, byte g, byte b, byte a)
+    /// <summary>Fills rectangles as one shape: a pixel is painted once, however many of them reach into it.</summary>
+    private void Fill((double X, double Y, double W, double H)[] rects, byte r, byte g, byte b, byte a)
     {
-        int minX = Math.Max(0, (int)Math.Floor(x));
-        int minY = Math.Max(0, (int)Math.Floor(y));
-        int maxX = Math.Min(_width - 1, (int)Math.Ceiling(x + w) - 1);
-        int maxY = Math.Min(_height - 1, (int)Math.Ceiling(y + h) - 1);
-
-        for (int py = minY; py <= maxY; py++)
+        for (int py = 0; py < _height; py++)
         {
-            for (int px = minX; px <= maxX; px++)
+            for (int px = 0; px < _width; px++)
             {
-                if (IsVisible(px, py))
+                bool covered = Array.Exists(rects, rect =>
+                    px >= Math.Floor(rect.X) && px < Math.Ceiling(rect.X + rect.W) && py >= Math.Floor(rect.Y) && py < Math.Ceiling(rect.Y + rect.H));
+                if (covered && IsVisible(px, py))
                     Blend(px, py, r, g, b, a);
             }
         }

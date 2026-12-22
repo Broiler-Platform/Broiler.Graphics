@@ -30,6 +30,7 @@ internal interface IRasterCanvas
     void FillRoundedRect(RectangleF rect, BColor color, float radiusX, float radiusY);
     void DrawRoundedRectangleStroke(RectangleF rect, BColor color, float radiusX, float radiusY, float width);
     void DrawLine(PointF start, PointF end, BColor color, float width);
+    void DrawPathStroke(PointF[] points, BColor color, float width);
     void FillPolygon(PointF[] points, BColor color);
     void FillGlyphContours(IReadOnlyList<PointF[]> contours, BColor color);
     void DrawBitmap(BBitmap source, RectangleF destination, RectangleF sourceRect);
@@ -61,6 +62,7 @@ internal sealed class TestedCanvas(BCanvas canvas) : IRasterCanvas
     public void FillRoundedRect(RectangleF rect, BColor color, float radiusX, float radiusY) => canvas.FillRoundedRect(rect, color, radiusX, radiusY);
     public void DrawRoundedRectangleStroke(RectangleF rect, BColor color, float radiusX, float radiusY, float width) => canvas.DrawRoundedRectangleStroke(rect, color, radiusX, radiusY, width);
     public void DrawLine(PointF start, PointF end, BColor color, float width) => canvas.DrawLine(start, end, color, width);
+    public void DrawPathStroke(PointF[] points, BColor color, float width) => canvas.DrawPathStroke(points, color, width);
     public void FillPolygon(PointF[] points, BColor color) => canvas.FillPolygon(points, color);
     public void FillGlyphContours(IReadOnlyList<PointF[]> contours, BColor color) => canvas.FillGlyphContours(contours, color);
     public void DrawBitmap(BBitmap source, RectangleF destination, RectangleF sourceRect) => canvas.DrawBitmap(source, destination, sourceRect);
@@ -230,13 +232,19 @@ internal sealed class ReferenceCanvas(int width, int height) : IRasterCanvas
 
     public void FillRect(RectangleF rect, BColor color) => Paint(Map(rect), (_, _) => color);
 
+    /// <summary>A pixel is painted once, however many of the four sides reach into it.</summary>
     public void DrawRectangleStroke(RectangleF rect, BColor color, float strokeWidth)
     {
         strokeWidth = Math.Max(1f, strokeWidth);
-        FillRect(new RectangleF(rect.X, rect.Y, rect.Width, strokeWidth), color);
-        FillRect(new RectangleF(rect.X, rect.Bottom - strokeWidth, rect.Width, strokeWidth), color);
-        FillRect(new RectangleF(rect.X, rect.Y, strokeWidth, rect.Height), color);
-        FillRect(new RectangleF(rect.Right - strokeWidth, rect.Y, strokeWidth, rect.Height), color);
+        RectangleF[] sides =
+        [
+            Map(new RectangleF(rect.X, rect.Y, rect.Width, strokeWidth)),
+            Map(new RectangleF(rect.X, rect.Bottom - strokeWidth, rect.Width, strokeWidth)),
+            Map(new RectangleF(rect.X, rect.Y, strokeWidth, rect.Height)),
+            Map(new RectangleF(rect.Right - strokeWidth, rect.Y, strokeWidth, rect.Height)),
+        ];
+        Paint(0, 0, width, height, (x, y) => sides.Any(side =>
+            x > Math.Floor(side.Left) && x < Math.Ceiling(side.Right) && y > Math.Floor(side.Top) && y < Math.Ceiling(side.Bottom)) ? color : default);
     }
 
     public void FillRoundedRect(RectangleF rect, BColor color, float radiusX, float radiusY)
@@ -283,13 +291,15 @@ internal sealed class ReferenceCanvas(int width, int height) : IRasterCanvas
         return true;
     }
 
-    public void DrawLine(PointF start, PointF end, BColor color, float strokeWidth)
+    public void DrawLine(PointF start, PointF end, BColor color, float strokeWidth) => DrawPathStroke([start, end], color, strokeWidth);
+
+    /// <summary>A pixel is painted once, however many of the path's segments pass over it.</summary>
+    public void DrawPathStroke(PointF[] points, BColor color, float strokeWidth)
     {
-        PointF a = Map(start);
-        PointF b = Map(end);
+        PointF[] path = [.. points.Select(Map)];
         float radius = Math.Max(0.5f, strokeWidth * _scale / 2f);
-        Paint(Math.Min(a.X, b.X) - radius, Math.Min(a.Y, b.Y) - radius, Math.Max(a.X, b.X) + radius, Math.Max(a.Y, b.Y) + radius,
-            (x, y) => DistanceToSegment(x, y, a, b) <= radius ? color : default);
+        Paint(0, 0, width, height, (x, y) =>
+            Enumerable.Range(1, Math.Max(0, path.Length - 1)).Any(i => DistanceToSegment(x, y, path[i - 1], path[i]) <= radius) ? color : default);
     }
 
     private static float DistanceToSegment(float x, float y, PointF start, PointF end)

@@ -152,14 +152,26 @@ export function presentFrame(stream, streamLength, strings, backingWidth, backin
             case OP_STROKE_RECT: {
                 const x = stream[i++], y = stream[i++], w = stream[i++], h = stream[i++];
                 const t = stream[i++];
-                ctx.fillStyle = color(stream[i++]);
+                const argb = stream[i++];
+                ctx.fillStyle = color(argb);
                 // Inside stroke as four bands, matching the CPU renderer's
                 // DrawRectangleStroke (which fills inset edges) rather than Canvas
                 // strokeRect (which centers the stroke on the edge).
-                ctx.fillRect(x, y, w, t);
-                ctx.fillRect(x, y + h - t, w, t);
-                ctx.fillRect(x, y, t, h);
-                ctx.fillRect(x + w - t, y, t, h);
+                if ((argb >>> 24) === 0xff) {
+                    ctx.fillRect(x, y, w, t);
+                    ctx.fillRect(x, y + h - t, w, t);
+                    ctx.fillRect(x, y, t, h);
+                    ctx.fillRect(x + w - t, y, t, h);
+                } else {
+                    // One fill of them all: band by band, a translucent color would be
+                    // laid on twice where they meet.
+                    ctx.beginPath();
+                    ctx.rect(x, y, w, t);
+                    ctx.rect(x, y + h - t, w, t);
+                    ctx.rect(x, y, t, h);
+                    ctx.rect(x + w - t, y, t, h);
+                    ctx.fill('nonzero');
+                }
                 break;
             }
             case OP_FILL_ROUNDED_RECT: {

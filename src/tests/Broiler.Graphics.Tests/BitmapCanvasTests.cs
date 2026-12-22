@@ -21,6 +21,7 @@ internal static class BitmapCanvasTests
         tests.Add(("BCanvas fills gradients", CanvasGradientFills));
         tests.Add(("BCanvas draws bitmap regions", CanvasDrawsBitmapRegions));
         tests.Add(("BCanvas rounds one corner without squaring the rest", CanvasRoundsASingleCorner));
+        tests.Add(("BCanvas lays a translucent outline on once where its sides meet", TranslucentOutlineIsEven));
         tests.Add(("BCanvas rejects drawing on or from a disposed bitmap", DisposedBitmapsAreRejected));
         tests.Add(("BCanvas survives coordinates that are not on any surface", UnusableCoordinatesAreHarmless));
         tests.Add(("BCanvas draws nothing in a layer its clip leaves empty", LayerUnderEmptyClipDrawsNothing));
@@ -150,6 +151,26 @@ internal static class BitmapCanvasTests
         AssertEx.AreEqual(BColor.Green, bitmap.GetPixel(9, 9));
         AssertEx.AreEqual(BColor.Green, bitmap.GetPixel(0, 9));
         AssertEx.AreEqual(BColor.Green, bitmap.GetPixel(5, 5));
+    }
+
+    /// <summary>
+    /// An outline is drawn as its four sides and a path as its segments, which share the pixels at the
+    /// corners. A translucent colour used to be blended there twice, so the corners came out darker.
+    /// </summary>
+    private static void TranslucentOutlineIsEven()
+    {
+        var half = new BColor(0, 0, 0, 128);
+        using var bitmap = new BBitmap(40, 20);
+        bitmap.Clear(BColor.White);
+        using BCanvas canvas = bitmap.OpenCanvas();
+        canvas.DrawRectangleStroke(new RectangleF(1, 1, 16, 16), half, 3);
+        canvas.DrawPathStroke([new PointF(22, 4), new PointF(35, 4), new PointF(35, 16)], half, 4);
+
+        BColor gray = bitmap.GetPixel(9, 2);
+        AssertEx.AreEqual(127, (int)gray.R);
+        foreach ((int x, int y) in new[] { (1, 1), (16, 1), (1, 16), (16, 16), (3, 3), (1, 9), (16, 9), (9, 16), (28, 4), (35, 4), (35, 12) })
+            AssertEx.AreEqual(gray, bitmap.GetPixel(x, y), $"Pixel ({x},{y}) of the outline.");
+        AssertEx.AreEqual(BColor.White, bitmap.GetPixel(9, 9));
     }
 
     private static void DisposedBitmapsAreRejected()

@@ -65,6 +65,8 @@ internal static class RasterReferenceTests
 
         yield return ("lines", (canvas, random) => canvas.DrawLine(Point(random), Point(random), Color(random), random.Next(20) / 2f));
 
+        yield return ("path strokes", (canvas, random) => canvas.DrawPathStroke(Points(random, 1), Color(random), random.Next(20) / 2f));
+
         yield return ("polygons", (canvas, random) => canvas.FillPolygon(Points(random, 3), Color(random)));
 
         yield return ("outlines", (canvas, random) =>
