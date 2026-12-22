@@ -46,7 +46,8 @@ internal static class Program
 
         Broiler.Graphics.Tests.Shared.CpuPresentationTests.Register(tests, "Android pbuffer",
             () => new AndroidOpenGlEsRenderer(NoGpuOptions()),
-            surface => ((AndroidOpenGlEsSurface)surface).ReadToBitmap());
+            surface => ((AndroidOpenGlEsSurface)surface).ReadToBitmap(),
+            (surface, bitmap) => ((AndroidOpenGlEsSurface)surface).Present(bitmap, vsync: true));
 
         int failures = 0;
         foreach ((string name, Action body) in tests)

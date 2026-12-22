@@ -18,7 +18,6 @@ public sealed class AndroidOpenGlEsSurface : IAndroidPresentSurface
     private readonly AndroidOpenGlEsRendererOptions _options;
     private BSurfaceDescriptor _descriptor;
     private AndroidOpenGlEsSession? _session;
-    private BBitmap? _lastFrame;
     private readonly BCpuFrameBuffer _cpuFrame = new();
 
     private string _diagnostic = "OpenGL ES presentation has not been initialized.";
@@ -59,8 +58,7 @@ public sealed class AndroidOpenGlEsSurface : IAndroidPresentSurface
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         _descriptor = AndroidSurfaceGeometry.Validate(_descriptor with { Size = size, DpiScale = dpiScale });
-        _lastFrame?.Dispose();
-        _lastFrame = null;
+        _cpuFrame.Forget();
 
         _session?.Dispose();
         _session = null;
@@ -72,7 +70,7 @@ public sealed class AndroidOpenGlEsSurface : IAndroidPresentSurface
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(bitmap);
 
-        bitmap.CopyTo(ref _lastFrame);
+        _cpuFrame.Keep(bitmap);
 
         if (_session is null)
             return;
@@ -96,22 +94,19 @@ public sealed class AndroidOpenGlEsSurface : IAndroidPresentSurface
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        if (_session is not null && _options.EnableGpuReadbackForRenderToImage)
+        if (_session is { HasFrame: true } && (_options.EnableGpuReadbackForRenderToImage || !_cpuFrame.HasFrame))
         {
             try
             {
                 return _session.ReadToBitmap();
             }
-            catch (Exception exception) when (_options.AllowCpuFallbackWhenOpenGlUnavailable && _lastFrame is not null)
+            catch (Exception exception) when (_options.AllowCpuFallbackWhenOpenGlUnavailable && _cpuFrame.HasFrame)
             {
                 _diagnostic = "OpenGL ES readback failed; returning the CPU frame. " + exception.Message;
             }
         }
 
-        if (_lastFrame is not null)
-            return _lastFrame.Copy();
-
-        return new BBitmap(PixelWidth, PixelHeight);
+        return _cpuFrame.CopyFrame() ?? new BBitmap(PixelWidth, PixelHeight);
     }
 
     public void Dispose()
@@ -122,7 +117,6 @@ public sealed class AndroidOpenGlEsSurface : IAndroidPresentSurface
         _disposed = true;
         _cpuFrame.Dispose();
         _session?.Dispose();
-        _lastFrame?.Dispose();
     }
 
     private int PixelWidth => AndroidSurfaceGeometry.ToPixels(_descriptor.Size.Width, _descriptor.DpiScale);

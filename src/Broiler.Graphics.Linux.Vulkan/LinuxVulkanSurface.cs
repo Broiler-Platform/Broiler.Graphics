@@ -10,7 +10,6 @@ public sealed class LinuxVulkanSurface : ILinuxVulkanPresentSurface, ICpuRenderS
     private readonly LinuxVulkanRendererOptions _options;
     private BSurfaceDescriptor _descriptor;
     private LinuxVulkanDeviceSession? _session;
-    private BBitmap? _lastFrame;
     private readonly BCpuFrameBuffer _cpuFrame = new();
 
     private string _diagnostic = "Vulkan presentation has not been initialized.";
@@ -46,8 +45,7 @@ public sealed class LinuxVulkanSurface : ILinuxVulkanPresentSurface, ICpuRenderS
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         _descriptor = ValidateDescriptor(_descriptor with { Size = size, DpiScale = dpiScale });
-        _lastFrame?.Dispose();
-        _lastFrame = null;
+        _cpuFrame.Forget();
         RecreateSession();
     }
 
@@ -56,7 +54,7 @@ public sealed class LinuxVulkanSurface : ILinuxVulkanPresentSurface, ICpuRenderS
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(bitmap);
 
-        bitmap.CopyTo(ref _lastFrame);
+        _cpuFrame.Keep(bitmap);
 
         if (_session is null)
             return;
@@ -77,10 +75,7 @@ public sealed class LinuxVulkanSurface : ILinuxVulkanPresentSurface, ICpuRenderS
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        if (_lastFrame is not null)
-            return _lastFrame.Copy();
-
-        return new BBitmap(PixelWidth, PixelHeight);
+        return _cpuFrame.CopyFrame() ?? new BBitmap(PixelWidth, PixelHeight);
     }
 
     public void Dispose()
@@ -91,7 +86,6 @@ public sealed class LinuxVulkanSurface : ILinuxVulkanPresentSurface, ICpuRenderS
         _disposed = true;
         _cpuFrame.Dispose();
         _session?.Dispose();
-        _lastFrame?.Dispose();
     }
 
     private void TryCreateSession()

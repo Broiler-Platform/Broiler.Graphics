@@ -50,6 +50,9 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
 
     public AndroidOpenGlEsDriverInfo DriverInfo { get; }
 
+    /// <summary>Whether a frame has been uploaded, so that there is one to read back.</summary>
+    public bool HasFrame => _texture != 0;
+
     /// <summary>True when an EGL drawing surface is currently attached.</summary>
     public bool HasSurface => _surface != IntPtr.Zero;
 

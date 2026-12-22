@@ -55,12 +55,27 @@ internal static class Program
             ("vulkan strict device creation is linux-only", VulkanStrictDeviceCreationIsLinuxOnly),
         };
 
-        Broiler.Graphics.Tests.Shared.CpuPresentationTests.Register(tests, "OpenGL CPU fallback",
-            () => new LinuxOpenGlRenderer(new LinuxOpenGlRendererOptions(TryCreateEglContext: false)),
-            surface => ((LinuxOpenGlSurface)surface).ReadToBitmap());
-        Broiler.Graphics.Tests.Shared.CpuPresentationTests.Register(tests, "Vulkan CPU fallback",
-            () => new LinuxVulkanRenderer(new LinuxVulkanRendererOptions(TryCreateVulkanDevice: false)),
-            surface => ((LinuxVulkanSurface)surface).ReadToBitmap());
+        // Without a driver these all take the CPU fallback.
+        foreach ((string name, LinuxOpenGlRendererOptions options) in new (string, LinuxOpenGlRendererOptions)[]
+        {
+            ("OpenGL CPU fallback", new(TryCreateEglContext: false)),
+            ("OpenGL read from the GPU", new(EnableGpuReadbackForRenderToImage: true)),
+            ("OpenGL read from the CPU", new(EnableGpuReadbackForRenderToImage: false)),
+        })
+        {
+            Broiler.Graphics.Tests.Shared.CpuPresentationTests.Register(tests, name,
+                () => new LinuxOpenGlRenderer(options),
+                surface => ((LinuxOpenGlSurface)surface).ReadToBitmap(),
+                (surface, bitmap) => ((LinuxOpenGlSurface)surface).Present(bitmap, vsync: true));
+        }
+
+        foreach ((string name, bool device) in new[] { ("Vulkan CPU fallback", false), ("Vulkan", true) })
+        {
+            Broiler.Graphics.Tests.Shared.CpuPresentationTests.Register(tests, name,
+                () => new LinuxVulkanRenderer(new LinuxVulkanRendererOptions(TryCreateVulkanDevice: device)),
+                surface => ((LinuxVulkanSurface)surface).ReadToBitmap(),
+                (surface, bitmap) => ((LinuxVulkanSurface)surface).Present(bitmap, vsync: true));
+        }
 
         int failures = 0;
         foreach ((string name, Action body) in tests)

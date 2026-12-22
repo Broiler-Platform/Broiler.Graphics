@@ -45,6 +45,9 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
 
     public LinuxOpenGlDriverInfo DriverInfo { get; }
 
+    /// <summary>Whether a frame has been drawn or uploaded, so that there is one to read back.</summary>
+    public bool HasFrame => _texture != 0;
+
     public static bool TryCreatePbuffer(
         int width,
         int height,

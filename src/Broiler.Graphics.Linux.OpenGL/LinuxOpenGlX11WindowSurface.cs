@@ -28,10 +28,6 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
     private IntPtr _wmDeleteWindow;
     private LinuxOpenGlCpuPresentSession? _session;
     private BSurfaceDescriptor _descriptor;
-    private BBitmap? _lastFrame;
-
-    // The GPU drew the last frame from its commands, so the CPU has no copy of it.
-    private bool _frameIsOnGpuOnly;
     private readonly BCpuFrameBuffer _cpuFrame = new();
 
     private string _diagnostic = "X11/EGL window surface has not been initialized.";
@@ -100,10 +96,8 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
 
         try
         {
-            _lastFrame?.Dispose();
-            _lastFrame = null;
             _session.ReplayNative(plan, PixelWidth, PixelHeight, vsync);
-            _frameIsOnGpuOnly = true;
+            _cpuFrame.Forget();
             _diagnostic = "Presented through X11/EGL/OpenGL native command replay. " + diagnostic + " " + _session.DriverInfo.ToDiagnosticString();
             return true;
         }
@@ -184,8 +178,7 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(bitmap);
 
-        bitmap.CopyTo(ref _lastFrame);
-        _frameIsOnGpuOnly = false;
+        _cpuFrame.Keep(bitmap);
 
         if (BWindowSession.TryPresent(
             ref _session,
@@ -206,22 +199,20 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        if (_session is not null && (_options.EnableGpuReadbackForRenderToImage || _frameIsOnGpuOnly))
+        // A frame that the GPU drew itself is only there.
+        if (_session is { HasFrame: true } && (_options.EnableGpuReadbackForRenderToImage || !_cpuFrame.HasFrame))
         {
             try
             {
                 return _session.ReadToBitmap();
             }
-            catch (Exception exception) when (_options.AllowCpuFallbackWhenOpenGlUnavailable && _lastFrame is not null)
+            catch (Exception exception) when (_options.AllowCpuFallbackWhenOpenGlUnavailable && _cpuFrame.HasFrame)
             {
                 _diagnostic = "X11/EGL/OpenGL readback failed; returning CPU-present fallback. " + exception.Message;
             }
         }
 
-        if (_lastFrame is not null)
-            return _lastFrame.Copy();
-
-        return new BBitmap(PixelWidth, PixelHeight);
+        return _cpuFrame.CopyFrame() ?? new BBitmap(PixelWidth, PixelHeight);
     }
 
     public void Dispose()
@@ -232,7 +223,6 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
         _disposed = true;
         _cpuFrame.Dispose();
         _session?.Dispose();
-        _lastFrame?.Dispose();
 
         if (_display != IntPtr.Zero && _window != IntPtr.Zero)
             LinuxX11Native.DestroyWindow(_display, _window);
@@ -333,8 +323,7 @@ public sealed class LinuxOpenGlX11WindowSurface : ILinuxOpenGlPresentSurface
         }
 
         _descriptor = ValidateDescriptor(_descriptor with { Size = logicalSize });
-        _lastFrame?.Dispose();
-        _lastFrame = null;
+        _cpuFrame.Forget();
     }
 
     /// <summary>The window's title, as the window manager currently has it.</summary>
