@@ -2,6 +2,7 @@ using Broiler.Graphics.Geometry;
 using Broiler.Graphics.Imaging;
 using Broiler.Graphics.Rendering;
 using System;
+using System.Runtime.ExceptionServices;
 
 namespace Broiler.Graphics.Android;
 
@@ -159,7 +160,7 @@ public sealed class AndroidOpenGlEsWindowSurface : IAndroidPresentSurface
 
         bitmap.CopyTo(ref _lastFrame);
 
-        if (_session is null || !_session.HasSurface)
+        if (_nativeWindow == IntPtr.Zero || !_options.TryCreateEglContext)
         {
             // Frames can arrive between surfaceDestroyed and the next surfaceCreated — during a
             // rotation, for instance. Dropping them is correct; throwing would crash the Activity.
@@ -167,17 +168,19 @@ public sealed class AndroidOpenGlEsWindowSurface : IAndroidPresentSurface
             return;
         }
 
-        try
+        if (BWindowSession.TryPresent(
+            ref _session,
+            () => AndroidOpenGlEsSession.CreateWindow(_nativeWindow, _options.PreferRgbaWindowFormat),
+            session => session.Present(bitmap, PixelWidth, PixelHeight, vsync),
+            out Exception? failure))
         {
-            _session.Present(bitmap, PixelWidth, PixelHeight, vsync);
             _diagnostic = "Presented through EGL/OpenGL ES. " + _session.DriverInfo.ToDiagnosticString();
+            return;
         }
-        catch (Exception exception) when (exception is not BDeviceLostException && _options.AllowCpuFallbackWhenOpenGlUnavailable)
-        {
-            _diagnostic = "OpenGL ES present failed; holding the CPU frame. " + exception.Message;
-            _session.Dispose();
-            _session = null;
-        }
+
+        _diagnostic = "OpenGL ES present failed; holding the CPU frame. " + failure.Message;
+        if (!_options.AllowCpuFallbackWhenOpenGlUnavailable)
+            ExceptionDispatchInfo.Throw(failure);
     }
 
     public BBitmap ReadToBitmap()

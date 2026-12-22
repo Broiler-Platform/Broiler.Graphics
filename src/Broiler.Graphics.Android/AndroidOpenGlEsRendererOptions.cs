@@ -10,9 +10,10 @@ namespace Broiler.Graphics.Android;
 /// presents nothing, which is what the offscreen and test paths want.
 /// </param>
 /// <param name="AllowCpuFallbackWhenOpenGlUnavailable">
-/// Fall back to holding the CPU frame when a context cannot be created or a present fails. Turning
-/// this off makes those conditions throw, which is the right choice for a host that would rather
-/// fail loudly than show a stale frame.
+/// Fall back to holding the CPU frame when a context cannot be created or a present fails. A window
+/// first tries again in a new context, and once more with every frame that follows. Turning this off
+/// makes those conditions throw, which is the right choice for a host that would rather fail loudly
+/// than show a stale frame.
 /// </param>
 /// <param name="EnableGpuReadbackForRenderToImage">
 /// Read pixels back from the GPU for <see cref="IBroilerRenderer.RenderToImage"/> rather than
