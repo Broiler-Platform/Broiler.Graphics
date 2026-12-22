@@ -80,8 +80,7 @@ public sealed class Direct2DRenderer : IBroilerRenderer
     public BImageHandle CreateImage(ReadOnlySpan<byte> encodedImage)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        using BBitmap bitmap = BBitmap.Decode(encodedImage);
-        return _images.Add(bitmap.ToPixelBuffer(copy: true));
+        return _images.Add(MediaImageBridge.Decode(encodedImage));
     }
 
     public BImageHandle CreateImage(BPixelBuffer pixels)

@@ -12,9 +12,12 @@ internal static class MediaImageBridge
     // Graphics no longer constructs or selects concrete codecs itself.
     private static MediaCodecCatalog Catalog => BImageCodecs.Catalog;
 
-    public static BPixelBuffer Decode(ReadOnlySpan<byte> data) => ToGraphics(DecodeMedia(data, preserveAnimation: false).FirstFrame);
+    public static BPixelBuffer Decode(ReadOnlySpan<byte> data) => DecodeInPlace(data.ToArray());
 
-    public static BImageSequence DecodeAnimation(ReadOnlySpan<byte> data) => ToGraphics(DecodeMedia(data, preserveAnimation: true));
+    /// <summary>Decodes without copying the encoded bytes, which are only read.</summary>
+    public static BPixelBuffer DecodeInPlace(ArraySegment<byte> data) => ToGraphics(DecodeMedia(data, preserveAnimation: false).FirstFrame);
+
+    public static BImageSequence DecodeAnimation(ReadOnlySpan<byte> data) => ToGraphics(DecodeMedia(data.ToArray(), preserveAnimation: true));
 
     public static byte[] Encode(BPixelBuffer buffer, ImageEncodeFormat format, int quality = 100)
     {
@@ -38,10 +41,9 @@ internal static class MediaImageBridge
         };
     }
 
-    private static ImageSequence DecodeMedia(ReadOnlySpan<byte> data, bool preserveAnimation)
+    private static ImageSequence DecodeMedia(ArraySegment<byte> data, bool preserveAnimation)
     {
-        byte[] bytes = data.ToArray();
-        using var probeInput = new MediaInput(new MemoryStream(bytes), leaveOpen: false);
+        using var probeInput = new MediaInput(OpenRead(data), leaveOpen: false);
         MediaCodecMatch? match = Catalog.SelectAsync(MediaKind.Image, probeInput).AsTask().GetAwaiter().GetResult();
 
         if (match?.Codec is not ImageCodec codec)
@@ -50,7 +52,7 @@ internal static class MediaImageBridge
                 "Unrecognized image data. The media image codec catalog matched no image codec.");
         }
 
-        using var decodeInput = new MediaInput(new MemoryStream(bytes), leaveOpen: false);
+        using var decodeInput = new MediaInput(OpenRead(data), leaveOpen: false);
 
         // The synchronous path, rather than blocking on the asynchronous one.
         // This bridge is called from rendering code that has no async context to
@@ -58,6 +60,8 @@ internal static class MediaImageBridge
         // continuations run on a single thread. The two paths decode through the
         // same DecodeCore, so nothing about the image changes with the call.
         return codec.Decode(decodeInput, new ImageDecodeOptions(preserveAnimation: preserveAnimation));
+
+        static MemoryStream OpenRead(ArraySegment<byte> data) => new(data.Array!, data.Offset, data.Count, writable: false);
     }
 
     private static byte[] EncodeMedia(ImageSequence sequence, ImageEncodeFormat format, int quality)
@@ -73,11 +77,11 @@ internal static class MediaImageBridge
     private static ImageCodec CodecFor(ImageEncodeFormat format) =>
         Catalog.FindEncoder(format) ?? throw new NotSupportedException($"The registered image codec catalog has no codec able to encode {format}.");
 
-    private static ImageBuffer ToMedia(BPixelBuffer buffer) =>
-        new(buffer.Width, buffer.Height, (byte[])buffer.Rgba.Clone());
+    // An ImageBuffer copies the pixels it is made from. So a codec does not get at the ones it is to
+    // encode, and those it has decoded are in an array of their own, which can be taken over.
+    private static ImageBuffer ToMedia(BPixelBuffer buffer) => new(buffer.Width, buffer.Height, buffer.Rgba);
 
-    private static BPixelBuffer ToGraphics(ImageBuffer buffer) =>
-        new(buffer.Width, buffer.Height, (byte[])buffer.Rgba.Clone());
+    private static BPixelBuffer ToGraphics(ImageBuffer buffer) => new(buffer.Width, buffer.Height, buffer.Rgba);
 
     private static ImageSequence ToMedia(BImageSequence sequence)
     {

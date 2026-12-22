@@ -53,7 +53,7 @@ public sealed class BImageRenderer : IBroilerRenderer
     public BImageHandle CreateImage(ReadOnlySpan<byte> encodedImage)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return CreateImage(MediaImageBridge.Decode(encodedImage));
+        return AddImage(BBitmap.Decode(encodedImage));
     }
 
     public BImageHandle CreateImage(BPixelBuffer pixels)
@@ -61,9 +61,15 @@ public sealed class BImageRenderer : IBroilerRenderer
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(pixels);
 
+        // A copy, because the pixels stay the caller's, who may go on to change them.
+        return AddImage(new BBitmap(pixels.Width, pixels.Height, pixels.Rgba));
+    }
+
+    private BImageHandle AddImage(BBitmap image)
+    {
         ulong id = BResourceIds.NextImageId();
-        _images[id] = new BBitmap(pixels.Width, pixels.Height, (byte[])pixels.Rgba.Clone(), takeOwnership: true);
-        return BImageHandle.FromId(id, new BSize(pixels.Width, pixels.Height));
+        _images[id] = image;
+        return BImageHandle.FromId(id, new BSize(image.Width, image.Height));
     }
 
     public void ReleaseImage(BImageHandle image)
