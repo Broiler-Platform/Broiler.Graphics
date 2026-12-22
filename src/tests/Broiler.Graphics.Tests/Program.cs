@@ -28,6 +28,7 @@ internal static class Program
         WindowSessionTests.Register(tests);
         CpuFrameBufferTests.Register(tests);
         ImageCodecTests.Register(tests);
+        ImageOwnershipTests.Register(tests);
         ImageResourceTests.Register(tests);
         FontEmbeddingRightsTests.Register(tests);
         CharacterMapTests.Register(tests);

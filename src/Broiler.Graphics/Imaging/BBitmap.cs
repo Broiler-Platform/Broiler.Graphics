@@ -146,7 +146,7 @@ public sealed class BBitmap : IDisposable
     public byte[] Encode(ImageEncodeFormat format = ImageEncodeFormat.Png, int quality = 100)
     {
         ThrowIfDisposed();
-        return MediaImageBridge.Encode(ToPixelBuffer(copy: true), format, quality);
+        return MediaImageBridge.Encode(ToPixelBuffer(copy: false), format, quality);
     }
 
     public void Save(string filePath, ImageEncodeFormat format = ImageEncodeFormat.Png, int quality = 100)
@@ -160,7 +160,7 @@ public sealed class BBitmap : IDisposable
     public static BBitmap Decode(byte[] data)
     {
         ArgumentNullException.ThrowIfNull(data);
-        return new BBitmap(MediaImageBridge.Decode(data));
+        return new BBitmap(MediaImageBridge.DecodeInPlace(data));
     }
 
     public static BBitmap Decode(ReadOnlySpan<byte> data) => new BBitmap(MediaImageBridge.Decode(data));
@@ -169,19 +169,14 @@ public sealed class BBitmap : IDisposable
     {
         ArgumentNullException.ThrowIfNull(stream);
 
-        byte[] data;
-        if (stream is MemoryStream ms)
+        // A stream in memory is read from its beginning, wherever it is; any other from where it is.
+        if (stream is not MemoryStream memory)
         {
-            data = ms.ToArray();
-        }
-        else
-        {
-            using var copy = new MemoryStream();
-            stream.CopyTo(copy);
-            data = copy.ToArray();
+            memory = new MemoryStream(stream.CanSeek ? (int)Math.Clamp(stream.Length - stream.Position, 0, Array.MaxLength) : 0);
+            stream.CopyTo(memory);
         }
 
-        return Decode(data);
+        return new BBitmap(MediaImageBridge.DecodeInPlace(memory.TryGetBuffer(out ArraySegment<byte> data) ? data : memory.ToArray()));
     }
 
     public static BBitmap Decode(string path)

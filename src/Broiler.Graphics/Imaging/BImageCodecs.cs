@@ -32,6 +32,10 @@ public static class BImageCodecs
     /// Registers the image codec catalog for the process. The most recent registration wins,
     /// which keeps the call idempotent for repeated composition roots (e.g. test hosts).
     /// </summary>
+    /// <remarks>
+    /// What a codec decodes is taken over, not copied: a <see cref="BBitmap"/> that is drawn on changes
+    /// it. A codec that keeps decoded images has to hand out copies of them.
+    /// </remarks>
     public static void Use(MediaCodecCatalog catalog)
     {
         ArgumentNullException.ThrowIfNull(catalog);
