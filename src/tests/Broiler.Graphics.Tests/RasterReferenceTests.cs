@@ -339,14 +339,13 @@ internal static class RasterReferenceTests
             var origin = new BPoint(random.Next(-40, 60), random.Next(-20, 48) + random.NextDouble());
             list.DrawText(run, origin);
 
-            TrueTypeFont font = FallbackSystemFont.For(run.Font.FamilyName, run.Font.Weight >= BFontWeight.Bold, italic: false)!.Font;
-            double scale = run.Font.Size / font.UnitsPerEm;
+            BFontFace face = FallbackSystemFont.For(run.Font.FamilyName, run.Font.Weight >= BFontWeight.Bold, italic: false)!.Face;
             double penX = origin.X;
             double baseline = origin.Y + (run.Font.Size * 0.8);
             foreach (char character in run.Text)
             {
-                int glyph = font.GetGlyphIndex(character);
-                AssertEx.IsTrue(glyph > 0);
+                TrueTypeFont font = face.FindGlyph(character, out int glyph) ?? throw new AssertException($"No installed font has a '{character}'.");
+                double scale = run.Font.Size / font.UnitsPerEm;
                 reference.FillGlyphContours(
                     [.. font.GetGlyphContours(glyph).Select(contour => ToDevice(contour, transform, p => new BPoint(penX + (p.X * scale), baseline - (p.Y * scale))))], run.Color);
                 penX += font.GetAdvanceWidth(glyph) * scale;

@@ -27,12 +27,12 @@ internal sealed class TrueTypeCmap
     /// </summary>
     private int _remaining = LastCodepoint + 1;
 
-    /// <param name="data">The font file.</param>
-    /// <param name="table">Where its <c>cmap</c> table is; 0 when it has none, which leaves the map empty.</param>
-    public TrueTypeCmap(byte[] data, uint table)
+    /// <param name="data">The font file, or its <c>cmap</c> table alone.</param>
+    /// <param name="table">Where in it the table is; null when there is none, which leaves the map empty.</param>
+    public TrueTypeCmap(byte[] data, uint? table)
     {
         _data = data;
-        uint subtable = table == 0 ? 0 : ChooseSubtable(table);
+        uint subtable = table is { } cmap ? ChooseSubtable(cmap) : 0;
         if (subtable == 0)
             return;
 
@@ -62,6 +62,25 @@ internal sealed class TrueTypeCmap
         codepoint is >= 0 and <= LastCodepoint && _planes[codepoint >> 16]?[(codepoint >> 8) & 0xFF] is { } block
             ? block[codepoint & 0xFF]
             : 0;
+
+    /// <summary>All characters the font has.</summary>
+    public CharacterSet GetCharacters()
+    {
+        var characters = new CharacterSet();
+        for (int i = 0; i < _planes.Length * 256; i++)
+        {
+            if (_planes[i >> 8]?[i & 0xFF] is not { } block)
+                continue;
+
+            for (int j = 0; j < block.Length; j++)
+            {
+                if (block[j] != 0)
+                    characters.Add((i << 8) | j);
+            }
+        }
+
+        return characters;
+    }
 
     private uint ChooseSubtable(uint cmap)
     {

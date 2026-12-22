@@ -34,6 +34,11 @@ namespace Broiler.Graphics.Text;
 /// That is how the managed text measurer of Broiler.HTML places and measures a registered font, so a
 /// run drawn here lands in the space its layout reserved for it.
 /// </para>
+/// <para>
+/// <b>Characters it does not have</b> come from an installed font that does, unless
+/// <see cref="BSystemFontFiles.ReplaceMissingCharacters"/> says otherwise. They are measured in that font
+/// too, so whoever measures the text with <see cref="MeasureAdvance"/> knows how wide it is drawn.
+/// </para>
 /// </remarks>
 public sealed class BFontFace
 {
@@ -85,13 +90,20 @@ public sealed class BFontFace
     }
 
     /// <summary>
-    /// The font that draws a character where text is set in this face, and its glyph there. Null when the font
-    /// does not have the character.
+    /// The font that draws a character where text is set in this face, and its glyph there: this font's, or else an
+    /// installed one's. Null when none has the character.
     /// </summary>
     internal TrueTypeFont? FindGlyph(int codepoint, out int glyph)
     {
         glyph = Font.GetGlyphIndex(codepoint);
-        return glyph > 0 ? Font : null;
+        return glyph > 0 ? Font : FindReplacement(codepoint, out glyph);
+    }
+
+    private TrueTypeFont? FindReplacement(int codepoint, out int glyph)
+    {
+        TrueTypeFont? replacement = BSystemFontFiles.GetReplacement(codepoint, Font.IsBold, Font.IsItalic);
+        glyph = replacement?.GetGlyphIndex(codepoint) ?? 0;
+        return replacement;
     }
 
     /// <summary>The pen advance of <paramref name="text"/> at <paramref name="size"/>, in the size's unit.</summary>

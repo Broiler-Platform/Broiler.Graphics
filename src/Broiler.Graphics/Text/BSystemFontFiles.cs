@@ -36,13 +36,27 @@ public delegate bool BFontFileResolver(string? family, bool bold, bool italic, o
 /// <see cref="BImageCodecs"/>. Nothing registered means the previous single-face behaviour, so a
 /// host that never wires one up is unaffected.
 /// </para>
+/// <para>
+/// No font has every character. One that the chosen face lacks is drawn in another installed font,
+/// with a resolver or without: see <see cref="ReplaceMissingCharacters"/>.
+/// </para>
 /// </remarks>
 public static class BSystemFontFiles
 {
-    private static volatile Registration? _current;
+    private static volatile Registration _current = new(resolver: null, InstalledFontCoverage.Shared);
 
     /// <summary>Whether a resolver has been registered.</summary>
-    public static bool HasResolver => _current is not null;
+    public static bool HasResolver => _current.Resolver is not null;
+
+    /// <summary>
+    /// Whether a character that the font of a run does not have is drawn in another installed font that has
+    /// it, and measured in that one. True, unless a host says otherwise.
+    /// </summary>
+    /// <remarks>
+    /// Which font that is depends on what the machine has. A host whose output must be the same on every
+    /// machine turns this off, and gets a question mark for the character.
+    /// </remarks>
+    public static bool ReplaceMissingCharacters { get; set; } = true;
 
     /// <summary>
     /// Registers the process-wide resolver. Last call wins; a composition root that wants a
@@ -51,22 +65,29 @@ public static class BSystemFontFiles
     public static void Use(BFontFileResolver resolver)
     {
         ArgumentNullException.ThrowIfNull(resolver);
-        if (_current?.Resolver != resolver)
-            _current = new Registration(resolver);
+        if (_current.Resolver != resolver)
+            _current = new Registration(resolver, InstalledFontCoverage.Shared);
     }
 
     /// <summary>Removes the registered resolver, restoring the single-fallback-face behaviour.</summary>
-    public static void Clear() => _current = null;
+    public static void Clear() => _current = new Registration(resolver: null, InstalledFontCoverage.Shared);
 
-    /// <summary>The registered resolver, or null.</summary>
-    internal static Registration? Current => _current;
+    /// <summary>Registers a resolver together with the fonts that missing characters are looked for in.</summary>
+    internal static void Use(BFontFileResolver resolver, InstalledFontCoverage installed) => _current = new Registration(resolver, installed);
+
+    /// <summary>The face to draw a family in, or null when there is none for it.</summary>
+    internal static FallbackSystemFont? GetFace(string family, bool bold, bool italic) => _current.GetFace(family, bold, italic);
+
+    /// <summary>The font to draw a character in that the font of a run does not have, or null when no other has it either.</summary>
+    internal static TrueTypeFont? GetReplacement(int codepoint, bool bold, bool italic) =>
+        ReplaceMissingCharacters ? _current.GetReplacement(codepoint, bold, italic) : null;
 
     /// <summary>
     /// A resolver and the faces loaded on its word. They are kept together because the next resolver
     /// may answer differently: kept by family alone, the faces of the first one used to stay for the
     /// life of the process.
     /// </summary>
-    internal sealed class Registration(BFontFileResolver resolver)
+    private sealed class Registration(BFontFileResolver? resolver, InstalledFontCoverage installed)
     {
         // Concurrent because painting is not confined to one thread, and this is populated on the
         // read path. Null for a family the resolver has no face for.
@@ -80,29 +101,35 @@ public static class BSystemFontFiles
         /// collection holds all styles of several families: loaded for each style, a Chinese font
         /// of 16 MB used to take 190 MB.
         /// </remarks>
-        private readonly Dictionary<(string Path, int Index), FallbackSystemFont?> _faces = [];
+        private readonly Dictionary<InstalledFontScan.FaceLocation, FallbackSystemFont?> _faces = [];
 
-        public BFontFileResolver Resolver { get; } = resolver;
+        private readonly ConcurrentDictionary<(int Codepoint, bool Bold, bool Italic), TrueTypeFont?> _replacements = new();
 
-        /// <summary>The face to draw a family in, or null when there is none for it.</summary>
+        private readonly InstalledFontCoverage _installed = installed;
+
+        public BFontFileResolver? Resolver { get; } = resolver;
+
         public FallbackSystemFont? GetFace(string family, bool bold, bool italic) =>
             _styles.GetOrAdd((family, bold, italic), static (style, self) => self.FindFace(style.Family, style.Bold, style.Italic), this);
 
+        public TrueTypeFont? GetReplacement(int codepoint, bool bold, bool italic) =>
+            _replacements.GetOrAdd((codepoint, bold, italic), static (key, self) => self._installed.Find(key.Codepoint, key.Bold, key.Italic, self.LoadFace), this);
+
         private FallbackSystemFont? FindFace(string family, bool bold, bool italic) =>
             TryResolve(family, bold, italic, out string path)
-                ? LoadFace(path, InstalledFontScan.FindFace(path, family, bold, italic))
+                ? LoadFace(new InstalledFontScan.FaceLocation(path, InstalledFontScan.FindFace(path, family, bold, italic)))
                 : null;
 
-        private FallbackSystemFont? LoadFace(string path, int index)
+        private FallbackSystemFont? LoadFace(InstalledFontScan.FaceLocation location)
         {
             // Two threads that want the same file must not both read it.
             lock (_faces)
             {
-                if (!_faces.TryGetValue((path, index), out FallbackSystemFont? face))
+                if (!_faces.TryGetValue(location, out FallbackSystemFont? face))
                 {
-                    FallbackSystemFont? sameFile = _faces.Values.FirstOrDefault(loaded => loaded?.FilePath == path);
-                    face = FallbackSystemFont.Load(path, index, sameFile);
-                    _faces.Add((path, index), face);
+                    FallbackSystemFont? sameFile = _faces.Values.FirstOrDefault(loaded => loaded?.FilePath == location.Path);
+                    face = FallbackSystemFont.Load(location.Path, location.Index, sameFile);
+                    _faces.Add(location, face);
                 }
 
                 return face;
@@ -111,15 +138,15 @@ public static class BSystemFontFiles
 
         private bool TryResolve(string family, bool bold, bool italic, out string path)
         {
+            path = string.Empty;
             try
             {
-                return Resolver(family, bold, italic, out path) && !string.IsNullOrEmpty(path);
+                return Resolver is not null && Resolver(family, bold, italic, out path) && !string.IsNullOrEmpty(path);
             }
             catch (Exception)
             {
                 // A resolver that throws must not take a frame down with it: the caller's fallback
                 // face still renders the run, which is strictly better than no page at all.
-                path = string.Empty;
                 return false;
             }
         }

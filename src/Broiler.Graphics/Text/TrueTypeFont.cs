@@ -33,6 +33,7 @@ public sealed class TrueTypeFont
     private readonly uint _glyfOffset;
     private readonly uint _locaOffset;
     private readonly bool _longLoca;        // loca holds 32-bit offsets, or 16-bit ones that are halved
+    private readonly int _macStyle;         // bit 0 for bold, bit 1 for italic
     private readonly int _numGlyphs;
     private readonly int _numHMetrics;
     private readonly uint _hmtxOffset;
@@ -89,6 +90,10 @@ public sealed class TrueTypeFont
     public int Ascender { get; }
     public int Descender { get; }       // typically negative
 
+    internal bool IsBold => (_macStyle & 1) != 0;
+
+    internal bool IsItalic => (_macStyle & 2) != 0;
+
     /// <summary>True when the font has rasterisable outlines (glyf or CFF).</summary>
     public bool HasOutlines => HasGlyf || GetCff() != null;
 
@@ -143,6 +148,7 @@ public sealed class TrueTypeFont
         UnitsPerEm = head != 0 ? ReadUInt16(head + 18) : 1000;
         if (UnitsPerEm <= 0) UnitsPerEm = 1000;
         _longLoca = head != 0 && ReadUInt16(head + 50) != 0;
+        _macStyle = head != 0 ? ReadUInt16(head + 44) : 0;
 
         uint hhea = tables.GetValueOrDefault("hhea");
         Ascender = hhea != 0 ? ReadInt16(hhea + 4) : (int)(UnitsPerEm * 0.8);
@@ -162,7 +168,7 @@ public sealed class TrueTypeFont
         // both of which are set above and never written again, and none of them
         // re-enters another accessor — so there is no lock-ordering hazard in
         // ExecutionAndPublication.
-        _cmap = new Lazy<TrueTypeCmap>(() => new TrueTypeCmap(_data, _tables.GetValueOrDefault("cmap")), LazyThreadSafetyMode.ExecutionAndPublication);
+        _cmap = new Lazy<TrueTypeCmap>(() => new TrueTypeCmap(_data, _tables.GetValueOrDefault("cmap") is > 0 and var table ? table : null), LazyThreadSafetyMode.ExecutionAndPublication);
         _gsub = new Lazy<GsubTable?>(() => ReadLayoutTable("GSUB", static reader => new GsubTable(reader)), LazyThreadSafetyMode.ExecutionAndPublication);
         _gpos = new Lazy<GposTable?>(() => ReadLayoutTable("GPOS", static reader => new GposTable(reader)), LazyThreadSafetyMode.ExecutionAndPublication);
         _marks = new Lazy<HashSet<int>?>(() => ReadLayoutTable("GDEF", static reader => reader.ReadMarks()), LazyThreadSafetyMode.ExecutionAndPublication);
@@ -220,6 +226,13 @@ public sealed class TrueTypeFont
 
     /// <summary>Maps a Unicode code point to a glyph index (0 = .notdef / missing).</summary>
     public int GetGlyphIndex(int codepoint) => _cmap.Value.Map(codepoint);
+
+    /// <summary>Whether the font has a character, with a glyph that is not empty unless the character is.</summary>
+    internal bool CanDraw(int codepoint)
+    {
+        int glyph = GetGlyphIndex(codepoint);
+        return glyph > 0 && (GetOutline(glyph).Contours.Count > 0 || BlankCharacters.IsSpace(codepoint));
+    }
 
     /// <summary>Horizontal advance for a glyph, in font design units.</summary>
     public int GetAdvanceWidth(int glyphIndex)

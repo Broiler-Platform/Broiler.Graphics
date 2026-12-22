@@ -128,7 +128,8 @@ public static class BSystemFonts
     /// <remarks>
     /// A composition root calls this; it is not automatic. Installing a resolver changes what every
     /// run in the process is drawn with, and a host that pins its own faces — a renderer comparing
-    /// output across machines, say — must be able to keep them. Does nothing if a resolver is
+    /// output across machines, say — must be able to keep them. (Such a host also turns off
+    /// <see cref="BSystemFontFiles.ReplaceMissingCharacters"/>.) Does nothing if a resolver is
     /// already installed, and reports whether one is installed now.
     /// </remarks>
     public static bool InstallFontFileResolver()

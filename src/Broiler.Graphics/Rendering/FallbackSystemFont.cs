@@ -42,7 +42,7 @@ internal sealed class FallbackSystemFont
     /// </remarks>
     public static FallbackSystemFont? For(string? family, bool bold, bool italic)
     {
-        if (!string.IsNullOrWhiteSpace(family) && BSystemFontFiles.Current?.GetFace(family, bold, italic) is { } face)
+        if (!string.IsNullOrWhiteSpace(family) && BSystemFontFiles.GetFace(family, bold, italic) is { } face)
             return face;
 
         return bold ? LazyShared.Value.Bold ?? Shared : Shared;

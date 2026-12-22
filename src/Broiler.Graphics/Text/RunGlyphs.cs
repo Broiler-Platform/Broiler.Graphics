@@ -12,6 +12,7 @@ internal readonly record struct RunGlyph(TrueTypeFont? Font, int Codepoint, Shap
 /// text is always drawn as wide as it was measured.
 /// </summary>
 /// <remarks>
+/// A character comes from the run's own font or, if that does not have it, from an installed one that does.
 /// Cursive and right-to-left text is shaped: joined, and put in visual order.
 /// </remarks>
 internal ref struct RunGlyphs
