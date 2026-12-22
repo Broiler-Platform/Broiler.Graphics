@@ -98,6 +98,13 @@ public sealed class BBitmap : IDisposable
         return new BBitmap(Width, Height, _rgba);
     }
 
+    /// <summary>Holds the pixels in place for native code to read, until the caller frees the handle.</summary>
+    internal GCHandle Pin()
+    {
+        ThrowIfDisposed();
+        return GCHandle.Alloc(_rgba, GCHandleType.Pinned);
+    }
+
     /// <summary>Updates a retained frame without reallocating an unchanged-size buffer.</summary>
     internal void CopyTo(ref BBitmap? destination)
     {

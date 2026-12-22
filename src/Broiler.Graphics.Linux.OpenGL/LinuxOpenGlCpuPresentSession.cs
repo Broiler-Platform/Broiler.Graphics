@@ -112,9 +112,7 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
         try
         {
             EnsureFramebuffer(plan.PixelWidth, plan.PixelHeight);
-            AllocateFramebufferTexture(plan.PixelWidth, plan.PixelHeight);
-
-            _gl.BindFramebuffer(LinuxOpenGlFunctions.GL_FRAMEBUFFER, _framebuffer);
+            FillTexture(plan.PixelWidth, plan.PixelHeight, IntPtr.Zero);
             _gl.Viewport(0, 0, plan.PixelWidth, plan.PixelHeight);
             _gl.Disable(LinuxOpenGlFunctions.GL_SCISSOR_TEST);
             SetClearColor(plan.ClearColor);
@@ -124,7 +122,7 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
             foreach (LinuxOpenGlNativeReplayOperation operation in plan.Operations)
             {
                 PixelRect rect = operation.Rect;
-                _gl.Scissor(rect.X, plan.PixelHeight - rect.Bottom, rect.Width, rect.Height);
+                _gl.Scissor(rect.X, rect.Y, rect.Width, rect.Height);
                 SetClearColor(operation.Color);
                 _gl.Clear(LinuxOpenGlFunctions.GL_COLOR_BUFFER_BIT);
             }
@@ -144,8 +142,8 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         MakeCurrent();
 
-        byte[] bottomUp = new byte[checked(_width * _height * BPixelBuffer.BytesPerPixel)];
-        GCHandle handle = GCHandle.Alloc(bottomUp, GCHandleType.Pinned);
+        byte[] pixels = new byte[checked(_width * _height * BPixelBuffer.BytesPerPixel)];
+        GCHandle handle = GCHandle.Alloc(pixels, GCHandleType.Pinned);
         try
         {
             // Reading should wait for the drawing by itself. Mesa's software driver does not always, and
@@ -169,7 +167,7 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
             ReleaseCurrent();
         }
 
-        return LinuxOpenGlPixelConversion.FromBottomUpRgba(_width, _height, bottomUp);
+        return new BBitmap(_width, _height, pixels, takeOwnership: true);
     }
 
     public void Dispose()
@@ -178,7 +176,6 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
             return;
 
         _disposed = true;
-        _uploadBuffer = [];
         if (_display != IntPtr.Zero)
         {
             // Bind the context on the disposing thread so GL object deletion is
@@ -364,56 +361,28 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
         _gl.TexParameteri(LinuxOpenGlFunctions.GL_TEXTURE_2D, LinuxOpenGlFunctions.GL_TEXTURE_WRAP_S, LinuxOpenGlFunctions.GL_CLAMP_TO_EDGE);
         _gl.TexParameteri(LinuxOpenGlFunctions.GL_TEXTURE_2D, LinuxOpenGlFunctions.GL_TEXTURE_WRAP_T, LinuxOpenGlFunctions.GL_CLAMP_TO_EDGE);
         _gl.GenFramebuffers(1, out _framebuffer);
-        _gl.BindFramebuffer(LinuxOpenGlFunctions.GL_FRAMEBUFFER, _framebuffer);
-        _gl.FramebufferTexture2D(
-            LinuxOpenGlFunctions.GL_FRAMEBUFFER,
-            LinuxOpenGlFunctions.GL_COLOR_ATTACHMENT0,
-            LinuxOpenGlFunctions.GL_TEXTURE_2D,
-            _texture,
-            0);
     }
-
-    private byte[] _uploadBuffer = [];
 
     private void Upload(BBitmap bitmap)
     {
-        if (_uploadBuffer.Length != bitmap.Rgba.Length)
-            _uploadBuffer = new byte[bitmap.Rgba.Length];
-        LinuxOpenGlPixelConversion.CopyToBottomUpRgba(bitmap, _uploadBuffer);
-        GCHandle handle = GCHandle.Alloc(_uploadBuffer, GCHandleType.Pinned);
+        GCHandle pixels = bitmap.Pin();
         try
         {
-            _gl.BindTexture(LinuxOpenGlFunctions.GL_TEXTURE_2D, _texture);
-            _gl.PixelStorei(LinuxOpenGlFunctions.GL_UNPACK_ALIGNMENT, 1);
-            _gl.TexImage2D(
-                LinuxOpenGlFunctions.GL_TEXTURE_2D,
-                0,
-                LinuxOpenGlFunctions.GL_RGBA8,
-                bitmap.Width,
-                bitmap.Height,
-                0,
-                LinuxOpenGlFunctions.GL_RGBA,
-                LinuxOpenGlFunctions.GL_UNSIGNED_BYTE,
-                handle.AddrOfPinnedObject());
-            _gl.BindFramebuffer(LinuxOpenGlFunctions.GL_FRAMEBUFFER, _framebuffer);
-            _gl.FramebufferTexture2D(
-                LinuxOpenGlFunctions.GL_FRAMEBUFFER,
-                LinuxOpenGlFunctions.GL_COLOR_ATTACHMENT0,
-                LinuxOpenGlFunctions.GL_TEXTURE_2D,
-                _texture,
-                0);
-            uint status = _gl.CheckFramebufferStatus(LinuxOpenGlFunctions.GL_FRAMEBUFFER);
-            if (status != LinuxOpenGlFunctions.GL_FRAMEBUFFER_COMPLETE)
-                throw new LinuxOpenGlException($"OpenGL framebuffer is incomplete: 0x{status:X}.");
-            _gl.ThrowIfError("OpenGL texture upload");
+            FillTexture(bitmap.Width, bitmap.Height, pixels.AddrOfPinnedObject());
         }
         finally
         {
-            handle.Free();
+            pixels.Free();
         }
+
+        _gl.ThrowIfError("OpenGL texture upload");
     }
 
-    private void AllocateFramebufferTexture(int width, int height)
+    /// <summary>
+    /// Sets the texture's size and its pixels, unless they are yet to be drawn. The frame's top row is
+    /// its first one, as in a bitmap; the blit to the window turns it over.
+    /// </summary>
+    private void FillTexture(int width, int height, IntPtr pixels)
     {
         _gl.BindTexture(LinuxOpenGlFunctions.GL_TEXTURE_2D, _texture);
         _gl.PixelStorei(LinuxOpenGlFunctions.GL_UNPACK_ALIGNMENT, 1);
@@ -426,7 +395,7 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
             0,
             LinuxOpenGlFunctions.GL_RGBA,
             LinuxOpenGlFunctions.GL_UNSIGNED_BYTE,
-            IntPtr.Zero);
+            pixels);
         _gl.BindFramebuffer(LinuxOpenGlFunctions.GL_FRAMEBUFFER, _framebuffer);
         _gl.FramebufferTexture2D(
             LinuxOpenGlFunctions.GL_FRAMEBUFFER,
@@ -468,6 +437,10 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
         _gl.Flush();
     }
 
+    /// <summary>
+    /// Copies the frame to the window, bottom row first, since OpenGL counts a window's rows from the
+    /// bottom.
+    /// </summary>
     private void BlitToDefaultFramebuffer(int targetWidth, int targetHeight)
     {
         _gl.BindFramebuffer(LinuxOpenGlFunctions.GL_READ_FRAMEBUFFER, _framebuffer);
@@ -481,9 +454,9 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
             _width,
             _height,
             0,
-            0,
-            targetWidth,
             targetHeight,
+            targetWidth,
+            0,
             LinuxOpenGlFunctions.GL_COLOR_BUFFER_BIT,
             LinuxOpenGlFunctions.GL_NEAREST);
     }

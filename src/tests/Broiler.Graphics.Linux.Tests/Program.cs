@@ -6,6 +6,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Threading;
 using Broiler.Graphics.Color;
 using Broiler.Graphics.Geometry;
 using Broiler.Graphics.Imaging;
@@ -44,6 +46,7 @@ internal static class Program
             ("opengl surface stays on the gpu when another is disposed", OpenGlSurfaceOutlivesAnother),
             ("opengl frame replayed on the gpu is not blank without readback", OpenGlReplayedFrameIsNotBlankWithoutReadback),
             ("opengl frame read back is the last one", OpenGlReadsBackTheLastFrame),
+            ("opengl window shows the frame the right way up", OpenGlWindowShowsTheFrame),
             ("opengl window shows frames again after one fails", OpenGlWindowRecoversFromFailedFrame),
             ("opengl window that cannot start leaves nothing behind", OpenGlWindowThatCannotStartLeavesNothing),
             ("vulkan render-to-image matches managed baseline", VulkanRenderToImageMatchesManagedBaseline),
@@ -335,6 +338,87 @@ internal static class Program
             AssertEqual(color, pixels.GetPixel(100, 100), $"Frame {i}.");
         }
     }
+
+    /// <summary>
+    /// Compares the window on the X screen with the CPU renderer's picture. Reading a frame back does
+    /// not show what became of it on the way to the window, which counts its rows from the bottom.
+    /// </summary>
+    private static void OpenGlWindowShowsTheFrame()
+    {
+        if (IsWithoutWindows())
+            return;
+
+        using BImageRenderer cpu = new();
+        using LinuxOpenGlRenderer renderer = new();
+        using LinuxOpenGlX11WindowSurface window = renderer.CreateX11WindowSurface(BSurfaceDescriptor.Default(new BSize(24, 16)));
+
+        // The GPU replays opaque rectangles itself. A translucent one has the frame drawn on the CPU and uploaded.
+        foreach (byte alpha in new byte[] { 255, 128 })
+        {
+            var list = new BRenderList();
+            list.FillRect(new BRect(0, 0, 24, 3), BColor.Red);
+            list.FillRect(new BRect(1, 5, 7, 4), new BColor(0, 0, 255, alpha));
+            BFrameContext frame = new(BColor.White);
+
+            // A window manager may take its time to show the window, and give it another size.
+            string difference = "";
+            for (int attempt = 0; attempt < 100; attempt++)
+            {
+                window.ProcessPendingEvents();
+                renderer.Render(window, list, frame);
+                using BBitmap expected = cpu.RenderToImage(list, window.Descriptor, frame);
+                difference = CompareWithScreen(window, expected);
+                if (difference.Length == 0)
+                    break;
+
+                Thread.Sleep(20);
+            }
+
+            AssertEqual("", difference, $"The window should show the frame (blue with alpha {alpha}).");
+        }
+    }
+
+    /// <summary>What the screen shows of a window that a bitmap does not, or nothing if they are the same.</summary>
+    private static string CompareWithScreen(LinuxOpenGlX11WindowSurface window, BBitmap expected)
+    {
+        IntPtr display = (IntPtr)PrivateField(window, "_display").GetValue(window)!;
+        IntPtr id = (IntPtr)PrivateField(window, "_window").GetValue(window)!;
+        LinuxX11Native.Sync(display, LinuxX11Native.False);
+        IntPtr image = XGetImage(display, id, 0, 0, (uint)expected.Width, (uint)expected.Height, UIntPtr.MaxValue, ZPixmap);
+        if (image == IntPtr.Zero)
+            return "The window is not on the screen.";
+
+        try
+        {
+            for (int y = 0; y < expected.Height; y++)
+            {
+                for (int x = 0; x < expected.Width; x++)
+                {
+                    ulong pixel = XGetPixel(image, x, y);
+                    var shown = new BColor((byte)(pixel >> 16), (byte)(pixel >> 8), (byte)pixel);
+                    if (shown != expected.GetPixel(x, y))
+                        return $"Pixel {x}, {y} is {shown} instead of {expected.GetPixel(x, y)}.";
+                }
+            }
+
+            return "";
+        }
+        finally
+        {
+            XDestroyImage(image);
+        }
+    }
+
+    private const int ZPixmap = 2;
+
+    [DllImport("libX11.so.6")]
+    private static extern IntPtr XGetImage(IntPtr display, IntPtr window, int x, int y, uint width, uint height, UIntPtr planes, int format);
+
+    [DllImport("libX11.so.6")]
+    private static extern nuint XGetPixel(IntPtr image, int x, int y);
+
+    [DllImport("libX11.so.6")]
+    private static extern int XDestroyImage(IntPtr image);
 
     /// <summary>
     /// One failed frame used to be a window's last: its session was dropped and never replaced, and a
