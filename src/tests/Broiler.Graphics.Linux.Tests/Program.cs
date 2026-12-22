@@ -43,6 +43,7 @@ internal static class Program
             ("opengl x11 window surface is linux-only", OpenGlX11WindowSurfaceIsLinuxOnly),
             ("opengl surface stays on the gpu when another is disposed", OpenGlSurfaceOutlivesAnother),
             ("opengl frame replayed on the gpu is not blank without readback", OpenGlReplayedFrameIsNotBlankWithoutReadback),
+            ("opengl frame read back is the last one", OpenGlReadsBackTheLastFrame),
             ("opengl window shows frames again after one fails", OpenGlWindowRecoversFromFailedFrame),
             ("opengl window that cannot start leaves nothing behind", OpenGlWindowThatCannotStartLeavesNothing),
             ("vulkan render-to-image matches managed baseline", VulkanRenderToImageMatchesManagedBaseline),
@@ -311,6 +312,28 @@ internal static class Program
         using BBitmap pixels = surface.ReadToBitmap();
         AssertEqual(BColor.Red, pixels.GetPixel(2, 2), "A live surface should return what was drawn.");
         AssertEqual(BColor.White, pixels.GetPixel(7, 7), "A live surface should return the background.");
+    }
+
+    /// <summary>
+    /// Mesa's software driver answered one read in a few dozen with an older frame, if the GPU had drawn
+    /// the new one itself. It draws on threads of its own, and reading did not always wait for them.
+    /// </summary>
+    private static void OpenGlReadsBackTheLastFrame()
+    {
+        using LinuxOpenGlRenderer renderer = new();
+        using LinuxOpenGlSurface surface = (LinuxOpenGlSurface)renderer.CreateSurface(BSurfaceDescriptor.Default(new BSize(200, 200)));
+        if (IsWithoutDriver(surface))
+            return;
+
+        for (int i = 0; i < 400; i++)
+        {
+            var color = new BColor((byte)(i * 37), (byte)(i * 91), (byte)(i * 13), (byte)(i * 53));
+            var list = new BRenderList();
+            list.FillRect(new BRect(0, 0, 1, 1), BColor.Red);
+            renderer.Render(surface, list, new BFrameContext(color));
+            using BBitmap pixels = surface.ReadToBitmap();
+            AssertEqual(color, pixels.GetPixel(100, 100), $"Frame {i}.");
+        }
     }
 
     /// <summary>

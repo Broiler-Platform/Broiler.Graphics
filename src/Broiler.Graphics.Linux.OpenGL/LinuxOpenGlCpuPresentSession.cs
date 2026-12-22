@@ -12,6 +12,7 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
     private readonly IntPtr _surface;
     private readonly LinuxOpenGlFunctions _gl;
     private readonly SwapIntervalProc? _swapInterval;
+    private readonly FinishProc? _finish;
     private readonly bool _ownsDisplay;
     private uint _texture;
     private uint _framebuffer;
@@ -33,7 +34,8 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
         _context = context;
         _surface = surface;
         _gl = gl;
-        _swapInterval = LoadSwapInterval();
+        _swapInterval = Load<SwapIntervalProc>("eglSwapInterval");
+        _finish = Load<FinishProc>("glFinish");
         _ownsDisplay = ownsDisplay;
         DriverInfo = driverInfo;
         _width = width;
@@ -146,6 +148,9 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
         GCHandle handle = GCHandle.Alloc(bottomUp, GCHandleType.Pinned);
         try
         {
+            // Reading should wait for the drawing by itself. Mesa's software driver does not always, and
+            // then answers with an older frame.
+            _finish?.Invoke();
             _gl.BindFramebuffer(LinuxOpenGlFunctions.GL_READ_FRAMEBUFFER, _framebuffer);
             _gl.PixelStorei(LinuxOpenGlFunctions.GL_PACK_ALIGNMENT, 1);
             _gl.ReadPixels(
@@ -440,14 +445,17 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int SwapIntervalProc(IntPtr display, int interval);
 
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void FinishProc();
+
     /// <summary>
-    /// <c>eglSwapInterval</c>, which Broiler.Native does not bind. Null from a driver that will not
-    /// look up its core functions, which leaves it at EGL's default of one, waiting for the display.
+    /// A function that Broiler.Native does not bind, or null from a driver that will not look up its core
+    /// functions. The session does without it. Swapping then waits for the display, EGL's default.
     /// </summary>
-    private static SwapIntervalProc? LoadSwapInterval()
+    private static TDelegate? Load<TDelegate>(string name) where TDelegate : Delegate
     {
-        IntPtr address = LinuxEglNative.GetProcAddress("eglSwapInterval");
-        return address == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<SwapIntervalProc>(address);
+        IntPtr address = LinuxEglNative.GetProcAddress(name);
+        return address == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<TDelegate>(address);
     }
 
     private void BlitAndSwap(int targetWidth, int targetHeight, bool vsync)
