@@ -26,6 +26,7 @@ internal static class TextRunTests
     {
         tests.Add(("A character beyond U+FFFF is one character", PairsAreOneCharacter));
         tests.Add(("Marks, joiners and variation selectors take no space", TakesNoSpace));
+        tests.Add(("An accent and its letter are one character where the font has it", ComposesAccents));
         tests.Add(("What no font has is a question mark", QuestionMarkIfNoFontHasIt));
         tests.Add(("A character that no font has does not disturb right-to-left text", ShapesAroundQuestionMarks));
     }
@@ -59,6 +60,25 @@ internal static class TextRunTests
             AssertEx.AreEqual("0+40x40 50+40x40", Draw($"e{invisible}e"));
             AssertEx.AreEqual(100.0, Face("e").MeasureAdvance($"e{invisible}e", 100));
         }
+    }
+
+    /// <summary>
+    /// The accent alone was drawn behind the letter: many fonts leave it to whoever draws the text to find the character
+    /// that is both.
+    /// </summary>
+    private static void ComposesAccents()
+    {
+        using var font = new TextFont(Boxes("Text", [
+            ('a', 500, 300), ('e', 500, 400), ('x', 500, 200), (0xE2, 600, 600), (0xE9, 600, 500), (0x301, 200, 100), (0x302, 200, 100), (0x1EA5, 700, 700)]));
+
+        AssertEx.AreEqual("0+50x50 60+40x40", Draw("e\u0301e"));
+        AssertEx.AreEqual(110.0, Advance("e\u0301e"));
+        AssertEx.AreEqual("0+60x70", Draw("a\u0302\u0301"));
+
+        // The font or Unicode has no such character, or there is no letter.
+        AssertEx.AreEqual("0+40x40 50+10x10", Draw("e\u0302"));
+        AssertEx.AreEqual("0+40x20 50+10x10", Draw("x\u0301"));
+        AssertEx.AreEqual("0+10x10 20+40x40", Draw("\u0301e"));
     }
 
     private static void QuestionMarkIfNoFontHasIt()
