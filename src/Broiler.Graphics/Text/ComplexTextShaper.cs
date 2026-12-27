@@ -2,6 +2,7 @@
 using Broiler;
 using System;
 using System.Collections.Generic;
+using System.Text;
 
 namespace Broiler.Graphics.Text;
 
@@ -42,8 +43,9 @@ public static class ComplexTextShaper
 
     /// <summary>
     /// True when <paramref name="text"/> contains characters that need complex
-    /// shaping or bidi reordering (right-to-left or cursive scripts).  LTR-only
-    /// text takes the simpler per-codepoint path in the caller.
+    /// shaping or bidi reordering (right-to-left or cursive scripts), or accents
+    /// that go on the letter before them.  Other text takes the simpler
+    /// per-codepoint path in the caller.
     /// </summary>
     public static bool RequiresShaping(string text)
     {
@@ -51,7 +53,7 @@ public static class ComplexTextShaper
             return false;
         for (int i = 0; i < text.Length; i++)
         {
-            if (IsRightToLeft(text[i]) || IsArabicJoiner(text[i]))
+            if (IsRightToLeft(text[i]) || IsArabicJoiner(text[i]) || IsAccent(text[i]))
                 return true;
         }
         return false;
@@ -91,6 +93,7 @@ public static class ComplexTextShaper
     internal static List<RunGlyph> Shape(string text, GlyphFinder find, string fontFeatures = null)
     {
         var codepoints = ToCodepoints(text);
+        ComposeAccents(codepoints, find);
         int n = codepoints.Count;
         var result = new List<RunGlyph>(n);
         if (n == 0)
@@ -225,6 +228,41 @@ public static class ComplexTextShaper
             result.Add(new RunGlyph(fonts[idx], 0, new ShapedGlyph(glyphs[idx], advances[idx], xOffset[v], yOffset[v])));
         }
         return result;
+    }
+
+    // ── Accents ─────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Puts one character in the place of a letter and the accent after it where Unicode and the font of the letter have
+    /// one: an e and U+0301 are drawn as é. The accent alone is a glyph for any letter, and many fonts do not say where on
+    /// this one it goes.
+    /// </summary>
+    private static void ComposeAccents(List<int> codepoints, GlyphFinder find)
+    {
+        for (int i = 1; i < codepoints.Count;)
+        {
+            if (IsAccent(codepoints[i]) && TryCompose(codepoints[i - 1], codepoints[i], out int composed) &&
+                find(composed, out int glyph) is { } font && glyph > 0 && font == find(codepoints[i - 1], out _))
+            {
+                codepoints[i - 1] = composed;
+                codepoints.RemoveAt(i);
+            }
+            else
+            {
+                i++;
+            }
+        }
+    }
+
+    private static bool TryCompose(int letter, int accent, out int composed)
+    {
+        composed = 0;
+        if (!Rune.TryCreate(letter, out Rune first))
+            return false;
+
+        string text = string.Concat(first.ToString(), new Rune(accent).ToString()).Normalize(NormalizationForm.FormC);
+        composed = UnicodeCodepointReader.ReadCodePoint(text, 0, out int end);
+        return end == text.Length;
     }
 
     // ── Arabic joining ────────────────────────────────────────────────────
@@ -389,6 +427,13 @@ public static class ComplexTextShaper
 
     private static bool IsArabicJoiner(int cp) =>
         (cp >= 0x0600 && cp <= 0x06FF) || cp == 0x200D;
+
+    /// <summary>The marks that go on or under the letter before them, whatever its script is.</summary>
+    private static bool IsAccent(int cp) =>
+        (cp >= 0x0300 && cp <= 0x036F) ||   // Combining Diacritical Marks
+        (cp >= 0x1AB0 && cp <= 0x1AFF) ||   // Extended
+        (cp >= 0x1DC0 && cp <= 0x1DFF) ||   // Supplement
+        (cp >= 0xFE20 && cp <= 0xFE2F);     // Half marks
 
     private static bool IsStrongLtr(int cp) =>
         (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') ||
