@@ -19,8 +19,20 @@ public interface ILayoutFont
     /// </remarks>
     double Size { get; }
 
-    /// <summary>The line height of the font, in CSS pixels.</summary>
+    /// <summary>The height of the font's glyph area, its ascent and its descent together, in CSS pixels.</summary>
     double Height { get; }
+
+    /// <summary>
+    /// How far below the top of the glyph area the baseline is, in CSS pixels. 0.8 of the height for a font that does
+    /// not say.
+    /// </summary>
+    double Ascent => Height * 0.8;
+
+    /// <summary>
+    /// How high a line is in this font where <c>line-height</c> is <c>normal</c>, in CSS pixels: the glyph area and the
+    /// gap the font wants between lines.
+    /// </summary>
+    double LineSpacing => Height;
 
     /// <summary>Offset of the underline from the baseline, in CSS pixels.</summary>
     double UnderlineOffset { get; }

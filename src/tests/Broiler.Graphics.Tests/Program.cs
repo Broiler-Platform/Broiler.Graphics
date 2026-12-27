@@ -31,6 +31,7 @@ internal static class Program
         ImageOwnershipTests.Register(tests);
         ImageResourceTests.Register(tests);
         FontEmbeddingRightsTests.Register(tests);
+        FontLineMetricsTests.Register(tests);
         CharacterMapTests.Register(tests);
         LayoutTableTests.Register(tests);
         DamagedFontTests.Register(tests);

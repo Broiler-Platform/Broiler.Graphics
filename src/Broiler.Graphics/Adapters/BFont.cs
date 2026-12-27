@@ -6,6 +6,13 @@ public abstract class BFont : ILayoutFont
 {
     public abstract double Size { get; }
     public abstract double Height { get; }
+
+    /// <inheritdoc cref="ILayoutFont.Ascent"/>
+    public virtual double Ascent => Height * 0.8;
+
+    /// <inheritdoc cref="ILayoutFont.LineSpacing"/>
+    public virtual double LineSpacing => Height;
+
     public abstract double UnderlineOffset { get; }
     public abstract double LeftPadding { get; }
 
