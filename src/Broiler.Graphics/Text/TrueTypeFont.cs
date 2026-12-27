@@ -90,6 +90,38 @@ public sealed class TrueTypeFont
     public int Ascender { get; }
     public int Descender { get; }       // typically negative
 
+    /// <summary>
+    /// How far the glyphs of the font reach above and below the baseline, and the gap it wants between lines, as browsers
+    /// read them.
+    /// </summary>
+    /// <param name="installedOnWindows">
+    /// Whether the font is one that Windows has installed. Windows then reads what <c>OS/2</c> has for it, where other
+    /// systems, and browsers for a font of a page, read <c>hhea</c>. Most fonts say the same in both.
+    /// </param>
+    public BFontLineMetrics GetLineMetrics(bool installedOnWindows = false)
+    {
+        var horizontal = new BFontLineMetrics(Ascender, -Descender, Math.Max(0, _lineGap));
+
+        // sTypoAscender, sTypoDescender, sTypoLineGap, usWinAscent and usWinDescent, from offset 68 on.
+        const uint WinDescentEnd = 78;
+        uint os2 = _tables.GetValueOrDefault("OS/2");
+        if (os2 == 0 || os2 > (uint)_data.Length - WinDescentEnd || _tableLengths.GetValueOrDefault("OS/2") < WinDescentEnd)
+            return horizontal;
+
+        var typographic = new BFontLineMetrics(ReadInt16(os2 + 68), -ReadInt16(os2 + 70), Math.Max(0, (int)ReadInt16(os2 + 72)));
+        var windows = new BFontLineMetrics(ReadUInt16(os2 + 74), ReadUInt16(os2 + 76), 0);
+
+        // fsSelection, USE_TYPO_METRICS.
+        if ((ReadUInt16(os2 + 62) & 0x80) != 0 && typographic.Height > 0)
+            return typographic;
+
+        // The gap is what of hhea's line is left over the larger glyph area.
+        if (installedOnWindows && windows.Height > 0)
+            return windows with { LineGap = Math.Max(0, horizontal.Height + horizontal.LineGap - windows.Height) };
+
+        return horizontal.Height > 0 ? horizontal : typographic.Height > 0 ? typographic : windows;
+    }
+
     internal bool IsBold => (_macStyle & 1) != 0;
 
     internal bool IsItalic => (_macStyle & 2) != 0;
@@ -138,6 +170,8 @@ public sealed class TrueTypeFont
         }
     }
 
+    private readonly int _lineGap;
+
     private TrueTypeFont(byte[] data, Dictionary<string, uint> tables, Dictionary<string, uint>? tableLengths = null)
     {
         _data = data;
@@ -153,6 +187,7 @@ public sealed class TrueTypeFont
         uint hhea = tables.GetValueOrDefault("hhea");
         Ascender = hhea != 0 ? ReadInt16(hhea + 4) : (int)(UnitsPerEm * 0.8);
         Descender = hhea != 0 ? ReadInt16(hhea + 6) : -(int)(UnitsPerEm * 0.2);
+        _lineGap = hhea != 0 ? ReadInt16(hhea + 8) : 0;
         _numHMetrics = hhea != 0 ? ReadUInt16(hhea + 34) : 0;
 
         uint maxp = tables.GetValueOrDefault("maxp");
