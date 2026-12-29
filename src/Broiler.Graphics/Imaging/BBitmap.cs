@@ -133,11 +133,10 @@ public sealed class BBitmap : IDisposable
         for (int y = 0; y < height; y++)
         {
             int srcY = Math.Min(Height - 1, (int)((long)y * Height / height));
-            for (int x = 0; x < width; x++)
-            {
-                int srcX = Math.Min(Width - 1, (int)((long)x * Width / width));
-                resized.SetPixel(x, y, GetPixel(srcX, srcY));
-            }
+            ReadOnlySpan<BRgba> source = Row(srcY);
+            Span<BRgba> target = resized.Row(y);
+            for (int x = 0; x < target.Length; x++)
+                target[x] = source[Math.Min(Width - 1, (int)((long)x * Width / width))];
         }
 
         return resized;

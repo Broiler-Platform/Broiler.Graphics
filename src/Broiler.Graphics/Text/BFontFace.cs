@@ -125,12 +125,7 @@ public sealed class BFontFace
     /// transform it draws the run with. Glyphs with no outline (spaces) contribute nothing but their
     /// advance.
     /// </remarks>
-    public List<PointF[]> GetRunOutline(string text, double size, BPoint origin, double? baseline = null) =>
-        GetRunOutline(text, size, origin, baseline, missing: [], GetMissingAdvance(size));
-
-    /// <param name="missing">Is given where the pen is at each character that no font has.</param>
-    /// <param name="missingAdvance">How far such a character moves it.</param>
-    internal List<PointF[]> GetRunOutline(string text, double size, BPoint origin, double? baseline, List<double> missing, double missingAdvance)
+    public List<PointF[]> GetRunOutline(string text, double size, BPoint origin, double? baseline = null)
     {
         ArgumentNullException.ThrowIfNull(text);
 
@@ -164,8 +159,7 @@ public sealed class BFontFace
             }
             else if (!BlankCharacters.IsLineBreak(codepoint))
             {
-                missing.Add(penX);
-                penX += missingAdvance;
+                penX += GetMissingAdvance(size);
             }
         }
 
@@ -173,5 +167,5 @@ public sealed class BFontFace
     }
 
     /// <summary>What the font states for characters it does not have.</summary>
-    private double GetMissingAdvance(double size) => Font.GetAdvanceWidth(0) * (size / Font.UnitsPerEm);
+    internal double GetMissingAdvance(double size) => Font.GetAdvanceWidth(0) * (size / Font.UnitsPerEm);
 }

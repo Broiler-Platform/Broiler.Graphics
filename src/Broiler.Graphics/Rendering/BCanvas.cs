@@ -3,6 +3,7 @@ using static Broiler.Graphics.Rendering.BGradientSampler;
 using Broiler.Graphics.Color;
 using Broiler.Graphics.Imaging;
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Drawing;
 
@@ -218,8 +219,10 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
     public void FillRect(RectangleF rect, BColor color)
     {
         if (color.A != 0)
-            Paint(Translate(rect), new SolidPainter(color), color.A == 255 ? CopyCost : 1);
+            Paint(Translate(rect), new SolidPainter(color), SolidCost(color));
     }
+
+    private static double SolidCost(BColor color) => color.A == 255 ? CopyCost : 1;
 
     private readonly struct SolidPainter(BRgba color) : IPainter
     {
@@ -231,6 +234,9 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
                 return;
             }
 
+            if (color.A == 0)
+                return;
+
             foreach (ref BRgba pixel in pixels)
                 Blend(ref pixel, color);
         }
@@ -241,7 +247,7 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
         PointF p1 = Translate(start);
         PointF p2 = Translate(end);
         float radius = LineRadius(strokeWidth);
-        Paint(LineBounds(p1, p2, radius), new Shading<LineShader>(new LineShader(p1, p2, radius, color)));
+        Paint(LineBounds(p1, p2, radius), new LinePainter(new LineShader(p1, p2, radius, color), p1, p2, radius));
     }
 
     private float LineRadius(float strokeWidth) => Math.Max(0.5f, strokeWidth * _scale / 2f);
@@ -249,6 +255,47 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
     private static BPixelBox LineBounds(PointF p1, PointF p2, float radius) => BPixelBox.Touching(
         Math.Min(p1.X, p2.X) - radius, Math.Min(p1.Y, p2.Y) - radius,
         Math.Max(p1.X, p2.X) + radius, Math.Max(p1.Y, p2.Y) + radius);
+
+    /// <summary>Asks only about the pixels of a row that are near the line, which are few however long it is.</summary>
+    private readonly struct LinePainter(LineShader shader, PointF start, PointF end, float radius) : IPainter
+    {
+        /// <summary>In a shorter run than this, asking about every pixel is quicker than finding the near ones.</summary>
+        private const int ShortRun = 32;
+
+        // Added on every side, so that rounding never leaves out a pixel the shader would have painted.
+        private const double Margin = 2;
+
+        public void Paint(Span<BRgba> pixels, int x, int y)
+        {
+            if (pixels.Length >= ShortRun)
+            {
+                (double left, double right) = NearRow(y + 0.5);
+                int first = (int)Math.Clamp(Math.Floor(left) - x, 0, pixels.Length);
+                int limit = (int)Math.Clamp(Math.Ceiling(right) - x, first, pixels.Length);
+                pixels = pixels[first..limit];
+                x += first;
+            }
+
+            new Shading<LineShader>(shader).Paint(pixels, x, y);
+        }
+
+        /// <summary>Holds, of a row, all that is within the radius of the segment.</summary>
+        private (double Left, double Right) NearRow(double y)
+        {
+            double reach = radius + Margin;
+            double height = (double)end.Y - start.Y;
+            double from = start.X, to = end.X;
+            if (height != 0)
+            {
+                // Only the part of the segment that is within reach of the row can be near it.
+                double width = (double)end.X - start.X;
+                from = start.X + (Math.Clamp((y - reach - start.Y) / height, 0, 1) * width);
+                to = start.X + (Math.Clamp((y + reach - start.Y) / height, 0, 1) * width);
+            }
+
+            return (Math.Min(from, to) - reach, Math.Max(from, to) + reach);
+        }
+    }
 
     private readonly struct LineShader(PointF start, PointF end, float radius, BRgba color) : IShader
     {
@@ -345,12 +392,48 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
             maxY = Math.Max(maxY, point.Y);
         }
 
-        Paint(BPixelBox.Touching(minX, minY, maxX, maxY), new Shading<PolygonShader>(new PolygonShader(translated, color)));
+        Paint(BPixelBox.Touching(minX, minY, maxX, maxY), new PolygonPainter(translated, color), SolidCost(color));
     }
 
-    private readonly struct PolygonShader(PointF[] points, BRgba color) : IShader
+    /// <summary>Finds where the sides cross a row, and fills it between every other two of the crossings.</summary>
+    private readonly struct PolygonPainter(PointF[] points, BRgba color) : IPainter
     {
-        public BRgba ColorAt(float x, float y) => ContainsPolygonPoint(points, x, y) ? color : default;
+        public void Paint(Span<BRgba> pixels, int x, int y)
+        {
+            float[] rented = ArrayPool<float>.Shared.Rent(points.Length);
+            int count = 0;
+            float centre = y + 0.5f;
+            for (int i = 0, j = points.Length - 1; i < points.Length; j = i++)
+            {
+                PointF pi = points[i];
+                PointF pj = points[j];
+                if ((pi.Y > centre) == (pj.Y > centre))
+                    continue;
+
+                float crossing = (((pj.X - pi.X) * (centre - pi.Y)) / ((pj.Y - pi.Y) + float.Epsilon)) + pi.X;
+                if (!float.IsNaN(crossing))
+                    rented[count++] = crossing;
+            }
+
+            Span<float> crossings = rented.AsSpan(0, count);
+            crossings.Sort();
+
+            // A pixel is inside if an odd number of crossings is to the right of its centre. That number
+            // is even left of them all, unless points that are not finite have left out a crossing.
+            var solid = new SolidPainter(color);
+            for (int i = count - 1; i >= 0; i -= 2)
+            {
+                int limit = FirstFrom(crossings[i], x, pixels.Length);
+                int first = i > 0 ? FirstFrom(crossings[i - 1], x, pixels.Length) : 0;
+                solid.Paint(pixels[first..limit], x + first, y);
+            }
+
+            ArrayPool<float>.Shared.Return(rented);
+        }
+
+        /// <summary>The first pixel of a run whose centre is not left of a crossing.</summary>
+        private static int FirstFrom(float crossing, int x, int length) =>
+            (int)Math.Clamp(Math.Ceiling(crossing - 0.5) - x, 0, length);
     }
 
     // ── Antialiased outlines ─────────────────────────────────────────────────
@@ -370,9 +453,29 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
         if (color.A == 0)
             return;
 
-        _contours.Begin();
+        BeginContours();
+        AddContours(contours, map);
+        FillContours(color);
+    }
+
+    /// <summary>Starts a shape made of the contours that are added until it is filled.</summary>
+    internal void BeginContours() => _contours.Begin();
+
+    /// <summary>Adds closed polygons, having taken their points to device space with <paramref name="map"/>.</summary>
+    internal void AddContours<TMap>(IReadOnlyList<PointF[]> contours, TMap map) where TMap : struct, IPointMap
+    {
         for (int i = 0; i < contours.Count; i++)
             _contours.Add(contours[i], map);
+    }
+
+    /// <summary>
+    /// Fills the contours added since <see cref="BeginContours"/> as one shape, under the nonzero
+    /// winding rule and antialiased.
+    /// </summary>
+    internal void FillContours(BColor color)
+    {
+        if (color.A == 0)
+            return;
 
         BPixelBox box = Narrow(_contours.Bounds);
         if (!box.IsEmpty)
@@ -423,10 +526,23 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
             return;
 
         RectangleF translatedDest = Translate(destRect);
-        Paint(translatedDest, new ImagePainter(source, translatedDest, srcRect, opacity));
+        BPixelBox box = Narrow(BPixelBox.Touching(translatedDest));
+        if (box.IsEmpty)
+            return;
+
+        // Which column of the image each column of the target shows is the same in every row.
+        int[] columns = ArrayPool<int>.Shared.Rent(box.Width);
+        for (int i = 0; i < box.Width; i++)
+        {
+            float normalizedX = (box.MinX + i + 0.5f - translatedDest.Left) / translatedDest.Width;
+            columns[i] = normalizedX < 0f || normalizedX >= 1f ? -1 : NearestIndex(srcRect.Left + (normalizedX * srcRect.Width), source.Width);
+        }
+
+        Paint(box, new ImagePainter(source, translatedDest, srcRect, opacity, columns, box.MinX));
+        ArrayPool<int>.Shared.Return(columns);
     }
 
-    private readonly struct ImagePainter(BBitmap source, RectangleF dest, RectangleF srcRect, float opacity) : IPainter
+    private readonly struct ImagePainter(BBitmap source, RectangleF dest, RectangleF srcRect, float opacity, int[] columns, int left) : IPainter
     {
         public void Paint(Span<BRgba> pixels, int x, int y)
         {
@@ -435,13 +551,13 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
                 return;
 
             ReadOnlySpan<BRgba> row = source.Row(NearestIndex(srcRect.Top + (normalizedY * srcRect.Height), source.Height));
+            ReadOnlySpan<int> from = columns.AsSpan(x - left, pixels.Length);
             for (int i = 0; i < pixels.Length; i++)
             {
-                float normalizedX = (x + i + 0.5f - dest.Left) / dest.Width;
-                if (normalizedX < 0f || normalizedX >= 1f)
+                if ((uint)from[i] >= (uint)row.Length)
                     continue;
 
-                BRgba pixel = row[NearestIndex(srcRect.Left + (normalizedX * srcRect.Width), row.Length)];
+                BRgba pixel = row[from[i]];
                 Blend(ref pixels[i], opacity < 1f ? ApplyOpacity(pixel, opacity) : pixel);
             }
         }
@@ -478,20 +594,28 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
         if (destRect.Width <= 0 || destRect.Height <= 0 || srcRect.Width <= 0 || srcRect.Height <= 0)
             return;
 
-        Paint(Translate(destRect), new TilePainter(source, srcRect, Translate(tileOrigin)));
+        BPixelBox box = Narrow(BPixelBox.Touching(Translate(destRect)));
+        if (box.IsEmpty)
+            return;
+
+        PointF origin = Translate(tileOrigin);
+        int[] columns = ArrayPool<int>.Shared.Rent(box.Width);
+        for (int i = 0; i < box.Width; i++)
+            columns[i] = NearestIndex(srcRect.Left + PositiveModulo(box.MinX + i + 0.5f - origin.X, srcRect.Width), source.Width);
+
+        Paint(box, new TilePainter(source, srcRect, origin, columns, box.MinX));
+        ArrayPool<int>.Shared.Return(columns);
     }
 
-    private readonly struct TilePainter(BBitmap source, RectangleF srcRect, PointF origin) : IPainter
+    private readonly struct TilePainter(BBitmap source, RectangleF srcRect, PointF origin, int[] columns, int left) : IPainter
     {
         public void Paint(Span<BRgba> pixels, int x, int y)
         {
             float sourceY = srcRect.Top + PositiveModulo(y + 0.5f - origin.Y, srcRect.Height);
             ReadOnlySpan<BRgba> row = source.Row(NearestIndex(sourceY, source.Height));
+            ReadOnlySpan<int> from = columns.AsSpan(x - left, pixels.Length);
             for (int i = 0; i < pixels.Length; i++)
-            {
-                float sourceX = srcRect.Left + PositiveModulo(x + i + 0.5f - origin.X, srcRect.Width);
-                Blend(ref pixels[i], row[NearestIndex(sourceX, row.Length)]);
-            }
+                Blend(ref pixels[i], row[from[i]]);
         }
     }
 
@@ -510,9 +634,23 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
         var gradient = new PointF(endPoint.X - startPoint.X, endPoint.Y - startPoint.Y);
         float gradientLengthSquared = (gradient.X * gradient.X) + (gradient.Y * gradient.Y);
         if (gradientLengthSquared <= 0f)
+        {
             FillRect(rect, colors[^1]);
+            return;
+        }
+
+        var shader = new LinearGradientShader(startPoint, gradient, gradientLengthSquared, new GradientStops(colors, positions));
+        if (gradient.X == 0)
+            Paint(translatedRect, new RowPainter<LinearGradientShader>(shader));
         else
-            PaintGradient(translatedRect, new LinearGradientShader(startPoint, gradient, gradientLengthSquared, new GradientStops(colors, positions)));
+            PaintGradient(translatedRect, shader);
+    }
+
+    /// <summary>For a shader that gives all of a row one colour, as a gradient does that runs straight up or down.</summary>
+    private readonly struct RowPainter<TShader>(TShader shader) : IPainter where TShader : struct, IShader
+    {
+        public void Paint(Span<BRgba> pixels, int x, int y) =>
+            new SolidPainter(shader.ColorAt(x + 0.5f, y + 0.5f)).Paint(pixels, x, y);
     }
 
     private readonly struct LinearGradientShader(PointF start, PointF gradient, float lengthSquared, GradientStops stops) : IShader
@@ -731,22 +869,6 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
         float dx = x2 - x1;
         float dy = y2 - y1;
         return (float)Math.Sqrt((dx * dx) + (dy * dy));
-    }
-
-    private static bool ContainsPolygonPoint(PointF[] polygon, float x, float y)
-    {
-        bool inside = false;
-        for (int i = 0, j = polygon.Length - 1; i < polygon.Length; j = i++)
-        {
-            PointF pi = polygon[i];
-            PointF pj = polygon[j];
-            bool intersects = ((pi.Y > y) != (pj.Y > y))
-                && (x < (((pj.X - pi.X) * (y - pi.Y)) / ((pj.Y - pi.Y) + float.Epsilon)) + pi.X);
-            if (intersects)
-                inside = !inside;
-        }
-
-        return inside;
     }
 
     private readonly record struct CanvasState(PointF Translation, float Scale, int ClipCount);
