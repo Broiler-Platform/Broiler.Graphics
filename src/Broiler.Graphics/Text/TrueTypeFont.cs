@@ -9,13 +9,14 @@ using System.Threading;
 namespace Broiler.Graphics.Text;
 
 /// <summary>
-/// Minimal managed TrueType/OpenType (glyf-outline) font parser.  Reads the
-/// tables required to measure and rasterise text: <c>head</c>, <c>maxp</c>,
-/// <c>hhea</c>, <c>hmtx</c>, <c>cmap</c>, <c>loca</c> and <c>glyf</c>.
+/// Minimal managed TrueType/OpenType font parser.  Reads the tables required
+/// to measure and rasterise text: <c>head</c>, <c>maxp</c>, <c>hhea</c>,
+/// <c>hmtx</c> and <c>cmap</c>, the outlines, and of <c>GSUB</c>, <c>GPOS</c>
+/// and <c>GDEF</c> what <see cref="ComplexTextShaper"/> needs.
 /// <para>
-/// Only the glyf outline format is supported (the common case for .ttf and
-/// many .otf files).  CFF/PostScript outlines are not handled; such fonts
-/// load but produce no glyph contours.
+/// Outlines come from <c>glyf</c> and <c>loca</c>, or else from <c>CFF </c>
+/// (PostScript outlines, see <see cref="CffFont"/>).  A font with neither,
+/// such as one of bitmaps, loads but produces no glyph contours.
 /// </para>
 /// </summary>
 public sealed class TrueTypeFont

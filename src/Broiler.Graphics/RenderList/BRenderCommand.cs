@@ -28,16 +28,16 @@ public abstract record BRenderCommand
     public sealed record StrokeRoundedRect(BRect Rect, BColor Color, double RadiusX, double RadiusY, double Thickness) : BRenderCommand;
 
     /// <summary>
-    /// Fills the triangle with the given corners with a solid color, using the same antialiasing
-    /// the rectangle commands get.
+    /// Fills the triangle with the given corners with a solid color. Its slanted edges are smooth.
     /// </summary>
     /// <remarks>
     /// The one primitive in the set that is not axis-aligned, and the reason it exists: a rectangle
-    /// rotated into a diagonal is not portable. Only Direct2D and the Android hardware canvas apply
-    /// a true affine transform - the CPU rasterizer and, deliberately matching it, the browser
-    /// planner reduce a rotated shape to its bounding box - so an arrowhead or a chevron built from
-    /// a turned rectangle renders as a square on three of the five backends. A triangle carries its
-    /// corners in the command, so every backend draws the same shape.
+    /// rotated into a diagonal does not look the same everywhere. Direct2D applies a true affine
+    /// transform to every shape. The CPU rasterizer, which also draws for the Linux and Android
+    /// backends, fills a rotated rectangle's own corners, but with stepped edges, and reduces a
+    /// rotated outline, rounded rectangle or image to its bounding box; the browser backend
+    /// deliberately matches it. A triangle carries its corners in the command, so every backend
+    /// draws the same shape.
     /// </remarks>
     public sealed record FillTriangle(BPoint A, BPoint B, BPoint C, BColor Color) : BRenderCommand;
 

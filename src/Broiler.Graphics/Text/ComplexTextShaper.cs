@@ -21,19 +21,23 @@ public readonly struct ShapedGlyph(int glyph, int advance, int xOffset, int yOff
 }
 
 /// <summary>
-/// Minimal complex-text shaper for cursive scripts (Arabic/Persian) and a
-/// pragmatic subset of the Unicode Bidirectional Algorithm.  It performs:
+/// Minimal complex-text shaper for cursive scripts (Arabic/Persian), accents
+/// and a pragmatic subset of the Unicode Bidirectional Algorithm.  It performs:
 /// <list type="number">
+///   <item>composition of a letter and the accent after it into one character,
+///         where Unicode and the font have one;</item>
 ///   <item>Arabic joining-form selection (isolated/initial/medial/final) per
-///         UAX #24 joining types;</item>
+///         the joining types of the Unicode Standard;</item>
 ///   <item>GSUB substitution of the contextual form (init/medi/fina) and of
 ///         required/standard ligatures (rlig/calt/liga) via
 ///         <see cref="TrueTypeFont"/>;</item>
+///   <item>GPOS attachment of marks to their letter (mark) and to each other
+///         (mkmk);</item>
 ///   <item>bidi level assignment (first-strong base direction) and reordering
 ///         of the glyph buffer into visual (left-to-right) order.</item>
 /// </list>
-/// This is not a full UBA/HarfBuzz implementation (no GPOS mark positioning,
-/// no contextual GSUB beyond ligatures), but renders common Arabic/Persian and
+/// This is not a full UBA/HarfBuzz implementation (no other GPOS positioning,
+/// such as kerning, no contextual GSUB beyond ligatures), but renders common Arabic/Persian and
 /// mixed bidi runs correctly enough to match reference rendering closely.
 /// </summary>
 public static class ComplexTextShaper
@@ -466,7 +470,7 @@ public static class ComplexTextShaper
         return list;
     }
 
-    // ── Arabic joining-type table (UAX #24 subset for the main Arabic block) ──
+    // ── Arabic joining types (a subset of ArabicShaping.txt: the main Arabic block) ──
 
     private static JoiningType GetJoiningType(int cp)
     {
