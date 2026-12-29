@@ -216,9 +216,9 @@ public sealed class BImageRenderer : IBroilerRenderer
 
     /// <summary>
     /// Fills a triangle through the same antialiased scanline filler glyphs use, so a diagonal
-    /// edge is smooth rather than stepped. FillPolygon is deliberately not used here: it decides
-    /// each pixel by a point-in-polygon test at the pixel centre, which is exactly the hard edge a
-    /// triangle primitive exists to avoid.
+    /// edge is smooth rather than stepped. FillPolygon is deliberately not used here: it fills
+    /// the pixels whose centres are inside, whole, which is exactly the hard edge a triangle
+    /// primitive exists to avoid.
     /// </summary>
     private static void FillTriangle(BCanvas canvas, BRenderCommand.FillTriangle command, ReplayState state)
     {
