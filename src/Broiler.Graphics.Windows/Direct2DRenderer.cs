@@ -145,7 +145,7 @@ public sealed class Direct2DRenderer : IBroilerRenderer
         BeginDrawProc beginDraw = ComVtable.Method<BeginDrawProc>(context, D2DNative.VtblBeginDraw);
         beginDraw(context);
 
-        Direct2DSurface.SetDpi(context, (float)(96.0 * surface.DpiScale));
+        Direct2DTarget.SetDpi(context, surface.DpiScale);
         SetAntialiasMode(context, frame.Options.Antialias
             ? D2DNative.D2D1_ANTIALIAS_MODE.PER_PRIMITIVE
             : D2DNative.D2D1_ANTIALIAS_MODE.ALIASED);
@@ -225,81 +225,17 @@ public sealed class Direct2DRenderer : IBroilerRenderer
 
     /// <summary>
     /// Fills a triangle. Direct2D has a call for rectangles, rounded rectangles and ellipses but
-    /// none for an arbitrary polygon, so the three corners become a one-figure path geometry that
-    /// FillGeometry draws with the render target's own antialiasing.
+    /// none for an arbitrary polygon, so the three corners are filled as an outline, with the render
+    /// target's own antialiasing.
     /// </summary>
     private void FillTriangle(IDirect2DSurface surface, BRenderCommand.FillTriangle c)
     {
         IntPtr context = surface.Context;
         ComPtr brush = GetOrCreateSolidBrush(context, c.Color);
-        using ComPtr geometry = CreateTriangleGeometry(context, c);
-
-        FillGeometryProc fill = ComVtable.Method<FillGeometryProc>(context, D2DNative.VtblFillGeometry);
-        fill(context, geometry.Pointer, brush.Pointer, IntPtr.Zero);
+        FillOutline(context, brush, [[ToPointF(c.A), ToPointF(c.B), ToPointF(c.C)]]);
     }
 
-    /// <summary>
-    /// Builds the closed three-corner path. The factory comes from the context rather than from
-    /// Direct2DDevice: ID2D1Resource::GetFactory is on every D2D object and answers the factory the
-    /// object was made by, which is exactly the one the geometry has to belong to.
-    /// </summary>
-    private static ComPtr CreateTriangleGeometry(IntPtr context, BRenderCommand.FillTriangle c)
-    {
-        GetFactoryProc getFactory = ComVtable.Method<GetFactoryProc>(context, D2DNative.VtblGetFactory);
-        getFactory(context, out IntPtr factoryPointer);
-        if (factoryPointer == IntPtr.Zero)
-            throw new InvalidOperationException("ID2D1Resource::GetFactory returned no factory.");
-
-        using var factory = new ComPtr();
-        factory.Attach(factoryPointer);
-
-        CreatePathGeometryProc createGeometry =
-            ComVtable.Method<CreatePathGeometryProc>(factory.Pointer, D2DNative.VtblCreatePathGeometry);
-        int hr = createGeometry(factory.Pointer, out IntPtr geometryPointer);
-        NativeMethods.ThrowIfFailed(hr, "ID2D1Factory::CreatePathGeometry");
-
-        var geometry = new ComPtr();
-        geometry.Attach(geometryPointer);
-
-        try
-        {
-            PathGeometryOpenProc open =
-                ComVtable.Method<PathGeometryOpenProc>(geometry.Pointer, D2DNative.VtblPathGeometryOpen);
-            hr = open(geometry.Pointer, out IntPtr sinkPointer);
-            NativeMethods.ThrowIfFailed(hr, "ID2D1PathGeometry::Open");
-
-            using var sink = new ComPtr();
-            sink.Attach(sinkPointer);
-
-            // Winding, so the corner order does not decide whether the triangle is filled - the CPU
-            // rasterizer fills by nonzero winding too, and the two have to agree.
-            ComVtable.Method<GeometrySinkSetFillModeProc>(sink.Pointer, D2DNative.VtblGeometrySinkSetFillMode)(
-                sink.Pointer, D2DNative.D2D1_FILL_MODE.WINDING);
-
-            ComVtable.Method<GeometrySinkBeginFigureProc>(sink.Pointer, D2DNative.VtblGeometrySinkBeginFigure)(
-                sink.Pointer, ToPointF(c.A), D2DNative.D2D1_FIGURE_BEGIN.FILLED);
-
-            D2DNative.D2D1_POINT_2F[] rest = [ToPointF(c.B), ToPointF(c.C)];
-            ComVtable.Method<GeometrySinkAddLinesProc>(sink.Pointer, D2DNative.VtblGeometrySinkAddLines)(
-                sink.Pointer, rest, (uint)rest.Length);
-
-            ComVtable.Method<GeometrySinkEndFigureProc>(sink.Pointer, D2DNative.VtblGeometrySinkEndFigure)(
-                sink.Pointer, D2DNative.D2D1_FIGURE_END.CLOSED);
-
-            hr = ComVtable.Method<GeometrySinkCloseProc>(sink.Pointer, D2DNative.VtblGeometrySinkClose)(sink.Pointer);
-            NativeMethods.ThrowIfFailed(hr, "ID2D1SimplifiedGeometrySink::Close");
-        }
-        catch
-        {
-            geometry.Dispose();
-            throw;
-        }
-
-        return geometry;
-    }
-
-    private static D2DNative.D2D1_POINT_2F ToPointF(BPoint point) =>
-        new() { X = (float)point.X, Y = (float)point.Y };
+    private static System.Drawing.PointF ToPointF(BPoint point) => new((float)point.X, (float)point.Y);
 
     private void StrokeRect(IDirect2DSurface surface, BRenderCommand.StrokeRect c)
     {
@@ -379,15 +315,27 @@ public sealed class Direct2DRenderer : IBroilerRenderer
     private static void FillFaceText(IntPtr context, ComPtr brush, BFontFace face, BRenderCommand.DrawText c)
     {
         List<System.Drawing.PointF[]> outline = face.GetRunOutline(c.Text.Text, c.Text.Font.Size, c.Origin, c.Text.Baseline);
-        if (outline.Count == 0)
-            return;
+        if (outline.Count > 0)
+            FillOutline(context, brush, outline);
+    }
 
-        using ComPtr geometry = CreateOutlineGeometry(context, outline);
+    /// <summary>Fills closed contours as one shape.</summary>
+    private static void FillOutline(IntPtr context, ComPtr brush, List<System.Drawing.PointF[]> contours)
+    {
+        using ComPtr geometry = CreateOutlineGeometry(context, contours);
         FillGeometryProc fill = ComVtable.Method<FillGeometryProc>(context, D2DNative.VtblFillGeometry);
         fill(context, geometry.Pointer, brush.Pointer, IntPtr.Zero);
     }
 
-    /// <summary>One closed figure per contour, filled by nonzero winding as TrueType outlines are.</summary>
+    /// <summary>
+    /// One closed figure per contour, filled by nonzero winding: TrueType outlines are, and so are the
+    /// CPU rasterizer's triangles, so the order of the corners does not decide whether one is filled.
+    /// </summary>
+    /// <remarks>
+    /// The factory comes from the context rather than from Direct2DDevice: ID2D1Resource::GetFactory is
+    /// on every D2D object and answers the factory the object was made by, which is exactly the one the
+    /// geometry has to belong to.
+    /// </remarks>
     private static ComPtr CreateOutlineGeometry(IntPtr context, List<System.Drawing.PointF[]> contours)
     {
         GetFactoryProc getFactory = ComVtable.Method<GetFactoryProc>(context, D2DNative.VtblGetFactory);

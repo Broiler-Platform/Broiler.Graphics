@@ -1,4 +1,3 @@
-using static Broiler.Native.Windows.Direct2D.D2DNative;
 using static Broiler.Native.Windows.Direct2D.Direct2DSurfaceApi;
 using System;
 using System.Runtime.InteropServices;
@@ -32,20 +31,14 @@ internal sealed class Direct2DSurface : IDirect2DSurface
     private readonly ComPtr _d2dContext = new();    // ID2D1DeviceContext
     private readonly ComPtr _targetBitmap = new();  // ID2D1Bitmap1 (bound to the back buffer)
 
-    private BSize _size;
-    private double _dpiScale;
-    private readonly BPixelFormat _pixelFormat;
-    private readonly bool _enableTransparency;
+    private BSurfaceDescriptor _descriptor;
     private bool _disposed;
 
     internal Direct2DSurface(Direct2DDevice device, BSurfaceDescriptor descriptor, IntPtr hwnd = default)
     {
         _device = device ?? throw new ArgumentNullException(nameof(device));
         _hwnd = hwnd;
-        _size = ValidateSize(descriptor.Size);
-        _dpiScale = NormalizeDpiScale(descriptor.DpiScale);
-        _pixelFormat = descriptor.PixelFormat;
-        _enableTransparency = descriptor.EnableTransparency;
+        _descriptor = descriptor.Validated();
 
         try
         {
@@ -58,9 +51,9 @@ internal sealed class Direct2DSurface : IDirect2DSurface
         }
     }
 
-    public BSize Size => _size;
+    public BSize Size => _descriptor.Size;
 
-    public double DpiScale => _dpiScale;
+    public double DpiScale => _descriptor.DpiScale;
 
     public IntPtr Context => _d2dContext.Pointer;
 
@@ -68,24 +61,19 @@ internal sealed class Direct2DSurface : IDirect2DSurface
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        BSize requested = ValidateSize(size);
-        double requestedScale = NormalizeDpiScale(dpiScale);
+        BSurfaceDescriptor requested = (_descriptor with { Size = size, DpiScale = dpiScale }).Validated();
 
         // The buffers are sized in pixels, so a resize that lands on the same pixel extent has
         // nothing to do - and tearing down the D2D target bitmap only to rebuild an identical one
         // is what a drag would pay for on every step. Linux and the browser both guard this
         // already; Windows was the one backend that did not. The scale is part of the test because
         // the target bitmap carries the DPI, so the same pixels at a new scale still need rebuilding.
-        if (requestedScale.Equals(_dpiScale) &&
-            ToPixelDimension(requested.Width, requestedScale, nameof(Size)) == PixelWidth &&
-            ToPixelDimension(requested.Height, requestedScale, nameof(Size)) == PixelHeight)
-        {
-            _size = requested;
+        bool unchanged = requested.DpiScale.Equals(_descriptor.DpiScale) &&
+            requested.PixelWidth == _descriptor.PixelWidth &&
+            requested.PixelHeight == _descriptor.PixelHeight;
+        _descriptor = requested;
+        if (unchanged)
             return;
-        }
-
-        _size = requested;
-        _dpiScale = requestedScale;
 
         ReleaseSizeDependentResources();
 
@@ -94,9 +82,9 @@ internal sealed class Direct2DSurface : IDirect2DSurface
         int hr = resize(
             _swapChain.Pointer,
             BufferCount,
-            PixelWidth,
-            PixelHeight,
-            ToDxgiFormat(_pixelFormat),
+            (uint)_descriptor.PixelWidth,
+            (uint)_descriptor.PixelHeight,
+            Direct2DTarget.ToDxgiFormat(_descriptor.PixelFormat),
             0);
         ThrowIfDeviceLost(hr, "IDXGISwapChain1::ResizeBuffers");
         NativeMethods.ThrowIfFailed(hr, "IDXGISwapChain1::ResizeBuffers");
@@ -108,9 +96,9 @@ internal sealed class Direct2DSurface : IDirect2DSurface
     {
         var desc = new DxgiNative.DXGI_SWAP_CHAIN_DESC1
         {
-            Width = PixelWidth,
-            Height = PixelHeight,
-            Format = ToDxgiFormat(_pixelFormat),
+            Width = (uint)_descriptor.PixelWidth,
+            Height = (uint)_descriptor.PixelHeight,
+            Format = Direct2DTarget.ToDxgiFormat(_descriptor.PixelFormat),
             Stereo = 0,
             SampleDesc = new DxgiNative.DXGI_SAMPLE_DESC { Count = 1, Quality = 0 },
             BufferUsage = DxgiNative.DXGI_USAGE_RENDER_TARGET_OUTPUT,
@@ -126,7 +114,7 @@ internal sealed class Direct2DSurface : IDirect2DSurface
                 ? DxgiNative.DXGI_SCALING.STRETCH
                 : DxgiNative.DXGI_SCALING.NONE,
             SwapEffect = DxgiNative.DXGI_SWAP_EFFECT.FLIP_SEQUENTIAL,
-            AlphaMode = _enableTransparency
+            AlphaMode = _descriptor.EnableTransparency
                 ? DxgiNative.DXGI_ALPHA_MODE.PREMULTIPLIED
                 : DxgiNative.DXGI_ALPHA_MODE.IGNORE,
             Flags = 0,
@@ -166,14 +154,7 @@ internal sealed class Direct2DSurface : IDirect2DSurface
             _swapChain.Attach(swapChain);
         }
 
-        CreateDeviceContextProc createContext =
-            ComVtable.Method<CreateDeviceContextProc>(_device.D2DDevice.Pointer, D2DNative.VtblCreateDeviceContext);
-        hr = createContext(
-            _device.D2DDevice.Pointer,
-            D2DNative.D2D1_DEVICE_CONTEXT_OPTIONS.NONE,
-            out IntPtr context);
-        NativeMethods.ThrowIfFailed(hr, "ID2D1Device::CreateDeviceContext");
-        _d2dContext.Attach(context);
+        _d2dContext.Attach(Direct2DTarget.CreateDeviceContext(_device));
 
         CreateSizeDependentResources();
     }
@@ -187,22 +168,9 @@ internal sealed class Direct2DSurface : IDirect2DSurface
         NativeMethods.ThrowIfFailed(hr, "IDXGISwapChain1::GetBuffer");
         backBuffer.Attach(surface);
 
-        float dpi = Dpi;
-        var properties = new D2DNative.D2D1_BITMAP_PROPERTIES1
-        {
-            PixelFormat = new D2DNative.D2D1_PIXEL_FORMAT
-            {
-                Format = ToDxgiFormat(_pixelFormat),
-                AlphaMode = _enableTransparency
-                    ? D2DNative.D2D1_ALPHA_MODE.PREMULTIPLIED
-                    : D2DNative.D2D1_ALPHA_MODE.IGNORE,
-            },
-            DpiX = dpi,
-            DpiY = dpi,
-            BitmapOptions = D2DNative.D2D1_BITMAP_OPTIONS.TARGET |
-                            D2DNative.D2D1_BITMAP_OPTIONS.CANNOT_DRAW,
-            ColorContext = IntPtr.Zero,
-        };
+        D2DNative.D2D1_BITMAP_PROPERTIES1 properties = Direct2DTarget.BitmapProperties(
+            _descriptor,
+            D2DNative.D2D1_BITMAP_OPTIONS.TARGET | D2DNative.D2D1_BITMAP_OPTIONS.CANNOT_DRAW);
 
         CreateBitmapFromDxgiSurfaceProc createBitmap =
             ComVtable.Method<CreateBitmapFromDxgiSurfaceProc>(
@@ -212,14 +180,14 @@ internal sealed class Direct2DSurface : IDirect2DSurface
         NativeMethods.ThrowIfFailed(hr, "ID2D1DeviceContext::CreateBitmapFromDxgiSurface");
         _targetBitmap.Attach(targetBitmap);
 
-        SetDpi(_d2dContext.Pointer, dpi);
-        SetTarget(_d2dContext.Pointer, _targetBitmap.Pointer);
+        Direct2DTarget.SetDpi(_d2dContext.Pointer, _descriptor.DpiScale);
+        Direct2DTarget.SetTarget(_d2dContext.Pointer, _targetBitmap.Pointer);
     }
 
     private void ReleaseSizeDependentResources()
     {
         if (!_d2dContext.IsNull)
-            SetTarget(_d2dContext.Pointer, IntPtr.Zero);
+            Direct2DTarget.SetTarget(_d2dContext.Pointer, IntPtr.Zero);
 
         _targetBitmap.Release();
     }
@@ -250,58 +218,6 @@ internal sealed class Direct2DSurface : IDirect2DSurface
         _d2dContext.Dispose();
         _swapChain.Dispose();
     }
-
-    private uint PixelWidth => ToPixelDimension(_size.Width, _dpiScale, nameof(Size));
-
-    private uint PixelHeight => ToPixelDimension(_size.Height, _dpiScale, nameof(Size));
-
-    private float Dpi => (float)(96.0 * _dpiScale);
-
-    private static void SetTarget(IntPtr context, IntPtr target)
-    {
-        SetTargetProc setTarget = ComVtable.Method<SetTargetProc>(context, D2DNative.VtblSetTarget);
-        setTarget(context, target);
-    }
-
-    internal static void SetDpi(IntPtr context, float dpi)
-    {
-        SetDpiProc setDpi = ComVtable.Method<SetDpiProc>(context, D2DNative.VtblSetDpi);
-        setDpi(context, dpi, dpi);
-    }
-
-    private static BSize ValidateSize(BSize size)
-    {
-        if (!IsPositiveFinite(size.Width) || !IsPositiveFinite(size.Height))
-            throw new ArgumentOutOfRangeException(nameof(size), "Surface size must be positive and finite.");
-
-        return size;
-    }
-
-    private static double NormalizeDpiScale(double dpiScale)
-    {
-        if (!IsPositiveFinite(dpiScale))
-            return 1.0;
-
-        return dpiScale;
-    }
-
-    private static bool IsPositiveFinite(double value) => value > 0 && !double.IsNaN(value) && !double.IsInfinity(value);
-
-    private static uint ToPixelDimension(double dip, double dpiScale, string name)
-    {
-        double pixels = Math.Ceiling(dip * dpiScale);
-        if (pixels <= 0 || pixels > uint.MaxValue)
-            throw new ArgumentOutOfRangeException(name, "Surface pixel dimensions are outside the supported range.");
-
-        return (uint)pixels;
-    }
-
-    private static DxgiNative.DXGI_FORMAT ToDxgiFormat(BPixelFormat pixelFormat) => pixelFormat switch
-    {
-        BPixelFormat.Bgra8 => DxgiNative.DXGI_FORMAT.B8G8R8A8_UNORM,
-        BPixelFormat.Rgba8 => DxgiNative.DXGI_FORMAT.R8G8B8A8_UNORM,
-        _ => throw new ArgumentOutOfRangeException(nameof(pixelFormat), pixelFormat, "Unsupported pixel format."),
-    };
 
     private static void ThrowIfDeviceLost(int hr, string what)
     {
