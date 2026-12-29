@@ -34,10 +34,10 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
     }
 
     private readonly RasterTarget _root = new(
-        bitmap ?? throw new ArgumentNullException(nameof(bitmap)), new BPixelBox(0, 0, bitmap.Width - 1, bitmap.Height - 1));
+        bitmap ?? throw new ArgumentNullException(nameof(bitmap)), null, new BPixelBox(0, 0, bitmap.Width - 1, bitmap.Height - 1));
 
     private readonly Stack<CanvasState> _stateStack = new();
-    private readonly Stack<LayerState> _layerStack = new();
+    private readonly Stack<Layer> _layerStack = new();
     private readonly BClipStack _clip = new();
     private readonly BContourFiller _contours = new();
     private PointF _translation;
@@ -48,7 +48,7 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
     /// <paramref name="top"/> on. They come out as they would on the whole surface, to the byte.
     /// </summary>
     internal BCanvas(BBitmap bitmap, int top) : this(bitmap) =>
-        _root = new RasterTarget(bitmap, new BPixelBox(0, top, bitmap.Width - 1, top + bitmap.Height - 1));
+        _root = new RasterTarget(bitmap, null, new BPixelBox(0, top, bitmap.Width - 1, top + bitmap.Height - 1));
 
     public void Save() => _stateStack.Push(new CanvasState(_translation, _scale, _clip.Count));
 
@@ -75,7 +75,16 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
     /// </summary>
     public void Scale(float scale) => _scale *= scale;
 
-    public void Clear(BColor color) => CurrentTarget.Bitmap?.ErasePixels(color);
+    public void Clear(BColor color)
+    {
+        BPixelBox box = CurrentBox;
+        if (box.IsEmpty)
+            return;
+
+        RasterTarget target = OpenTarget(box);
+        for (int y = box.MinY; y <= box.MaxY; y++)
+            target.Run(y, box.MinX, box.MaxX + 1).Fill(color);
+    }
 
     public void PushClip(RectangleF rect) => _clip.Push(new ClipOperation(Translate(rect), IsExclude: false));
 
@@ -183,7 +192,8 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
     private void Paint<TPainter>(BPixelBox bounds, TPainter painter, double pixelCost = 1) where TPainter : struct, IPainter
     {
         BPixelBox box = Narrow(bounds);
-        ForEachBand(box, pixelCost, new Fill<TPainter>(CurrentTarget, _clip, box, painter));
+        if (!box.IsEmpty)
+            ForEachBand(box, pixelCost, new Fill<TPainter>(OpenTarget(box), _clip, box, painter));
     }
 
     /// <summary>Paints the visible pixels an area in device space reaches into.</summary>
@@ -206,7 +216,7 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
     /// Leaves out the pixels the target does not hold or the clip cannot admit. Painters work a pixel
     /// out from the geometry and not from where the loop began, so what is left comes out the same.
     /// </summary>
-    private BPixelBox Narrow(BPixelBox box) => box.Intersect(CurrentTarget.Box).Intersect(_clip.Box);
+    private BPixelBox Narrow(BPixelBox box) => box.Intersect(CurrentBox).Intersect(_clip.Box);
 
     /// <summary>
     /// Whether anything drawn within a block of pixels could be seen. Lets a caller leave geometry
@@ -479,7 +489,7 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
 
         BPixelBox box = Narrow(_contours.Bounds);
         if (!box.IsEmpty)
-            ForEachBand(box, _contours.PixelCost(box), new ContourFill(CurrentTarget, _clip, _contours, box, color));
+            ForEachBand(box, _contours.PixelCost(box), new ContourFill(OpenTarget(box), _clip, _contours, box, color));
     }
 
     private readonly struct ContourFill(RasterTarget target, BClipStack clip, BContourFiller shape, BPixelBox box, BRgba color) : IBandWork
@@ -761,11 +771,8 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
     /// is drawn elsewhere before the layer is popped is lost, whatever becomes of the clip in the
     /// meantime.
     /// </summary>
-    private void PushLayer(float opacity, BlendMode blendMode, BPixelBox bounds)
-    {
-        BPixelBox box = Narrow(bounds);
-        _layerStack.Push(new LayerState(new RasterTarget(box.IsEmpty ? null : new BBitmap(box.Width, box.Height), box), opacity, blendMode));
-    }
+    private void PushLayer(float opacity, BlendMode blendMode, BPixelBox bounds) =>
+        _layerStack.Push(new Layer(Narrow(bounds), opacity, blendMode));
 
     /// <summary>
     /// Blends the top layer into what is underneath it. The clip has no say in it: it had its say when
@@ -776,25 +783,23 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
         if (_layerStack.Count == 0)
             return;
 
-        LayerState layer = _layerStack.Pop();
-        if (layer.Target.Bitmap is null)
-            return;
-
-        ForEachBand(layer.Target.Box, pixelCost: 1, new LayerBlend(layer, CurrentTarget));
-        layer.Target.Bitmap.Dispose();
+        Layer layer = _layerStack.Pop();
+        BPixelBox box = layer.Drawn;
+        if (!box.IsEmpty)
+            ForEachBand(box, pixelCost: 1, new LayerBlend(layer.Open(box), OpenTarget(box), box, layer.Opacity, layer.BlendMode));
+        layer.Release();
     }
 
-    private readonly struct LayerBlend(LayerState layer, RasterTarget target) : IBandWork
+    private readonly struct LayerBlend(RasterTarget layer, RasterTarget target, BPixelBox box, float opacity, BlendMode blendMode) : IBandWork
     {
         public void Paint(int fromY, int toY)
         {
-            BPixelBox box = layer.Target.Box;
             for (int y = fromY; y <= toY; y++)
             {
-                ReadOnlySpan<BRgba> source = layer.Target.Run(y, box.MinX, box.MaxX + 1);
+                ReadOnlySpan<BRgba> source = layer.Run(y, box.MinX, box.MaxX + 1);
                 Span<BRgba> destination = target.Run(y, box.MinX, box.MaxX + 1);
                 for (int i = 0; i < source.Length; i++)
-                    Blend(ref destination[i], layer.Opacity < 1f ? ApplyOpacity(source[i], layer.Opacity) : source[i], layer.BlendMode);
+                    Blend(ref destination[i], opacity < 1f ? ApplyOpacity(source[i], opacity) : source[i], blendMode);
             }
         }
     }
@@ -802,20 +807,76 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
     public void Dispose()
     {
         while (_layerStack.Count > 0)
-            _layerStack.Pop().Target.Bitmap?.Dispose();
+            _layerStack.Pop().Release();
     }
 
     /// <summary>
-    /// A bitmap being drawn into and the block of device pixels it holds. There is no bitmap when the
-    /// block is empty: a layer started under a clip that admits nothing.
+    /// A layer, which holds the block of device pixels its clip admitted when it was started. That is
+    /// often the whole surface, for a few words in the middle of it. So it has no pixels until it is
+    /// drawn on, clears only the rows that are, and blends no more than the block that was.
     /// </summary>
-    private readonly record struct RasterTarget(BBitmap? Bitmap, BPixelBox Box)
+    private sealed class Layer(BPixelBox box, float opacity, BlendMode blendMode)
     {
-        /// <summary>The pixels of a device row, from one device column up to another.</summary>
-        public Span<BRgba> Run(int y, int start, int end) => Bitmap!.Row(y - Box.MinY)[(start - Box.MinX)..(end - Box.MinX)];
+        private BRgba[]? _pixels;
+
+        public BPixelBox Box => box;
+
+        public float Opacity => opacity;
+
+        public BlendMode BlendMode => blendMode;
+
+        /// <summary>Holds every pixel that was drawn on. The rows it reaches over are the cleared ones.</summary>
+        public BPixelBox Drawn { get; private set; } = BPixelBox.Empty;
+
+        /// <summary>Gives the pixels, of which a block in <see cref="Box"/> is to be drawn on.</summary>
+        public RasterTarget Open(BPixelBox drawn)
+        {
+            _pixels ??= ArrayPool<BRgba>.Shared.Rent(checked(box.Width * box.Height));
+
+            BPixelBox all = Drawn.Union(drawn);
+            if (Drawn.IsEmpty)
+            {
+                ClearRows(all.MinY, all.MaxY);
+            }
+            else
+            {
+                ClearRows(all.MinY, Drawn.MinY - 1);
+                ClearRows(Drawn.MaxY + 1, all.MaxY);
+            }
+
+            Drawn = all;
+            return new RasterTarget(null, _pixels, box);
+        }
+
+        private void ClearRows(int fromY, int toY)
+        {
+            if (fromY <= toY)
+                _pixels.AsSpan((fromY - box.MinY) * box.Width, (toY - fromY + 1) * box.Width).Clear();
+        }
+
+        public void Release()
+        {
+            if (_pixels is not null)
+                ArrayPool<BRgba>.Shared.Return(_pixels);
+            _pixels = null;
+        }
     }
 
-    private RasterTarget CurrentTarget => _layerStack.Count > 0 ? _layerStack.Peek().Target : _root;
+    /// <summary>The block of device pixels being drawn into, which are a bitmap's or a layer's.</summary>
+    private readonly record struct RasterTarget(BBitmap? Bitmap, BRgba[]? Layer, BPixelBox Box)
+    {
+        /// <summary>The pixels of a device row, from one device column up to another.</summary>
+        public Span<BRgba> Run(int y, int start, int end)
+        {
+            int from = ((y - Box.MinY) * Box.Width) + start - Box.MinX;
+            return Bitmap is not null ? Bitmap.Pixels(from, end - start) : Layer.AsSpan(from, end - start);
+        }
+    }
+
+    private BPixelBox CurrentBox => _layerStack.Count > 0 ? _layerStack.Peek().Box : _root.Box;
+
+    /// <summary>The target to draw on, within a block of the pixels it holds.</summary>
+    private RasterTarget OpenTarget(BPixelBox box) => _layerStack.Count > 0 ? _layerStack.Peek().Open(box) : _root;
 
     // ── Layout space to device space ─────────────────────────────────────────
 
@@ -872,6 +933,4 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
     }
 
     private readonly record struct CanvasState(PointF Translation, float Scale, int ClipCount);
-
-    private readonly record struct LayerState(RasterTarget Target, float Opacity, BlendMode BlendMode);
 }

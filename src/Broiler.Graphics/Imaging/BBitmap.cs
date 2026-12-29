@@ -207,11 +207,13 @@ public sealed class BBitmap : IDisposable
     internal void ErasePixels(BColor color) => MemoryMarshal.Cast<byte, BRgba>(_rgba.AsSpan()).Fill(color);
 
     /// <summary>The pixels of one row, to read and to write; the rasterizer's way in.</summary>
-    internal Span<BRgba> Row(int y)
+    internal Span<BRgba> Row(int y) => Pixels(y * Width, Width);
+
+    /// <summary>Some pixels, counted row by row from the top left.</summary>
+    internal Span<BRgba> Pixels(int start, int count)
     {
         ThrowIfDisposed();
-        int rowBytes = Width * BPixelBuffer.BytesPerPixel;
-        return MemoryMarshal.Cast<byte, BRgba>(_rgba.AsSpan(y * rowBytes, rowBytes));
+        return MemoryMarshal.Cast<byte, BRgba>(_rgba.AsSpan(start * BPixelBuffer.BytesPerPixel, count * BPixelBuffer.BytesPerPixel));
     }
 
     private int GetPixelIndex(int x, int y) => checked(((y * Width) + x) * BPixelBuffer.BytesPerPixel);

@@ -12,7 +12,7 @@ namespace Broiler.Graphics.Windows;
 /// <summary>
 /// Maps <see cref="BImageHandle"/> ids to decoded image data and their lazily-created
 /// Direct2D bitmaps. Decoded pixels are kept in the Direct2D-native layout (BGRA,
-/// premultiplied alpha) so the GPU upload is a straight memcpy. The actual
+/// premultiplied alpha) so the GPU upload is a straight memcpy, and let go of after it. The actual
 /// <c>ID2D1Bitmap</c> is created on first draw, from whichever device context is
 /// available — bitmaps created through an <c>ID2D1DeviceContext</c> are owned by the
 /// device and may be drawn by any of its contexts.
@@ -84,7 +84,7 @@ internal sealed class Direct2DImageStore : IDisposable
     }
 }
 
-/// <summary>One stored image: its size, premultiplied BGRA pixels, and (once drawn) its D2D bitmap.</summary>
+/// <summary>One stored image: its size, and its premultiplied BGRA pixels or (once drawn) its D2D bitmap.</summary>
 internal sealed class Direct2DImage(int width, int height, byte[] bgraPremultiplied) : IDisposable
 {
 
@@ -92,7 +92,12 @@ internal sealed class Direct2DImage(int width, int height, byte[] bgraPremultipl
 
     public int Width { get; } = width;
     public int Height { get; } = height;
-    public byte[] BgraPremultiplied { get; } = bgraPremultiplied;
+
+    /// <summary>
+    /// The pixels, until the bitmap has them. Nothing asks for them again: the bitmap lasts as long as
+    /// the image, and a lost device takes the renderer with it, and so its images.
+    /// </summary>
+    public byte[]? BgraPremultiplied { get; private set; } = bgraPremultiplied;
 
     /// <summary>
     /// Returns the image's <c>ID2D1Bitmap</c>, uploading the pixels through
@@ -129,6 +134,7 @@ internal sealed class Direct2DImage(int width, int height, byte[] bgraPremultipl
                 ref properties, out IntPtr bitmap);
             NativeMethods.ThrowIfFailed(hr, "ID2D1DeviceContext::CreateBitmap");
             _bitmap.Attach(bitmap);
+            BgraPremultiplied = null;
             return bitmap;
         }
         finally
