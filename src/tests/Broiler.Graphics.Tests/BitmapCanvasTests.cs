@@ -26,6 +26,7 @@ internal static class BitmapCanvasTests
         tests.Add(("BCanvas survives coordinates that are not on any surface", UnusableCoordinatesAreHarmless));
         tests.Add(("BCanvas draws nothing in a layer its clip leaves empty", LayerUnderEmptyClipDrawsNothing));
         tests.Add(("BCanvas layers take no more memory than their clip admits", LayerIsNoLargerThanItsClip));
+        tests.Add(("BCanvas layers reuse memory, and show nothing of what was in it", LayersReuseMemory));
         tests.Add(("BCanvas layers keep to the clip they were started under", LayerKeepsToItsClip));
         tests.Add(("A frame of text and shapes allocates next to nothing", RepeatedFrameAllocatesLittle));
     }
@@ -278,6 +279,48 @@ internal static class BitmapCanvasTests
 
         AssertEx.IsTrue(allocated < 20 * 20 * 4 * 4, $"A 20×20 layer on a 1000×1000 surface allocated {allocated:N0} bytes.");
         AssertEx.AreEqual(128, (int)bitmap.GetPixel(410, 410).A);
+    }
+
+    /// <summary>
+    /// A layer over the whole surface used to allocate as much as the surface. Its memory now comes with
+    /// the pixels of an earlier layer in it, which must not show: not between two things that are drawn
+    /// far apart, above or below them, nor under a translucent one.
+    /// </summary>
+    private static void LayersReuseMemory()
+    {
+        using var bitmap = new BBitmap(500, 500);
+        using BCanvas canvas = bitmap.OpenCanvas();
+        var everything = new RectangleF(0, 0, 500, 500);
+
+        void DrawLayers()
+        {
+            canvas.Clear(BColor.White);
+            canvas.SaveOpacityLayer(0f);
+            canvas.FillRect(everything, BColor.Red);
+            canvas.RestoreOpacityLayer();
+
+            canvas.SaveOpacityLayer(1f);
+            canvas.FillRect(new RectangleF(200, 300, 10, 10), BColor.Blue);
+            canvas.FillRect(new RectangleF(20, 100, 10, 10), new BColor(0, 0, 255, 128));
+            canvas.RestoreOpacityLayer();
+        }
+
+        DrawLayers();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        DrawLayers();
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        AssertEx.IsTrue(allocated < 16 * 1024, $"Two layers of a megabyte allocated {allocated:N0} bytes again.");
+
+        for (int y = 0; y < 500; y++)
+        {
+            for (int x = 0; x < 500; x++)
+            {
+                BColor expected = x is >= 200 and < 210 && y is >= 300 and < 310 ? BColor.Blue
+                    : x is >= 20 and < 30 && y is >= 100 and < 110 ? new BColor(127, 127, 255)
+                    : BColor.White;
+                AssertEx.AreEqual(expected, bitmap.GetPixel(x, y), $"Pixel ({x},{y}).");
+            }
+        }
     }
 
     /// <summary>

@@ -8,6 +8,7 @@ using Broiler.Graphics.RenderList;
 using Broiler.Graphics.Resources;
 using Broiler.Graphics.Text;
 using Broiler.Media.Image;
+using Broiler.Native.Windows.Direct2D;
 
 namespace Broiler.Graphics.Windows.Tests;
 
@@ -24,6 +25,7 @@ internal static class WindowsImageTests
         tests.Add(("BGRA conversion premultiplies and swaps channels", BgraConversion));
         tests.Add(("BGRA conversion zeroes fully transparent pixels", BgraConversionTransparent));
         tests.Add(("Image store add/get/remove lifecycle", StoreLifecycle));
+        tests.Add(("An uploaded image lets go of its pixels", UploadedImageLetsGoOfItsPixels));
         tests.Add(("Image store rejects unknown handles", StoreRejectsUnknown));
         tests.Add(("Image IDs are isolated across Direct2D stores and CPU renderers", ImageIdsAreIsolated));
         tests.Add(("Renderer CreateImage decodes encoded bytes", RendererCreateImageDecodes));
@@ -88,11 +90,25 @@ internal static class WindowsImageTests
         Direct2DImage entry = store.Get(h);
         Assert.AreEqual(4, entry.Width);
         Assert.AreEqual(3, entry.Height);
-        Assert.AreEqual(4 * 3 * 4, entry.BgraPremultiplied.Length);
+        Assert.AreEqual(4 * 3 * 4, entry.BgraPremultiplied!.Length);
 
         Assert.True(store.Remove(h), "remove returns true");
         Assert.AreEqual(0, store.Count);
         Assert.True(!store.Remove(h), "second remove is false");
+    }
+
+    private static void UploadedImageLetsGoOfItsPixels()
+    {
+        using var device = new Direct2DDevice();
+        device.Initialize();
+        using var context = new ComPtr(Direct2DTarget.CreateDeviceContext(device));
+        using var store = new Direct2DImageStore();
+        Direct2DImage image = store.Get(store.Add(Rgba(4, 3, MakeGradient(4, 3))));
+
+        IntPtr bitmap = image.EnsureBitmap(context.Pointer);
+        Assert.True(bitmap != IntPtr.Zero, "the image is uploaded");
+        Assert.True(image.BgraPremultiplied is null, "the bitmap has the pixels, so they are not kept twice");
+        Assert.AreEqual(bitmap, image.EnsureBitmap(context.Pointer), "the image is uploaded once");
     }
 
     private static void StoreRejectsUnknown()
