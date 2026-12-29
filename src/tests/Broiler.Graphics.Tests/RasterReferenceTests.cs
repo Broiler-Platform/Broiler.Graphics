@@ -43,6 +43,10 @@ internal static class RasterReferenceTests
 
         tests.Add(("A clip's block of pixels is the pixels whose centres it contains", ClipBlockIsExact));
         tests.Add(("A clip whose corners overlap can cut a row in two", OverlappingCornersMatchReference));
+        tests.Add(("Many exclusions leave the gaps between them", ManyExclusionsMatchReference));
+        tests.Add(("Lines that begin and end far away match the reference", DistantLinesMatchReference));
+        tests.Add(("Polygons with points infinitely far away match the reference", InfinitePolygonsMatchReference));
+        tests.Add(("Text that cannot be seen costs no outlines", UnseenTextAllocatesNoOutlines));
         tests.Add(("Thousands of edges in no order match the reference", TangledEdgesMatchReference));
         tests.Add(("Blending matches the reference for every colour, backdrop and alpha", BlendingMatchesReference));
         tests.Add(("Text matches its glyphs filled one by one by the reference", TextMatchesReference));
@@ -245,6 +249,58 @@ internal static class RasterReferenceTests
         AssertSame(expected, bitmap, "overlapping corners");
     }
 
+    /// <summary>A row is cut into many runs, found from exclusions that overlap, touch and are in no order.</summary>
+    private static void ManyExclusionsMatchReference() => AssertDrawsAsReference(200, static (canvas, random) =>
+    {
+        for (int i = random.Next(3, 14); i > 0; i--)
+        {
+            var rect = new RectangleF(random.Next(-8, 128) / 2f, random.Next(-8, 96) / 2f, random.Next(1, 40) / 2f, random.Next(1, 80) / 2f);
+            if (random.Next(5) == 0)
+                canvas.PushClipRounded(new RectangleF(random.Next(8), random.Next(8), 56, 40), [.. Enumerable.Repeat((double)random.Next(20), 8)]);
+            else if (random.Next(2) == 0)
+                canvas.PushClipExclude(rect);
+            else
+                canvas.PushClipExcludeRounded(rect, [.. Enumerable.Repeat((double)random.Next(12), 8)]);
+        }
+
+        canvas.FillRect(new RectangleF(0, 0, Width, Height), Color(random));
+    });
+
+    /// <summary>
+    /// Only the pixels near a line are asked about. Far from the origin the arithmetic that decides
+    /// about them is coarse, and none that it would paint may be left out.
+    /// </summary>
+    private static void DistantLinesMatchReference() => AssertDrawsAsReference(400, static (canvas, random) =>
+    {
+        float reach = MathF.Pow(10, random.Next(2, 7));
+        PointF through = new(random.NextSingle() * Width, random.NextSingle() * Height);
+        double angle = random.Next(3) == 0 ? random.Next(8) * Math.PI / 4 : random.NextDouble() * Math.Tau;
+        (float x, float y) = ((float)Math.Cos(angle) * reach, (float)Math.Sin(angle) * reach);
+        canvas.DrawLine(new PointF(through.X - x, through.Y - y), new PointF(through.X + x, through.Y + y), Color(random), random.Next(12));
+    });
+
+    private static void InfinitePolygonsMatchReference() => AssertDrawsAsReference(200, static (canvas, random) =>
+    {
+        PointF[] points = Points(random, 3);
+        ReadOnlySpan<float> far = [float.PositiveInfinity, float.NegativeInfinity, float.MaxValue, 1e30f];
+        points[random.Next(points.Length)].X = far[random.Next(far.Length)];
+        canvas.FillPolygon(points, Color(random));
+    });
+
+    private static void AssertDrawsAsReference(int drawings, Action<IRasterCanvas, Random> draw)
+    {
+        for (int seed = 0; seed < drawings; seed++)
+        {
+            var reference = new ReferenceCanvas(Width, Height);
+            draw(reference, new Random(seed));
+
+            using var bitmap = new BBitmap(Width, Height);
+            using (BCanvas canvas = bitmap.OpenCanvas())
+                draw(new TestedCanvas(canvas), new Random(seed));
+            AssertSame(reference.ToRgba(), bitmap, $"drawing {seed}");
+        }
+    }
+
     /// <summary>
     /// Edges are let in one by one, each at its place, until that is too much work and the line is sorted
     /// instead. These slivers all start on one line and then cross each other: both take the other way.
@@ -371,6 +427,34 @@ internal static class RasterReferenceTests
             reference.FillGlyphContours(
                 [.. face.GetRunOutline(run.Text, run.Font.Size, origin).Select(contour => ToDevice(contour, transform, p => new BPoint(p.X, p.Y)))], run.Color);
         });
+    }
+
+    /// <summary>
+    /// A page in a web font is mostly out of sight. Its outlines used to be built all the same, on every
+    /// frame and for every band of a printed page: 60 MB for a thousand lines.
+    /// </summary>
+    private static void UnseenTextAllocatesNoOutlines()
+    {
+        if (FallbackSystemFont.Shared is not { } font || BFontFace.Load(File.ReadAllBytes(font.FilePath)) is not { } face)
+        {
+            Console.WriteLine("         (no host font; allocations not measured)");
+            return;
+        }
+
+        var list = new BRenderList();
+        var run = new BTextRun("The quick brown fox jumps over the lazy dog", new BFontStyle("Web", 14) { Face = face }, BColor.Black);
+        for (int i = 0; i < 100; i++)
+            list.DrawText(run, new BPoint(0, 1000 + (i * 18)));
+
+        using var renderer = new BImageRenderer();
+        using IBroilerSurface surface = renderer.CreateSurface(new BSurfaceDescriptor(new BSize(Width, Height), 1));
+        var frame = new BFrameContext(BColor.White);
+        renderer.Render(surface, list, frame);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        renderer.Render(surface, list, frame);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        AssertEx.IsTrue(allocated < 64 * 1024, $"A frame of unseen text allocated {allocated} bytes.");
     }
 
     private static void TranslucentImageMatchesLayer() => AssertRendererMatchesReference((random, list, reference, transform) =>

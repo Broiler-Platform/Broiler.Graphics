@@ -59,7 +59,7 @@ internal readonly record struct BPixelBox(int MinX, int MinY, int MaxX, int MaxY
 internal sealed class BClipStack
 {
     /// <param name="Shapes">How many of <see cref="_shapes"/> are in force.</param>
-    /// <param name="OneRunPerRow">Whether all of them leave a row in one piece.</param>
+    /// <param name="OneRunPerRow">Whether each of them covers one piece of a row at most.</param>
     private readonly record struct Level(BPixelBox Box, int Shapes, bool OneRunPerRow);
 
     private readonly Stack<Level> _outer = new();
@@ -80,7 +80,7 @@ internal sealed class BClipStack
         _current = new Level(
             operation.IsExclude ? _current.Box : _current.Box.Intersect(BPixelBox.CentredIn(operation.Rect)),
             _shapes.Count,
-            _current.OneRunPerRow && operation.LeavesOneRunPerRow);
+            _current.OneRunPerRow && operation.CoversOneRunPerRow);
     }
 
     /// <summary>Pops back to an earlier <see cref="Count"/>.</summary>
@@ -100,33 +100,59 @@ internal sealed class BClipStack
     /// <param name="limit">Where to stop, which may come closer as pixels are ruled out.</param>
     /// <param name="end">One past the run's last column, and where to look from next.</param>
     /// <remarks>
-    /// A rounded rectangle is convex, so any number of them leave at most one run in a row, and only
-    /// its two ends have to be looked for. An exclusion can cut a row in two, so under one every
-    /// pixel is asked about.
+    /// A rounded rectangle is convex, so what it covers of a row is one run, and only the two ends of
+    /// that have to be looked for: inside a border as wide as the surface, no pixel is asked about.
     /// </remarks>
     public bool NextRun(int y, ref int start, ref int limit, out int end)
     {
         end = limit;
-        if (_shapes.Count > 0)
-        {
-            while (start < limit && !IsAdmitted(start, y))
-                start++;
+        if (_shapes.Count == 0)
+            return start < end;
 
-            if (_current.OneRunPerRow)
-            {
-                while (limit > start && !IsAdmitted(limit - 1, y))
-                    limit--;
-                end = limit;
-            }
-            else
-            {
-                end = start;
-                while (end < limit && IsAdmitted(end, y))
-                    end++;
-            }
-        }
+        if (_current.OneRunPerRow)
+            return NextRunBetweenShapes(y, ref start, ref limit, out end);
+
+        while (start < limit && !IsAdmitted(start, y))
+            start++;
+
+        end = start;
+        while (end < limit && IsAdmitted(end, y))
+            end++;
 
         return start < end;
+    }
+
+    private bool NextRunBetweenShapes(int y, ref int start, ref int limit, out int end)
+    {
+        ReadOnlySpan<ClipOperation> shapes = CollectionsMarshal.AsSpan(_shapes);
+        while (true)
+        {
+            end = limit;
+            int from = start;
+            foreach (ref readonly ClipOperation shape in shapes)
+            {
+                (int first, int last) = shape.RunIn(y, start, limit);
+                if (!shape.IsExclude)
+                {
+                    start = first;
+                    limit = last;
+                }
+                else if (first == start)
+                {
+                    start = last;
+                }
+                else
+                {
+                    end = Math.Min(end, first);
+                }
+            }
+
+            end = Math.Min(end, limit);
+
+            // Once the start has moved, a shape seen before may exclude it, or end the run elsewhere.
+            if (start == from || start >= limit)
+                return start < end;
+        }
     }
 
     private bool IsAdmitted(int x, int y)
@@ -154,11 +180,32 @@ internal readonly record struct ClipOperation(RectangleF Rect, bool IsExclude,
         || (CornerSe > 0 && CornerSeY > 0) || (CornerSw > 0 && CornerSwY > 0);
 
     /// <summary>
-    /// Whether what this admits of any row is one run of pixels: true of every shape that admits,
-    /// unless two corners on the same side are so tall that they overlap.
+    /// Whether what this covers of any row is one run of pixels: true of every shape, unless two
+    /// corners on the same side are so tall that they overlap.
     /// </summary>
-    public bool LeavesOneRunPerRow =>
-        !IsExclude && CornerNwY + CornerSwY <= Rect.Height && CornerNeY + CornerSeY <= Rect.Height;
+    public bool CoversOneRunPerRow =>
+        CornerNwY + CornerSwY <= Rect.Height && CornerNeY + CornerSeY <= Rect.Height;
+
+    /// <summary>
+    /// The run of pixels this covers in a row, between two columns, for a shape that covers only one
+    /// (<see cref="CoversOneRunPerRow"/>). If it covers none, both ends are <paramref name="limit"/>.
+    /// </summary>
+    /// <returns>The first column, and one past the last.</returns>
+    public (int First, int End) RunIn(int y, int start, int limit)
+    {
+        BPixelBox box = BPixelBox.CentredIn(Rect);
+        if (y < box.MinY || y > box.MaxY)
+            return (limit, limit);
+
+        int first = Math.Max(start, box.MinX);
+        int end = (int)Math.Min(limit, box.MaxX + 1L);
+        while (first < end && !Contains(first + 0.5f, y + 0.5f))
+            first++;
+        while (end > first && !Contains(end - 0.5f, y + 0.5f))
+            end--;
+
+        return first < end ? (first, end) : (limit, limit);
+    }
 
     /// <summary>Whether a point is inside the shape.</summary>
     /// <remarks>

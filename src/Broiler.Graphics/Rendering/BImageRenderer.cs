@@ -346,7 +346,7 @@ public sealed class BImageRenderer : IBroilerRenderer
         // would find on this machine: draw its own outlines.
         if (run.Font.Face is { } carried)
         {
-            FillRun(canvas, carried.GetRunOutline(run.Text, fontSize, command.Origin, run.Baseline), run.Color, state);
+            FillRun(canvas, carried, run, fontSize, command.Origin, run.Baseline, missing: null, carried.GetMissingAdvance(fontSize), state);
             return;
         }
 
@@ -370,18 +370,46 @@ public sealed class BImageRenderer : IBroilerRenderer
     }
 
     /// <summary>Fills the outlines of a run at once, so that glyphs that overlap (a mark on its base) are covered once.</summary>
-    private static void FillRun(BCanvas canvas, List<PointF[]> outline, BColor color, ReplayState state)
+    /// <param name="baseline">How far the baseline is below the origin; null for the ascender of the face.</param>
+    /// <param name="missing">Is given where the pen is at each character that no font has, if the caller draws them.</param>
+    /// <param name="missingAdvance">How far such a character moves it.</param>
+    private static void FillRun(BCanvas canvas, BFontFace face, BTextRun run, double size, BPoint origin, double? baseline,
+        List<double>? missing, double missingAdvance, ReplayState state)
     {
-        if (outline.Count > 0)
-            canvas.FillContours(outline, new RunToDevice(state.Effective), color);
+        BMatrix3x2 transform = state.Effective;
+        double baselineY = origin.Y + (baseline ?? (face.Font.Ascender * (size / face.Font.UnitsPerEm)));
+        double penX = origin.X;
+        canvas.BeginContours();
+        foreach ((TrueTypeFont? font, int codepoint, ShapedGlyph glyph) in new RunGlyphs(run.Text, face))
+        {
+            if (font is not null)
+            {
+                double scale = size / font.UnitsPerEm;
+                double glyphX = penX + (glyph.XOffset * scale), glyphY = baselineY - (glyph.YOffset * scale);
+                GlyphOutline outline = font.GetOutline(glyph.Glyph);
+
+                // As in FillGlyph: only what can be seen is worth transforming.
+                if (outline.Contours.Count > 0 && canvas.Reaches(new GlyphToDevice(transform, glyphX, glyphY, scale).ToDevice(outline.Bounds)))
+                    canvas.AddContours(outline.Contours, new RunToDevice(transform, glyphX, glyphY, scale));
+                penX += glyph.Advance * scale;
+            }
+            else if (!BlankCharacters.IsLineBreak(codepoint))
+            {
+                missing?.Add(penX);
+                penX += missingAdvance;
+            }
+        }
+
+        canvas.FillContours(run.Color);
     }
 
-    private readonly struct RunToDevice(BMatrix3x2 transform) : IPointMap
+    /// <summary>Rounds as <see cref="BFontFace.GetRunOutline(string, double, BPoint, double?)"/> does, so both give the same shape.</summary>
+    private readonly struct RunToDevice(BMatrix3x2 transform, double glyphX, double glyphY, double scale) : IPointMap
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public PointF ToDevice(PointF point)
         {
-            BPoint transformed = transform.Transform(new BPoint(point.X, point.Y));
+            BPoint transformed = transform.Transform(new BPoint((float)(glyphX + (point.X * scale)), (float)(glyphY - (point.Y * scale))));
             return new PointF((float)transformed.X, (float)transformed.Y);
         }
     }
@@ -390,7 +418,7 @@ public sealed class BImageRenderer : IBroilerRenderer
     private static void DrawShapedText(BCanvas canvas, BTextRun run, BFontFace face, BPoint origin, double baseline, double fontSize, bool bold, ReplayState state)
     {
         var missing = new List<double>();
-        FillRun(canvas, face.GetRunOutline(run.Text, fontSize, origin, baseline, missing, BBlockFont.GetAdvance(fontSize)), run.Color, state);
+        FillRun(canvas, face, run, fontSize, origin, baseline, missing, BBlockFont.GetAdvance(fontSize), state);
         foreach (double penX in missing)
             DrawBlockGlyph(canvas, BBlockFont.Unknown, penX, origin.Y + baseline, fontSize, run.Color, bold, state);
     }
