@@ -9,13 +9,13 @@ internal static class Check
     public static void True(bool condition, string expectation)
     {
         if (!condition)
-            throw new InvalidOperationException($"Not so: {expectation}");
+            throw new CheckFailedException($"Not so: {expectation}");
     }
 
     public static void Equal<T>(T expected, T actual, string what)
     {
         if (!EqualityComparer<T>.Default.Equals(expected, actual))
-            throw new InvalidOperationException($"{what}: expected {expected}, but found {actual}");
+            throw new CheckFailedException($"{what}: expected {expected}, but found {actual}");
     }
 
     public static void Throws<TException>(Action action, string what)
@@ -30,6 +30,9 @@ internal static class Check
             return;
         }
 
-        throw new InvalidOperationException($"{what}: expected a {typeof(TException).Name}");
+        throw new CheckFailedException($"{what}: expected a {typeof(TException).Name}");
     }
 }
+
+/// <summary>Something is not as expected. This is a type of its own so that <see cref="Check.Throws"/> never takes it for what it looks for.</summary>
+internal sealed class CheckFailedException(string message) : Exception(message);
