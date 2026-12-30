@@ -1,0 +1,120 @@
+using System.Collections.Generic;
+
+namespace Broiler.Graphics.WebGpu.Backends;
+
+// What a backend is to create. A plan is a descriptor of the specification after the core has checked it: the defaults are in, and the
+// objects are those of the backend. Neither a plan nor a list in it changes any more.
+
+/// <summary>A buffer to create.</summary>
+/// <param name="Size">In bytes. Never 0, and a multiple of 4, because the core rounds up what a page asks for.</param>
+/// <param name="Usage">What the page may do with it. Whatever this says, the core may also clear the buffer and copy into it.</param>
+public sealed record BufferPlan(ulong Size, GpuBufferUsage Usage);
+
+/// <summary>A texture to create.</summary>
+/// <param name="Usage">What the page may do with it. Whatever this says, the core may also clear the texture and copy into it.</param>
+/// <param name="ViewFormats">The other formats that its views may have. They differ from its own only in whether they are sRGB.</param>
+public sealed record TexturePlan(
+    GpuTextureDimension Dimension,
+    GpuExtent3D Size,
+    GpuTextureFormat Format,
+    uint MipLevelCount,
+    uint SampleCount,
+    GpuTextureUsage Usage,
+    IReadOnlyList<GpuTextureFormat> ViewFormats);
+
+/// <summary>Some levels and layers of a texture.</summary>
+/// <param name="Aspect">Depth or stencil, if the format has both and only one is meant. <see cref="GpuTextureAspect.All"/> otherwise.</param>
+/// <param name="BaseArrayLayer">0 for a 3D texture, which has one layer.</param>
+public readonly record struct TextureRange(GpuTextureAspect Aspect, uint BaseMipLevel, uint MipLevelCount, uint BaseArrayLayer, uint ArrayLayerCount);
+
+/// <summary>A view to create.</summary>
+/// <param name="Format">For a view of only depth or only stencil, the format of that part.</param>
+/// <param name="Usage">What the page may do with the view: some or all of what it may do with the texture.</param>
+public sealed record TextureViewPlan(
+    IGpuBackendTexture Texture,
+    GpuTextureViewDimension Dimension,
+    GpuTextureFormat Format,
+    TextureRange Range,
+    GpuTextureUsage Usage);
+
+/// <summary>A sampler to create.</summary>
+/// <param name="Compare">For a sampler that compares, how. Null for any other.</param>
+public sealed record SamplerPlan(
+    GpuAddressMode AddressModeU,
+    GpuAddressMode AddressModeV,
+    GpuAddressMode AddressModeW,
+    GpuFilterMode MagFilter,
+    GpuFilterMode MinFilter,
+    GpuMipmapFilterMode MipmapFilter,
+    float LodMinClamp,
+    float LodMaxClamp,
+    GpuCompareFunction? Compare,
+    ushort MaxAnisotropy);
+
+/// <summary>A query set to create.</summary>
+public sealed record QuerySetPlan(GpuQueryType Type, uint Count);
+
+/// <summary>A bind group layout to create.</summary>
+/// <param name="Entries">In the order of their numbers. These may be large and have gaps, so a backend had better count the entries through.</param>
+public sealed record BindGroupLayoutPlan(IReadOnlyList<GpuBindGroupLayoutEntry> Entries);
+
+/// <summary>A bind group to create.</summary>
+/// <param name="Resources">One for each entry of the layout, in the same order.</param>
+public sealed record BindGroupPlan(IGpuBackendBindGroupLayout Layout, IReadOnlyList<BoundResource> Resources);
+
+/// <summary>What a bind group has in one place: some bytes of a buffer, a sampler, or a view of a texture. The other two are null.</summary>
+public readonly record struct BoundResource
+{
+    public BoundResource(IGpuBackendBuffer buffer, ulong offset, ulong size) => (Buffer, Offset, Size) = (buffer, offset, size);
+
+    public BoundResource(IGpuBackendSampler sampler) => Sampler = sampler;
+
+    public BoundResource(IGpuBackendTextureView textureView) => TextureView = textureView;
+
+    public IGpuBackendBuffer? Buffer { get; }
+
+    /// <summary>Where the bytes begin. A dynamic offset comes on top.</summary>
+    public ulong Offset { get; }
+
+    public ulong Size { get; }
+
+    public IGpuBackendSampler? Sampler { get; }
+
+    public IGpuBackendTextureView? TextureView { get; }
+}
+
+/// <summary>A pipeline layout to create.</summary>
+/// <param name="Groups">The layouts of its bind groups, by their index. Null where the pipeline has none.</param>
+/// <param name="ImmediateSize">How many bytes of immediate data there are. A multiple of 4.</param>
+public sealed record PipelineLayoutPlan(IReadOnlyList<IGpuBackendBindGroupLayout?> Groups, uint ImmediateSize);
+
+// Neither of the pipelines names its shaders yet. Their form is still to come, with WG-S10 in docs/roadmap.webgpu.slices.md.
+
+/// <summary>A compute pipeline to create.</summary>
+public sealed record ComputePipelinePlan(IGpuBackendPipelineLayout Layout);
+
+/// <summary>A render pipeline to create.</summary>
+/// <param name="VertexBuffers">By their slot. Null where a slot is empty.</param>
+/// <param name="DepthStencil">Null if the pipeline is for passes without such an attachment.</param>
+/// <param name="Targets">By the index of the color attachment. Null where the pipeline writes none.</param>
+public sealed record RenderPipelinePlan(
+    IGpuBackendPipelineLayout Layout,
+    IReadOnlyList<GpuVertexBufferLayout?> VertexBuffers,
+    GpuPrimitiveState Primitive,
+    DepthStencilPlan? DepthStencil,
+    GpuMultisampleState Multisample,
+    IReadOnlyList<GpuColorTargetState?> Targets);
+
+/// <summary>What a render pipeline does with depth and stencil.</summary>
+/// <remarks>For a part that the format does not have, everything is passed and nothing is written.</remarks>
+public sealed record DepthStencilPlan(
+    GpuTextureFormat Format,
+    bool DepthWriteEnabled,
+    GpuCompareFunction DepthCompare,
+    GpuStencilFaceState StencilFront,
+    GpuStencilFaceState StencilBack,
+    uint StencilReadMask,
+    uint StencilWriteMask,
+    int DepthBias,
+    float DepthBiasSlopeScale,
+    float DepthBiasClamp);

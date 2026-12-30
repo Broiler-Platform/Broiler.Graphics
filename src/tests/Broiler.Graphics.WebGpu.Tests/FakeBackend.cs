@@ -43,14 +43,28 @@ internal sealed class FakeBackend(int adapters = 1, bool isFallback = false) : I
 internal sealed class FakeDevice : IGpuBackendDevice
 {
     private readonly int _thread = Environment.CurrentManagedThreadId;
+    private readonly FakeCommands _commands;
     private ulong _finished;
-    private ulong _submitted;
+
+    public FakeDevice() => _commands = new FakeCommands(this);
 
     /// <summary>What was done to it that a real backend would not survive.</summary>
     public List<string> Complaints { get; } = [];
 
+    /// <summary>What it was asked to create, in this order.</summary>
+    public List<(object Plan, string Label)> Asked { get; } = [];
+
     /// <summary>What has gone back, by name, in this order.</summary>
     public List<string> Returned { get; } = [];
+
+    /// <summary>The kinds of commands that it has carried out.</summary>
+    public IReadOnlySet<string> Commands => _commands.Kinds;
+
+    /// <summary>How many things it has room for.</summary>
+    public int Room { get; set; } = int.MaxValue;
+
+    /// <summary>Why it creates nothing, if that has another reason than a lack of room.</summary>
+    public CreationFailure? Failure { get; set; }
 
     public int Alive { get; private set; }
 
@@ -59,6 +73,9 @@ internal sealed class FakeDevice : IGpuBackendDevice
     public int Waits { get; private set; }
 
     public bool IsDisposed { get; private set; }
+
+    /// <summary>The number of the last submission.</summary>
+    public ulong Submitted { get; private set; }
 
     ulong IGpuBackendDevice.FinishedSerial
     {
@@ -69,29 +86,21 @@ internal sealed class FakeDevice : IGpuBackendDevice
         }
     }
 
-    public Resource Create(string name)
-    {
-        Watch(!IsDisposed, $"{name} was created after the device had gone back.");
-        MostAlive = Math.Max(MostAlive, ++Alive);
-        return new Resource(this, name);
-    }
-
-    /// <summary>Gives the GPU something to do with these.</summary>
-    /// <returns>The number of the submission.</returns>
-    public ulong Submit(params ReadOnlySpan<Resource> resources)
-    {
-        _submitted++;
-        foreach (Resource resource in resources)
-            resource.UsedUntil = _submitted;
-        return _submitted;
-    }
-
     /// <summary>Lets the GPU finish everything up to a submission.</summary>
     public void Finish(ulong serial) => _finished = serial;
 
+    ulong IGpuBackendDevice.Submit(ReadOnlySpan<CommandStream> streams)
+    {
+        Watch(!IsDisposed, "It was given work after it had gone back.");
+        Submitted++;
+        foreach (CommandStream stream in streams)
+            _commands.CarryOut(stream);
+        return Submitted;
+    }
+
     bool IGpuBackendDevice.WaitFor(ulong serial, TimeSpan timeout)
     {
-        Watch(serial <= _submitted, "It was to wait for a submission that there never was.");
+        Watch(serial <= Submitted, "It was to wait for a submission that there never was.");
         Waits++;
         Finish(serial);
         return true;
@@ -101,11 +110,11 @@ internal sealed class FakeDevice : IGpuBackendDevice
     {
         Watch(!IsDisposed, "It went back twice.");
         Watch(Alive == 0, $"It went back before {Alive} of its resources.");
-        Watch(_finished >= _submitted, "It went back while its GPU was working.");
+        Watch(_finished >= Submitted, "It went back while its GPU was working.");
         IsDisposed = true;
     }
 
-    private void Watch(bool isRight, string complaint)
+    public void Watch(bool isRight, string complaint)
     {
         if (!isRight)
             Complaints.Add(complaint);
@@ -113,21 +122,102 @@ internal sealed class FakeDevice : IGpuBackendDevice
             Complaints.Add("It was used from another thread.");
     }
 
-    /// <summary>Something that a device has created.</summary>
-    public sealed class Resource(FakeDevice device, string name) : IDisposable
-    {
-        private bool _isDisposed;
+    Created<IGpuBackendBuffer> IGpuBackendDevice.CreateBuffer(BufferPlan plan, string label) =>
+        Refuse(plan, label) is { } failure ? failure : new Buffer(this, label);
 
+    Created<IGpuBackendTexture> IGpuBackendDevice.CreateTexture(TexturePlan plan, string label) =>
+        Refuse(plan, label) is { } failure ? failure : new Texture(this, label);
+
+    Created<IGpuBackendTextureView> IGpuBackendDevice.CreateTextureView(TextureViewPlan plan, string label) =>
+        Refuse(plan, label) is { } failure ? failure : new TextureView(this, label, plan);
+
+    Created<IGpuBackendSampler> IGpuBackendDevice.CreateSampler(SamplerPlan plan, string label) =>
+        Refuse(plan, label) is { } failure ? failure : new Sampler(this, label);
+
+    Created<IGpuBackendQuerySet> IGpuBackendDevice.CreateQuerySet(QuerySetPlan plan, string label) =>
+        Refuse(plan, label) is { } failure ? failure : new QuerySet(this, label);
+
+    Created<IGpuBackendBindGroupLayout> IGpuBackendDevice.CreateBindGroupLayout(BindGroupLayoutPlan plan, string label) =>
+        Refuse(plan, label) is { } failure ? failure : new BindGroupLayout(this, label);
+
+    Created<IGpuBackendBindGroup> IGpuBackendDevice.CreateBindGroup(BindGroupPlan plan, string label) =>
+        Refuse(plan, label) is { } failure ? failure : new BindGroup(this, label, plan);
+
+    Created<IGpuBackendPipelineLayout> IGpuBackendDevice.CreatePipelineLayout(PipelineLayoutPlan plan, string label) =>
+        Refuse(plan, label) is { } failure ? failure : new PipelineLayout(this, label);
+
+    Created<IGpuBackendComputePipeline> IGpuBackendDevice.CreateComputePipeline(ComputePipelinePlan plan, string label) =>
+        Refuse(plan, label) is { } failure ? failure : new ComputePipeline(this, label);
+
+    Created<IGpuBackendRenderPipeline> IGpuBackendDevice.CreateRenderPipeline(RenderPipelinePlan plan, string label) =>
+        Refuse(plan, label) is { } failure ? failure : new RenderPipeline(this, label);
+
+    /// <summary>Notes what it is asked for, and says why it cannot create it. Null if it can.</summary>
+    private CreationFailure? Refuse(object plan, string label)
+    {
+        Watch(!IsDisposed, $"{label} was created after the device had gone back.");
+        Asked.Add((plan, label));
+        return Failure ?? (Alive >= Room ? CreationFailure.OutOfMemory : null);
+    }
+
+    /// <summary>Something that a device has created.</summary>
+    public abstract class Resource : IDisposable
+    {
+        protected Resource(FakeDevice device, string name)
+        {
+            Device = device;
+            Name = name;
+            device.MostAlive = Math.Max(device.MostAlive, ++device.Alive);
+        }
+
+        public FakeDevice Device { get; }
+
+        public string Name { get; }
+
+        /// <summary>The last submission that uses it.</summary>
         public ulong UsedUntil { get; set; }
+
+        public bool IsDisposed { get; private set; }
 
         public void Dispose()
         {
-            device.Watch(!_isDisposed, $"{name} went back twice.");
-            device.Watch(UsedUntil <= device._finished, $"{name} went back while the GPU was using it.");
-            _isDisposed = true;
-            device.Alive--;
-            if (name.Length > 0)
-                device.Returned.Add(name);
+            Device.Watch(!IsDisposed, $"{Name} went back twice.");
+            Device.Watch(UsedUntil <= Device._finished, $"{Name} went back while the GPU was using it.");
+            IsDisposed = true;
+            Device.Alive--;
+            if (Name.Length > 0)
+                Device.Returned.Add(Name);
         }
     }
+
+    private sealed class Buffer(FakeDevice device, string name) : Resource(device, name), IGpuBackendBuffer
+    {
+        public void Read(ulong offset, Span<byte> destination) => throw new NotSupportedException();
+
+        public void Write(ulong offset, ReadOnlySpan<byte> source) => throw new NotSupportedException();
+    }
+
+    private sealed class Texture(FakeDevice device, string name) : Resource(device, name), IGpuBackendTexture;
+
+    public sealed class TextureView(FakeDevice device, string name, TextureViewPlan plan) : Resource(device, name), IGpuBackendTextureView
+    {
+        public TextureViewPlan Plan { get; } = plan;
+    }
+
+    private sealed class Sampler(FakeDevice device, string name) : Resource(device, name), IGpuBackendSampler;
+
+    private sealed class QuerySet(FakeDevice device, string name) : Resource(device, name), IGpuBackendQuerySet;
+
+    private sealed class BindGroupLayout(FakeDevice device, string name) : Resource(device, name), IGpuBackendBindGroupLayout;
+
+    public sealed class BindGroup(FakeDevice device, string name, BindGroupPlan plan) : Resource(device, name), IGpuBackendBindGroup
+    {
+        public BindGroupPlan Plan { get; } = plan;
+    }
+
+    private sealed class PipelineLayout(FakeDevice device, string name) : Resource(device, name), IGpuBackendPipelineLayout;
+
+    private sealed class ComputePipeline(FakeDevice device, string name) : Resource(device, name), IGpuBackendComputePipeline;
+
+    private sealed class RenderPipeline(FakeDevice device, string name) : Resource(device, name), IGpuBackendRenderPipeline;
 }

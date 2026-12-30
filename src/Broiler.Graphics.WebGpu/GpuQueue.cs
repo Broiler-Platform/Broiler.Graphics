@@ -1,4 +1,5 @@
 using System;
+using Broiler.Graphics.WebGpu.Backends;
 
 namespace Broiler.Graphics.WebGpu;
 
@@ -18,6 +19,7 @@ public sealed class GpuQueue : GpuObject
 
     private protected override string Kind => "queue";
 
-    /// <summary>Notes what a submission uses. All of it stays until the GPU has finished, even if it is destroyed or dropped before.</summary>
-    internal void Keep(ulong serial, params ReadOnlySpan<GpuResource> resources) => Device.Resources!.Use(serial, resources);
+    /// <summary>Hands streams to the GPU. All that they name stays until it has finished, even if it is destroyed or dropped before.</summary>
+    /// <returns>The number of the submission.</returns>
+    internal ulong Submit(params ReadOnlySpan<CommandStream> streams) => Device.Resources!.Submit(streams);
 }

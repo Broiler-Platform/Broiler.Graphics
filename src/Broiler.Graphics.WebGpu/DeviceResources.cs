@@ -15,6 +15,7 @@ internal sealed class DeviceResources(IGpuBackendDevice backend)
 {
     private readonly List<Entry> _entries = [];
     private readonly PriorityQueue<Entry, ulong> _inUse = new();
+    private readonly Queue<(CommandStream Stream, ulong Serial)> _running = new();
     private readonly HeldMemory _memory = new();
     private ulong _lastSubmission;
     private bool _isGone;
@@ -25,6 +26,23 @@ internal sealed class DeviceResources(IGpuBackendDevice backend)
 
     /// <summary>Whether the device has ended: it was destroyed, or nobody has it any more.</summary>
     public bool IsClosed { get; private set; }
+
+    /// <summary>The streams to record commands into.</summary>
+    public CommandStreamPool Streams { get; } = new();
+
+    /// <summary>Has the backend create something, for <see cref="Add"/> to enter it.</summary>
+    /// <remarks>If there is not enough memory, then what is no longer needed goes back first, and the backend is asked once more.</remarks>
+    /// <param name="create">Calls the right method of the backend.</param>
+    public Created<T> Create<TPlan, T>(TPlan plan, string label, Func<IGpuBackendDevice, TPlan, string, Created<T>> create)
+        where T : class, IDisposable
+    {
+        Created<T> created = create(backend, plan, label);
+        if (created.Failure != CreationFailure.OutOfMemory)
+            return created;
+
+        Reclaim();
+        return create(backend, plan, label);
+    }
 
     /// <summary>Enters something that the backend has created.</summary>
     public Entry Add(IDisposable resource, long bytes)
@@ -37,12 +55,20 @@ internal sealed class DeviceResources(IGpuBackendDevice backend)
         return entry;
     }
 
-    /// <summary>Notes that a submission uses these. They stay until the GPU has finished it, whatever becomes of their objects.</summary>
-    public void Use(ulong serial, ReadOnlySpan<GpuResource> resources)
+    /// <summary>Hands streams to the GPU. What they name stays until it has finished, whatever becomes of the objects.</summary>
+    /// <returns>The number of the submission.</returns>
+    public ulong Submit(ReadOnlySpan<CommandStream> streams)
     {
-        _lastSubmission = serial;
-        foreach (GpuResource resource in resources)
-            resource.Entry!.LastUse = serial;
+        Sweep();
+        _lastSubmission = backend.Submit(streams);
+        foreach (CommandStream stream in streams)
+        {
+            foreach (GpuResource resource in stream.Objects)
+                resource.Entry!.LastUse = _lastSubmission;
+            _running.Enqueue((stream, _lastSubmission));
+        }
+
+        return _lastSubmission;
     }
 
     /// <summary>Gives something back: now, or when the GPU has finished the last submission that uses it.</summary>
@@ -92,9 +118,11 @@ internal sealed class DeviceResources(IGpuBackendDevice backend)
             entry = next;
         }
 
-        if (_inUse.Count > 0)
+        if (_running.Count > 0 || _inUse.Count > 0)
         {
             ulong finished = backend.FinishedSerial;
+            while (_running.TryPeek(out (CommandStream Stream, ulong Serial) next) && next.Serial <= finished)
+                Streams.Return(_running.Dequeue().Stream);
             while (_inUse.TryPeek(out Entry? entry, out ulong lastUse) && lastUse <= finished)
             {
                 _inUse.Dequeue();
@@ -111,13 +139,18 @@ internal sealed class DeviceResources(IGpuBackendDevice backend)
         return _isGone;
     }
 
-    /// <summary>Ends the device. Everything goes back at once, except for what the GPU still works with.</summary>
+    /// <summary>Ends the device. Everything goes back: now, or when the GPU has finished its last submission.</summary>
     public void Close()
     {
         if (IsClosed)
             return;
 
         IsClosed = true;
+
+        // The GPU may use a thing through another one, as it does a sampler through its bind group. Only the group has a note of that. As long
+        // as the page has the group, it has the sampler as well. But here all of them go at the same time, so all of them wait.
+        foreach (Entry entry in _entries)
+            entry.LastUse = _lastSubmission;
         while (_entries.Count > 0)
             Release(_entries[^1]);
         Sweep();
@@ -129,6 +162,18 @@ internal sealed class DeviceResources(IGpuBackendDevice backend)
         Close();
         while (!Sweep())
             backend.WaitFor(_lastSubmission, Timeout.InfiniteTimeSpan);
+    }
+
+    /// <summary>Gets back whatever is no longer needed. This waits for the GPU, and for the garbage collector.</summary>
+    private void Reclaim()
+    {
+        // First the GPU, because the streams that it works on hold on to every object that they name.
+        while (_lastSubmission > backend.FinishedSerial)
+            backend.WaitFor(_lastSubmission, Timeout.InfiniteTimeSpan);
+        Sweep();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        Sweep();
     }
 
     /// <summary>One thing that the backend has created.</summary>

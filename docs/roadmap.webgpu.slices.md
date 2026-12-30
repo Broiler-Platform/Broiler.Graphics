@@ -30,6 +30,10 @@ named beside them.
 
 ## C: the core
 
+WG-C03 wrote down what the core promises to backends: in the comments of `IGpuBackendDevice`, of
+`ICommandTarget` and of the plans. The cards after it keep these promises. The test backend watches those
+that are about commands, and complains when one is broken.
+
 <a id="wg-c01"></a>
 
 ### WG-C01: Empty projects and their guard
@@ -73,12 +77,15 @@ named beside them.
 
 *M1 · M · Broiler.Graphics · needs WG-C02*
 
+**Status:** Done on 2026-12-30.
+
 - **Work:** Define the command stream: fixed-size records in pooled memory, a table of the objects they
-  name, and for each pass a list of what is used and how. Define what a backend offers: adapters, devices,
-  creating and releasing each kind of resource, submitting streams for a serial number, and the last serial
-  the GPU has finished. Write down what the core has already checked, so that no backend checks it again. If
-  creating something fails for want of memory, the core has dropped objects collected, waits for them to go
-  back, and tries once more before it reports an error.
+  name, and for each render pass and each dispatch a list of what is used and how. Define what a backend
+  offers: adapters, devices, creating and releasing each kind of resource, submitting streams for a serial
+  number, and the last serial the GPU has finished. Write down what the core has already checked, so that no
+  backend checks it again. Generate the enums and flags that the contract names from the pinned
+  specification. If creating something fails for want of memory, the core has dropped objects collected,
+  waits for them to go back, and tries once more before it reports an error.
 - **Accept:** Tests compare streams through a text dump. Recording 10,000 commands allocates nothing once
   the pools are warm. A test backend can replay every kind of command. The contract names no platform type.
 
@@ -88,9 +95,9 @@ named beside them.
 
 *M1 · M · Broiler.Graphics · needs WG-C02, WG-Q01*
 
-- **Work:** Generate three tables from the pinned specification: the 36 limits with their class and
-  default, the 25 features with the features they require, and the texture formats with block size, sample
-  types, uses and copy rules. Use them for adapters and for `requestDevice`.
+- **Work:** Generate three tables from the pinned specification, with the generator that WG-C03 began: the
+  36 limits with their class and default, the 25 features with the features they require, and the texture
+  formats with block size, sample types, uses and copy rules. Use them for adapters and for `requestDevice`.
 - **Accept:** The tables agree with the suite's own `capability_info.ts` and `format_info.ts`, compared by a
   development script. Asking for a limit beyond the adapter's fails, and asking for less than the default
   gives the default. An adapter that breaks one of the specification's guarantees is never offered; one of
@@ -127,9 +134,10 @@ named beside them.
 
 *M1 · M · Broiler.Graphics · needs WG-C03, WG-C04, WG-C05*
 
-- **Work:** Implement the rules for creating them on top of the format table: sizes against limits and
-  block sizes, mip and sample counts, uses per format, view formats that differ only in sRGB, the defaults
-  of a view, and what a sampler may combine.
+- **Work:** Implement the rules for creating them on top of the format table: sizes against limits and block
+  sizes, mip and sample counts, uses per format, view formats that differ only in sRGB, the defaults of a
+  view, and what a sampler may combine. Remember for each level and layer whether it was ever written, as
+  WG-C06 does for bytes.
 - **Accept:** Each rule has a test that breaks only that rule. The defaults of a view match the
   specification for every dimension and kind of format.
 
@@ -141,7 +149,8 @@ named beside them.
 
 - **Work:** Bind group layouts, compared by content; pipeline layouts, including empty slots; bind groups
   with every kind of resource. Count the slots of each stage against the limits. An external texture counts
-  as four sampled textures, one sampler and one uniform buffer.
+  as four sampled textures, one sampler and one uniform buffer. A group keeps hold of what is in it, so that
+  none of that goes back while the GPU uses the group.
 - **Accept:** Two layouts with equal entries can stand in for each other. Every slot limit has a test at the
   limit and one above it.
 
@@ -175,15 +184,17 @@ named beside them.
 
 ### WG-C11: Passes, bundles and conflicting uses
 
-*M2 · L · Broiler.Graphics · needs WG-C09, WG-C10*
+*M2 · L · Broiler.Graphics · needs WG-C09, WG-C10, WG-C12*
 
 - **Work:** Compute passes, render passes and render bundles: the calls that set state, the checks before
   each draw and dispatch, and the rule against using a resource in two conflicting ways at once. For that
-  rule each dispatch stands alone, while a render pass counts as a whole.
+  rule each dispatch stands alone, while a render pass counts as a whole. Record state only when a draw or a
+  dispatch needs it, in the order that backends are promised: the pipeline, and then what belongs to its
+  layout.
 - **Accept:** Writing a buffer in one dispatch and reading it in the next is fine; doing both in one is an
   error. In a render pass it is an error even through a bind group that no draw used. Dynamic offsets are
   checked for alignment and range when they are set. The state after a bundle is the one the specification
-  describes.
+  describes. A texture that one pass discards and the next one reads is cleared between the two.
 
 <a id="wg-c12"></a>
 
@@ -191,12 +202,14 @@ named beside them.
 
 *M1 · M · Broiler.Graphics · needs WG-C10, WG-C13*
 
-- **Work:** `submit` with its checks (a mapped or destroyed buffer, a command buffer used twice),
-  `writeBuffer` and `writeTexture` through staging memory, and `onSubmittedWorkDone`. Keep the two orders
-  the specification promises: calls to `onSubmittedWorkDone` settle in the order they were made, and a map
-  asked for before such a call settles before it.
+- **Work:** `submit` with its checks (a mapped or destroyed buffer, a command buffer used twice), clears
+  before the first use of whatever was never written, `writeBuffer` and `writeTexture` through staging
+  memory, and `onSubmittedWorkDone`. Keep the two orders the specification promises: calls to
+  `onSubmittedWorkDone` settle in the order they were made, and a map asked for before such a call settles
+  before it.
 - **Accept:** The C# samples for copying and mapping run on the null adapter. One test for each of the two
-  orders, with work that finishes step by step. A submission that fails its checks runs nothing at all.
+  orders, with work that finishes step by step. A submission that fails its checks runs nothing at all. A
+  copy from a buffer or a texture that was never written gives zeros, and a dump shows one clear before it.
 
 <a id="wg-c13"></a>
 
@@ -338,7 +351,8 @@ named beside them.
 *M2 · M · Broiler.Graphics · needs WG-S06, WG-S07*
 
 - **Work:** Design the IR: typed values, structured control flow, loads and stores that name their address
-  space, and none of WGSL's shorthand left. Write the lowering, a verifier and a text form.
+  space, and none of WGSL's shorthand left. Write the lowering, a verifier and a text form. Give it to
+  backends: the plans of the two pipelines (WG-C03) have no shaders yet.
 - **Accept:** The verifier accepts what the lowering makes of every valid test module, and refuses each of a
   set of modules broken by hand. A module survives the trip through text.
 
@@ -546,8 +560,8 @@ named beside them.
 
 *M4 · M · Broiler.Graphics · needs WG-V02, WG-V03, WG-C06*
 
-- **Work:** `copyBufferToBuffer`, `clearBuffer`, `writeBuffer` and both kinds of mapping. Whatever was never
-  written is set to zero before its first use.
+- **Work:** `copyBufferToBuffer`, `clearBuffer`, `writeBuffer` and both kinds of mapping. The core says what
+  has to be cleared (WG-C12), and this does it.
 - **Accept:** The mapping files in `api,operation,buffers` join the M4 set. A buffer that was never written,
   or only in part, reads as zero where nothing was written.
 
@@ -558,8 +572,7 @@ named beside them.
 *M5 · L · Broiler.Graphics · needs WG-V02, WG-C07*
 
 - **Work:** Images and views for every format in the core's table, samplers, and binding all of these. The
-  layouts of an image over time. Clearing what was never written, level by level and layer by layer, just
-  before it is first read.
+  layouts of an image over time. Clearing levels and layers when the stream says so.
 - **Accept:** Images and views of every format are created and released without a complaint from the
   validation layers. The log of native commands shows one clear before the first use of a level that was
   never written, and none for one that was.
@@ -616,7 +629,8 @@ named beside them.
 
 *M5 · S · Broiler.Graphics · needs WG-V10*
 
-- **Work:** Play a bundle's stream inside the pass that executes it.
+- **Work:** A stream plays the commands of its bundles as part of the pass (WG-C03), so there is nothing to
+  translate. Run the suite's tests on them, and fix what they find.
 - **Accept:** The suite's tests on bundles and `api,operation,memory_sync` join the M5 set. A bundle used in
   two passes gives the same picture in both.
 - **Exclude:** The driver's own form of bundles, until a measurement asks for it.
@@ -753,7 +767,7 @@ named beside them.
 *M7 · L · Broiler.Graphics · needs WG-D02, WG-C06, WG-C07*
 
 - **Work:** Buffers and textures in shared heaps, mapping, the states they move through, views, and clearing
-  what was never written.
+  when the stream says so.
 - **Accept:** Buffers and textures of every kind are created, mapped, cleared and released without a
   complaint from the debug layer. Its log shows one clear before the first use of what was never written.
 
@@ -973,8 +987,9 @@ named beside them.
 
 *M3 · M · Broiler.Graphics · needs WG-Q01, decision 6*
 
-- **Work:** Take the IDL out of the pinned specification. A small generator turns it into C#: enums,
-  dictionaries, constants and the table of members. What a member does stays written by hand.
+- **Work:** Take the IDL out of the pinned specification. The generator that WG-C03 began, which writes the
+  enums of the core, turns it into C#: the names of enum values, dictionaries, constants and the table of
+  members. What a member does stays written by hand.
 - **Accept:** A test compares every interface with the IDL: 75 operations and 82 attributes, none missing
   and none extra.
 

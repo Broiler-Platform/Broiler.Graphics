@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using Broiler.Graphics.WebGpu.Backends;
+using static Broiler.Graphics.WebGpu.Tests.Setup;
 
 namespace Broiler.Graphics.WebGpu.Tests;
 
@@ -78,7 +80,7 @@ internal static class ObjectTests
         backend.IsUnplugged = true;
         GpuDevice device = Device(adapter, new GpuDeviceDescriptor { Label = "gone" });
         Check.True(!device.IsValid && device.Queue is not null, "The device is there, and lost.");
-        Check.Equal("The device \"gone\" is lost.", Thing.Make(device, new FakeDevice()).Problem, "What is wrong with a thing on it");
+        Check.Equal("The device \"gone\" is lost.", Thing.Make(device).Problem, "What is wrong with a thing on it");
         device.Destroy();
 
         // It does not come back, even if the backend does.
@@ -105,10 +107,10 @@ internal static class ObjectTests
         using (instance)
         {
             var other = Device(Request(instance));
-            Thing stranger = Thing.Make(other, backend, "stranger");
-            Thing invalid = Thing.Make(device, backend, "a", parts: stranger);
-            Thing next = Thing.Make(device, backend, "b", parts: [Thing.Make(device, backend, "fine"), invalid]);
-            Thing last = Thing.Make(device, backend, "c", parts: next);
+            Thing stranger = Thing.Make(other, "stranger");
+            Thing invalid = Thing.Make(device, "a", parts: stranger);
+            Thing next = Thing.Make(device, "b", parts: [Thing.Make(device, "fine"), invalid]);
+            Thing last = Thing.Make(device, "c", parts: next);
             Check.Equal((false, false, false), (invalid.IsValid, next.IsValid, last.IsValid), "Whether they are valid");
             Check.Equal("The thing \"a\" is invalid.", next.Problem, "What is wrong with b");
             Check.Equal("The thing \"b\" is invalid.", last.Problem, "What is wrong with c");
@@ -117,7 +119,7 @@ internal static class ObjectTests
             stranger.Destroy();
             invalid.Label = "other";
             invalid.Destroy();
-            Check.True(!invalid.IsValid && Thing.Make(device, backend, parts: invalid).Problem == "The thing \"other\" is invalid.", "It stays invalid.");
+            Check.True(!invalid.IsValid && Thing.Make(device, parts: invalid).Problem == "The thing \"other\" is invalid.", "It stays invalid.");
             Check.Equal(1, backend.Alive, "Things that the backend has: only the one that is fine");
         }
     }
@@ -128,7 +130,7 @@ internal static class ObjectTests
         using (instance)
         {
             GpuDevice other = Device(Request(instance));
-            Check.Equal("The thing \"mine\" belongs to another device.", Thing.Make(other, backend, parts: Thing.Make(device, backend, "mine")).Problem, "What is wrong with a thing");
+            Check.Equal("The thing \"mine\" belongs to another device.", Thing.Make(other, parts: Thing.Make(device, "mine")).Problem, "What is wrong with a thing");
             Check.Equal("The queue without a label belongs to another device.", device.Queue.FindProblem(other), "What is wrong with a queue");
             Check.Equal(null, device.Queue.FindProblem(device), "What is wrong with the queue on its own device");
         }
@@ -139,7 +141,7 @@ internal static class ObjectTests
         var (instance, device, backend) = OpenDevice();
         using (instance)
         {
-            Thing[] things = [.. "abcd".Select(name => Thing.Make(device, backend, name.ToString()))];
+            Thing[] things = [.. "abcd".Select(name => Thing.Make(device, name.ToString()))];
             foreach (int index in (int[])[1, 1, 3, 0])
                 things[index].Destroy();
             Check.Equal("b d a", string.Join(' ', backend.Returned), "What has gone back");
@@ -155,9 +157,9 @@ internal static class ObjectTests
         var (instance, device, backend) = OpenDevice();
         using (instance)
         {
-            Thing first = Thing.Make(device, backend, "first"), both = Thing.Make(device, backend, "both"), second = Thing.Make(device, backend, "second");
-            Submit(device, backend, first, both);
-            Submit(device, backend, both, second);
+            Thing first = Thing.Make(device, "first"), both = Thing.Make(device, "both"), second = Thing.Make(device, "second");
+            Submit(device, first, both);
+            Submit(device, both, second);
             second.Destroy();
             both.Destroy();
             first.Destroy();
@@ -170,13 +172,13 @@ internal static class ObjectTests
 
             // The next thing that is made on the device looks after it as well.
             backend.Finish(2);
-            Thing late = Thing.Make(device, backend, "late");
+            Thing late = Thing.Make(device, "late");
             Check.Equal("both first second", string.Join(' ', backend.Returned.Order()), "What has gone back after both");
 
             // What was used once is not held up by what the GPU does later.
-            Submit(device, backend, late);
+            Submit(device, late);
             backend.Finish(3);
-            Submit(device, backend);
+            Submit(device);
             late.Destroy();
             Check.Equal("late", backend.Returned[^1], "What went back last");
             backend.Finish(4);
@@ -190,11 +192,11 @@ internal static class ObjectTests
         var (instance, device, backend) = OpenDevice();
         using (instance)
         {
-            Thing kept = Thing.Make(device, backend, "kept", parts: Drop(device, backend, "part of kept"));
-            Drop(device, backend, "dropped");
+            Thing kept = Thing.Make(device, "kept", parts: Drop(device, "part of kept"));
+            Drop(device, "dropped");
             CollectGarbage();
             Check.Equal("", string.Join(' ', backend.Returned), "What has gone back before the device is used");
-            Thing.Make(device, backend);
+            Thing.Make(device);
             Check.Equal("dropped part of kept", string.Join(' ', backend.Returned.Order()), "What has gone back");
             GC.KeepAlive(kept);
         }
@@ -207,11 +209,15 @@ internal static class ObjectTests
         var (instance, device, backend) = OpenDevice();
         using (instance)
         {
-            DropAfterUse(device, backend);
+            DropAfterUse(device);
             CollectGarbage();
             instance.Sweep();
             Check.Equal(1, backend.Alive, "Things that the backend has while the GPU works");
+
+            // Only then does the submission forget it, and the next collection finds it.
             backend.Finish(1);
+            instance.Sweep();
+            CollectGarbage();
             instance.Sweep();
             Check.Equal(0, backend.Alive, "Things that the backend has after that");
         }
@@ -219,7 +225,7 @@ internal static class ObjectTests
         AssertClean(backend);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        static void DropAfterUse(GpuDevice device, FakeDevice backend) => Submit(device, backend, Thing.Make(device, backend));
+        static void DropAfterUse(GpuDevice device) => Submit(device, Thing.Make(device));
     }
 
     private static void LoopKeepsFewAlive()
@@ -233,7 +239,7 @@ internal static class ObjectTests
                 for (int frame = 0; frame < 100; frame++)
                 {
                     for (int i = 0; i < 1000; i++)
-                        Drop(device, backend, "", bytes);
+                        Drop(device, "", bytes);
                     Thread.Sleep(1);
                 }
 
@@ -277,18 +283,34 @@ internal static class ObjectTests
         var (instance, device, backend) = OpenDevice();
         using (instance)
         {
-            Thing idle = Thing.Make(device, backend, "idle"), used = Thing.Make(device, backend, "used");
-            Submit(device, backend, used);
+            // The submission names the group, but not the sampler that the GPU uses through it.
+            Thing sampler = Thing.Make(device, "sampler",
+                new SamplerPlan(default, default, default, default, default, default, 0, 0, null, 1), static (backend, plan, label) => backend.CreateSampler(plan, label));
+            Thing layout = Thing.Make(device, "layout", new BindGroupLayoutPlan([]), static (backend, plan, label) => backend.CreateBindGroupLayout(plan, label));
+            Thing group = Thing.Make(device, "group",
+                new BindGroupPlan((IGpuBackendBindGroupLayout)layout.Entry!.Resource, [new BoundResource((IGpuBackendSampler)sampler.Entry!.Resource)]),
+                static (backend, plan, label) => backend.CreateBindGroup(plan, label));
+            CommandStream stream = device.Resources!.Streams.Rent();
+            stream.BeginComputePass("");
+            stream.SetBindGroup(0, group, []);
+            stream.EndComputePass();
+            device.Queue.Submit(stream);
+
             device.Destroy();
             device.Destroy();
-            Check.Equal("idle", string.Join(' ', backend.Returned), "What has gone back at once");
-            Check.True(!device.IsValid && idle.IsValid && used.FindProblem(device) == "The device without a label is lost.", "The device is lost, and what was made on it is of no use.");
-            Check.True(!Thing.Make(device, backend).IsValid, "Nothing can be made on it.");
+            Check.Equal("", string.Join(' ', backend.Returned), "What has gone back while the GPU works");
+            Check.True(!device.IsValid && group.IsValid && group.FindProblem(device) == "The device without a label is lost.", "The device is lost, and what was made on it is of no use.");
+            Check.True(!Thing.Make(device).IsValid, "Nothing can be made on it.");
 
             backend.Finish(1);
             Check.True(!backend.IsDisposed, "The device goes back when the instance is used next.");
             instance.Sweep();
-            Check.Equal(("idle used", true), (string.Join(' ', backend.Returned), backend.IsDisposed), "What has gone back, and whether the device has");
+            Check.Equal(("group layout sampler", true), (string.Join(' ', backend.Returned.Order()), backend.IsDisposed), "What has gone back, and whether the device has");
+
+            // If the GPU has nothing to do, nobody waits.
+            GpuDevice idle = Device(Request(instance));
+            Thing.Make(idle, "idle");
+            idle.Destroy();
         }
 
         AssertClean(backend);
@@ -299,24 +321,30 @@ internal static class ObjectTests
         var fake = new FakeBackend();
         using (var instance = Open(fake))
         {
-            DropDevice(instance, fake);
+            DropDevice(instance, isBusy: false);
+            DropDevice(instance, isBusy: true);
+            FakeDevice idle = fake.Devices[0], busy = fake.Devices[1];
             CollectGarbage();
-            Check.True(!fake.Devices[0].IsDisposed, "Nothing happens before the instance is used.");
+            Check.True(!idle.IsDisposed, "Nothing happens before the instance is used.");
             Request(instance);
-            Check.Equal((0, false), (fake.Devices[0].Alive, fake.Devices[0].IsDisposed), "Things left, and whether the device has gone back while its GPU works");
-            fake.Devices[0].Finish(1);
+            Check.Equal((true, false), (idle.IsDisposed, busy.IsDisposed), "Whether the idle device has gone back, and the one whose GPU is working");
+
+            busy.Finish(1);
             Request(instance);
-            Check.True(fake.Devices[0].IsDisposed, "It goes back after that.");
+            CollectGarbage();
+            Request(instance);
+            Check.True(busy.IsDisposed, "The other one goes back after that.");
         }
 
-        AssertClean(fake.Devices[0]);
+        fake.Devices.ForEach(AssertClean);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        static void DropDevice(GpuInstance instance, FakeBackend fake)
+        static void DropDevice(GpuInstance instance, bool isBusy)
         {
             GpuDevice device = Device(Request(instance));
-            Thing.Make(device, fake.Devices[0], "of a dropped device");
-            Submit(device, fake.Devices[0]);
+            Thing thing = Thing.Make(device, "of a dropped device");
+            if (isBusy)
+                Submit(device, thing);
         }
     }
 
@@ -325,8 +353,8 @@ internal static class ObjectTests
         var (instance, device, backend) = OpenDevice();
         using (instance)
         {
-            Thing thing = Thing.Make(device, backend, "thing");
-            Drop(device, backend, "dropped");
+            Thing thing = Thing.Make(device, "thing");
+            Drop(device, "dropped");
             device.Destroy();
             Check.True(backend.IsDisposed, "The device has gone back.");
             thing.Destroy();
@@ -344,8 +372,8 @@ internal static class ObjectTests
         var instance = Open(fake);
         GpuDevice device = Device(Request(instance)), idle = Device(Request(instance));
         GpuAdapter adapter = Request(instance)!;
-        Thing thing = Thing.Make(device, fake.Devices[0], "thing");
-        Submit(device, fake.Devices[0], thing);
+        Thing thing = Thing.Make(device, "thing");
+        Submit(device, thing);
         instance.Dispose();
         instance.Dispose();
         Check.True(!device.IsValid && !idle.IsValid, "Both devices are lost.");
@@ -359,44 +387,12 @@ internal static class ObjectTests
         Check.True(!Device(adapter).IsValid && fake.Devices.Count == 2, "A device of an older adapter is lost.");
     }
 
-    private static GpuInstance Open(params FakeBackend[] backends) => new(new GpuInstanceOptions { Backends = backends });
-
-    private static (GpuInstance Instance, GpuDevice Device, FakeDevice Backend) OpenDevice()
-    {
-        var backend = new FakeBackend();
-        GpuInstance instance = Open(backend);
-        GpuDevice device = Device(Request(instance));
-        return (instance, device, backend.Devices[0]);
-    }
-
-    private static GpuAdapter? Request(GpuInstance instance, GpuRequestAdapterOptions? options = null) =>
-        instance.RequestAdapterAsync(options).GetAwaiter().GetResult();
-
-    private static GpuDevice Device(GpuAdapter? adapter, GpuDeviceDescriptor? descriptor = null) =>
-        adapter!.RequestDeviceAsync(descriptor).GetAwaiter().GetResult();
-
-    private static void Submit(GpuDevice device, FakeDevice backend, params Thing[] things) =>
-        device.Queue.Keep(backend.Submit([.. things.Select(static thing => thing.Backend!)]), things);
-
     /// <summary>Makes something that nobody refers to afterwards.</summary>
     /// <returns>Something else that is valid, for use as a part.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static GpuQueue Drop(GpuDevice device, FakeDevice backend, string label, long bytes = 0)
+    private static GpuQueue Drop(GpuDevice device, string label, long bytes = 0)
     {
-        Thing.Make(device, backend, label, bytes);
+        Thing.Make(device, label, bytes);
         return device.Queue;
-    }
-
-    private static void CollectGarbage()
-    {
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-    }
-
-    /// <summary>Whether a backend got everything back, and was treated as promised.</summary>
-    private static void AssertClean(FakeDevice backend)
-    {
-        Check.Equal("", string.Join(' ', backend.Complaints.Distinct()), "Complaints of the backend");
-        Check.Equal((0, true), (backend.Alive, backend.IsDisposed), "Things left with the backend, and whether the device has gone back");
     }
 }

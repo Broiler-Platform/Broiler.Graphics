@@ -2,8 +2,9 @@
 
 **Status, 2026-12-30: proposal, with the first parts built.** There are the projects with the test that
 guards them ([WG-C01](roadmap.webgpu.slices.md#wg-c01)), the pinned conformance suite, which both script
-engines load ([WG-Q01](roadmap.webgpu.slices.md#wg-q01)), and the object model of the core
-([WG-C02](roadmap.webgpu.slices.md#wg-c02)). Two [decisions](#decisions-to-take) have been taken, on where
+engines load ([WG-Q01](roadmap.webgpu.slices.md#wg-q01)), the object model of the core
+([WG-C02](roadmap.webgpu.slices.md#wg-c02)), and the command streams with the contract for backends
+([WG-C03](roadmap.webgpu.slices.md#wg-c03)). Two [decisions](#decisions-to-take) have been taken, on where
 the code lives and on the revision of the specification. The others are open, and no person has reviewed the
 plan. It was drafted with AI assistance, after reading the repositories it names and measuring what it
 relies on ([Appendix A](#appendix-a-measurements)).
@@ -193,7 +194,9 @@ binding and a backend ([WG-P07](roadmap.webgpu.slices.md#wg-p07)).
 
 ### What it looks like in code
 
-A sketch to show where the seams are. The names are not final.
+A sketch to show where the seams are. The names are not final, but for the contract with the backends: that
+exists since WG-C03, in [`Backends`](../src/Broiler.Graphics.WebGpu/Backends), and what the core promises is
+written there.
 
 ```csharp
 // A host gives a realm a GPU, with the backends it chose, in order of preference.
@@ -221,14 +224,22 @@ public interface IGpuHost
 /// <summary>What a backend implements. The core has checked everything before it calls.</summary>
 public interface IGpuBackendDevice : IDisposable
 {
-    BackendBuffer CreateBuffer(in BufferPlan plan);
-    BackendTexture CreateTexture(in TexturePlan plan);
-    BackendPipeline CreatePipeline(in PipelinePlan plan, ShaderIr shader);
-    // … one member for each kind of resource
+    Created<IGpuBackendBuffer> CreateBuffer(BufferPlan plan, string label);
+    Created<IGpuBackendTexture> CreateTexture(TexturePlan plan, string label);
+    // … one member for each kind of thing, which goes back through its Dispose
 
-    ulong Submit(IReadOnlyList<CommandStream> streams);    // answers a serial number
+    ulong Submit(ReadOnlySpan<CommandStream> streams);     // answers a serial number
     ulong FinishedSerial { get; }
     bool WaitFor(ulong serial, TimeSpan timeout);
+}
+
+/// <summary>What takes the commands: a stream calls one method for each when it is replayed.</summary>
+public interface ICommandTarget
+{
+    void UseBuffer(IGpuBackendBuffer buffer, ResourceUses uses);    // comes before what uses it
+    void BeginRenderPass(in RenderPassPlan pass);
+    void Draw(uint vertexCount, uint instanceCount, uint firstVertex, uint firstInstance);
+    // … one member for each kind of command
 }
 ```
 
@@ -241,11 +252,11 @@ Without any script, the same objects are an ordinary C# API: `adapter.RequestDev
    render pass, converts the arguments as Web IDL says, and calls the core.
 2. The core checks the call against the state of the pass and appends a small fixed-size record to a
    command stream. No native call happens.
-3. `encoder.finish()` closes the stream. It now has the commands and, for each pass, the list of
-   resources used and how.
-4. `queue.submit()` checks that every resource is still alive and not mapped. The backend turns the
-   stream into native commands: it knows all uses of a pass before the pass starts, so it can place the
-   barriers and clear whatever was never written.
+3. `encoder.finish()` closes the stream. It now has the commands and, for each render pass and each
+   dispatch, the list of resources used and how.
+4. `queue.submit()` checks that every resource is still alive and not mapped, and puts a clear before the
+   first use of whatever was never written. The backend turns the stream into native commands. It learns what a
+   pass uses before the pass starts, so it can place the barriers.
 5. When the GPU is done, the resources can be reused, waiting maps complete and promises settle.
 
 Recording first and translating later is what makes the rest simple. Barriers and clears must come
@@ -608,8 +619,9 @@ The first four help Broiler even if WebGPU is never finished.
 6. **[WG-Q01](roadmap.webgpu.slices.md#wg-q01)**: the pins, and the suite loading on both engines. Done.
 7. **[WG-N01](roadmap.webgpu.slices.md#wg-n01)**, Native: the record for a Vulkan package.
 8. **[WG-C02](roadmap.webgpu.slices.md#wg-c02)**: the object model. Done.
-9. **[WG-C04](roadmap.webgpu.slices.md#wg-c04)**: limits, features and formats as generated tables.
-10. **[WG-S01](roadmap.webgpu.slices.md#wg-s01)**: the WGSL tokenizer. From here the core and the compiler
+9. **[WG-C03](roadmap.webgpu.slices.md#wg-c03)**: command streams and the contract for backends. Done.
+10. **[WG-C04](roadmap.webgpu.slices.md#wg-c04)**: limits, features and formats as generated tables.
+11. **[WG-S01](roadmap.webgpu.slices.md#wg-s01)**: the WGSL tokenizer. From here the core and the compiler
     can go on side by side.
 
 ## Work in other repositories
@@ -738,6 +750,7 @@ WG-Q01 and WG-Q07 turn the ones that matter into repeatable checks.
 | Mesa's software driver from Ubuntu's own packages (25.2.8) | Vulkan 1.4.318. Meets the 22 limits compared with WebGPU's defaults, and has every feature WG-V01 asks for. |
 | Turning the suite into JavaScript with TypeScript alone | 1,030 files, 9 MiB, 8 s. What came out is counted under [How progress is proven](#how-progress-is-proven), the cases with Node.js. |
 | An 8 MB texture per frame, 60 frames a second, 200 MB of script heap. How to tell the garbage collector? | `GC.AddMemoryPressure` costs 15 full collections a second and 18% of a core, even if every texture is destroyed in time. Counting growth (WG-C02) costs nothing then, and 7 collections and 9% if they are dropped. |
+| Recording 10,000 commands first and handing them on later (WG-C03): a pipeline, a bind group, a vertex buffer and a draw, over and over | 12 ns to record a command and 10 ns to hand it on, and no memory allocated |
 | A canvas to the painter as a PNG data URL, 640×360 | 64 ms to encode, 7 ms to decode |
 | The same, 1280×720 | 73 ms to encode, 21 ms to decode. Copying the pixels takes 0.3 ms. |
 | The same, 1920×1080 | 150 ms to encode, 47 ms to decode. Copying the pixels takes 0.4 ms. |

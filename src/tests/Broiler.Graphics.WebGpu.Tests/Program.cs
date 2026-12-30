@@ -10,6 +10,8 @@ internal static class Program
         var tests = new List<(string Name, Action Body)>();
         ArchitectureTests.Register(tests);
         ObjectTests.Register(tests);
+        CommandStreamTests.Register(tests);
+        BackendContractTests.Register(tests);
 
         int failures = 0;
         foreach ((string name, Action body) in tests)

@@ -4,10 +4,6 @@ using System.Collections.Generic;
 namespace Broiler.Graphics.WebGpu.Backends;
 
 /// <summary>One way to reach a GPU, such as Vulkan. The host chooses which ones there are.</summary>
-/// <remarks>
-/// The core calls a backend from one thread at a time, and only after it has checked everything itself. A backend therefore checks
-/// nothing again. It reports what goes wrong by what it returns, and throws nothing.
-/// </remarks>
 public interface IGpuBackend
 {
     /// <summary>The adapters of this machine, the best one first. None if what the backend needs is not installed.</summary>
@@ -24,17 +20,63 @@ public interface IGpuBackendAdapter
     IGpuBackendDevice? CreateDevice();
 }
 
-/// <summary>A device of a backend.</summary>
-/// <remarks>It is disposed last, after everything that was created on it, and only when the GPU has finished every submission.</remarks>
+/// <summary>A device of a backend: it creates things, and has the GPU work with them.</summary>
+/// <remarks>
+/// <para>The core has done the following before it calls, so no backend does it again.</para>
+/// <list type="bullet">
+/// <item>Everything that the specification calls an error has been found and reported. What arrives here is within the limits and
+/// features of the device, and its parts fit each other.</item>
+/// <item>Nothing is left open. Where a page may leave something out, its default has been put in.</item>
+/// <item>Every object that is passed in was created by this device, and has not gone back.</item>
+/// <item>Nothing goes back while the GPU uses it. When something is disposed, the GPU has finished every submission that uses it,
+/// also through something else, as it does a sampler through a bind group. Things go back in any order: a texture may go before its
+/// views, and a buffer before the bind groups that it is in. What is left then is not used any more. It is only disposed as well.</item>
+/// <item>What was never written reads as zero. The core puts a command into the stream that clears it first, so a backend does not
+/// keep count of that.</item>
+/// </list>
+/// <para>What is left to the backend:</para>
+/// <list type="bullet">
+/// <item>Barriers. The stream says before each pass, dispatch and copy what is used and how, see <see cref="ICommandTarget"/>.</item>
+/// <item>Numbers that only the GPU sees, in index buffers and in indirect buffers. They must not lead outside of the buffers that are
+/// set. For what shaders compute, there will be passes in the core that a backend can use (WG-S11).</item>
+/// </list>
+/// <para>A backend throws nothing. What cannot be created is answered with a <see cref="CreationFailure"/>.</para>
+/// <para>The core makes its calls from one thread. There are two exceptions. A thread that waits for the GPU uses
+/// <see cref="FinishedSerial"/> and <see cref="WaitFor"/>, and pipelines may be created on several threads at a time.</para>
+/// <para>The device is disposed last, after everything that was created on it, and when the GPU has finished every submission.</para>
+/// </remarks>
 public interface IGpuBackendDevice : IDisposable
 {
-    /// <summary>
-    /// The number of the last submission that the GPU has finished, with all those before it. Submissions are numbered from 1. Once
-    /// the GPU is lost, all of them count as finished.
-    /// </summary>
+    /// <summary>The number of the last submission that the GPU has finished, with all those before it. 0 if there is none.</summary>
+    /// <remarks>Once the GPU is lost, all of them count as finished.</remarks>
     ulong FinishedSerial { get; }
 
     /// <summary>Waits until the GPU has finished a submission.</summary>
     /// <returns>Whether it has. If not, the time was up.</returns>
     bool WaitFor(ulong serial, TimeSpan timeout);
+
+    /// <summary>Has the GPU carry out streams, one after the other.</summary>
+    /// <param name="streams">They do not change any more, and stay until the submission has finished. So a backend may still read them after this call, on a thread of its own.</param>
+    /// <returns>A number for the submission, greater than that of any other before it.</returns>
+    ulong Submit(ReadOnlySpan<CommandStream> streams);
+
+    Created<IGpuBackendBuffer> CreateBuffer(BufferPlan plan, string label);
+
+    Created<IGpuBackendTexture> CreateTexture(TexturePlan plan, string label);
+
+    Created<IGpuBackendTextureView> CreateTextureView(TextureViewPlan plan, string label);
+
+    Created<IGpuBackendSampler> CreateSampler(SamplerPlan plan, string label);
+
+    Created<IGpuBackendQuerySet> CreateQuerySet(QuerySetPlan plan, string label);
+
+    Created<IGpuBackendBindGroupLayout> CreateBindGroupLayout(BindGroupLayoutPlan plan, string label);
+
+    Created<IGpuBackendBindGroup> CreateBindGroup(BindGroupPlan plan, string label);
+
+    Created<IGpuBackendPipelineLayout> CreatePipelineLayout(PipelineLayoutPlan plan, string label);
+
+    Created<IGpuBackendComputePipeline> CreateComputePipeline(ComputePipelinePlan plan, string label);
+
+    Created<IGpuBackendRenderPipeline> CreateRenderPipeline(RenderPipelinePlan plan, string label);
 }
