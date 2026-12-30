@@ -5,6 +5,11 @@ namespace Broiler.Graphics.WebGpu.Backends;
 // What a backend is to create. A plan is a descriptor of the specification after the core has checked it: the defaults are in, and the
 // objects are those of the backend. Neither a plan nor a list in it changes any more.
 
+/// <summary>A device to create.</summary>
+/// <param name="Features">All that it is to have, with what these features require. The core lets nobody use another one.</param>
+/// <param name="Limits">How far it is to go. The core lets nobody go further, even if the adapter could.</param>
+public sealed record DevicePlan(GpuFeatures Features, GpuSupportedLimits Limits);
+
 /// <summary>A buffer to create.</summary>
 /// <param name="Size">In bytes. Never 0, and a multiple of 4, because the core rounds up what a page asks for.</param>
 /// <param name="Usage">What the page may do with it. Whatever this says, the core may also clear the buffer and copy into it.</param>

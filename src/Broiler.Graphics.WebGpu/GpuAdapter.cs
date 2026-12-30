@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Broiler.Graphics.WebGpu.Backends;
 
@@ -15,6 +16,9 @@ public sealed class GpuAdapter
     {
         _instance = instance;
         _backend = backend;
+        Features = backend.Features | GpuFeatures.CoreFeaturesAndLimits;
+        Limits = backend.Limits.WithEqualStages();
+        Info = new GpuAdapterInfo { IsFallbackAdapter = backend.IsFallback };
     }
 
     private enum State
@@ -29,16 +33,47 @@ public sealed class GpuAdapter
         Expired,
     }
 
+    /// <summary>The features that its device can have.</summary>
+    public GpuFeatures Features { get; }
+
+    /// <summary>The best limits that its device can have.</summary>
+    public GpuSupportedLimits Limits { get; }
+
+    /// <summary>What it tells about itself.</summary>
+    public GpuAdapterInfo Info { get; }
+
     /// <summary>Requests the device of this adapter.</summary>
     /// <returns>The device. If the adapter cannot give one any more, a device that is lost already.</returns>
-    /// <exception cref="InvalidOperationException">The adapter has given its device before.</exception>
+    /// <exception cref="ArgumentException">The adapter lacks a feature that is required.</exception>
+    /// <exception cref="InvalidOperationException">A limit that is required goes beyond the adapter, or the adapter has given its device before.</exception>
     public Task<GpuDevice> RequestDeviceAsync(GpuDeviceDescriptor? descriptor = null)
     {
+        descriptor ??= new GpuDeviceDescriptor();
+
+        // The specification has a TypeError for the first and an OperationError for the others.
+        GpuFeatures missing = descriptor.RequiredFeatures & ~Features;
+        if (missing != GpuFeatures.None)
+            return Task.FromException<GpuDevice>(new ArgumentException($"This adapter lacks a feature that is required: {Capabilities.NamesOf(missing)}."));
         if (_state == State.Consumed)
             return Task.FromException<GpuDevice>(new InvalidOperationException("This adapter has given its device already. For another device, request another adapter."));
+        if (Enum.GetValues<GpuLimit>().Select(limit => FindProblem(limit, descriptor.RequiredLimits[limit])).FirstOrDefault(static problem => problem is not null) is { } problem)
+            return Task.FromException<GpuDevice>(new InvalidOperationException(problem));
 
-        DeviceResources? resources = _state == State.Valid ? _instance.OpenDevice(_backend) : null;
+        var plan = new DevicePlan(
+            Capabilities.WithRequired(descriptor.RequiredFeatures | GpuFeatures.CoreFeaturesAndLimits),
+            descriptor.RequiredLimits.ForDevice());
+        DeviceResources? resources = _state == State.Valid ? _instance.OpenDevice(_backend, plan, descriptor.Label) : null;
         _state = resources is null ? State.Expired : State.Consumed;
-        return Task.FromResult(new GpuDevice(resources, descriptor ?? new GpuDeviceDescriptor()));
+        return Task.FromResult(new GpuDevice(resources, descriptor, plan, Info));
+    }
+
+    /// <summary>What keeps this adapter from giving a device with a limit, or null if nothing does.</summary>
+    private string? FindProblem(GpuLimit limit, ulong value)
+    {
+        if (GpuSupportedLimits.IsAlignment(limit) && (!ulong.IsPow2(value) || value > uint.MaxValue))
+            return $"{GpuSupportedLimits.NameOf(limit)} has to be a power of 2 that fits into 32 bits, and {value} is required.";
+        return GpuSupportedLimits.IsBetter(limit, value, Limits[limit])
+            ? $"{GpuSupportedLimits.NameOf(limit)} is {Limits[limit]} at best on this adapter, and {value} is required."
+            : null;
     }
 }

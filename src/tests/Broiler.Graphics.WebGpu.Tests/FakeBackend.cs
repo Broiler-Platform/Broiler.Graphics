@@ -16,18 +16,30 @@ internal sealed class FakeBackend(int adapters = 1, bool isFallback = false) : I
     /// <summary>Whether its adapters have gone, so that none gives a device any more.</summary>
     public bool IsUnplugged { get; set; }
 
+    /// <summary>What its adapters report. These are the fewest that an adapter may have.</summary>
+    public GpuFeatures Features { get; init; } = GpuFeatures.TextureCompressionBc;
+
+    /// <summary>What its adapters report. These are the defaults, unless a test says otherwise.</summary>
+    public GpuSupportedLimits Limits { get; init; } = new();
+
     public IReadOnlyList<IGpuBackendAdapter> FindAdapters() => [.. Enumerable.Range(0, adapters).Select(_ => new Adapter(this))];
 
     private sealed class Adapter(FakeBackend backend) : IGpuBackendAdapter
     {
+        public string Name => "Fake";
+
         public bool IsFallback => backend.IsFallback;
 
-        public IGpuBackendDevice? CreateDevice()
+        public GpuFeatures Features => backend.Features;
+
+        public GpuSupportedLimits Limits => backend.Limits;
+
+        public IGpuBackendDevice? CreateDevice(DevicePlan plan, string label)
         {
             if (backend.IsUnplugged)
                 return null;
 
-            var device = new FakeDevice();
+            var device = new FakeDevice(plan, label);
             backend.Devices.Add(device);
             return device;
         }
@@ -46,7 +58,17 @@ internal sealed class FakeDevice : IGpuBackendDevice
     private readonly FakeCommands _commands;
     private ulong _finished;
 
-    public FakeDevice() => _commands = new FakeCommands(this);
+    public FakeDevice(DevicePlan plan, string label)
+    {
+        Plan = plan;
+        Label = label;
+        _commands = new FakeCommands(this);
+    }
+
+    /// <summary>What it was created with.</summary>
+    public DevicePlan Plan { get; }
+
+    public string Label { get; }
 
     /// <summary>What was done to it that a real backend would not survive.</summary>
     public List<string> Complaints { get; } = [];

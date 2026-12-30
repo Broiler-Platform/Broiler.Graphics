@@ -11,13 +11,27 @@ public interface IGpuBackend
 }
 
 /// <summary>A GPU, or something that stands in for one.</summary>
+/// <remarks>
+/// It does all that the specification asks of every adapter. A GPU that cannot do that has no place in <see cref="IGpuBackend.FindAdapters"/>.
+/// The core also looks at what is reported here, and never offers an adapter that breaks one of the guarantees of the specification:
+/// https://www.w3.org/TR/webgpu/#adapter-capability-guarantees.
+/// </remarks>
 public interface IGpuBackendAdapter
 {
+    /// <summary>What it is called, for people to read. This goes to the log of the host, and never to a page.</summary>
+    string Name { get; }
+
     /// <summary>Whether it stands in for a GPU: slower than one, and available where there is none.</summary>
     bool IsFallback { get; }
 
+    /// <summary>The optional features that it has. <see cref="GpuFeatures.CoreFeaturesAndLimits"/> needs no mention, because every adapter has them.</summary>
+    GpuFeatures Features { get; }
+
+    /// <summary>How far its devices can go. What it allows for every shader stage also holds for the vertex and the fragment stage.</summary>
+    GpuSupportedLimits Limits { get; }
+
     /// <summary>Opens a device of its own. Null if the adapter cannot give one, for example because it is no longer there.</summary>
-    IGpuBackendDevice? CreateDevice();
+    IGpuBackendDevice? CreateDevice(DevicePlan plan, string label);
 }
 
 /// <summary>A device of a backend: it creates things, and has the GPU work with them.</summary>

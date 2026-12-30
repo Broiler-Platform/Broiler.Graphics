@@ -95,13 +95,16 @@ that are about commands, and complains when one is broken.
 
 *M1 · M · Broiler.Graphics · needs WG-C02, WG-Q01*
 
+**Status:** Done on 2026-12-30.
+
 - **Work:** Generate three tables from the pinned specification, with the generator that WG-C03 began: the
   36 limits with their class and default, the 25 features with the features they require, and the texture
   formats with block size, sample types, uses and copy rules. Use them for adapters and for `requestDevice`.
-- **Accept:** The tables agree with the suite's own `capability_info.ts` and `format_info.ts`, compared by a
-  development script. Asking for a limit beyond the adapter's fails, and asking for less than the default
-  gives the default. An adapter that breaks one of the specification's guarantees is never offered; one of
-  them is support for either BC or both ETC2 and ASTC compression.
+- **Accept:** The tables agree with the suite's own `capability_info.ts` and `format_info.ts`, compared by
+  the conformance program for every set of features that matters. Where they differ, the program has the
+  reason. Asking for a limit beyond the adapter's fails, and asking for less than the default gives the
+  default. An adapter that breaks one of the specification's guarantees is never offered, and the host's log
+  says which one it breaks. Among them is support for either BC or both ETC2 and ASTC compression.
 
 <a id="wg-c05"></a>
 
@@ -397,7 +400,8 @@ that are about commands, and complains when one is broken.
 *M11 · L · Broiler.Graphics · needs WG-S10, WG-V10*
 
 - **Work:** One change per feature, through all layers: 16-bit floats, subgroups, clip distances, blending
-  from two sources, `primitive-index`, the format tiers, texture swizzles.
+  from two sources, `primitive-index`, the format tiers, texture swizzles. With subgroups, the adapter's
+  info also has to tell their real sizes.
 - **Accept:** Each is offered only where the backend can do it, refused when a page did not ask for it, and
   brings its part of the suite into the lists.
 
@@ -1413,9 +1417,11 @@ brings it.
 *M6 · M · Broiler.Graphics · needs WG-P07*
 
 - **Work:** Write the threat model along the specification's own chapters on security and privacy: undefined
-  behaviour, uninitialised memory, bounds, driver bugs, timing, denial of service, telling users apart. Cap
-  each page's GPU memory, devices and pipelines being compiled. A shader that never ends makes the system
-  reset the graphics card; the page then loses its device, and after a few losses it gets no new adapter.
+  behaviour, uninitialised memory, bounds, driver bugs, timing, denial of service, telling users apart. The
+  specification lets a page tell at most 32 kinds of machine apart by limits and features, so round what
+  adapters report. Cap each page's GPU memory, devices and pipelines being compiled. A shader that never
+  ends makes the system reset the graphics card; the page then loses its device, and after a few losses it
+  gets no new adapter.
 - **Accept:** Every danger has an answer or is written down as accepted. Each cap has a test. A page that
   loses three devices gets `null` from `requestAdapter()`.
 

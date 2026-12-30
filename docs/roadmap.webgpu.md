@@ -3,8 +3,9 @@
 **Status, 2026-12-30: proposal, with the first parts built.** There are the projects with the test that
 guards them ([WG-C01](roadmap.webgpu.slices.md#wg-c01)), the pinned conformance suite, which both script
 engines load ([WG-Q01](roadmap.webgpu.slices.md#wg-q01)), the object model of the core
-([WG-C02](roadmap.webgpu.slices.md#wg-c02)), and the command streams with the contract for backends
-([WG-C03](roadmap.webgpu.slices.md#wg-c03)). Two [decisions](#decisions-to-take) have been taken, on where
+([WG-C02](roadmap.webgpu.slices.md#wg-c02)), the command streams with the contract for backends
+([WG-C03](roadmap.webgpu.slices.md#wg-c03)), and limits, features and texture formats
+([WG-C04](roadmap.webgpu.slices.md#wg-c04)). Two [decisions](#decisions-to-take) have been taken, on where
 the code lives and on the revision of the specification. The others are open, and no person has reviewed the
 plan. It was drafted with AI assistance, after reading the repositories it names and measuring what it
 relies on ([Appendix A](#appendix-a-measurements)).
@@ -620,9 +621,11 @@ The first four help Broiler even if WebGPU is never finished.
 7. **[WG-N01](roadmap.webgpu.slices.md#wg-n01)**, Native: the record for a Vulkan package.
 8. **[WG-C02](roadmap.webgpu.slices.md#wg-c02)**: the object model. Done.
 9. **[WG-C03](roadmap.webgpu.slices.md#wg-c03)**: command streams and the contract for backends. Done.
-10. **[WG-C04](roadmap.webgpu.slices.md#wg-c04)**: limits, features and formats as generated tables.
+10. **[WG-C04](roadmap.webgpu.slices.md#wg-c04)**: limits, features and formats as generated tables. Done.
 11. **[WG-S01](roadmap.webgpu.slices.md#wg-s01)**: the WGSL tokenizer. From here the core and the compiler
     can go on side by side.
+12. **[WG-C14](roadmap.webgpu.slices.md#wg-c14)**: results go back through the host. Errors, mapping and the
+    queue build on it.
 
 ## Work in other repositories
 

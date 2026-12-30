@@ -1,10 +1,17 @@
 using System;
+using Broiler.Graphics.WebGpu.Backends;
 
 namespace Broiler.Graphics.WebGpu;
 
 /// <summary>Describes a device to request.</summary>
 public sealed class GpuDeviceDescriptor : GpuObjectDescriptor
 {
+    /// <summary>The optional features that the device has to have. It gets these, with what they require, and no others.</summary>
+    public GpuFeatures RequiredFeatures { get; init; }
+
+    /// <summary>The limits that the device has to have. What is not set stays at its default, and asking for less gives the default as well.</summary>
+    public GpuSupportedLimits RequiredLimits { get; init; } = new();
+
     /// <summary>Describes the queue that comes with the device.</summary>
     public GpuQueueDescriptor DefaultQueue { get; init; } = new();
 }
@@ -13,10 +20,13 @@ public sealed class GpuDeviceDescriptor : GpuObjectDescriptor
 public sealed class GpuDevice : GpuObject
 {
     /// <param name="resources">Its books. Null for a device that was lost from the beginning.</param>
-    internal GpuDevice(DeviceResources? resources, GpuDeviceDescriptor descriptor)
+    internal GpuDevice(DeviceResources? resources, GpuDeviceDescriptor descriptor, DevicePlan plan, GpuAdapterInfo adapterInfo)
         : base(device: null, descriptor.Label)
     {
         Resources = resources;
+        Features = plan.Features;
+        Limits = plan.Limits;
+        AdapterInfo = adapterInfo;
         Queue = new GpuQueue(this, descriptor.DefaultQueue);
         if (resources is null)
             GC.SuppressFinalize(this);
@@ -27,6 +37,15 @@ public sealed class GpuDevice : GpuObject
     /// is used next.
     /// </summary>
     ~GpuDevice() => Resources?.AbandonAll();
+
+    /// <summary>The optional features that can be used on this device. The adapter may have more.</summary>
+    public GpuFeatures Features { get; }
+
+    /// <summary>How far one can go on this device. The adapter may go further.</summary>
+    public GpuSupportedLimits Limits { get; }
+
+    /// <summary>What the adapter told about itself.</summary>
+    public GpuAdapterInfo AdapterInfo { get; }
 
     /// <summary>The queue that takes the work of this device.</summary>
     public GpuQueue Queue { get; }
