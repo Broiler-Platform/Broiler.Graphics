@@ -14,6 +14,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../Shared/RepositoryRoot.cs" Link="RepositoryRoot.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- All of the packages: the architecture test reads their assemblies from the folder it runs in. -->
     <ProjectReference Include="..\..\Broiler.Graphics.WebGpu\Broiler.Graphics.WebGpu.csproj" />
     <ProjectReference Include="..\..\Broiler.Graphics.WebGpu.Wgsl\Broiler.Graphics.WebGpu.Wgsl.csproj" />

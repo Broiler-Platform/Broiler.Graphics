@@ -1,10 +1,11 @@
 # WebGPU roadmap
 
-**Status, 2026-12-30: proposal.** Of what is described here, only the empty projects and the test that
-guards them exist ([WG-C01](roadmap.webgpu.slices.md#wg-c01)). One decision has been taken: the code lives
-in this repository. The others are open, and no person has reviewed the plan. It was drafted with AI
-assistance, after reading the repositories it names and measuring what it relies on
-([Appendix A](#appendix-a-measurements)).
+**Status, 2026-12-30: proposal.** Two things of what is described here exist: the empty projects with the
+test that guards them ([WG-C01](roadmap.webgpu.slices.md#wg-c01)), and the pinned conformance suite, which
+both script engines load ([WG-Q01](roadmap.webgpu.slices.md#wg-q01)). Two [decisions](#decisions-to-take)
+have been taken, on where the code lives and on the revision of the specification. The others are open, and
+no person has reviewed the plan. It was drafted with AI assistance, after reading the repositories it names
+and measuring what it relies on ([Appendix A](#appendix-a-measurements)).
 
 The plan is one WebGPU implementation, written in C#, between Broiler.Native and the code that wants a
 GPU: JavaScript through Broiler.JSeal, and WebAssembly modules through the WebAssembly profile of
@@ -340,8 +341,8 @@ imported function, and a way to hear about results later.
 
 ## Decisions to take
 
-The first has been taken. The others have a recommendation, which the plan assumes, and the last column says
-when the answer is needed.
+Decisions 1 and 12 have been taken. The others have a recommendation, which the plan assumes, and the last
+column says when the answer is needed.
 
 | # | Question | Recommendation | Why, and what it costs | By |
 |---|---|---|---|---|
@@ -356,7 +357,7 @@ when the answer is needed.
 | 9 | Which interface do WebAssembly modules get? | `webgpu.h`, plus the small C file | The header is declared stable, and Dawn and Emscripten's WebGPU port are written to it. WASI's proposal is in phase 2 and needs the component model, which the VM's profile leaves out. | M8 |
 | 10 | Is it on by default? | Off, until M11 | Pages would be driving the graphics driver from inside the browser's own process. | M6 |
 | 11 | What does a page learn about the graphics card? | Nothing: the four strings of `GPUAdapterInfo` stay empty unless the host fills them in | The specification allows it, and Broiler tests itself against fingerprinting pages. | M6 |
-| 12 | Which revision of the specification? | One pinned set ([Appendix B](#appendix-b-revisions)), moved only by [WG-Q10](roadmap.webgpu.slices.md#wg-q10) | The specification is a living draft. | M0 |
+| 12 | Which revision of the specification? | **Taken on 2026-12-30: one pinned set** ([Appendix B](#appendix-b-revisions)), moved only by [WG-Q10](roadmap.webgpu.slices.md#wg-q10) | The specification is a living draft. | taken |
 | 13 | How are the packages released? | In two groups: the bindings on their own, after JSeal and the VM; everything else with this repository | One group would take a complete release of the platform from six waves to nine ([Releases](#releases)). The cost is a second release workflow, as Broiler.JS had until 2026-12-28. | M6 |
 
 ## Milestones
@@ -408,7 +409,7 @@ Slices: [WG-C01](roadmap.webgpu.slices.md#wg-c01), [WG-N01](roadmap.webgpu.slice
 
 Done when:
 
-- decisions 2, 3 and 12 have an answer from the owner;
+- decisions 2 and 3 have an answer from the owner;
 - the empty projects build and test on Windows and Linux, a release still contains the seven packages it
   contains today, and the architecture test fails for each planted violation: a third-party package, a core
   that references a backend, one of today's packages that references WebGPU, a package that loads a native
@@ -603,7 +604,7 @@ The first four help Broiler even if WebGPU is never finished.
    prepared and the package it waited for is out.
 4. **[WG-W01](roadmap.webgpu.slices.md#wg-w01)**, VM: put the memory question into WA-6 while it is open.
 5. **[WG-C01](roadmap.webgpu.slices.md#wg-c01)**: the empty projects and their architecture test. Done.
-6. **[WG-Q01](roadmap.webgpu.slices.md#wg-q01)**: the pins, and the suite loading on both engines.
+6. **[WG-Q01](roadmap.webgpu.slices.md#wg-q01)**: the pins, and the suite loading on both engines. Done.
 7. **[WG-N01](roadmap.webgpu.slices.md#wg-n01)**, Native: the record for a Vulkan package.
 8. **[WG-C02](roadmap.webgpu.slices.md#wg-c02)**: the object model.
 9. **[WG-C04](roadmap.webgpu.slices.md#wg-c04)**: limits, features and formats as generated tables.
@@ -745,13 +746,14 @@ implementation.
 
 ## Appendix B: revisions
 
-The proposed pins:
+The pins. [`eng/webgpu/pins.json`](../eng/webgpu/pins.json) has them in full, each with the hash of its content.
 
 | What | Revision | Dated |
 |---|---|---|
 | [WebGPU and WGSL specifications](https://github.com/gpuweb/gpuweb) | `375fd01398683db48c8b2fadab482d0abce0a9d9` | 2026-12-28 |
 | [WebGPU CTS](https://github.com/gpuweb/cts) | `0042084b762e1e17c2e0f253147533c0e752200c` | 2026-12-30 |
 | [`webgpu.h`](https://github.com/webgpu-native/webgpu-headers) | `a1dc77409bb2b8bd80540cbf4b8db219e123e909` | 2026-09-28 |
+| TypeScript, for turning the suite into JavaScript | 5.2.2, which the suite names itself | |
 
 At these revisions the API has 36 interfaces, 7 mixins, 56 dictionaries, 33 enums, 36 limits and 25 named
 features. `webgpu.h` has 202 functions, 90 structures and 54 enums.

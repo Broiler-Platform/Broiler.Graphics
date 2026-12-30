@@ -16,3 +16,6 @@ artifacts/
 *.nupkg
 *.snupkg
 /artifacts/
+
+# What eng/webgpu/fetch.mjs fetches and builds
+/.cache/

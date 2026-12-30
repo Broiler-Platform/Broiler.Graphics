@@ -1,0 +1,23 @@
+{
+  "specification": {
+    "url": "https://github.com/gpuweb/gpuweb",
+    "revision": "375fd01398683db48c8b2fadab482d0abce0a9d9",
+    "sha256": "9012378ef229842446b03cefd8cfb258473a8e3116830e6657d7dc1c97d30184"
+  },
+  "suite": {
+    "url": "https://github.com/gpuweb/cts",
+    "revision": "0042084b762e1e17c2e0f253147533c0e752200c",
+    "sha256": "74ee891943725e0e452824f3eb71b55244e1f7437ad556053dae66ff6f856f6a",
+    "files": 700,
+    "tests": 3301
+  },
+  "header": {
+    "url": "https://github.com/webgpu-native/webgpu-headers",
+    "revision": "a1dc77409bb2b8bd80540cbf4b8db219e123e909",
+    "sha256": "21fb2164587bcca0019ae779c4042898745f60d4c239eead7043eccff274f453"
+  },
+  "typescript": {
+    "url": "https://registry.npmjs.org/typescript/-/typescript-5.2.2.tgz",
+    "integrity": "sha512-mI4WrpHsbCIcwT9cF4FZvr80QUeKvsUsUvKDoR+X/7XHQH98xYD8YHZg7ANtz2GtZt/CBq2QJ0thkGJMHfqc1w=="
+  }
+}

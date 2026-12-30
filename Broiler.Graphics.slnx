@@ -45,6 +45,11 @@
     <Project Path="src/tests/Broiler.Graphics.Android.Tests/Broiler.Graphics.Android.Tests.csproj" />
     <Project Path="src/tests/Broiler.Graphics.WebAssembly.Tests/Broiler.Graphics.WebAssembly.Tests.csproj" />
     <Project Path="src/tests/Broiler.Graphics.WebGpu.Tests/Broiler.Graphics.WebGpu.Tests.csproj" />
+    <!-- Not built with the rest: it brings in both script engines, and needs the conformance suite that
+         eng/webgpu/fetch.mjs fetches. The WebGPU workflow builds it. -->
+    <Project Path="src/tests/Broiler.Graphics.WebGpu.Conformance/Broiler.Graphics.WebGpu.Conformance.csproj">
+      <Build Project="false" />
+    </Project>
   </Folder>
   <Folder Name="/demos/">
     <!-- Windows-only: builds under the *-Windows configurations exclusively. -->

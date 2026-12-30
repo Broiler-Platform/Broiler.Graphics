@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using Broiler.Graphics.Tests.Shared;
 
 namespace Broiler.Graphics.WebGpu.Tests;
 
@@ -65,22 +66,23 @@ internal static class ArchitectureTests
             copy => copy.AddItem(Core, """<ProjectReference Include="..\Broiler.Graphics\Broiler.Graphics.csproj" />"""),
             $"{Core} references Broiler.Graphics.");
         Plant("a binding that knows an engine and not just JSeal",
-            copy => copy.AddItem(Core + ".JSeal", """<PackageReference Include="Broiler.JSeal.BroilerJS" />"""),
-            $"{Core}.JSeal references Broiler.JSeal.BroilerJS.");
+            copy => copy.AddItem(Core + ".JSeal", """<PackageReference Include="Broiler.JSeal.BroilerJs" />"""),
+            $"{Core}.JSeal references Broiler.JSeal.BroilerJs.");
         Plant("a backend that knows the VM",
             copy => copy.AddResolved(Core + ".Software", "Broiler.VM.Runtime"),
             $"{Core}.Software brings in Broiler.VM.Runtime.");
 
         // Every package from before, so that none is overlooked. The Windows one has a project file by another name.
-        foreach (PackageFacts package in Repository.ReadPackages(Repository.FindRoot()).Where(static package => !IsPartOf(package.Name, Core)))
+        foreach (PackageFacts package in Repository.ReadPackages(RepositoryRoot.Find()).Where(static package => !IsPartOf(package.Name, Core)))
         {
             Plant($"WebGPU and JSeal in {package.Name}",
                 copy =>
                 {
                     copy.AddItem(package.Name, $"""<ProjectReference Include="..\{Core}\{Core}.csproj" />""");
-                    copy.AddItem(package.Name, """<PackageReference Include="Broiler.JSeal" />""");
+                    // NuGet finds a package by its name in any case.
+                    copy.AddItem(package.Name, """<PackageReference Include="broiler.jseal" />""");
                 },
-                $"{package.Name} references {Core}.", $"{package.Name} references Broiler.JSeal.");
+                $"{package.Name} references {Core}.", $"{package.Name} references broiler.jseal.");
         }
 
         Plant("the VM that comes in through another package",
@@ -107,7 +109,7 @@ internal static class ArchitectureTests
         // The assemblies are here because this project references all of the packages.
         IEnumerable<AssemblyFacts> assemblies = WebGpuPackages.Keys
             .Select(static name => Repository.ReadAssembly(Path.Combine(AppContext.BaseDirectory, name + ".dll")));
-        AssertViolations([], [.. Judge(Repository.ReadPackages(Repository.FindRoot())), .. assemblies.SelectMany(Judge)]);
+        AssertViolations([], [.. Judge(Repository.ReadPackages(RepositoryRoot.Find())), .. assemblies.SelectMany(Judge)]);
     }
 
     private static void CompiledViolationsAreFound()
@@ -189,11 +191,11 @@ internal static class ArchitectureTests
         IsPartOf(name, "Broiler.JSeal") || IsPartOf(name, "Broiler.JavaScript") || IsPartOf(name, "Broiler.VM");
 
     private static bool IsPartOf(string name, string family) =>
-        name == family || name.StartsWith(family + ".", StringComparison.Ordinal);
+        name.Equals(family, StringComparison.OrdinalIgnoreCase) || name.StartsWith(family + ".", StringComparison.OrdinalIgnoreCase);
 
     private static void AssertFound(Action<RepositoryCopy> plant, string[] expected)
     {
-        using var copy = new RepositoryCopy(Repository.FindRoot());
+        using var copy = new RepositoryCopy(RepositoryRoot.Find());
         // What is wrong without the plant is for the first test to say, and not for every one of these.
         string[] before = [.. Judge(Repository.ReadPackages(copy.Root))];
         plant(copy);

@@ -59,6 +59,9 @@ jobs:
       - name: Test preview version selection
         run: node --test eng/resolve-preview-version.test.mjs
 
+      - name: Test the script that fetches the WebGPU material
+        run: node --test eng/webgpu/fetch.test.mjs
+
       - name: Build
         run: |
           args=()

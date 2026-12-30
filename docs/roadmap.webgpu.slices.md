@@ -946,7 +946,8 @@ named beside them.
 
 - **Work:** Let the host choose a realm's budgets when it creates one. The VM provider takes the profile's
   defaults and offers nothing else. Settle with the VM's owner what should happen to a page that runs for
-  hours, because the hard maxima are finite as well.
+  hours, because the hard maxima are finite as well. Say in JSeal's contract how a host learns that a realm
+  has ended. Today calls just fail from then on, some of them with an exception of the VM's own.
 - **Accept:** A realm with raised budgets survives 10 million empty host calls and 1 GiB of copies. The
   defaults stay as they are. The open question has an entry in the VM's plan.
 
@@ -992,7 +993,9 @@ named beside them.
 
 - **Work:** The 36 interfaces with their prototypes, in the way HtmlBridge builds its own: constructors that
   refuse, names, inheritance, members on the prototype, and the same object for the same question. State
-  sits in a weak table keyed by the object's identity.
+  sits in a weak table keyed by the object's identity. Raise every error with JSeal's `Error`: an exception
+  of .NET inside a member can be caught by the script on Broiler.JS, and on the VM it goes past every
+  `catch`.
 - **Accept:** A test reads every interface back from script and finds its members on the prototype, with the
   names, lengths and flags that Web IDL prescribes. A method called on the wrong object throws `TypeError`.
 
@@ -1060,9 +1063,9 @@ named beside them.
 
 *M3 · M · Broiler.Graphics · needs WG-J09, WG-J12, WG-C13, WG-Q01*
 
-- **Work:** A console program that loads the suite through JSeal with a small module loader, gives it
-  `navigator.gpu` and timers, runs the tests named on its command line on a chosen engine and adapter, and
-  writes the results as JSON. On the VM it opens a new realm when one runs out.
+- **Work:** Extend the console program of WG-Q01, which only loads the suite so far. Give it `navigator.gpu`
+  and timers that work. Let it run the tests named on its command line, on a chosen engine and adapter, and
+  write the results as JSON.
 - **Accept:** Both engines find the same tests for the same query. Shards cover every test exactly once. The
   program needs no DOM and none of JSeal's module support.
 
@@ -1337,13 +1340,18 @@ named beside them.
 
 *M0 · S · Broiler.Graphics · needs WG-C01, decision 12*
 
+**Status:** Done on 2026-12-30. GitHub runs the workflow for the first time with the pull request that
+brings it.
+
 - **Work:** One file with the pinned revisions and their hashes. Scripts that fetch them into a folder git
-  ignores, check the hashes, and turn the suite into JavaScript with the TypeScript compiler alone. The load
-  check from the roadmap's Appendix A, on both engines, in a workflow of its own, so that other work in this
-  repository does not wait for it. An entry for each in `THIRD_PARTY_NOTICES.md`; this repository does not
-  have that file yet, and once it does, the packaging puts it into every package.
+  ignores, check the hashes, and turn the suite into JavaScript with the TypeScript compiler alone, in the
+  version that the suite names itself. The load check from the roadmap's Appendix A, on both engines, in a
+  workflow of its own, so that other work in this repository does not wait for it. An entry for each in
+  `THIRD_PARTY_NOTICES.md`; this repository does not have that file yet, and once it does, the packaging
+  puts it into every package.
 - **Accept:** A fresh clone gets to "700 files, 3,301 tests" with two commands. A changed file fails its
-  hash. A pull request that touches no WebGPU file does not start the workflow.
+  hash. A pull request that changes nothing the workflow depends on does not start it.
+  `Directory.Packages.props` is something it depends on, because the versions of the engines are in it.
 
 <a id="wg-q02"></a>
 
@@ -1439,8 +1447,9 @@ named beside them.
 
 *M11, repeated · S · Broiler.Graphics · needs WG-Q03*
 
-- **Work:** Raise the specification, the suite and the header together, generate again, and give every new
-  failure a reason.
+- **Work:** Raise the specification, the suite and the header together in `eng/webgpu/pins.json`, and
+  TypeScript if the suite names another version by then, generate again, and give every new failure a
+  reason.
 - **Accept:** One pull request that shows which interfaces, limits, features and tests changed. The old and
   the new floor stand side by side.
 

@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 using System.Security;
 using System.Text.Json;
 using System.Xml.Linq;
+using Broiler.Graphics.Tests.Shared;
 
 namespace Broiler.Graphics.WebGpu.Tests;
 
@@ -28,24 +29,10 @@ internal sealed record AssemblyFacts(string Name, bool AllowsUnsafe, bool LoadsL
 /// <summary>Reads what the architecture test judges.</summary>
 internal static class Repository
 {
-    private const string Solution = "Broiler.Graphics.slnx";
-
-    /// <summary>The checkout these tests were built in.</summary>
-    public static string FindRoot()
-    {
-        for (DirectoryInfo? folder = new(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
-        {
-            if (File.Exists(Path.Combine(folder.FullName, Solution)))
-                return folder.FullName;
-        }
-
-        throw new DirectoryNotFoundException($"There is no {Solution} above {AppContext.BaseDirectory}.");
-    }
-
     /// <summary>The packages: one folder each, directly under <c>src/</c>. Tests and demos are a level deeper.</summary>
     public static List<PackageFacts> ReadPackages(string root)
     {
-        HashSet<string> solution = [.. XDocument.Load(Path.Combine(root, Solution)).Descendants("Project")
+        HashSet<string> solution = [.. XDocument.Load(Path.Combine(root, RepositoryRoot.Solution)).Descendants("Project")
             .Select(static project => project.Attribute("Path")!.Value.Replace('\\', '/'))];
 
         var packages = new List<PackageFacts>();

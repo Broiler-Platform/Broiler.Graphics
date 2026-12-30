@@ -215,8 +215,8 @@ NuGet.config             hermetic NuGet.org configuration
 The `Broiler.Graphics.WebGpu*` projects belong to the [WebGPU roadmap](docs/roadmap.webgpu.md). They are
 empty so far, and not published.
 
-External dependencies (`Broiler.Media.*`, `Broiler.Input.*`, `Broiler.Native.*`) are managed centrally
-in `Directory.Packages.props` and resolved directly from NuGet.org.
+External dependencies (`Broiler.Media.*`, `Broiler.Input.*`, `Broiler.Native.*`, and `Broiler.JSeal.*` for
+tests) are managed centrally in `Directory.Packages.props` and resolved directly from NuGet.org.
 
 ## Building and Testing
 
@@ -247,6 +247,14 @@ LIBGL_ALWAYS_SOFTWARE=1 BROILER_REQUIRE_OPENGL=1 xvfb-run -a bash ./eng/run-test
 ```
 
 With `BROILER_REQUIRE_OPENGL=1` they fail instead of skipping.
+
+The official WebGPU conformance suite is not part of that. These two commands fetch it at a pinned revision,
+and load it on both of Broiler's script engines. The first run needs about two minutes:
+
+```bash
+node eng/webgpu/fetch.mjs
+dotnet run --project src/tests/Broiler.Graphics.WebGpu.Conformance -c Release
+```
 
 ## Demos
 

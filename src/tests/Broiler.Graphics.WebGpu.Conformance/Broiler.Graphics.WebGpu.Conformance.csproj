@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Broiler.Graphics.WebGpu.Conformance</RootNamespace>
+    <AssemblyName>Broiler.Graphics.WebGpu.Conformance</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Broiler.JSeal" />
+    <PackageReference Include="Broiler.JSeal.BroilerJs" />
+    <PackageReference Include="Broiler.JSeal.Vm" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../Shared/RepositoryRoot.cs" Link="RepositoryRoot.cs" />
+  </ItemGroup>
+
+</Project>
