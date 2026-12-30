@@ -201,7 +201,8 @@ Vulkan device, and evdev diagnostics. See the [roadmap](docs/roadmap.md#linux-ba
 ## Repository Layout
 
 ```text
-src/                     runtime assemblies, one directory per package
+src/                     runtime assemblies, one directory per package, and the shader
+                         front end of the planned WebGL layer, which is not packaged yet
 src/tests/               self-hosted test runner executables
 src/demos/               Windows and Linux demo applications (never packaged)
 eng/                     packaging scripts, test runners, and metadata
@@ -231,9 +232,9 @@ bash ./eng/run-tests.sh Release
 node --test eng/resolve-preview-version.test.mjs
 ```
 
-The test script automatically executes the core, WebAssembly, and Android test suites,
-and explicitly compiles and executes the platform-specific suite for the host operating system
-(Windows Direct2D or Linux).
+The test script automatically executes the core, WebAssembly, Android, and shader front end test
+suites, and explicitly compiles and executes the platform-specific suite for the host operating
+system (Windows Direct2D or Linux).
 
 On Linux, the OpenGL tests need an EGL driver and an X server, and skip themselves with a note if
 either is missing. A software driver and a virtual display will do, which is what CI uses:

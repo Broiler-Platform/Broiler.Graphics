@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <!-- Reads shaders that come from untrusted pages: safe managed code only, and no dependencies. -->
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <IsTrimmable>true</IsTrimmable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>Broiler.Graphics.WebGL.Glsl</RootNamespace>
+    <AssemblyName>Broiler.Graphics.WebGL.Glsl</AssemblyName>
+    <Description>GLSL ES front end for the Broiler WebGL layer: reads and checks shaders in managed code before a driver sees them.</Description>
+    <PackageTags>broiler;graphics;webgl;glsl;shader</PackageTags>
+    <!-- Not published yet. So far this reads a shader but does not check its types, so nobody should
+         take it for the check that stands between a page and a driver (docs/webgl/roadmap.md, M4). -->
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Nothing here is public until the front end can judge a whole shader. -->
+    <InternalsVisibleTo Include="Broiler.Graphics.WebGL.Glsl.Tests" />
+  </ItemGroup>
+
+</Project>

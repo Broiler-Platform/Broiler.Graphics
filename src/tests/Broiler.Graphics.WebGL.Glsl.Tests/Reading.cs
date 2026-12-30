@@ -1,0 +1,78 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Broiler.Graphics.WebGL.Glsl.Tests;
+
+/// <summary>Reads shaders for the tests and says what came of it.</summary>
+internal static class Reading
+{
+    /// <summary>What every fragment shader here starts with. It takes up the first line.</summary>
+    public const string Start = "precision mediump float;\n";
+
+    /// <summary>The end of a shader that has said all it wants to.</summary>
+    public const string Main = "\nvoid main() { }\n";
+
+    /// <summary>
+    /// For shaders that <see cref="SyntaxText"/> has written, which have many more parentheses than the
+    /// ones they come from.
+    /// </summary>
+    public static GlslLimits LimitsForWritten { get; } = GlslLimits.Default with { Nesting = 4 * GlslLimits.Default.Nesting };
+
+    public static (GlslShaderSyntax Shader, GlslDiagnostics Diagnostics) Read(
+        string source, GlslExtensions extensions = GlslExtensions.None, GlslLimits? limits = null)
+    {
+        limits ??= GlslLimits.Default;
+        var diagnostics = new GlslDiagnostics(limits);
+        return (GlslReader.Read(source, extensions, limits, diagnostics), diagnostics);
+    }
+
+    public static GlslShaderSyntax Accept(string source, GlslExtensions extensions = GlslExtensions.None, GlslLimits? limits = null)
+    {
+        (GlslShaderSyntax shader, GlslDiagnostics diagnostics) = Read(source, extensions, limits);
+        AssertEx.IsFalse(diagnostics.HasErrors, $"Expected no error in {Quote(source)}, but got {diagnostics.ToLog().Trim()}");
+        return shader;
+    }
+
+    /// <summary>Expects an error, the first one of which is on <paramref name="line"/> and contains <paramref name="text"/>.</summary>
+    public static void Refuse(string source, int line, string text, GlslExtensions extensions = GlslExtensions.None, GlslLimits? limits = null)
+    {
+        GlslDiagnostic? first = FirstError(Read(source, extensions, limits).Diagnostics);
+        AssertEx.IsTrue(first is not null, $"Expected an error in {Quote(source)}.");
+        AssertEx.IsTrue(
+            first!.Value.Position.Line == line && first.Value.ToString().Contains(text, StringComparison.Ordinal),
+            $"Expected '{text}' in line {line} of {Quote(source)}, but got {first}");
+    }
+
+    public static GlslDiagnostic? FirstError(GlslDiagnostics diagnostics)
+    {
+        foreach (GlslDiagnostic item in diagnostics.Items)
+        {
+            if (item.Severity == GlslSeverity.Error)
+                return item;
+        }
+
+        return null;
+    }
+
+    /// <summary>The tokens that the preprocessor hands out, with a space between each two.</summary>
+    public static string Tokens(string source, GlslExtensions extensions = GlslExtensions.None) =>
+        string.Join(' ', TokenList(source, extensions).Select(token => token.Text));
+
+    public static List<GlslToken> TokenList(string source, GlslExtensions extensions = GlslExtensions.None)
+    {
+        var diagnostics = new GlslDiagnostics(GlslLimits.Default);
+        var preprocessor = new GlslPreprocessor(source, extensions, GlslLimits.Default, diagnostics);
+        var tokens = new List<GlslToken>();
+        for (GlslToken token = preprocessor.Next(); token.Kind != GlslTokenKind.EndOfFile; token = preprocessor.Next())
+            tokens.Add(token);
+        AssertEx.IsFalse(diagnostics.HasErrors, $"Expected no error in {Quote(source)}, but got {diagnostics.ToLog().Trim()}");
+        return tokens;
+    }
+
+    public static string Quote(string source)
+    {
+        string text = source.Replace("\r", "\\r").Replace("\n", "\\n");
+        return text.Length <= 160 ? $"\"{text}\"" : $"\"{text[..160]}…\"";
+    }
+}

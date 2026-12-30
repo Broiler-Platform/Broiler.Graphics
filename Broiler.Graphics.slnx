@@ -22,6 +22,8 @@
     <!-- The browser interop is platform-gated, so the library builds without a
          browser-wasm RID under every configuration. -->
     <Project Path="src/Broiler.Graphics.WebAssembly/Broiler.Graphics.WebAssembly.csproj" />
+    <!-- Shader front end of the planned WebGL layer (docs/webgl). Builds everywhere, is not packed yet. -->
+    <Project Path="src/Broiler.Graphics.WebGL.Glsl/Broiler.Graphics.WebGL.Glsl.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="src/tests/Broiler.Graphics.Tests/Broiler.Graphics.Tests.csproj" />
@@ -35,6 +37,7 @@
     </Project>
     <Project Path="src/tests/Broiler.Graphics.Android.Tests/Broiler.Graphics.Android.Tests.csproj" />
     <Project Path="src/tests/Broiler.Graphics.WebAssembly.Tests/Broiler.Graphics.WebAssembly.Tests.csproj" />
+    <Project Path="src/tests/Broiler.Graphics.WebGL.Glsl.Tests/Broiler.Graphics.WebGL.Glsl.Tests.csproj" />
   </Folder>
   <Folder Name="/demos/">
     <!-- Windows-only: builds under the *-Windows configurations exclusively. -->
