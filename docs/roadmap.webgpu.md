@@ -1,0 +1,722 @@
+# WebGPU roadmap
+
+**Status, 2026-12-30: proposal.** Nothing described here exists yet, none of the decisions below has
+been taken, and no person has reviewed the plan. It was drafted with AI assistance, after reading the
+repositories it names and measuring what it relies on ([Appendix A](#appendix-a-measurements)).
+
+The plan is one WebGPU implementation, written in C#, between Broiler.Native and the code that wants a
+GPU: JavaScript through Broiler.JSeal, and WebAssembly modules through the WebAssembly profile of
+Broiler.VM. It uses no third-party code.
+
+This file has the design, the decisions and the milestones. The tasks are in
+[roadmap.webgpu.slices.md](roadmap.webgpu.slices.md): one card each, with an owner, what it needs, and
+how to tell that it is done.
+
+- [In short](#in-short)
+- [What runs where](#what-runs-where)
+- [Rules the design keeps](#rules-the-design-keeps)
+- [Where things stand](#where-things-stand)
+- [Design](#design)
+- [Decisions to take](#decisions-to-take)
+- [Milestones](#milestones)
+- [Where to start](#where-to-start)
+- [Work in other repositories](#work-in-other-repositories)
+- [How progress is proven](#how-progress-is-proven)
+- [Risks](#risks)
+- [Not in this plan](#not-in-this-plan)
+- [Appendix A: measurements](#appendix-a-measurements)
+- [Appendix B: revisions](#appendix-b-revisions)
+
+## In short
+
+- **One core with several ends.** `Broiler.WebGpu` holds the objects, all validation and the queues, and
+  uses a WGSL compiler front end of its own. The backends below it (Vulkan, Direct3D 12, a software
+  adapter) and the bindings above it (JSeal, WebAssembly) are separate packages that know only the core.
+- **JavaScript is bound to JSeal, not to an engine.** One binding then serves Broiler.JS and the
+  JavaScript profile of Broiler.VM.
+- **Rules come before pictures.** 1,799 of the 3,301 tests in the official conformance suite check the rules
+  of the API and of its shader language, WGSL, and not what a GPU computes. They can run on an adapter
+  that executes nothing. Both Broiler engines already load the whole suite.
+- **Vulkan is the first real backend.** It covers Linux and most Windows machines, its shader format can
+  be written directly from C#, and CI can run it without a GPU. Direct3D 12 follows, for Windows
+  machines without a Vulkan driver.
+- **WebAssembly has to wait for its profile.** That profile refuses every module that imports anything.
+  What WebGPU needs from it should go into its milestone WA-6 now, before WA-6 is designed.
+- **The way a canvas reaches the window has to change first.** Every frame travels as a PNG inside the
+  page's HTML. At 1280×720 that costs about 94 ms before the page is even parsed again. The fix helps
+  today's 2D canvas as well, and can start at once.
+- **It is a large piece of work.** The cards add up to some 260 to 490 pull requests, 150 to 280 of them up
+  to the first GPU canvas on a page. What can be checked without a GPU comes first, and four of the first
+  ten changes help Broiler even if the rest never happens.
+
+## What runs where
+
+"JavaScript and WebAssembly" is really five routes, and they do not open at the same time.
+
+| Code that uses the GPU | How it gets there | Opens with |
+|---|---|---|
+| A script run by a console host, on Broiler.JS or on the VM's JavaScript profile | JSeal | M4 |
+| A page in Broiler.Browser, on Broiler.JS | JSeal and HtmlBridge | M6 |
+| A page in Broiler.Browser, on the VM | The same binding. HtmlBridge can only attach to a Broiler.JS context today (`IDomBridgeRuntime.Attach(JSContext, …)`), so no page runs on the VM yet. An `Attach` that takes an `IJsRealm` is the first step, as Broiler.Browser's `docs/vm-javascript-profile.md` explains. That is HtmlBridge's work and not part of this plan. | when pages run on the VM |
+| A WebAssembly module run by a VM host, compiled from C, C++, Rust or Zig against `webgpu.h` | Imports of the WebAssembly profile | M8, after WA-6 |
+| A WebAssembly module inside a page, as Emscripten builds it | Its JavaScript glue calls `navigator.gpu`. That takes the `WebAssembly` JavaScript API, which no Broiler component has. | not planned here |
+
+## Rules the design keeps
+
+### No third-party code
+
+Shipped packages depend on .NET and on Broiler packages, and on nothing else. That excludes Dawn, wgpu,
+Tint, naga, SPIRV-Cross and DXC, and binding libraries such as Silk.NET and Vortice.
+
+At run time the code may load what the operating system or the graphics driver installed:
+`libvulkan.so.1`, `vulkan-1.dll`, `d3d12.dll`, `dxgi.dll` and `d3d11.dll`. It loads them when they are
+first needed, never ships them, and reports no adapter where they are missing.
+
+Developers and CI may check the work with outside tools: the official conformance suite (CTS), the
+TypeScript compiler that turns it into JavaScript, `spirv-val`, Microsoft's DXIL validator, Mesa's software
+driver and the Vulkan validation layers. Nothing that ships may contain them or need them. Broiler.VM draws
+the same line for test262.
+
+Tables generated from the W3C specifications carry the W3C notice, and what is generated from
+`webgpu.h` carries its BSD notice. Each notice lands in `THIRD_PARTY_NOTICES.md` in the change that
+brings the table.
+
+A test enforces the first two paragraphs ([WG-C01](roadmap.webgpu.slices.md#wg-c01)).
+
+### Other rules
+
+1. **The core names nobody.** `Broiler.WebGpu` references no engine, no platform and no other Broiler
+   component except its own WGSL package.
+2. **Everything is checked once, in the core.** A backend may rely on what it is given. A binding
+   converts types and adds no rules of its own.
+3. **A mistake in a page stays in the page.** It becomes a JavaScript exception or a GPU error, never a
+   .NET exception in the host.
+4. **Unsafe code lives in Broiler.Native and in the backend packages.** The core, the WGSL compiler and
+   the bindings are safe code.
+5. **It works under NativeAOT.** No reflection, no code generated at run time.
+6. **The GPU is off until the host turns it on.** Without that, a page has no `navigator.gpu` at all.
+7. **A conformance figure is never written down alone.** The pinned revisions and the retained run it
+   came from stand beside it.
+
+## Where things stand
+
+What the plan builds on, as read on 2026-12-30 ([revisions](#appendix-b-revisions)).
+
+| Component | What is there | What it means here |
+|---|---|---|
+| Broiler.Native | 10 Vulkan entry points, in the Linux package, for `libvulkan.so.1` only. Direct3D 11 device creation. No Direct3D 12, nothing for Apple systems. Its declarations carry assurance notes. | New bindings, and a Vulkan package that is not tied to one system. |
+| Broiler.Graphics | The Vulkan backend creates a device and draws nothing with it. Only Windows composes a page on the GPU; Linux and Android draw it on the CPU and upload the result. Images are uploaded once and never change. | Reading a canvas back to the CPU costs little on Linux and Android. Windows is where sharing textures pays. |
+| Broiler.JSeal | Objects, constructors, promises, jobs, whole-buffer copies, structured clone. No property keys that are symbols, no reading part of a buffer, no detaching. | Enough to start. Four additions make it good ([WG-J02](roadmap.webgpu.slices.md#wg-j02) to [WG-J05](roadmap.webgpu.slices.md#wg-j05)). |
+| JSeal's VM provider | Moves buffers through typed arrays and joined strings, and gives a realm the profile's default budgets, which never refill. | A realm ends after eleven 1 MiB round trips, or about 2.4 million empty host calls. |
+| Broiler.VM, JavaScript profile | Reads a buffer into a span, creates one from a span, detaches one, makes promises. All of it is in the published `0.1.0-preview.6`. | JSeal only has to use it: its slices I02, I04 and I08 are prepared and open. |
+| Broiler.VM, WebAssembly profile | Decodes, validates and runs modules, but refuses any import. WA-6 (linking and host imports) has not started. A memory tops out at 64 MiB. | The WebAssembly route waits for WA-6 and for a way to reach a module's memory. |
+| Broiler.HtmlBridge | A 2D canvas only. `requestAnimationFrame` always passes 0 as the time. No `OffscreenCanvas`, `ImageBitmap` or `VideoFrame`. | Animations that use the frame time stand still. Some image sources of the API do not exist yet. |
+| Broiler.Browser | Each animation step turns the whole document into HTML, compares it with the last, and parses and lays it out again if it differs. A canvas is a PNG in that HTML. | A canvas that changes forces all of that, every frame. |
+
+## Design
+
+### Packages
+
+```text
+ script in a page or a console host            WebAssembly module (webgpu.h)
+                │                                          │
+     Broiler.JSeal (IJsRealm)                 Broiler.VM WebAssembly profile
+   Broiler.JS │ Broiler.VM JS profile              host imports, after WA-6
+                │                                          │
+     ┌──────────▼───────────┐               ┌──────────────▼─────────────┐
+     │ Broiler.WebGpu.JSeal │               │ Broiler.WebGpu.WasmImports │
+     └──────────┬───────────┘               └──────────────┬─────────────┘
+                └────────────────────┬─────────────────────┘
+                      ┌──────────────▼───────────────┐
+                      │        Broiler.WebGpu        │  objects, validation, errors,
+                      │     + Broiler.WebGpu.Wgsl    │  command streams, queues, WGSL
+                      └──────────────┬───────────────┘
+            ┌────────────────────────┼────────────────────────┐
+  ┌─────────▼─────────┐  ┌───────────▼────────────┐  ┌────────▼────────┐
+  │ .Vulkan  (SPIR-V) │  │ .Direct3D12  (DXIL)    │  │ .Software (CPU) │
+  └─────────┬─────────┘  └───────────┬────────────┘  └─────────────────┘
+   Broiler.Native.Vulkan    Broiler.Native.Windows
+```
+
+| Package | What it holds | References |
+|---|---|---|
+| `Broiler.WebGpu.Wgsl` | Tokens to checked modules, constant evaluation, reflection, the typed intermediate form (IR) | nothing |
+| `Broiler.WebGpu` | The object model in C#, every validation rule, error scopes, command streams, queues, the backend contract | `Broiler.WebGpu.Wgsl` |
+| `Broiler.WebGpu.Vulkan` | The Vulkan backend and the SPIR-V writer | the core, `Broiler.Native.Vulkan` |
+| `Broiler.WebGpu.Direct3D12` | The Direct3D 12 backend and the DXIL writer | the core, `Broiler.Native.Windows` |
+| `Broiler.WebGpu.Software` | An adapter that runs shaders and rasterizes on the CPU | the core |
+| `Broiler.WebGpu.JSeal` | The JavaScript interfaces of the specification | the core, `Broiler.JSeal` |
+| `Broiler.WebGpu.WasmImports` | The functions of `webgpu.h` as imports for WebAssembly modules | the core, the VM's WebAssembly profile |
+
+The last package is not called `Broiler.WebGpu.WebAssembly` on purpose. In this platform that suffix
+means the opposite: Broiler itself running in a browser, as in `Broiler.Graphics.WebAssembly`.
+
+SPIR-V is the form in which Vulkan takes shaders, DXIL is that of Direct3D 12. Each writer sits in the backend
+that uses it, so an application that takes only Vulkan carries no DXIL code. The writers are plain managed
+code and can be tested on every system. A null adapter, which executes nothing but copies, serves the
+tests and is never published.
+
+### What it looks like in code
+
+A sketch to show where the seams are. The names are not final.
+
+```csharp
+// A host gives a realm a GPU, with the backends it chose, in order of preference.
+var gpu = new GpuInstance(new GpuInstanceOptions
+{
+    Backends = [new VulkanBackend(), new SoftwareBackend()],
+    Host = eventLoop,                              // IGpuHost, below
+});
+GpuBinding.Install(realm, navigator, gpu);         // Broiler.WebGpu.JSeal: navigator.gpu exists from here on
+```
+
+```csharp
+/// <summary>What a host implements: the one way by which the core says something later.</summary>
+public interface IGpuHost
+{
+    /// <summary>Runs the results on the page's thread, in order. Called from any thread.</summary>
+    void Post(IReadOnlyList<Action> results);
+
+    /// <summary>How many results are still sure to come. A capture waits until there are none.</summary>
+    void ExpectedResultsChanged(int count);
+}
+```
+
+```csharp
+/// <summary>What a backend implements. The core has checked everything before it calls.</summary>
+public interface IGpuBackendDevice : IDisposable
+{
+    BackendBuffer CreateBuffer(in BufferPlan plan);
+    BackendTexture CreateTexture(in TexturePlan plan);
+    BackendPipeline CreatePipeline(in PipelinePlan plan, ShaderIr shader);
+    // … one member for each kind of resource
+
+    ulong Submit(IReadOnlyList<CommandStream> streams);    // answers a serial number
+    ulong FinishedSerial { get; }
+    bool WaitFor(ulong serial, TimeSpan timeout);
+}
+```
+
+Without any script, the same objects are an ordinary C# API: `adapter.RequestDeviceAsync()`,
+`device.CreateBuffer(…)`, `encoder.Finish()`. The bindings are its first two users and get no private door.
+
+### From a script call to the GPU
+
+1. Script calls `pass.draw(3)`. JSeal hands the call to the binding, which checks that `this` really is a
+   render pass, converts the arguments as Web IDL says, and calls the core.
+2. The core checks the call against the state of the pass and appends a small fixed-size record to a
+   command stream. No native call happens.
+3. `encoder.finish()` closes the stream. It now has the commands and, for each pass, the list of
+   resources used and how.
+4. `queue.submit()` checks that every resource is still alive and not mapped. The backend turns the
+   stream into native commands: it knows all uses of a pass before the pass starts, so it can place the
+   barriers and clear whatever was never written.
+5. When the GPU is done, the resources can be reused, waiting maps complete and promises settle.
+
+Recording first and translating later is what makes the rest simple. Barriers and clears must come
+before a pass begins. Errors in an encoder only surface at `finish()`. And the same stream drives the null
+adapter, the software adapter and a text dump for debugging.
+
+### Who runs on which thread
+
+- **The page's thread** makes every call, and the core validates right there. The specification speaks of
+  a content timeline and a device timeline; both run on this thread. Results are still delivered later,
+  as script expects.
+- **Pool threads** compile pipelines for `createRenderPipelineAsync` and its sibling.
+- **One thread per device** sleeps until the GPU reaches the next submission, and only while something is
+  outstanding.
+- **Results go back through the host.** The core never touches a realm. It gives the host an action to
+  run on the page's thread, and actions that are ready together travel together: on the VM, every entry
+  into a realm that is not running costs a turn of its own.
+
+A page counts as busy while a result is outstanding, so that a capture waits for it. `device.lost` must
+not count: it normally never settles, and a page that asks for it would never be finished.
+
+### Compiling WGSL
+
+```text
+WGSL text ─► tokens ─► syntax tree ─► names and types ─► rules ─► IR
+                                                          │        │
+                             messages for the page ◄──────┤        │ at pipeline creation:
+                             reflection for the core ◄────┘        │ pipeline constants, one entry point
+                                                                   ▼
+                                                        safety passes (bounds, zeroing)
+                                                                   │
+                                              ┌────────────────────┼────────────────────┐
+                                              ▼                    ▼                    ▼
+                                        SPIR-V words        DXIL container         CPU program
+```
+
+There is one front end and one IR. The IR is typed, structured (no jumps, as in WGSL itself) and has a
+verifier and a text form, so each writer can be tested without the others.
+
+The safety passes belong to the IR and not to the writers: an index that leaves its array, a division by
+zero and memory that was never written must be harmless on every backend, and one implementation of each is
+easier to trust than three.
+
+### Memory a page can see
+
+`getMappedRange()` gives script an `ArrayBuffer` that must become unusable at `unmap()`. Both engines keep
+the storage of their buffers to themselves. So a mapped range is a copy: bytes go in when script asks for
+the range, come back out at `unmap()`, and then the buffer is detached.
+
+Detaching already works through JSeal, by cloning the buffer with itself in the transfer list. A direct
+operation is cheaper and clearer ([WG-J02](roadmap.webgpu.slices.md#wg-j02)). One gap stays open until the
+engines learn about it: the specification forbids a page to detach a mapped range itself, and on both
+engines `transfer()` does it today ([WG-J05](roadmap.webgpu.slices.md#wg-j05)).
+
+### What goes wrong, and who hears of it
+
+| What happened | What the page sees |
+|---|---|
+| A wrong type, a missing member, a number out of its range | An exception from the call itself |
+| Wrong use of the API | An invalid object, and one error in the innermost matching error scope or in `uncapturederror` |
+| No memory | `GPUOutOfMemoryError`, the same way |
+| The driver refused something valid, or our code failed | `GPUInternalError`, the same way, and an entry in the host's log |
+| The device is gone | `device.lost` settles. Later calls do nothing and report nothing, as specified. |
+
+### A canvas on the screen
+
+The route has three stages, and each is useful without the next.
+
+1. **By reference** (M6). HtmlBridge puts a name for the canvas's pixels into the document where a PNG is
+   now, and the painter looks the pixels up. A change to the canvas repaints it, and does not touch the
+   document. This serves the 2D canvas too.
+2. **By reading back** (M6). A GPU canvas copies its finished texture into memory the CPU can read, one
+   frame behind, and offers it by that same name. This works with every backend on every system.
+3. **By sharing** (M10). On Windows, Direct2D draws the texture itself, where both sides use the same
+   graphics card. If they do not, stage 2 stays in charge.
+
+### WebAssembly modules
+
+A module needs three things that its profile does not offer today: imports, access to its memory from the
+imported function, and a way to hear about results later.
+
+- **Imports** are WA-6. The channel it plans carries 64-bit integers in and one out. The functions of
+  `webgpu.h` fit that: none has more than seven parameters, and the C calling convention for WebAssembly
+  passes structures as addresses anyway.
+- **Memory** is missing from that plan. The JavaScript profile solved the same problem in its decision
+  JSD-0024: registering a capability is the *permission*, and the *channel* is a surface that the profile
+  hands to the host, valid only during a call. The proposal is to do the same here
+  ([WG-W01](roadmap.webgpu.slices.md#wg-w01), [WG-W02](roadmap.webgpu.slices.md#wg-w02)).
+- **Later results** normally arrive through C callbacks, and the profile excludes calling a module's
+  function by reference. So the host never does. A small C file, compiled into the module, keeps the
+  callbacks, asks the host which operations have finished, and calls them itself
+  ([WG-W05](roadmap.webgpu.slices.md#wg-w05)).
+
+## Decisions to take
+
+Each has a recommendation, and the plan assumes it. The last column says when the answer is needed.
+
+| # | Question | Recommendation | Why, and what it costs | By |
+|---|---|---|---|---|
+| 1 | Where does the code live? | A new repository, `Broiler.WebGPU`, with packages `Broiler.WebGpu.*`. This plan moves there. | Broiler.Graphics ships all its packages under one version. With the bindings inside, its releases would wait for JSeal and the VM. The cost is one more repository to look after. | M0 |
+| 2 | What is JavaScript bound to? | JSeal only | One binding for both engines. Binding to the VM directly would save part of the 0.5 to 1 µs per call and double the work. | M0 |
+| 3 | Which backend first? | Vulkan, then Direct3D 12. The software adapter whenever there is room. | See [In short](#in-short). The first Windows release then needs a Vulkan driver, which graphics card drivers normally install and virtual machines normally lack. | M0 |
+| 4 | Which Vulkan? | 1.3. The Linux renderer here asks for 1.2. | 1.3 brings dynamic rendering and simpler barriers, which removes two caches and most special cases. Machines whose driver stops at 1.2 get no adapter. | M4 |
+| 5 | How do shaders reach Direct3D 12? | Write DXIL directly. Do not use `d3dcompiler_47.dll`. | The DLL stops at shader model 5.1, so no `f16` and no subgroups. It would put a large C++ compiler in the process, fed by pages. Microsoft's documentation calls the copy in the Windows SDK "not a system component". DXIL is the harder path, so M7 starts with a trial ([WG-D01](roadmap.webgpu.slices.md#wg-d01)). | M7 |
+| 6 | Is the binding written by hand? | Generated from the pinned IDL by a small tool in the repository; the output is committed | 163 dictionary members and 277 enum values are easy to get wrong and tedious to review. | M3 |
+| 7 | Do mapped ranges copy? | Yes, at first | Sharing storage with an engine changes JSeal's contract. Do it only if a measurement asks for it. | M3 |
+| 8 | Is unsafe code allowed? | In Broiler.Native and the backends, for function pointers | A call through a function pointer costs 2 ns, through today's `ComVtable` 31 ns. A frame makes thousands. | M4 |
+| 9 | Which interface do WebAssembly modules get? | `webgpu.h`, plus the small C file | The header is declared stable, and Dawn and Emscripten's WebGPU port are written to it. WASI's proposal is in phase 2 and needs the component model, which the VM's profile leaves out. | M8 |
+| 10 | Is it on by default? | Off, until M11 | Pages would be driving the graphics driver from inside the browser's own process. | M6 |
+| 11 | What does a page learn about the graphics card? | Nothing: the four strings of `GPUAdapterInfo` stay empty unless the host fills them in | The specification allows it, and Broiler tests itself against fingerprinting pages. | M6 |
+| 12 | Which revision of the specification? | One pinned set ([Appendix B](#appendix-b-revisions)), moved only by [WG-Q10](roadmap.webgpu.slices.md#wg-q10) | The specification is a living draft. | M0 |
+
+## Milestones
+
+```text
+M0 ──► M1 ──┬──► M3 ──► M4 ──► M5 ──┬──► M6 ──┬──► M10
+  └──► M2 ──┘                       ├──► M7 ──┴──► M11
+                                    ├──► M8 (also needs WA-6 in Broiler.VM)
+                                    └──► M9
+```
+
+The last column adds up the sizes on the cards, where S is one pull request, M two to four and L five to
+ten. There are no dates, because there is nothing yet to base one on.
+
+| Milestone | When it is done, you can | Pull requests |
+|---|---|---|
+| [M0 Ground rules](#m0-ground-rules) | see an empty component that only accepts the right things | 4 |
+| [M1 A device that says no correctly](#m1-a-device-that-says-no-correctly) | use the whole API from C#, without shaders and without a GPU | 22 to 41 |
+| [M2 WGSL understood](#m2-wgsl-understood) | get a precise verdict on any shader, and a pipeline checked against it | 31 to 60 |
+| [M3 JavaScript sees navigator.gpu](#m3-javascript-sees-navigatorgpu) | run over half of the official suite's tests on both engines | 22 to 36 |
+| [M4 The first real computation](#m4-the-first-real-computation) | run a compute shader from a script on a graphics card | 28 to 54 |
+| [M5 Rendering](#m5-rendering) | render from a script into a texture | 27 to 50 |
+| [M6 On a page](#m6-on-a-page) | open a page with a spinning cube in Broiler.Browser | 19 to 33 |
+| [M7 Windows without Vulkan](#m7-windows-without-vulkan) | do the same on Direct3D 12 | 44 to 86 |
+| [M8 WebAssembly modules](#m8-webassembly-modules) | run a C program that uses `webgpu.h` on the VM | 15 to 28 |
+| [M9 Broiler's own adapter](#m9-broilers-own-adapter) | render the same pixels on every machine, with no driver | 23 to 46 |
+| [M10 Frames without copies, and Android](#m10-frames-without-copies-and-android) | show a full-window canvas on Windows without reading it back, and one on Android | 14 to 27 |
+| [M11 Fit to be on by default](#m11-fit-to-be-on-by-default) | decide that every page may use it | 15 to 28 |
+
+A first public preview is possible after M6, with the switch off. M7, M8 and M9 do not depend on each other,
+and M11 does not need M10. M10 shares textures on Windows through Direct3D 12, so that part comes after M7.
+
+Some cards can start before their milestone does. The compiler in M2 needs only M0, though its last two
+cards, WG-C09 and WG-C11, also need M1. The imports in M8 need M1 and WA-6. In M9, WG-R01 needs WG-S11 and no
+graphics card.
+
+The longest chain of cards that have to follow one another runs through the shader compiler: WG-C01, WG-S01
+to WG-S05, WG-S07, WG-S10, WG-S11, WG-V04, WG-V09, WG-V10, WG-P06 and WG-Q05. Up to M6 it takes 40 to 77 of
+the 153 to 278 pull requests. More people can do the work beside that chain, but they cannot shorten it.
+
+### M0 Ground rules
+
+The component exists as an empty shell that can only be filled the right way, and the repositories it
+depends on know what is coming.
+
+Slices: [WG-C01](roadmap.webgpu.slices.md#wg-c01), [WG-N01](roadmap.webgpu.slices.md#wg-n01),
+[WG-W01](roadmap.webgpu.slices.md#wg-w01), [WG-Q01](roadmap.webgpu.slices.md#wg-q01).
+
+Done when:
+
+- decisions 1, 2, 3 and 12 have an answer from the owner;
+- the shell builds, tests and packs on Windows and Linux, and the architecture test fails for each planted
+  violation: a third-party package, a core that references a backend, a library that is not on the list;
+- both engines load every file of the pinned suite in CI, 700 files with 3,301 tests; and
+- the WebAssembly profile's plan for WA-6 names what WebGPU needs, or records why it refuses.
+
+### M1 A device that says no correctly
+
+Everything that needs no shader, in C#, on a null adapter that copies buffers and executes nothing else.
+
+Slices: [WG-C02](roadmap.webgpu.slices.md#wg-c02) to [WG-C08](roadmap.webgpu.slices.md#wg-c08),
+[WG-C10](roadmap.webgpu.slices.md#wg-c10), [WG-C12](roadmap.webgpu.slices.md#wg-c12) to
+[WG-C14](roadmap.webgpu.slices.md#wg-c14).
+
+Done when:
+
+- a C# program can create every object that needs no shader, record copies, submit them and read the
+  result back;
+- the specification's own rule lists serve as the checklist: it has 98 lists with 491 rules, and each rule
+  in the sections covered so far has a test that breaks only that rule and gets exactly one error; and
+- recording commands allocates nothing once the pools are warm.
+
+### M2 WGSL understood
+
+The compiler front end, and the checks that need to know what is in a shader.
+
+Slices: [WG-S01](roadmap.webgpu.slices.md#wg-s01) to [WG-S10](roadmap.webgpu.slices.md#wg-s10),
+[WG-C09](roadmap.webgpu.slices.md#wg-c09), [WG-C11](roadmap.webgpu.slices.md#wg-c11).
+
+Done when:
+
+- the 126 examples in the WGSL specification get the verdict that its text gives them. This takes a list made
+  by hand: the markup calls 7 of them errors, the text calls 3 of those valid, and other examples mix valid
+  and invalid lines;
+- the IR of every accepted module passes the verifier and survives a round trip through its text form;
+- pipelines are checked against their shaders on the null adapter; and
+- compile time and memory grow in proportion to the size of the source, up to the limits WGSL sets.
+
+### M3 JavaScript sees navigator.gpu
+
+The JavaScript interfaces, and the first figures from the official suite.
+
+Slices: [WG-J01](roadmap.webgpu.slices.md#wg-j01) to [WG-J04](roadmap.webgpu.slices.md#wg-j04),
+[WG-J06](roadmap.webgpu.slices.md#wg-j06) to [WG-J10](roadmap.webgpu.slices.md#wg-j10),
+[WG-J12](roadmap.webgpu.slices.md#wg-j12) to [WG-J14](roadmap.webgpu.slices.md#wg-j14),
+[WG-S12](roadmap.webgpu.slices.md#wg-s12), [WG-S13](roadmap.webgpu.slices.md#wg-s13),
+[WG-Q03](roadmap.webgpu.slices.md#wg-q03).
+
+Done when:
+
+- the 1,799 tests of `api,validation`, `shader,validation` and `idl` run on Broiler.JS and on the VM against
+  the null adapter, a selection for each pull request and all of them on the main branch;
+- every test that fails is listed with its reason, and so is every test on which the two engines differ;
+  and
+- the binding runs without a DOM, so that a console host and the suite can use it.
+
+On Broiler.JS this needs nothing from other repositories. WG-J01 to WG-J04 make the VM practical and the
+binding faster, and the binding can start before they land.
+
+### M4 The first real computation
+
+Compute shaders on Vulkan, from script to hardware and back.
+
+Slices: [WG-N02](roadmap.webgpu.slices.md#wg-n02), [WG-N03](roadmap.webgpu.slices.md#wg-n03),
+[WG-V01](roadmap.webgpu.slices.md#wg-v01) to [WG-V07](roadmap.webgpu.slices.md#wg-v07),
+[WG-S11](roadmap.webgpu.slices.md#wg-s11), [WG-J15](roadmap.webgpu.slices.md#wg-j15),
+[WG-Q02](roadmap.webgpu.slices.md#wg-q02).
+
+Done when:
+
+- one sample script, a small simulation, gives the same numbers on Broiler.JS and on the VM, in CI on
+  Mesa's software driver and by hand on one real graphics card;
+- every SPIR-V module produced in CI passes `spirv-val`, and the validation layers report nothing;
+- the compute part of `api,operation` and `shader,execution` runs, and the results are recorded as the
+  first floor ([ratchet](#how-progress-is-proven)); and
+- the process ends without native objects left behind.
+
+### M5 Rendering
+
+Textures, render pipelines and everything else in the core API, still off screen.
+
+Slices: [WG-V08](roadmap.webgpu.slices.md#wg-v08) to [WG-V14](roadmap.webgpu.slices.md#wg-v14),
+[WG-V16](roadmap.webgpu.slices.md#wg-v16), [WG-V17](roadmap.webgpu.slices.md#wg-v17),
+[WG-J11](roadmap.webgpu.slices.md#wg-j11), [WG-Q04](roadmap.webgpu.slices.md#wg-q04).
+
+Done when:
+
+- the sample scenes (a triangle, a textured cube with depth, a shadow map, multisampling, instancing)
+  match their reference images on Mesa's driver;
+- all of `api,operation` (267 tests) and `shader,execution` (1,123 tests) runs, with every failure listed;
+  and
+- the same scenes run on Windows through the installed Vulkan driver, on cards from at least two of NVIDIA,
+  AMD and Intel.
+
+### M6 On a page
+
+A GPU canvas in Broiler.Browser, on Windows and Linux.
+
+Slices: [WG-P01](roadmap.webgpu.slices.md#wg-p01) to [WG-P09](roadmap.webgpu.slices.md#wg-p09),
+[WG-V15](roadmap.webgpu.slices.md#wg-v15), [WG-Q05](roadmap.webgpu.slices.md#wg-q05),
+[WG-Q07](roadmap.webgpu.slices.md#wg-q07).
+
+Done when:
+
+- a page with a spinning cube animates, and while only the canvas changes, the document is not
+  serialised, parsed or laid out (counted, not judged by eye);
+- `drawImage(gpuCanvas, …)` and `toDataURL()` give the canvas's picture, and so does a capture from the
+  command line;
+- with the switch off, or on a page that is not a secure context, `'gpu' in navigator` is false; and
+- the time per frame stays within the budget set in WG-Q07.
+
+### M7 Windows without Vulkan
+
+Direct3D 12, with shaders written as DXIL.
+
+Slices: [WG-N04](roadmap.webgpu.slices.md#wg-n04), [WG-D01](roadmap.webgpu.slices.md#wg-d01) to
+[WG-D13](roadmap.webgpu.slices.md#wg-d13).
+
+Done when:
+
+- everything that closes M4 and M5 also runs on WARP, the software Direct3D 12 device of Windows, on the
+  Windows CI machine, with a list of failures of its own;
+- the sample scenes match the Vulkan pictures within the stated tolerance; and
+- the browser uses Direct3D 12 where there is no Vulkan driver, and a host can choose either.
+
+### M8 WebAssembly modules
+
+Needs M4 for compute, M5 for rendering, and WA-6 in Broiler.VM.
+
+Slices: [WG-W02](roadmap.webgpu.slices.md#wg-w02) to [WG-W08](roadmap.webgpu.slices.md#wg-w08).
+
+Done when:
+
+- a C program compiled against an unchanged `webgpu.h` runs the simulation of M4 and one scene of M5 on
+  the VM, and its results equal those of the JavaScript version;
+- a module that passes bad addresses, stale handles or absurd sizes gets an error or a trap, and the host
+  carries on; and
+- a composition that does not offer WebGPU refuses such a module before running it.
+
+### M9 Broiler's own adapter
+
+A software adapter. It is the only one that is Broiler's all the way down: the same pixels on every
+system, for captures and for machines without a driver.
+
+Slices: [WG-R01](roadmap.webgpu.slices.md#wg-r01) to [WG-R07](roadmap.webgpu.slices.md#wg-r07).
+
+Done when:
+
+- it runs `api,operation` and `shader,execution` with a list of failures of its own;
+- Windows and Linux give identical bytes for every sample scene; and
+- it reports itself as a fallback adapter, and script that asks with `forceFallbackAdapter` gets it.
+
+### M10 Frames without copies, and Android
+
+Slices: [WG-N05](roadmap.webgpu.slices.md#wg-n05), [WG-N06](roadmap.webgpu.slices.md#wg-n06),
+[WG-P11](roadmap.webgpu.slices.md#wg-p11) to [WG-P13](roadmap.webgpu.slices.md#wg-p13),
+[WG-V18](roadmap.webgpu.slices.md#wg-v18).
+
+Done when:
+
+- on Windows a canvas frame reaches the window without its pixels passing through CPU memory;
+- two different graphics cards, a lost device on either side, and a driver without the needed extensions
+  each fall back to reading back, without a wrong or missing frame; and
+- the spinning cube runs in the Android browser on one real device.
+
+### M11 Fit to be on by default
+
+The switch may flip once the owner is satisfied with these.
+
+Slices: [WG-J05](roadmap.webgpu.slices.md#wg-j05), [WG-P10](roadmap.webgpu.slices.md#wg-p10),
+[WG-S14](roadmap.webgpu.slices.md#wg-s14), [WG-Q06](roadmap.webgpu.slices.md#wg-q06),
+[WG-Q08](roadmap.webgpu.slices.md#wg-q08) to [WG-Q10](roadmap.webgpu.slices.md#wg-q10).
+
+Done when:
+
+- no test of the suite fails without a written reason, on any supported adapter;
+- the threat model has been reviewed by a person, and every door it names has a fuzz target that has run;
+- the hardware table has an entry for each claimed combination of system, vendor and driver; and
+- `HUMAN_REVIEW.md` covers the exact revision that ships.
+
+## Where to start
+
+The first four help Broiler even if WebGPU is never finished.
+
+1. **[WG-P02](roadmap.webgpu.slices.md#wg-p02)**, HtmlBridge: give `requestAnimationFrame` callbacks the
+   time. A small fix; pages that animate by it stand still today.
+2. **[WG-P01](roadmap.webgpu.slices.md#wg-p01)**, HtmlBridge and HTML: hand canvas pixels to the painter by
+   reference.
+3. **[WG-J01](roadmap.webgpu.slices.md#wg-j01)**, JSeal: use the VM's own buffer operations. The work is
+   prepared and the package it waited for is out.
+4. **[WG-W01](roadmap.webgpu.slices.md#wg-w01)**, VM: put the memory question into WA-6 while it is open.
+5. **[WG-C01](roadmap.webgpu.slices.md#wg-c01)**: the empty component and its architecture test.
+6. **[WG-Q01](roadmap.webgpu.slices.md#wg-q01)**: the pins, and the suite loading on both engines.
+7. **[WG-N01](roadmap.webgpu.slices.md#wg-n01)**, Native: the record for a Vulkan package.
+8. **[WG-C02](roadmap.webgpu.slices.md#wg-c02)**: the object model.
+9. **[WG-C04](roadmap.webgpu.slices.md#wg-c04)**: limits, features and formats as generated tables.
+10. **[WG-S01](roadmap.webgpu.slices.md#wg-s01)**: the WGSL tokenizer. From here the core and the compiler
+    can go on side by side.
+
+## Work in other repositories
+
+JSeal's rule applies to every pair: merge and verify the upstream change, publish it, raise the pin, and
+only then use it. Candidates are tried from a local feed.
+
+| Repository | Slices |
+|---|---|
+| Broiler.Native | WG-N01 to WG-N06 |
+| Broiler.JSeal | WG-J01 to WG-J05 |
+| Broiler.JS | the engine side of WG-J02 and WG-J05 |
+| Broiler.VM | WG-W01, WG-W02, its part of WG-J04 and WG-J05, and WA-6 itself |
+| Broiler.HtmlBridge | WG-P01 to WG-P03, WG-P06, WG-P08 to WG-P10 |
+| Broiler.HTML | the painter's side of WG-P01 |
+| Broiler.Browser | the window's side of WG-P03, WG-P07 and WG-P13 |
+| Broiler.Graphics | WG-P11 and WG-P12 |
+| Broiler.WebGPU (new) | everything else |
+
+## How progress is proven
+
+**The official suite is the measure.** The WebGPU CTS is pinned by commit and never copied into a
+repository. It turns into JavaScript with the TypeScript compiler alone. A host program loads it through
+JSeal, so both engines run the same files, and it needs none of JSeal's unfinished module support.
+
+| Part of the suite | Tests | Cases | Sub-cases | Needs a real backend | First used in |
+|---|---|---|---|---|---|
+| `shader,validation` | 1,051 | 47,608 | 682,512 | no | M3 |
+| `api,validation` | 721 | 44,099 | 401,929 | no | M3 |
+| `idl` | 27 | 130 | 130 | no | M3 |
+| `shader,execution` | 1,123 | 183,935 | 881,178 | yes | M4, M5 |
+| `api,operation` | 267 | 10,754 | 353,599 | yes | M4, M5 |
+| `web_platform` | 54 | 3,179 | 63,223 | yes, and a page | M6 |
+| `compat`, `util` and others | 58 | 687 | 959 | mixed | M11 |
+| Together | 3,301 | 290,392 | 2,383,530 | | |
+
+That is too much for every pull request. Pull requests run a fixed selection, and the main branch runs the
+whole suite in shards.
+
+**Results may only get better.** The first recorded run of each part, on each adapter and engine, is its
+floor. A test that passed and now fails breaks the build. A test that fails is listed with a reason; a list
+entry without one is a bug in the list.
+
+| Lane | Runs | Where |
+|---|---|---|
+| Unit tests | Core, compiler, bindings, shader writers | Windows and Linux |
+| Validation | `api,validation`, `shader,validation` and `idl` on the null adapter, on both engines | Linux |
+| Vulkan | Execution tests and scenes on Mesa's software driver, with `spirv-val` and the validation layers | `ubuntu-24.04`, from its own packages |
+| Direct3D 12 | The same on WARP, from M7 on | `windows-latest` |
+| NativeAOT | The samples, published and run | Windows and Linux |
+| Hardware | The same tests and scenes, before each release | by hand; results are kept |
+
+As with this repository's OpenGL tests, a missing driver skips the Vulkan lane on a developer's machine
+and fails it in CI.
+
+**Three things check a shader.** `spirv-val` says whether the output is legal, the execution tests whether
+it computes the right thing, and once M9 is there, a second and independent implementation whether the two
+agree.
+
+## Risks
+
+| Risk | Why it is real | What the plan does about it |
+|---|---|---|
+| The compiler and the rules are a large part of the work | The two specifications are 40,000 lines of source | M1 and M2 come first, need no GPU, and are measured by the suite in M3 |
+| A driver crash takes the browser with it | Broiler has no separate GPU process | Off by default until M11; a list of tested hardware; a separate process stays an option |
+| Realms on the VM run out | Allowances never refill. With the default ones, a page that makes 2,000 GPU calls per frame ends after about 20 seconds. | WG-J01 and WG-J04. The profile's hard maxima are finite as well, so a page that runs for hours needs a decision by the VM's owner. |
+| WA-6 has not started | It is a milestone of its own in Broiler.VM | WG-W01 now; nothing but M8 waits for it |
+| The specification moves | It is a living draft. The last commit to it was two days before this plan. | Pins, and a slice that moves them |
+| Broiler.Native wants an assurance note on every declaration | Vulkan alone brings an estimated 130 functions, and structures to match | A generator writes the declarations with their notes; a test checks every size and offset. Reviewing them still takes a person. |
+| DXIL is LLVM bitcode with few descriptions | It is the largest unknown in M7 | A trial first (WG-D01). If it fails, HLSL through `d3dcompiler_47.dll` remains, with its limits. Vulkan already covers most Windows machines with a graphics card. |
+| The garbage collector decides when GPU memory is freed | A dropped texture is a few bytes to .NET and many megabytes to the card | `destroy()`, memory pressure, a cap per page (WG-C02, WG-Q05) |
+| Calls from script are not free | 0.25 to 0.35 µs on Broiler.JS, 0.5 to 1 µs on the VM | Fine for thousands per frame. WG-J11 keeps the binding from adding garbage to that. |
+| Nobody reviews it | Broiler's own rule asks for a person's review before a release | WG-Q09, and slices small enough to read |
+
+## Not in this plan
+
+| Left out | What would change that |
+|---|---|
+| A Metal backend for macOS and iOS | A Broiler application for those systems. Broiler.Native has nothing for them yet. The system compiles Metal's shader language itself, so the rule against third-party code would hold. |
+| The `WebAssembly` JavaScript API | A component that takes on both VM profiles. The WebAssembly profile's roadmap (section 17) explains the price. |
+| WASI's `wasi:webgpu` | The component model in the VM's profile |
+| WebGL, WebNN, WebXR | Plans of their own |
+| Compatibility mode on OpenGL ES | A need for Android devices without a recent Vulkan |
+| Several queues, ray tracing, features outside the specification | The specification |
+| A claim that this is a sandbox | Nothing in this plan |
+
+Worth considering later:
+
+- **A Broiler.Graphics renderer on this core.** One GPU path for Windows, Linux and Android would finish
+  the Vulkan replay in [this repository's roadmap](roadmap.md#linux-backends), and a canvas would need no
+  sharing at all.
+- **The browser's own `navigator.gpu`**, for Broiler applications that run inside another browser.
+- **GPU work in a process of its own**, so that a driver crash costs a canvas and not the browser.
+- **Video frames** through `importExternalTexture()`. Broiler.Media's Windows player draws straight into a
+  window and hands out no frames, so this starts there.
+- **The software adapter's shaders on Broiler.VM's universal bytecode**, which has a machine-code writer
+  under way.
+
+## Appendix A: measurements
+
+Taken on 2026-12-30 in one Linux container (Ubuntu 24.04, 4 cores of an Intel Xeon at 2.1 GHz, .NET SDK
+10.0.116, Release, JIT) against published packages: Broiler.JSeal `0.1.0-preview.9` and what it brings,
+Broiler.Graphics `0.1.0-preview.24`. One machine and small probes: read them as orders of magnitude.
+WG-Q01 and WG-Q07 turn the ones that matter into repeatable checks.
+
+| Question | Broiler.JS | Broiler.VM |
+|---|---|---|
+| One host call with three numbers | 248 ns | 528 ns |
+| `pass.setBindGroup(0, g)`, both objects checked | 351 ns | 984 ns |
+| A new 1 MiB `ArrayBuffer` from host bytes | 1.1 ms | 149 ms |
+| Reading 1 MiB back | 0.9 ms | 92 ms |
+| 1 MiB round trips in one realm | 256, then stopped by the probe | ended the realm after 11 |
+| Empty host calls in one realm | 3,000,000, then stopped by the probe | ended the realm after 2,380,899 |
+| Detaching with `Clone(buffer, [buffer])` | works | works |
+| A page calling `transfer()` on a host's buffer | detaches it | detaches it |
+| Files of the pinned suite that load | 700 of 700, 3,301 tests | 700 of 700, 3,301 tests |
+
+| Question | Answer |
+|---|---|
+| A native call through a function pointer, a cached delegate, a lookup and delegate as in `ComVtable.Method` | 2.3 ns, 23 ns, 31 ns |
+| A compute shader of 133 SPIR-V words written by hand in C#, run through `libvulkan.so.1` with no package | Correct for all 1,024 elements; `spirv-val` accepts it |
+| Mesa's software driver from Ubuntu's own packages (25.2.8) | Vulkan 1.4.318. Meets the 22 limits compared with WebGPU's defaults, and has every feature WG-V01 asks for. |
+| Turning the suite into JavaScript with TypeScript alone | 1,030 files, 9 MiB, 8 s. What came out is counted under [How progress is proven](#how-progress-is-proven), the cases with Node.js. |
+| A canvas to the painter as a PNG data URL, 640×360 | 64 ms to encode, 7 ms to decode |
+| The same, 1280×720 | 73 ms to encode, 21 ms to decode. Copying the pixels takes 0.3 ms. |
+| The same, 1920×1080 | 150 ms to encode, 47 ms to decode. Copying the pixels takes 0.4 ms. |
+
+The canvas figures are for a simple picture that compresses well, and leave out parsing and laying out the
+page. "Load" means that a file compiles, runs and registers its tests; no test was run, for want of an
+implementation.
+
+## Appendix B: revisions
+
+The proposed pins:
+
+| What | Revision | Dated |
+|---|---|---|
+| [WebGPU and WGSL specifications](https://github.com/gpuweb/gpuweb) | `375fd01398683db48c8b2fadab482d0abce0a9d9` | 2026-12-28 |
+| [WebGPU CTS](https://github.com/gpuweb/cts) | `0042084b762e1e17c2e0f253147533c0e752200c` | 2026-12-30 |
+| [`webgpu.h`](https://github.com/webgpu-native/webgpu-headers) | `a1dc77409bb2b8bd80540cbf4b8db219e123e909` | 2026-09-28 |
+
+At these revisions the API has 36 interfaces, 7 mixins, 56 dictionaries, 33 enums, 36 limits and 25 named
+features. `webgpu.h` has 202 functions, 90 structures and 54 enums.
+
+Also read: [WASI's proposal](https://github.com/WebAssembly/wasi-gfx) at `6a776ba` (phase 2,
+`wasi:webgpu@0.3.0-rc.2`), and the
+[DXIL hash proposal](https://github.com/microsoft/hlsl-specs/blob/main/proposals/infra/INF-0004-validator-hashing.md)
+at `47563f7`.
+
+The Broiler repositories, as read: Graphics `619d5bc`, Native `837aec7`, JSeal `910e1b7`, VM `99251d8`,
+HtmlBridge `3fabb77`, Browser `b0f74e0`, HTML `b38c7df`, Layout `4619f2b`, JS `c838614`, Media `8d8b3ba`,
+Hosting `6387e27`.

@@ -67,6 +67,17 @@ UI scheduling, input, clipboard, accessibility, and application-port work belong
 Broiler.UI and the browser host. Skia compatibility removal belongs to Broiler.HTML;
 Broiler.Graphics has no Skia package to remove.
 
+## WebGPU
+
+[A proposal](roadmap.webgpu.md) plans a WebGPU implementation for the platform, with one card per task in
+[roadmap.webgpu.slices.md](roadmap.webgpu.slices.md). Nothing has started, and the plan recommends a
+repository of its own for the code. Two of its tasks would change this repository:
+
+- [WG-P11](roadmap.webgpu.slices.md#wg-p11): images in a render list whose pixels may change from one
+  replay to the next; and
+- [WG-P12](roadmap.webgpu.slices.md#wg-p12): canvas textures that Direct2D draws without copying them
+  through CPU memory.
+
 ## Release hardening
 
 Before claiming a new preview revision:

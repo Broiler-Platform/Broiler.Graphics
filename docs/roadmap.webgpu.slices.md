@@ -1,0 +1,1428 @@
+# WebGPU slices
+
+The tasks of the [WebGPU roadmap](roadmap.webgpu.md), which has the design, the decisions and the
+milestones. None of them has started.
+
+**Reading a card.** The line under a title gives the milestone, the size, the repository that owns the
+change, and what has to be finished first. S is one pull request, M is two to four, and L is five to ten
+and has to be split before it starts. Names such as I02 or WA-6 belong to the plans of the repository
+named beside them.
+
+**What every card includes without saying so:**
+
+- tests for the change, among them one that fails when the rule it adds is broken;
+- generated files are committed, and CI checks that generating them again changes nothing;
+- a note in `THIRD_PARTY_NOTICES.md` in the same change, where outside material comes in;
+- a status line in the card once work on it begins.
+
+| Track | About | Cards |
+|---|---|---|
+| [C](#c-the-core) | Objects, validation, queues | 14 |
+| [S](#s-wgsl) | The shader compiler's front end | 14 |
+| [N](#n-native-bindings) | Broiler.Native | 6 |
+| [V](#v-vulkan) | The Vulkan backend | 18 |
+| [D](#d-direct3d-12) | The Direct3D 12 backend | 13 |
+| [R](#r-the-software-adapter) | The software adapter | 7 |
+| [J](#j-javascript) | JSeal and the JavaScript binding | 15 |
+| [W](#w-webassembly) | WebAssembly modules | 8 |
+| [P](#p-pages) | Canvas, HtmlBridge, the browser | 13 |
+| [Q](#q-proof) | Conformance, safety, speed, release | 10 |
+
+## C: the core
+
+<a id="wg-c01"></a>
+
+### WG-C01: The empty component and its guard
+
+*M0 · S · Broiler.WebGPU · needs decision 1*
+
+- **Work:** Create the repository with the packages of the design as empty projects, and with build, test,
+  pack and feed-check scripts in the form Broiler.Graphics uses. Add an architecture test that reads the
+  project files, the resolved packages, and the names of the native libraries that shipped code loads.
+- **Accept:** CI is green on `ubuntu-24.04` and `windows-latest`. The test fails for each of these when it
+  is planted: a package that is not Broiler's, a reference from the core to a backend, a native library
+  that is not on the list, unsafe code outside a backend. An empty host publishes with NativeAOT and runs.
+- **Exclude:** Any WebGPU type.
+
+<a id="wg-c02"></a>
+
+### WG-C02: Objects, lifetimes and invalid objects
+
+*M1 · M · Broiler.WebGPU · needs WG-C01*
+
+- **Work:** Build `GpuInstance`, `GpuAdapter`, `GpuDevice` and `GpuQueue`, and the base that all device
+  objects share: label, device, valid or invalid, destroyed or not. An invalid object can still be passed
+  around. What is built from it is invalid too, and it never becomes valid again. A submission keeps what
+  it uses until the GPU is done. A finalizer only puts a number on a list that the device works off later.
+  Buffers and textures tell the garbage collector how much memory they hold.
+- **Accept:** Shown with object kinds made for the test: what is built from an invalid object is invalid,
+  and an object of another device is refused. An object destroyed while a submission uses it goes away after
+  that submission, with a queue that the test advances by hand. A loop that drops 100,000 objects keeps the
+  number alive bounded.
+
+<a id="wg-c03"></a>
+
+### WG-C03: Command streams and the backend contract
+
+*M1 · M · Broiler.WebGPU · needs WG-C02*
+
+- **Work:** Define the command stream: fixed-size records in pooled memory, a table of the objects they
+  name, and for each pass a list of what is used and how. Define what a backend offers: adapters, devices,
+  creating and releasing each kind of resource, submitting streams for a serial number, and the last serial
+  the GPU has finished. Write down what the core has already checked, so that no backend checks it again.
+- **Accept:** Tests compare streams through a text dump. Recording 10,000 commands allocates nothing once
+  the pools are warm. A test backend can replay every kind of command. The contract names no platform type.
+
+<a id="wg-c04"></a>
+
+### WG-C04: Limits, features and formats
+
+*M1 · M · Broiler.WebGPU · needs WG-C02, WG-Q01*
+
+- **Work:** Generate three tables from the pinned specification: the 36 limits with their class and
+  default, the 25 features with the features they require, and the texture formats with block size, sample
+  types, uses and copy rules. Use them for adapters and for `requestDevice`.
+- **Accept:** The tables agree with the suite's own `capability_info.ts` and `format_info.ts`, compared by a
+  development script. Asking for a limit beyond the adapter's fails, and asking for less than the default
+  gives the default. An adapter that breaks one of the specification's guarantees is never offered; one of
+  them is support for either BC or both ETC2 and ASTC compression.
+
+<a id="wg-c05"></a>
+
+### WG-C05: Error scopes, uncaptured errors and losing the device
+
+*M1 · S · Broiler.WebGPU · needs WG-C02, WG-C14*
+
+- **Work:** Keep one stack of error scopes per device, with the three filters. What no scope takes goes to
+  `uncapturederror`. Losing the device, through `destroy()` or through the backend, settles `lost` once.
+- **Accept:** The innermost scope with the right filter gets the error. Popping an empty stack fails with
+  `OperationError`. After a loss, creating objects reports nothing.
+
+<a id="wg-c06"></a>
+
+### WG-C06: Buffers and their mapping states
+
+*M1 · M · Broiler.WebGPU · needs WG-C03, WG-C05*
+
+- **Work:** Implement the creation rules (a buffer that can be mapped for reading may otherwise only receive
+  copies, one that can be mapped for writing may otherwise only be copied from) and the states of mapping,
+  with `mapAsync`, `getMappedRange`, `mappedAtCreation`, `unmap` and `destroy` in each. Remember which bytes
+  were ever written, so that the rest reads as zero.
+- **Accept:** A table-driven test covers every call in every state. Offsets that are no multiple of 8, sizes
+  that are no multiple of 4 and overlapping ranges are refused. `unmap`, `destroy` and the loss of the
+  device each end a waiting map with `AbortError`.
+
+<a id="wg-c07"></a>
+
+### WG-C07: Textures, views and samplers
+
+*M1 · M · Broiler.WebGPU · needs WG-C03, WG-C04, WG-C05*
+
+- **Work:** Implement the rules for creating them on top of the format table: sizes against limits and
+  block sizes, mip and sample counts, uses per format, view formats that differ only in sRGB, the defaults
+  of a view, and what a sampler may combine.
+- **Accept:** Each rule has a test that breaks only that rule. The defaults of a view match the
+  specification for every dimension and kind of format.
+
+<a id="wg-c08"></a>
+
+### WG-C08: Layouts and bind groups
+
+*M1 · M · Broiler.WebGPU · needs WG-C06, WG-C07*
+
+- **Work:** Bind group layouts, compared by content; pipeline layouts, including empty slots; bind groups
+  with every kind of resource. Count the slots of each stage against the limits. An external texture counts
+  as four sampled textures, one sampler and one uniform buffer.
+- **Accept:** Two layouts with equal entries can stand in for each other. Every slot limit has a test at the
+  limit and one above it.
+
+<a id="wg-c09"></a>
+
+### WG-C09: Pipelines checked against their shaders
+
+*M2 · M · Broiler.WebGPU · needs WG-C08, WG-S09*
+
+- **Work:** Compute and render pipelines: finding the entry point when its name is left out, constants,
+  vertex layouts, the interface between the two stages, colour targets and blending, depth and stencil,
+  multisampling. Layouts made with `"auto"` only fit the pipeline they came from.
+- **Accept:** Each rule has a test that breaks only that rule. A resource of the wrong kind, a binding that
+  is too small and a target that does not match the shader's output name the shader variable in the message.
+  Where the plain call makes an invalid pipeline, the `Async` one fails with `GPUPipelineError` and the
+  right reason.
+
+<a id="wg-c10"></a>
+
+### WG-C10: Command encoders and copies
+
+*M1 · L · Broiler.WebGPU · needs WG-C03, WG-C06, WG-C07*
+
+- **Work:** The states of an encoder (open, locked by a pass, ended), copies between buffers and textures,
+  clearing, resolving queries and debug groups. Errors are collected and come out at `finish()`.
+- **Accept:** Copy rules are tested at their edges: rows at multiples of 256 bytes, compressed blocks, depth
+  and stencil parts, overlapping ranges. Using an encoder after `finish()`, or while a pass is open, gives
+  the error the specification names.
+
+<a id="wg-c11"></a>
+
+### WG-C11: Passes, bundles and conflicting uses
+
+*M2 · L · Broiler.WebGPU · needs WG-C09, WG-C10*
+
+- **Work:** Compute passes, render passes and render bundles: the calls that set state, the checks before
+  each draw and dispatch, and the rule against using a resource in two conflicting ways at once. For that
+  rule each dispatch stands alone, while a render pass counts as a whole.
+- **Accept:** Writing a buffer in one dispatch and reading it in the next is fine; doing both in one is an
+  error. In a render pass it is an error even through a bind group that no draw used. Dynamic offsets are
+  checked for alignment and range when they are set. The state after a bundle is the one the specification
+  describes.
+
+<a id="wg-c12"></a>
+
+### WG-C12: The queue
+
+*M1 · M · Broiler.WebGPU · needs WG-C10, WG-C13*
+
+- **Work:** `submit` with its checks (a mapped or destroyed buffer, a command buffer used twice),
+  `writeBuffer` and `writeTexture` through staging memory, and `onSubmittedWorkDone`. Keep the two orders
+  the specification promises: calls to `onSubmittedWorkDone` settle in the order they were made, and a map
+  asked for before such a call settles before it.
+- **Accept:** The C# samples for copying and mapping run on the null adapter. One test for each of the two
+  orders, with work that finishes step by step. A submission that fails its checks runs nothing at all.
+
+<a id="wg-c13"></a>
+
+### WG-C13: The null adapter
+
+*M1 · S · Broiler.WebGPU · needs WG-C03*
+
+- **Work:** A backend that creates every resource, copies between buffers, and ignores draws and
+  dispatches. It finishes work when it is told to, so that tests control time.
+- **Accept:** A stream of copies gives the right bytes, and nothing finishes before the test says so. The
+  backend lives in a project that is never published, and asking for a fallback adapter never returns it.
+
+<a id="wg-c14"></a>
+
+### WG-C14: Results go back through the host
+
+*M1 · S · Broiler.WebGPU · needs WG-C02*
+
+- **Work:** Define what a host implements: run this action on the page's thread, in order. Count
+  outstanding results in two kinds, those that will come and those that may never come (`device.lost`), so
+  that a host can tell whether to wait.
+- **Accept:** Results that are ready together arrive in one call. A host that is shutting down gets no more
+  calls. With only results of the second kind outstanding, the number of expected ones is zero.
+
+## S: WGSL
+
+<a id="wg-s01"></a>
+
+### WG-S01: Tokens
+
+*M2 · S · Broiler.WebGPU · needs WG-C01*
+
+- **Work:** Turn source text into tokens: blankspace, nested comments, every form of number including
+  hexadecimal floats, identifiers by Unicode's rules from a small generated table. Find template lists
+  before parsing, as the specification asks; without that step `a < b, c > d` has two readings. Positions
+  count UTF-16 units, because the API reports them so.
+- **Accept:** The specification's examples for literals and templates. Time grows in proportion to the
+  length for hostile input, such as a megabyte of `<` or ten thousand nested comments. No input raises an
+  exception.
+
+<a id="wg-s02"></a>
+
+### WG-S02: Parser
+
+*M2 · M · Broiler.WebGPU · needs WG-S01*
+
+- **Work:** Write a parser for the 124 rules of the grammar, with the directives `enable`, `requires` and
+  `diagnostic`. After an error, go on at the next declaration, so that one run reports more than one
+  mistake. Stop at the nesting limits the specification sets.
+- **Accept:** Every example in the specification parses, except where its text speaks of a syntax error.
+  Source nested 10,000 deep gives an error and not a stack overflow.
+
+<a id="wg-s03"></a>
+
+### WG-S03: Names and declarations
+
+*M2 · S · Broiler.WebGPU · needs WG-S02*
+
+- **Work:** Scopes, shadowing, built-in names, declarations in any order, cycles between them, reserved
+  words.
+- **Accept:** A test for each kind of cycle and each rule on declaring a name twice. The message names both
+  places.
+
+<a id="wg-s04"></a>
+
+### WG-S04: Types, conversions and overloads
+
+*M2 · L · Broiler.WebGPU · needs WG-S03*
+
+- **Work:** All types, the abstract number types with their conversions, references and pointers, and the
+  choice between overloads. Built-in functions are a table, generated from the specification where its
+  markup allows it and completed by hand elsewhere.
+- **Accept:** Each overload of each built-in function has a call that is right and one that is wrong. The
+  message for a wrong call lists the overloads that came closest.
+
+<a id="wg-s05"></a>
+
+### WG-S05: Constant evaluation
+
+*M2 · L · Broiler.WebGPU · needs WG-S04*
+
+- **Work:** Evaluate constant expressions with the precision of each type (64-bit for abstract floats,
+  32-bit, 16-bit) and with the errors the specification asks for, such as a result that overflows or is not
+  finite.
+- **Accept:** Tables for each operator and function at the edges of its range. Later, the
+  constant-evaluation cases in `shader,execution,expression`.
+
+<a id="wg-s06"></a>
+
+### WG-S06: Rules for statements and functions
+
+*M2 · M · Broiler.WebGPU · needs WG-S05*
+
+- **Work:** Behaviour analysis (does every path return, can this loop end), `switch`, `continuing`, all
+  forms of assignment, `must_use`, `const_assert`, pointers as parameters, and the check that two pointers
+  do not reach the same memory.
+- **Accept:** The specification's examples for behaviours, and a test for each rule.
+
+<a id="wg-s07"></a>
+
+### WG-S07: Memory layout and entry points
+
+*M2 · M · Broiler.WebGPU · needs WG-S05*
+
+- **Work:** Alignment, sizes and offsets, with the extra constraints of uniform buffers. Address spaces and
+  access. Entry points: inputs and outputs, built-in values, interpolation, workgroup size, binding numbers
+  used twice.
+- **Accept:** Layouts match the specification's worked examples byte for byte. A test for each rule.
+
+<a id="wg-s08"></a>
+
+### WG-S08: Uniformity
+
+*M2 · M · Broiler.WebGPU · needs WG-S06, WG-S07*
+
+- **Work:** The analysis that finds derivatives, barriers and subgroup operations in places where
+  neighbouring invocations may have taken different paths, and the `diagnostic` filters that soften or
+  silence such findings.
+- **Accept:** The specification's five worked examples. The analysis stays proportional to the size of the
+  function.
+
+<a id="wg-s09"></a>
+
+### WG-S09: Reflection and pipeline constants
+
+*M2 · M · Broiler.WebGPU · needs WG-S06, WG-S07*
+
+- **Work:** Report what the core needs to know about an entry point: its resources with their kinds and
+  smallest sizes, which samplers meet which textures, inputs and outputs, workgroup size, constants. Apply
+  the constants a pipeline supplies, and make the checks that had to wait for them.
+- **Accept:** A table of modules with the reflection expected of each. A constant that makes a workgroup too
+  large fails when the pipeline is created, and the message names the constant.
+
+<a id="wg-s10"></a>
+
+### WG-S10: The intermediate form
+
+*M2 · M · Broiler.WebGPU · needs WG-S06, WG-S07*
+
+- **Work:** Design the IR: typed values, structured control flow, loads and stores that name their address
+  space, and none of WGSL's shorthand left. Write the lowering, a verifier and a text form.
+- **Accept:** The verifier accepts what the lowering makes of every valid test module, and refuses each of a
+  set of modules broken by hand. A module survives the trip through text.
+
+<a id="wg-s11"></a>
+
+### WG-S11: Safety passes
+
+*M4 · M · Broiler.WebGPU · needs WG-S10*
+
+- **Work:** Make every operation harmless before a shader writer sees it. Clamp indices that the backend
+  does not guard itself. Give division by zero, large shifts and conversions from float to integer the
+  results WGSL fixes. Set variables to zero.
+- **Accept:** For each pass, the text form of a module shows the bare operation before it and the guarded
+  one after it. A backend can declare a pass unnecessary, and a dump shows that it was left out.
+
+<a id="wg-s12"></a>
+
+### WG-S12: Messages for shader authors
+
+*M3 · S · Broiler.WebGPU · needs WG-S02, WG-J09*
+
+- **Work:** `getCompilationInfo()` with type, line, position, offset and length as the specification counts
+  them, and the offending line of source in the text of the error.
+- **Accept:** Positions are right after tabs, after Windows line ends and after characters that take two
+  UTF-16 units.
+
+<a id="wg-s13"></a>
+
+### WG-S13: Hostile shaders
+
+*M3 · S · Broiler.WebGPU · needs WG-S10*
+
+- **Work:** A fuzz target for the front end: the specification's examples as a start, changes that can be
+  repeated from a number, and a ceiling on time and memory for one module.
+- **Accept:** A CI run of fixed length finds no exception and no broken ceiling. Each past finding stays in
+  the starting set.
+
+<a id="wg-s14"></a>
+
+### WG-S14: Optional features
+
+*M11 · L · Broiler.WebGPU · needs WG-S10, WG-V10*
+
+- **Work:** One change per feature, through all layers: 16-bit floats, subgroups, clip distances, blending
+  from two sources, `primitive-index`, the format tiers, texture swizzles.
+- **Accept:** Each is offered only where the backend can do it, refused when a page did not ask for it, and
+  brings its part of the suite into the lists.
+
+## N: native bindings
+
+<a id="wg-n01"></a>
+
+### WG-N01: A Vulkan package for every system
+
+*M0 · S · Broiler.Native · needs nothing*
+
+- **Work:** Write a decision record for a package `Broiler.Native.Vulkan` that finds the loader by system
+  (`libvulkan.so.1`, `libvulkan.so` on Android, `vulkan-1.dll`). It stands beside the packages for single
+  systems that record 0001 describes. Say what becomes of `LinuxVulkanNative`, which the renderer in
+  Broiler.Graphics uses.
+- **Accept:** The record is accepted, and the packing script expects one more package. Nothing changes for
+  today's users.
+
+<a id="wg-n02"></a>
+
+### WG-N02: The loader and the function tables
+
+*M4 · M · Broiler.Native · needs WG-N01, decision 8*
+
+- **Work:** Load Vulkan without an exception where it is missing. Fetch its functions once, into three
+  tables: before there is an instance, for an instance, for a device. Each entry is a function pointer, and
+  an optional function that is missing says so.
+- **Accept:** A machine without Vulkan reports "not available". The test output shows the cost of a call
+  beside that of the delegate route (2 ns and 31 ns in the first probe). A NativeAOT build makes the call.
+
+<a id="wg-n03"></a>
+
+### WG-N03: The Vulkan 1.3 subset
+
+*M4 · L · Broiler.Native · needs WG-N02*
+
+- **Work:** Bind the functions the backend uses, an estimated 130, with their structures and constants. A small
+  generator writes them from Khronos's registry at a pinned version, together with the assurance notes
+  that Broiler.Native asks for.
+- **Accept:** A test checks the size and the field offsets of every structure. The assurance check passes,
+  with every note marked as not yet read by a person.
+- **Exclude:** Anything the backend does not call.
+
+<a id="wg-n04"></a>
+
+### WG-N04: Direct3D 12 and DXGI
+
+*M7 · L · Broiler.Native · needs decision 8*
+
+- **Work:** Add to `Broiler.Native.Windows` the device, queue, command lists, heaps, descriptor heaps, root
+  signatures, pipelines, fences, queries, the debug layer, and the DXGI calls that choose a graphics card.
+  Methods are called through function pointers, by their position in the interface.
+- **Accept:** Sizes and positions are tested. On the Windows CI machine WARP creates a device, runs an empty
+  list and signals a fence. Methods that return a structure, such as `GetCPUDescriptorHandleForHeapStart`,
+  have a test of their own: C++ returns it through a hidden pointer, and a binding that misses this reads
+  garbage.
+
+<a id="wg-n05"></a>
+
+### WG-N05: Handles that two APIs share
+
+*M10 · M · Broiler.Native · needs WG-N03, WG-N04*
+
+- **Work:** Vulkan's external memory and semaphores as Windows handles and as Linux file descriptors. On the
+  Direct3D 11 side, opening a shared texture and a shared fence.
+- **Accept:** On Windows a texture filled through one API is read through the other, in both directions. On
+  Linux the same with a file descriptor, where the driver offers it.
+
+<a id="wg-n06"></a>
+
+### WG-N06: Android
+
+*M10 · S · Broiler.Native · needs WG-N03*
+
+- **Work:** The loader's name on Android, the window surface, and `AHardwareBuffer`.
+- **Accept:** On one real device a test lists the adapters.
+
+## V: Vulkan
+
+<a id="wg-v01"></a>
+
+### WG-V01: Adapters and devices
+
+*M4 · M · Broiler.WebGPU · needs WG-N03, WG-C03, WG-C04, decision 4*
+
+- **Work:** Turn each graphics card into an adapter with limits, features and kind. Require Vulkan 1.3 and
+  what the backend relies on: robust buffer access, dynamic rendering, the newer barriers, timeline
+  semaphores, the Vulkan memory model, cube arrays, independent blending, shading per sample, 32-bit
+  indices, and storage writes from fragment shaders. Honour `powerPreference`. Keep the identity numbers
+  that later tell whether two APIs use the same card.
+- **Accept:** Mesa's driver yields an adapter with at least the default limits. A card that lacks something
+  is skipped, and the log says what it lacked. Two devices from one card do not affect each other.
+
+<a id="wg-v02"></a>
+
+### WG-V02: Memory
+
+*M4 · M · Broiler.WebGPU · needs WG-V01*
+
+- **Work:** Take memory from the driver in large blocks and hand out parts of them, with a block of its own
+  for a large resource. Keep memory for the GPU, for uploads and for reading back apart.
+- **Accept:** A stress test with random sizes ends with nothing allocated. Running out becomes
+  `GPUOutOfMemoryError`, tried with a small ceiling. Ten thousand buffers stay below the driver's limit on
+  the number of allocations.
+
+<a id="wg-v03"></a>
+
+### WG-V03: Submitting and finishing
+
+*M4 · M · Broiler.WebGPU · needs WG-V01, WG-C12, WG-C14*
+
+- **Work:** Command pools that are used again once their work is done, one timeline semaphore per queue as
+  the serial number, the thread that waits for it, and the list of what to release at each serial.
+- **Accept:** Ten thousand small submissions keep memory flat. The waiting thread exists only while
+  something is outstanding. Closing a device with work under way ends without a complaint from the
+  validation layers.
+
+<a id="wg-v04"></a>
+
+### WG-V04: SPIR-V for compute
+
+*M4 · L · Broiler.WebGPU · needs WG-S10, WG-S11*
+
+- **Work:** Write SPIR-V from the IR: types with their layout, constants, arithmetic, loads and stores,
+  structured control flow, functions, workgroup memory, atomics, barriers, and the built-in values of
+  compute shaders.
+- **Accept:** `spirv-val` accepts the output for every test module. The writer has a text dump, so that its
+  tests do not need that tool.
+
+<a id="wg-v05"></a>
+
+### WG-V05: Bindings
+
+*M4 · M · Broiler.WebGPU · needs WG-V01, WG-C08*
+
+- **Work:** Descriptor layouts, pools and sets from WebGPU's layouts and groups. Binding numbers may go up
+  to 999 with gaps; map them to dense ones. Dynamic offsets, and immediate data as push constants.
+- **Accept:** The validation layers accept a group with every kind of buffer binding; textures and samplers
+  follow in WG-V08. A layout that uses number 999 costs no more than one that uses number 1. Pools are used
+  again.
+
+<a id="wg-v06"></a>
+
+### WG-V06: Compute passes and barriers
+
+*M4 · M · Broiler.WebGPU · needs WG-V04, WG-V05, WG-V07, WG-C11*
+
+- **Work:** Compute pipelines, dispatches, and the barriers between them, taken from the lists in the
+  stream. An indirect dispatch whose counts exceed the limit must do nothing, which takes a small check on
+  the GPU first.
+- **Accept:** Writing in one dispatch and reading in the next is right, and the validation layers report a
+  barrier that a test leaves out on purpose. Indirect counts are tested below, at and above the limit.
+  Shaders compute what constant evaluation computes for the same expression. The suite's `robust_access`,
+  `zero_init` and `value_init` files join the M4 set.
+
+<a id="wg-v07"></a>
+
+### WG-V07: Copying and mapping buffers
+
+*M4 · M · Broiler.WebGPU · needs WG-V02, WG-V03, WG-C06*
+
+- **Work:** `copyBufferToBuffer`, `clearBuffer`, `writeBuffer` and both kinds of mapping. Whatever was never
+  written is set to zero before its first use.
+- **Accept:** The mapping files in `api,operation,buffers` join the M4 set. A buffer that was never written,
+  or only in part, reads as zero where nothing was written.
+
+<a id="wg-v08"></a>
+
+### WG-V08: Textures
+
+*M5 · L · Broiler.WebGPU · needs WG-V02, WG-C07*
+
+- **Work:** Images and views for every format in the core's table, samplers, and binding all of these. The
+  layouts of an image over time. Clearing what was never written, level by level and layer by layer, just
+  before it is first read.
+- **Accept:** Images and views of every format are created and released without a complaint from the
+  validation layers. The log of native commands shows one clear before the first use of a level that was
+  never written, and none for one that was.
+
+<a id="wg-v09"></a>
+
+### WG-V09: SPIR-V for rendering
+
+*M5 · L · Broiler.WebGPU · needs WG-V04*
+
+- **Work:** Vertex and fragment stages: inputs, outputs, interpolation, built-in values, `discard`, all
+  texture functions, derivatives. WebGPU's y axis points up and Vulkan's points down; turn it in one place.
+  Vulkan wants a point size written, which WebGPU does not have.
+- **Accept:** `spirv-val` accepts the output for every test module with a vertex or a fragment stage. The
+  text dump shows the turned y axis and the point size, each in one place.
+
+<a id="wg-v10"></a>
+
+### WG-V10: Render pipelines and passes
+
+*M5 · L · Broiler.WebGPU · needs WG-V05, WG-V09, WG-V11, WG-C11*
+
+- **Work:** Pipelines with all their state. Passes through dynamic rendering, with load and store
+  operations, depth and stencil, multisampling and resolving. Draws, plain and indexed.
+- **Accept:** From `api,operation`, the parts `rendering`, `render_pass`, `render_pipeline`, `vertex_state`,
+  `sampling`, `resource_init` and `texture_view` join the M5 set, and so do the texture functions in
+  `shader,execution,expression`. The validation layers find no layout error in any of them.
+
+<a id="wg-v11"></a>
+
+### WG-V11: Copies with textures
+
+*M5 · M · Broiler.WebGPU · needs WG-V07, WG-V08, WG-C10*
+
+- **Work:** Copies between buffers and textures and between textures, and `writeTexture`, for every format,
+  compressed ones and the parts of depth-stencil formats included.
+- **Accept:** A texture of each format that can be copied both ways survives the trip from a buffer and
+  back. The copy files in `api,operation,command_buffer` join the M5 set, those that draw to check their
+  result once WG-V10 is in.
+
+<a id="wg-v12"></a>
+
+### WG-V12: Queries
+
+*M5 · S · Broiler.WebGPU · needs WG-V10*
+
+- **Work:** Occlusion and timestamp queries, and resolving them into buffers. The specification asks for
+  timestamps to be made coarse, so that a page cannot use them as a fine clock.
+- **Accept:** A query that was never written resolves to zero. No timestamp in a buffer is finer than 100 µs.
+
+<a id="wg-v13"></a>
+
+### WG-V13: Render bundles
+
+*M5 · S · Broiler.WebGPU · needs WG-V10*
+
+- **Work:** Play a bundle's stream inside the pass that executes it.
+- **Accept:** The suite's tests on bundles and `api,operation,memory_sync` join the M5 set. A bundle used in
+  two passes gives the same picture in both.
+- **Exclude:** The driver's own form of bundles, until a measurement asks for it.
+
+<a id="wg-v14"></a>
+
+### WG-V14: Indirect draws that stay in bounds
+
+*M5 · M · Broiler.WebGPU · needs WG-V10*
+
+- **Work:** An indirect draw takes its numbers from a buffer, so the core cannot check them. Make sure that
+  it never reads outside the index and vertex buffers: by a guarantee of the driver where it gives one, by
+  a small check on the GPU elsewhere.
+- **Accept:** The suite's `robust_access_vertex` file joins the M5 set. Numbers at the limits of 32 bits are
+  harmless.
+
+<a id="wg-v15"></a>
+
+### WG-V15: The pipeline cache
+
+*M6 · S · Broiler.WebGPU · needs WG-V10*
+
+- **Work:** Keep the driver's cache between runs, by card and driver version, bounded in size. Keep sites
+  apart: with one cache for all, a site could tell from the time it takes what another site has compiled.
+- **Accept:** A second start compiles faster, and the figure is recorded. A damaged file is ignored and
+  replaced.
+
+<a id="wg-v16"></a>
+
+### WG-V16: Losing the device and leaving cleanly
+
+*M5 · S · Broiler.WebGPU · needs WG-V10*
+
+- **Work:** Turn a lost device into `device.lost` and settle everything outstanding. Look for leftovers when
+  the process ends.
+- **Accept:** A test hook causes the loss at each stage of a frame. After 1,000 devices, no native object and
+  no thread is left.
+
+<a id="wg-v17"></a>
+
+### WG-V17: Windows through the installed driver
+
+*M5 · S · Broiler.WebGPU · needs WG-V10, WG-Q04*
+
+- **Work:** Run the backend on Windows with `vulkan-1.dll`.
+- **Accept:** The M5 scenes run by hand on cards from at least two of NVIDIA, AMD and Intel, and the results
+  are kept. A Windows machine without Vulkan reports no adapter, and nothing else happens.
+
+<a id="wg-v18"></a>
+
+### WG-V18: Android
+
+*M10 · M · Broiler.WebGPU · needs WG-N06, WG-V10*
+
+- **Work:** Choose the oldest Vulkan worth supporting from the devices that matter, and add what is missing
+  there. Phone GPUs draw in tiles, so load and store operations decide the speed.
+- **Accept:** The M5 scenes run on one real device. An older device reports no adapter.
+
+## D: Direct3D 12
+
+<a id="wg-d01"></a>
+
+### WG-D01: A trial for DXIL
+
+*M7 · M · Broiler.WebGPU · needs WG-N04, WG-S10*
+
+- **Work:** Write the smallest compute shader as a DXIL container from C#: the LLVM 3.7 bitcode, the parts
+  that describe it, and the hash. Newer runtimes accept a fixed value that skips the hash check and can be
+  asked whether they do. For older ones, compute the hash, whose algorithm Microsoft has published.
+- **Accept:** The shader from the roadmap's Appendix A, which doubles 1,024 numbers, gives the right result
+  on WARP in CI, and the debug layer's own validator has no complaint. Decision 5 is confirmed or changed,
+  with the reasons written down.
+
+<a id="wg-d02"></a>
+
+### WG-D02: Adapters, devices and the queue
+
+*M7 · M · Broiler.WebGPU · needs WG-N04, WG-C03, WG-C04, WG-C12*
+
+- **Work:** Adapters with their limits and features, fences as serial numbers, command allocators that are
+  used again, and the same release list as in the Vulkan backend.
+- **Accept:** The device tests of the Vulkan backend pass unchanged. WARP reports itself as a fallback
+  adapter.
+
+<a id="wg-d03"></a>
+
+### WG-D03: The DXIL writer
+
+*M7 · L · Broiler.WebGPU · needs WG-D01*
+
+- **Work:** A writer for bitcode and for the container, and a reader for tests. The frame of a module:
+  types, metadata, resource tables, entry point.
+- **Accept:** The reader gives back what the writer was given. A development check runs Microsoft's
+  validator over all test output.
+
+<a id="wg-d04"></a>
+
+### WG-D04: DXIL for compute
+
+*M7 · L · Broiler.WebGPU · needs WG-D03, WG-S11*
+
+- **Work:** Everything WG-V04 covers, as DXIL. Its control flow is made of jumps, so the IR's structured
+  form is flattened here.
+- **Accept:** The development check of WG-D03 accepts every compute module among the tests. The reader finds
+  the resources and the workgroup size that reflection reports.
+
+<a id="wg-d05"></a>
+
+### WG-D05: DXIL for rendering
+
+*M7 · L · Broiler.WebGPU · needs WG-D04*
+
+- **Work:** Vertex and fragment stages with their signature parts, texture functions, derivatives,
+  `discard`.
+- **Accept:** The same check accepts every test module with a vertex or a fragment stage. What one stage
+  hands to the next has the same place in both signature parts.
+
+<a id="wg-d06"></a>
+
+### WG-D06: Root signatures and descriptor heaps
+
+*M7 · M · Broiler.WebGPU · needs WG-D02, WG-C08*
+
+- **Work:** Bind groups as descriptor tables, dynamic offsets as root descriptors, immediate data as root
+  constants, within the 64 values a root signature may hold. Share the two heaps that shaders can see. The
+  one for samplers holds only 2,048.
+- **Accept:** The largest layout that the default limits allow fits. Ten thousand bind groups with a few
+  different samplers do not fill the sampler heap.
+
+<a id="wg-d07"></a>
+
+### WG-D07: Resources, states and clearing
+
+*M7 · L · Broiler.WebGPU · needs WG-D02, WG-C06, WG-C07*
+
+- **Work:** Buffers and textures in shared heaps, mapping, the states they move through, views, and clearing
+  what was never written.
+- **Accept:** Buffers and textures of every kind are created, mapped, cleared and released without a
+  complaint from the debug layer. Its log shows one clear before the first use of what was never written.
+
+<a id="wg-d08"></a>
+
+### WG-D08: Copies and their alignment
+
+*M7 · M · Broiler.WebGPU · needs WG-D07, WG-C10*
+
+- **Work:** Direct3D 12 wants rows at multiples of 256 bytes, as WebGPU does, and the start of each texture's
+  data at a multiple of 512, which WebGPU does not ask for. Split a copy, or take a detour through a
+  temporary buffer.
+- **Accept:** The mapping files in `api,operation,buffers` and the copy files in
+  `api,operation,command_buffer` run on WARP, those that draw once WG-D10 is in. Offsets are tried at every
+  multiple of the block size.
+
+<a id="wg-d09"></a>
+
+### WG-D09: Compute passes
+
+*M7 · M · Broiler.WebGPU · needs WG-D04, WG-D06, WG-D08, WG-C11*
+
+- **Work:** Compute pipelines, dispatches, the changes of state between them, and the check on the counts of
+  an indirect dispatch, as in WG-V06.
+- **Accept:** The parts of `shader,execution` that need no texture and no render stage run on WARP, with a
+  list of failures of their own. Results equal the Vulkan backend's for exact operations.
+
+<a id="wg-d10"></a>
+
+### WG-D10: Render pipelines and passes
+
+*M7 · L · Broiler.WebGPU · needs WG-D05, WG-D09*
+
+- **Work:** All pipeline state. Render passes with load and store operations, depth and stencil,
+  multisampling and resolving. Draws, plain and indexed.
+- **Accept:** From `api,operation`, the parts `render_pass`, `render_pipeline`, `sampling`, `resource_init`
+  and `texture_view` run on WARP. The debug layer reports no state error.
+
+<a id="wg-d11"></a>
+
+### WG-D11: The small differences
+
+*M7 · S · Broiler.WebGPU · needs WG-D10*
+
+- **Work:** In WGSL `vertex_index` and `instance_index` include the start value of the draw. In Direct3D
+  they do not, so pass it along. Handle the other mismatches in the same place: the index value that
+  restarts a strip, sample positions, depth bias.
+- **Accept:** `api,operation,vertex_state` and `api,operation,rendering` run on WARP.
+
+<a id="wg-d12"></a>
+
+### WG-D12: Queries, bundles and indirect draws
+
+*M7 · M · Broiler.WebGPU · needs WG-D10, WG-D11*
+
+- **Work:** What WG-V12, WG-V13 and WG-V14 do for Vulkan: queries and resolving them, bundles played inside
+  the pass that executes them, and indirect draws that stay in bounds.
+- **Accept:** All of `api,operation` and `shader,execution` runs on WARP, with every failure listed.
+
+<a id="wg-d13"></a>
+
+### WG-D13: WARP in CI, and real cards
+
+*M7 · S · Broiler.WebGPU · needs WG-D12, WG-Q03, WG-Q04*
+
+- **Work:** A CI lane on `windows-latest` that runs all of it with the debug layer, in shards. The M5 scenes
+  on real cards by hand.
+- **Accept:** The scenes match the Vulkan pictures within the tolerance of WG-Q04. A planted state error
+  fails the lane.
+
+## R: the software adapter
+
+<a id="wg-r01"></a>
+
+### WG-R01: Running shaders on the CPU
+
+*M9 · L · Broiler.WebGPU · needs WG-S10, WG-S11, WG-C03*
+
+- **Work:** Turn the IR into a compact program and run it for several invocations at once. Fragments run in
+  blocks of two by two, so that derivatives have neighbours to compare. No code is generated at run time.
+- **Accept:** Exact operations give the same bits as constant evaluation, for every expression that it
+  knows. Derivatives of simple functions come out as worked out by hand.
+
+<a id="wg-r02"></a>
+
+### WG-R02: Compute
+
+*M9 · M · Broiler.WebGPU · needs WG-R01, WG-C11*
+
+- **Work:** Workgroups, barriers as points where all invocations of a group wait for each other, atomics,
+  indirect dispatch.
+- **Accept:** The simulation from M4 gives the numbers it gives on Vulkan. The parts of `shader,execution`
+  that need no texture and no render stage run with a list of failures of their own.
+
+<a id="wg-r03"></a>
+
+### WG-R03: Textures and sampling
+
+*M9 · L · Broiler.WebGPU · needs WG-R01, WG-C07, WG-C10*
+
+- **Work:** Every core format, copies in every direction, filtering, choice of mip level, cubes, comparison,
+  gather. Decode BC, because an adapter must offer either BC or both of the other two families.
+- **Accept:** A texture of each format that can be copied both ways survives the trip from a buffer and
+  back. Sampling agrees with values worked out by hand for each filter, address mode and comparison.
+
+<a id="wg-r04"></a>
+
+### WG-R04: Rasterizing
+
+*M9 · L · Broiler.WebGPU · needs WG-R01*
+
+- **Work:** Points, lines and triangles, clipping, the rule for shared edges, interpolation with
+  perspective, viewport and scissor.
+- **Accept:** Two triangles that share an edge cover each pixel once, at any position. Coverage equals that
+  of Mesa's driver for the sample scenes.
+
+<a id="wg-r05"></a>
+
+### WG-R05: Depth, stencil, blending and multisampling
+
+*M9 · M · Broiler.WebGPU · needs WG-R03, WG-R04*
+
+- **Work:** Everything after the fragment shader, with four samples per pixel and resolving. Queries and
+  bundles.
+- **Accept:** All of `api,operation` and the rest of `shader,execution` run with a list of failures of their
+  own.
+
+<a id="wg-r06"></a>
+
+### WG-R06: The same pixels everywhere
+
+*M9 · M · Broiler.WebGPU · needs WG-R02, WG-R05*
+
+- **Work:** Take out what depends on the machine: math functions whose results differ between systems,
+  vector instructions that round differently, the order in which threads finish.
+- **Accept:** Identical bytes for every scene on Windows and Linux, with and without vector instructions,
+  on one thread and on many.
+
+<a id="wg-r07"></a>
+
+### WG-R07: Speed
+
+*M9 · M · Broiler.WebGPU · needs WG-R06*
+
+- **Work:** Vector instructions, and bands of the picture on several threads, as this repository's rasterizer
+  does it.
+- **Accept:** The bytes do not change. The time per scene before and after is recorded, and the floor for
+  later changes is set from it.
+
+## J: JavaScript
+
+<a id="wg-j01"></a>
+
+### WG-J01: JSeal uses the VM's own buffers and promises
+
+*M3 · S · Broiler.JSeal · needs nothing*
+
+- **Work:** Finish JSeal's slices I02, I04 and I08. The VM package they waited for is out and pinned, while
+  JSeal still copies through typed arrays and joined strings.
+- **Accept:** Those slices' own criteria. Creating and reading 1 MiB costs about what it costs on Broiler.JS,
+  against 149 ms and 92 ms measured today.
+
+<a id="wg-j02"></a>
+
+### WG-J02: Views, parts of buffers, and detaching
+
+*M3 · M · Broiler.JSeal, Broiler.JS · needs WG-J01*
+
+- **Work:** An optional interface in JSeal, behind a capability bit of its own. It recognises an
+  `ArrayBuffer`, a typed array or a `DataView` by what it is, and not by properties a page can replace. It
+  copies a part to or from a span, and detaches a buffer. The VM can detach already; Broiler.JS needs a
+  public way to.
+- **Accept:** Shared tests on both providers, with a page that replaced `buffer`, `byteLength` and
+  `Symbol.species`. A typed array reports its element size, because `writeBuffer` counts in elements.
+  Reading 64 bytes of a 100 MiB buffer copies 64 bytes.
+- **Exclude:** Sharing storage with an engine (decision 7).
+
+<a id="wg-j03"></a>
+
+### WG-J03: Symbols as property keys
+
+*M3 · S · Broiler.JSeal · needs nothing*
+
+- **Work:** Let a host read and define properties under well-known symbols, `Symbol.iterator` and
+  `Symbol.toStringTag` first. Web IDL uses the first to tell a list from a dictionary, and `GPUExtent3D` may
+  be either. Interfaces carry their name under the second.
+- **Accept:** Shared tests on both providers. The host scripts that HtmlBridge uses for this today keep
+  working.
+
+<a id="wg-j04"></a>
+
+### WG-J04: Budgets that a host can set
+
+*M3 · S · Broiler.JSeal, Broiler.VM · needs nothing*
+
+- **Work:** Let the host choose a realm's budgets when it creates one. The VM provider takes the profile's
+  defaults and offers nothing else. Settle with the VM's owner what should happen to a page that runs for
+  hours, because the hard maxima are finite as well.
+- **Accept:** A realm with raised budgets survives 10 million empty host calls and 1 GiB of copies. The
+  defaults stay as they are. The open question has an entry in the VM's plan.
+
+<a id="wg-j05"></a>
+
+### WG-J05: Buffers a page cannot take away
+
+*M11 · M · Broiler.JS, Broiler.VM, Broiler.JSeal · needs WG-J02*
+
+- **Work:** Add ECMAScript's detach key to both engines: a buffer that has one can only be detached by
+  someone who knows the key. Offer it through JSeal for mapped ranges.
+- **Accept:** On both engines `transfer()`, `structuredClone` with a transfer list and `postMessage` throw
+  `TypeError` for a mapped range, and `unmap()` still detaches it.
+
+<a id="wg-j06"></a>
+
+### WG-J06: The IDL and its generator
+
+*M3 · M · Broiler.WebGPU · needs WG-Q01, decision 6*
+
+- **Work:** Take the IDL out of the pinned specification. A small generator turns it into C#: enums,
+  dictionaries, constants and the table of members. What a member does stays written by hand.
+- **Accept:** A test compares every interface with the IDL: 75 operations and 82 attributes, none missing
+  and none extra.
+
+<a id="wg-j07"></a>
+
+### WG-J07: Converting arguments
+
+*M3 · M · Broiler.WebGPU · needs WG-J06*
+
+- **Work:** Web IDL's conversions: integers with `[EnforceRange]` and `[Clamp]`, floats that must be finite,
+  enums, optional and nullable members, dictionaries read in the prescribed order, lists from anything that
+  can be iterated, records, and unions of a list and a dictionary.
+- **Accept:** Tables of values for each type, among them values whose conversion runs the page's code. If a
+  getter throws, the call ends with that error and nothing has been created.
+
+<a id="wg-j08"></a>
+
+### WG-J08: Interfaces
+
+*M3 · M · Broiler.WebGPU · needs WG-J07*
+
+- **Work:** The 36 interfaces with their prototypes, in the way HtmlBridge builds its own: constructors that
+  refuse, names, inheritance, members on the prototype, and the same object for the same question. State
+  sits in a weak table keyed by the object's identity.
+- **Accept:** A test reads every interface back from script and finds its members on the prototype, with the
+  names, lengths and flags that Web IDL prescribes. A method called on the wrong object throws `TypeError`.
+
+<a id="wg-j09"></a>
+
+### WG-J09: Promises
+
+*M3 · S · Broiler.WebGPU · needs WG-J08, WG-C14*
+
+- **Work:** The nine members that give a promise, settled on the page's thread through the host.
+- **Accept:** The two orders of WG-C12 hold as script sees them. After a realm is closed, nothing settles and
+  nothing throws.
+
+<a id="wg-j10"></a>
+
+### WG-J10: Mapped ranges
+
+*M3 · M · Broiler.WebGPU · needs WG-J14, WG-C06*
+
+- **Work:** `getMappedRange` as a copy, written back and detached at `unmap()`, and only detached at
+  `destroy()` or when the range was mapped for reading. If the page detached the range itself, that part of
+  the buffer stays as it was.
+- **Accept:** The suite's mapping tests that need no GPU. After `unmap()` the length is zero on both engines.
+  The first version works through `Clone` with a transfer list, so it does not wait for WG-J02.
+
+<a id="wg-j11"></a>
+
+### WG-J11: Drawing without garbage
+
+*M5 · M · Broiler.WebGPU · needs WG-J08, WG-V10*
+
+- **Work:** Measure what a frame of calls costs and take out the binding's share: a short path for the calls
+  a frame makes most (`setPipeline`, `setBindGroup`, `setVertexBuffer`, `draw`, `dispatchWorkgroups`) and
+  for small lists such as a colour or a size.
+- **Accept:** For those five calls the binding allocates nothing on either engine. Figures before and after
+  are kept with WG-Q07.
+
+<a id="wg-j12"></a>
+
+### WG-J12: Errors and events, with and without a DOM
+
+*M3 · M · Broiler.WebGPU · needs WG-J08, WG-C05*
+
+- **Work:** `GPUError` with its three kinds, `GPUPipelineError`, `GPUUncapturedErrorEvent`, and `GPUDevice`
+  as an event target. On a page they build on HtmlBridge's `Event`, `EventTarget` and `DOMException`. A host
+  without a DOM gets small versions from the binding.
+- **Accept:** `instanceof` holds along every chain in both kinds of host. `preventDefault()` on an uncaptured
+  error keeps it out of the host's log.
+
+<a id="wg-j13"></a>
+
+### WG-J13: When script lets go
+
+*M3 · S · Broiler.WebGPU · needs WG-J08, WG-C02*
+
+- **Work:** Tie the life of a device object to its JavaScript object, so that neither keeps the other for
+  longer than needed.
+- **Accept:** On each engine, a loop that creates and drops 10,000 textures ends with a bounded number alive.
+  A texture that only a bind group still refers to stays usable.
+
+<a id="wg-j14"></a>
+
+### WG-J14: The suite's host
+
+*M3 · M · Broiler.WebGPU · needs WG-J09, WG-J12, WG-C13, WG-Q01*
+
+- **Work:** A console program that loads the suite through JSeal with a small module loader, gives it
+  `navigator.gpu` and timers, runs the tests named on its command line on a chosen engine and adapter, and
+  writes the results as JSON. On the VM it opens a new realm when one runs out.
+- **Accept:** Both engines find the same tests for the same query. Shards cover every test exactly once. The
+  program needs no DOM and none of JSeal's module support.
+
+<a id="wg-j15"></a>
+
+### WG-J15: A host for scripts
+
+*M4 · S · Broiler.WebGPU · needs WG-J14, WG-V06*
+
+- **Work:** A sample program that runs a script file with `navigator.gpu`, on either engine and a chosen
+  adapter.
+- **Accept:** The compute sample prints the same numbers on both engines. The program publishes with
+  NativeAOT where the engine allows it.
+
+## W: WebAssembly
+
+<a id="wg-w01"></a>
+
+### WG-W01: What WebGPU asks of WA-6
+
+*M0 · S · Broiler.VM · needs nothing*
+
+- **Work:** Write the requirements into the WebAssembly profile's plan while WA-6 is open: imports with up to
+  seven numeric parameters and one result, access to the calling instance's memory during a call for
+  reading and writing, a charge for the bytes copied, and what holds after the memory has grown. Point to
+  the JavaScript profile's decision JSD-0024 as the pattern.
+- **Accept:** The plan has an entry for each requirement: taken, changed, or refused with a reason.
+
+<a id="wg-w02"></a>
+
+### WG-W02: A surface for WebAssembly instances
+
+*M8 · L · Broiler.VM · needs WA-6, WG-W01*
+
+- **Work:** The channel itself. A host that registered the capability gets, for the length of a call, a view
+  of the instance's memory and a way to charge its budget.
+- **Accept:** A view used after the call, or after the memory has grown, is refused. An address outside the
+  memory is an error for the module and never for the host.
+
+<a id="wg-w03"></a>
+
+### WG-W03: The import module and its handles
+
+*M8 · M · Broiler.WebGPU · needs WG-W02, WG-C12*
+
+- **Work:** Offer the functions of `webgpu.h` as imports. Objects are 32-bit handles that carry a generation,
+  so that an old one is noticed. `AddRef` and `Release` count.
+- **Accept:** Each of the header's 202 functions has an import with the right signature or is listed as left
+  out; those that take structures do their work once WG-W04 is in. An old, foreign or invented handle gives
+  the module an error.
+
+<a id="wg-w04"></a>
+
+### WG-W04: C structures in linear memory
+
+*M8 · M · Broiler.WebGPU · needs WG-W03*
+
+- **Work:** Read and write the header's 90 structures and 54 enums as C lays them out for 32-bit WebAssembly.
+  Generate this from the header's own machine-readable description. Cover chained structures, both forms of
+  string, and arrays with a count.
+- **Accept:** Sizes and offsets equal what a C compiler reports for the same header. Every read is checked
+  against the end of the memory. A chain that loops back ends with an error.
+
+<a id="wg-w05"></a>
+
+### WG-W05: Results without calling into the module
+
+*M8 · M · Broiler.WebGPU · needs WG-W03, WG-C14*
+
+- **Work:** Each asynchronous import answers with a number. The module asks for finished numbers through one
+  import, or waits for one through another. A C file that is compiled into the module keeps the program's
+  callbacks and gives `wgpuInstanceProcessEvents` and `wgpuInstanceWaitAny` their standard meaning.
+- **Accept:** An unchanged program that uses callbacks runs. A callback only ever runs inside one of those
+  two calls, and the guide says so.
+
+<a id="wg-w06"></a>
+
+### WG-W06: Mapped memory in a module
+
+*M8 · S · Broiler.WebGPU · needs WG-W04, WG-W05*
+
+- **Work:** `wgpuBufferReadMappedRange` and `wgpuBufferWriteMappedRange` copy between a buffer and the
+  module's memory. `wgpuBufferGetMappedRange` returns an address, so the C file provides memory for it and
+  copies around it.
+- **Accept:** All three give the same bytes. Growing the memory between mapping and unmapping changes
+  nothing.
+
+<a id="wg-w07"></a>
+
+### WG-W07: Sample modules
+
+*M8 · M · Broiler.WebGPU · needs WG-W05, WG-W06, WG-V10*
+
+- **Work:** The simulation of M4 and one scene of M5, in C. Commit the source, the module and the exact
+  compiler command, so that CI runs the modules without a C compiler.
+- **Accept:** The results equal those of the JavaScript versions on the same adapter. A host that offers no
+  WebGPU refuses the module at verification.
+
+<a id="wg-w08"></a>
+
+### WG-W08: Hostile modules
+
+*M8 · S · Broiler.WebGPU · needs WG-W04, WG-W05*
+
+- **Work:** A fuzz target that makes up handles, addresses, counts and chains.
+- **Accept:** A CI run of fixed length finds no exception in the host and no access outside the module's
+  memory.
+
+## P: pages
+
+<a id="wg-p01"></a>
+
+### WG-P01: Canvas pixels by reference
+
+*M6, can start now · M · Broiler.HtmlBridge, Broiler.HTML · needs nothing*
+
+- **Work:** HtmlBridge writes a short name for the canvas's pixels into its render projection, where a PNG
+  data URL is now, and offers a lookup from name to pixels. The image loader of Broiler.HTML resolves such a
+  name through its host. The attribute and Broiler.Layout's image box stay as they are. A document that is
+  saved to a file still gets the picture itself.
+- **Accept:** A drawn 2D canvas looks as it did, in the window and in a capture. Showing a page encodes no
+  PNG. A page that writes such a name itself does not get at a canvas of another document.
+
+<a id="wg-p02"></a>
+
+### WG-P02: The time in animation frames
+
+*M6, can start now · S · Broiler.HtmlBridge · needs nothing*
+
+- **Work:** Pass the time of the frame to `requestAnimationFrame` callbacks, the same for all callbacks of
+  one frame. `BrowserEventLoop.DrainStep` always passes 0.
+- **Accept:** The value is on the clock of `performance.now()`, rises from frame to frame, and follows the
+  virtual clock in a capture.
+
+<a id="wg-p03"></a>
+
+### WG-P03: Repainting without rebuilding
+
+*M6, can start now · M · Broiler.HtmlBridge, Broiler.Browser · needs WG-P01*
+
+- **Work:** Tell "a canvas has new pixels" apart from "the document changed". For the first, the window
+  repaints the canvas and skips serialising, comparing, parsing and laying out.
+- **Accept:** Counters for those four stay at zero while only a canvas changes. A change to the document in
+  the same step still takes the whole route.
+
+<a id="wg-p04"></a>
+
+### WG-P04: The canvas context
+
+*M6 · M · Broiler.WebGPU · needs WG-C07, WG-C12*
+
+- **Work:** The canvas context in the core, without a page: configuring, the current texture, a change of
+  size, the two alpha modes, and the end of a frame, after which the frame's texture is gone.
+- **Accept:** Tests in C#: one texture per frame, however often it is asked for; drawing into the last
+  frame's texture is an error; a canvas that was never configured is transparent black.
+
+<a id="wg-p05"></a>
+
+### WG-P05: Reading the frame back
+
+*M6 · M · Broiler.WebGPU · needs WG-P01, WG-P04, WG-V11*
+
+- **Work:** Copy each finished frame to memory the CPU can read, with several buffers taking turns so that
+  nobody waits. Convert to what the painter expects in one pass, and offer it under the canvas's name.
+- **Accept:** The right picture for each canvas format and alpha mode. Frames that follow each other never
+  wait for the GPU. A caller that asks to wait gets the newest frame.
+
+<a id="wg-p06"></a>
+
+### WG-P06: The page's side
+
+*M6 · M · Broiler.HtmlBridge · needs WG-P05, WG-V10, WG-J09, WG-J12*
+
+- **Work:** `navigator.gpu` and `getContext('webgpu')`. Outstanding GPU work registers with the page's event
+  loop the way network requests do. A canvas keeps the kind of context it was first given. The frame ends
+  after the animation callbacks.
+- **Accept:** Absent without the host's switch, and on pages that are no secure context. A capture of a page
+  that draws once after an `await` shows the drawing. A page that asked for `device.lost` still counts as
+  finished. Leaving the page releases its devices.
+
+<a id="wg-p07"></a>
+
+### WG-P07: The switch
+
+*M6 · S · Broiler.Browser · needs WG-P06, decision 10*
+
+- **Work:** An option in the session the browser builds, a command-line switch for the browser and for
+  Broiler.Cli, and the choice of adapter. Off unless asked for.
+- **Accept:** With the switch off, no GPU library is loaded. The analysis report of a page names the adapter
+  it used.
+
+<a id="wg-p08"></a>
+
+### WG-P08: A GPU canvas as a picture
+
+*M6 · S · Broiler.HtmlBridge · needs WG-P06*
+
+- **Work:** `drawImage` from a GPU canvas into a 2D one, and `toDataURL`.
+- **Accept:** Within a frame they give what has been drawn so far, and after it what was last shown. The
+  matching files of `web_platform,canvas` join the M6 set.
+
+<a id="wg-p09"></a>
+
+### WG-P09: Pictures as textures
+
+*M6 · M · Broiler.HtmlBridge · needs WG-P06, WG-V11*
+
+- **Work:** `copyExternalImageToTexture` from images, from canvases of either kind and from `ImageData`, with
+  alpha, flipping and colours as specified. A picture of another site that did not permit it is refused.
+- **Accept:** `web_platform,copyToTexture` for those sources joins the M6 set. Sources that HtmlBridge does
+  not have (`ImageBitmap`, `OffscreenCanvas`, `VideoFrame`) are listed as missing.
+
+<a id="wg-p10"></a>
+
+### WG-P10: Workers
+
+*M11 · M · Broiler.HtmlBridge · needs WG-P06*
+
+- **Work:** `navigator.gpu` in workers, each with devices of its own.
+- **Accept:** `web_platform,worker` runs. A worker that ends releases its devices. Two threads with a device
+  each on one graphics card run without a complaint from the validation layers.
+- **Exclude:** `OffscreenCanvas`, which HtmlBridge does not have.
+
+<a id="wg-p11"></a>
+
+### WG-P11: Images that change
+
+*M10 · M · Broiler.Graphics · needs WG-P05*
+
+- **Work:** An image in a render list whose pixels may differ from one replay to the next, with a version
+  number. A renderer uploads only when the number has moved. A source may also offer a shared texture, which
+  a renderer may take or ignore.
+- **Accept:** Every backend draws it. A frame without a change uploads nothing. Images as they are today
+  behave as before.
+
+<a id="wg-p12"></a>
+
+### WG-P12: Shared textures on Windows
+
+*M10 · L · Broiler.Graphics · needs WG-P11, WG-N05, WG-D10*
+
+- **Work:** Let Direct2D draw the canvas's texture itself. Open it in the window's Direct3D 11 device, let
+  the GPU wait for the right fence value, and keep two or three textures taking turns. This works only when
+  both sides use the same graphics card; otherwise the frame is read back.
+- **Accept:** A counter shows that no pixels went through CPU memory. Each way back is forced in a test: two
+  cards, a missing extension, a device lost on either side.
+
+<a id="wg-p13"></a>
+
+### WG-P13: Android pages
+
+*M10 · M · Broiler.Browser · needs WG-V18, WG-P07*
+
+- **Work:** The browser's Android application with the Vulkan backend. Android draws pages on the CPU, so
+  frames are read back there.
+- **Accept:** The spinning cube runs on one real device, and goes on after the application was sent to the
+  background and brought back.
+
+## Q: proof
+
+<a id="wg-q01"></a>
+
+### WG-Q01: Pins and notices
+
+*M0 · S · Broiler.WebGPU · needs WG-C01, decision 12*
+
+- **Work:** One file with the pinned revisions and their hashes. Scripts that fetch them into a folder git
+  ignores, check the hashes, and turn the suite into JavaScript with the TypeScript compiler alone. The load
+  check from the roadmap's Appendix A, on both engines. An entry in `THIRD_PARTY_NOTICES.md` for each.
+- **Accept:** A fresh clone gets to "700 files, 3,301 tests" with two commands. A changed file fails its
+  hash.
+
+<a id="wg-q02"></a>
+
+### WG-Q02: Vulkan in CI
+
+*M4 · S · Broiler.WebGPU · needs WG-V01*
+
+- **Work:** A lane on `ubuntu-24.04` with the packages `mesa-vulkan-drivers`, `spirv-tools` and
+  `vulkan-validationlayers`. A variable `BROILER_REQUIRE_VULKAN=1` turns a skipped test into a failed one, as
+  `BROILER_REQUIRE_OPENGL=1` does in Broiler.Graphics.
+- **Accept:** The lane fails without a driver. It also fails for a planted call that the validation layers
+  object to and for a planted shader that `spirv-val` refuses.
+
+<a id="wg-q03"></a>
+
+### WG-Q03: Lists of failures, and floors
+
+*M3 · S · Broiler.WebGPU · needs WG-J14*
+
+- **Work:** One list for each pair of adapter and engine, with a reason for every entry, and a tool that
+  compares a run with the list and with the floor.
+- **Accept:** Each of these fails the check: a new failure, a listed test that now passes, an entry without a
+  reason.
+
+<a id="wg-q04"></a>
+
+### WG-Q04: Reference pictures
+
+*M5 · M · Broiler.WebGPU · needs WG-V10*
+
+- **Work:** The sample scenes, their pictures from Mesa's driver, and a comparison with a stated tolerance.
+- **Accept:** A vertex that moved and a wrong blend factor each fail. Each picture names the driver version
+  it came from.
+
+<a id="wg-q05"></a>
+
+### WG-Q05: What a page may use up
+
+*M6 · M · Broiler.WebGPU · needs WG-P06*
+
+- **Work:** Write the threat model along the specification's own chapters on security and privacy: undefined
+  behaviour, uninitialised memory, bounds, driver bugs, timing, denial of service, telling users apart. Cap
+  each page's GPU memory, devices and pipelines being compiled. A shader that never ends makes the system
+  reset the graphics card; the page then loses its device, and after a few losses it gets no new adapter.
+- **Accept:** Every danger has an answer or is written down as accepted. Each cap has a test. A page that
+  loses three devices gets `null` from `requestAdapter()`.
+
+<a id="wg-q06"></a>
+
+### WG-Q06: Fuzzing every door
+
+*M11 · M · Broiler.WebGPU · needs WG-S13, WG-J07, WG-V16*
+
+- **Work:** Beside WGSL (WG-S13) and WebAssembly (WG-W08), make up sequences of API calls from the IDL and
+  run them from script, on the null adapter and on Mesa's driver with the validation layers.
+- **Accept:** A nightly run of fixed length. Every finding becomes a test.
+
+<a id="wg-q07"></a>
+
+### WG-Q07: Budgets for time and memory
+
+*M6 · S · Broiler.WebGPU · needs WG-P03, WG-P06, WG-J11*
+
+- **Work:** Turn the probes of the roadmap's Appendix A into benchmarks whose results are kept. Set budgets
+  from the first honest run: the cost of a call, of 1,000 draws, of a canvas frame, and the memory of an idle
+  device. A proposal to start from: 5 ms of the window's thread for one canvas frame at 1280×720, against the
+  94 ms that the PNG alone costs today.
+- **Accept:** A change that breaks a budget is visible in its pull request.
+
+<a id="wg-q08"></a>
+
+### WG-Q08: Real machines
+
+*M11 · M · Broiler.WebGPU · needs WG-V17, WG-D13*
+
+- **Work:** A table of system, vendor, driver and what was run, and a script that produces an entry.
+- **Accept:** At least one entry for each vendor on Windows and on Linux, and one Android device if M10 is
+  done.
+
+<a id="wg-q09"></a>
+
+### WG-Q09: Support table, guides and review
+
+*M11 · S · Broiler.WebGPU · needs WG-Q05, WG-Q08*
+
+- **Work:** What is supported where and what is missing. A guide for hosts and one for page authors. The
+  record of a person's review for the revision that ships.
+- **Accept:** Every claim links to the run behind it.
+
+<a id="wg-q10"></a>
+
+### WG-Q10: Moving the pins
+
+*M11, repeated · S · Broiler.WebGPU · needs WG-Q03*
+
+- **Work:** Raise the specification, the suite and the header together, generate again, and give every new
+  failure a reason.
+- **Accept:** One pull request that shows which interfaces, limits, features and tests changed. The old and
+  the new floor stand side by side.
