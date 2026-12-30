@@ -1,0 +1,541 @@
+# WebGL layer: architecture
+
+**Status: proposal.** None of this is in the code yet, and the decisions below are recommendations
+until the owner takes them. The [roadmap](roadmap.md) plans the work. Statements about other
+repositories were read on 2026-12-30 at the revisions in [Sources](#sources), and the numbers in
+[Measurements](#measurements) were taken that day.
+
+- [What it is](#what-it-is)
+- [What the code says today](#what-the-code-says-today)
+- [Decisions](#decisions)
+- [Packages and dependencies](#packages-and-dependencies)
+- [Contracts](#contracts)
+- [One call, from both guests](#one-call-from-both-guests)
+- [Turns and threads](#turns-and-threads)
+- [Security](#security)
+- [Measurements](#measurements)
+- [Sources](#sources)
+
+## What it is
+
+One WebGL implementation in managed code. It sits on the OpenGL ES bindings of Broiler.Native and
+serves two kinds of guest:
+
+- **JavaScript**, through Broiler.JSeal. The same binding then runs on Broiler.JS and on the
+  JavaScript profile of Broiler.VM.
+- **WebAssembly**, through functions that a module imports from the WebAssembly profile of
+  Broiler.VM, with no JavaScript in between.
+
+Both reach the same context object. There is one validator, one object table and one set of security
+rules, whichever guest makes the call.
+
+```text
+      page or host script                         WebAssembly module
+              │ gl.drawArrays(…)                          │ call $glDrawArrays
+   ┌──────────▼───────────┐                   ┌───────────▼───────────┐
+   │ Broiler.JS │ VM (JS) │                   │ VM (WebAssembly)      │
+   └──────────┬───────────┘                   └───────────┬───────────┘
+              │ Broiler.JSeal                             │ host functions (WA-6, not built)
+   ┌──────────▼───────────┐                   ┌───────────▼───────────┐
+   │ …Graphics.WebGL.JSeal│                   │ …Graphics.WebGL.Wasm  │
+   └──────────┬───────────┘                   └───────────┬───────────┘
+              └───────────────────┬───────────────────────┘
+                    ┌─────────────▼──────────────┐      ┌──────────────────────────┐
+                    │ Broiler.Graphics.WebGL     │──────│ …Graphics.WebGL.Glsl     │
+                    │ objects, state, validation │      │ GLSL ES front end        │
+                    └─────────────┬──────────────┘      └──────────────────────────┘
+                    ┌─────────────▼──────────────┐
+                    │ Broiler.Native.OpenGLES    │  one table: EGL and OpenGL ES 3.0
+                    └─────────────┬──────────────┘
+              Mesa, NVIDIA (Linux) │ system driver (Android) │ ANGLE (Windows)
+```
+
+## What the code says today
+
+These facts shape the design. Each was read in the source or measured, not assumed.
+
+| Fact | Where | What follows |
+| --- | --- | --- |
+| Native binds 22 GL functions on Linux and 23 on Android. OpenGL ES 3.0 has 246. No shader, buffer, uniform or draw call is among them, and Windows has no GL at all. | `LinuxOpenGlFunctions.cs`, `AndroidGlesNative.cs`, `gl.xml` | The binding layer has to be built first |
+| Page script runs on Broiler.JS: "no page script has ever run on the VM". | Broiler.Browser `docs/vm-javascript-profile.md` | Bind at JSeal, which reaches both engines |
+| A host can read an `ArrayBuffer` only as a whole copy. It cannot learn a view's type or range without asking the page, and it cannot write into an existing buffer except element by element. | JSeal `IJsRealmCapabilities.cs:108`, VM `JsHostRealm.cs:895` and `:950` | `bufferSubData` and `readPixels` need a new contract |
+| The VM's JavaScript realm has one lifetime allowance of 50,000,000 fuel. 2,000 empty GL calls per frame use it up in 1,189 frames, 20 seconds at 60 fps. | JSeal `VmEngineProvider.cs:206`, measured | A page that animates cannot live on the VM yet |
+| `VmAllowanceMode.Replenishing` is specified in ADR 0007 and declared, but nothing reads it. | VM `VmRuntimeCreationOptions.cs:49` | The fix has a home upstream |
+| The WebAssembly profile refuses every module that has an import, and its host channel carries 64-bit integers only. | VM `WebAssemblyProfile.cs:240`, `VmProfileContracts.cs:353`, tested | The WebAssembly half waits for milestone WA-6 of that profile |
+| Every turn of the VM's JavaScript profile runs on a new thread. | VM `JsExecution.cs:845`, `:885`, `:968` | A GL context cannot belong to "the script's thread" |
+| A canvas reaches the page as a PNG in a `data:` URL, and a changed page is serialized, parsed and laid out again. | HtmlBridge `Serialization.Rendering.cs:159`, Browser `BrowserApp.cs:2697` | A frame needs another way onto the screen |
+| `requestAnimationFrame` callbacks always receive the time 0. | HtmlBridge `BrowserEventLoop.cs:411` | Animations that use the time stand still |
+| `getContext` answers `null` for everything but `2d`. For the 2D canvas, the bridge already answers the pixels of an image and whether they are origin-clean. | HtmlBridge `CanvasBinding.cs:124`, `ICanvasHost.cs:34` | That is the place to connect to |
+
+## Decisions
+
+### D-1. OpenGL ES 3.0 through EGL is the only native interface
+
+WebGL is defined against OpenGL ES. With an ES driver below, shaders need no translation into
+another dialect, and the differences between desktop GL and ES do not arise. A single function table
+resolved all 246 commands and drew the same triangle on Mesa and on ANGLE. WebGL 1 runs on the same
+ES 3.0 context.
+
+The context is separate from the desktop GL context that `LinuxOpenGlCpuPresentSession` uses to
+present.
+
+*Not taken:* desktop OpenGL, which needs a GLSL translator and WGL on Windows; Vulkan or Direct3D
+directly, which amounts to writing a GL driver.
+
+### D-2. The bindings are one generated package, `Broiler.Native.OpenGLES`
+
+224 of the 246 commands are missing on Linux and 223 on Android. Writing both sets by hand would mean
+two copies of the same declarations in a repository where 878 of 1,008 units still await human review.
+Khronos publishes the signatures in `gl.xml` under Apache-2.0, the licence Broiler uses, so a
+generator can write one copy for every platform.
+
+The package offers a safe surface. 120 of the 246 commands take pointers. Those take a `Span<byte>`
+instead, so a pointer and its length cannot disagree and callers need no unsafe code. Inside,
+function pointers replace marshalled delegates: 3.1 ns per call instead of 14.7.
+
+### D-3. The managed core checks every call, whatever driver is below
+
+A plain ES driver does not know WebGL's rules. Mesa compiled both test shaders that WebGL must
+reject. It also reported no error when a draw read past the end of the index buffer, which WebGL
+requires to be `INVALID_OPERATION`. ANGLE applies WebGL's rules when asked for a WebGL context, and
+caught all three, but Linux and Android use their own drivers.
+
+So the core validates everywhere. ANGLE then has a second use: as an oracle. The same calls go to the
+managed validator over Mesa and to an ANGLE WebGL context, and the errors and pixels must agree, except
+where WebGL allows more than one answer. Vertices outside a buffer are such a case: a driver may
+refuse the draw or read zeros. ANGLE's published `linux-x64` binaries ran here on a virtual display,
+which CI already starts.
+
+*Not taken:* ANGLE on every platform. It would put a third-party native library where a working
+driver exists, and the current .NET redistribution has no `win-arm64` and no Android build. Checks in
+the JavaScript binding were not taken either, because WebAssembly would then need a second set.
+
+### D-4. Shaders pass a front end, and until one exists only trusted shaders run
+
+On an ANGLE WebGL context, ANGLE's own translator does the work. Everywhere else, a front end in
+managed code parses the shader, checks it, rewrites it and hands the driver new source. It is a
+separate package without native code, so that it can be tested and fuzzed alone.
+
+It writes GLSL ES 3.00 for both input dialects. On Mesa's ES 3 context the driver extension
+`GL_EXT_shader_texture_lod` is absent, while the same function is part of GLSL ES 3.00. With 1.00
+output, WebGL's `EXT_shader_texture_lod` could not be offered there.
+
+Before the front end exists, a context can be created only if the host declares its shaders its own
+(`WebGLShaderTrust.HostAuthored`). No page may reach such a context.
+
+### D-5. JavaScript binds at JSeal, not at the VM's host surface
+
+JSeal is where both engines meet, and page script runs on the one that the VM's `JsHostRealm` does
+not reach. HtmlBridge also forbids a binding to name an engine and enforces it with a budget that may
+only fall. The binding depends on the `Broiler.JSeal` contracts package, which has no dependencies.
+
+### D-6. WebAssembly binds directly, with the C signatures of OpenGL ES
+
+A module imports `env.glBufferData`, `env.glDrawElements` and so on, with the C types of
+`GLES3/gl3.h`. Pointers are offsets into its memory. WebGL's restrictions still apply, because the
+same core executes the call.
+
+This serves modules that are linked with undefined GL symbols allowed. It does **not** make ordinary
+Emscripten output run. That output calls JavaScript glue, which needs the JavaScript API for
+WebAssembly (`WebAssembly.instantiate` and `WebAssembly.Memory`), and nothing in Broiler provides it.
+Once something does, those modules reach WebGL through the JavaScript binding and need nothing new
+here.
+
+### D-7. Guest memory is copied by range, never as a whole and never aliased
+
+Today a 64-byte matrix inside a 16 MiB buffer costs 3.2 ms and 16 MiB of garbage on Broiler.JS. On
+the VM, the same matrix in a 4 MiB buffer costs 80 ms. The conformance suite calls `bufferData` on
+the last 4 bytes of a 16 GB view. The JavaScript binding therefore needs to describe a view and to
+copy a range of it in either direction.
+
+Lending out the guest's own bytes for the length of a call would save one more copy. The VM's decision
+JSD-0024 and JSeal's contract both exclude that today, and the driver copies in any case. It stays an
+option, to be raised only with a measurement.
+
+WebAssembly is different. Its memory is a pinned array, and it can only grow while the module runs. A
+host function that does not call back into the module can pass a span over it straight to the driver.
+
+### D-8. A native context belongs to a turn, not to a thread
+
+See [Turns and threads](#turns-and-threads).
+
+### D-9. A GL object lives as long as its wrapper, and only a turn deletes it
+
+WebGL deletes an object when the page drops it. The JavaScript wrapper's identity
+(`JsValue.ObjectIdentity`) keys a weak table, as HtmlBridge does for DOM wrappers. A finalizer runs on
+its own thread, where no context is current, so it only queues the object. The next turn deletes it.
+What the context still uses, such as a bound texture, it holds strongly.
+
+### D-10. A frame reaches the page as a live surface, not as document content
+
+Today's route costs 483 ms for one 1280x720 frame in PNG encoding and decoding alone, before the page
+is laid out again. A canvas instead gets a *live surface*: an identity, a size and a version that moves
+when there is a new frame. The document carries the identity, the painter asks for the pixels, and a
+new frame repaints the canvas without touching the document.
+
+Nothing in this is special to WebGL. The 2D canvas can use the same route, and the WebRTC roadmap in
+the Broiler repository asks for the same thing for live video (RTC-5). The contract therefore does not
+name a canvas.
+
+### D-11. Off, then a setting, then on by default
+
+Khronos asks a new implementation not to offer `webgl` by default before it conforms. That means no
+failing test on GPUs of two vendors per operating system. There are no exceptions, and Khronos decides
+from submitted results. An option that turns WebGL on earlier is allowed if its documentation says that
+the implementation is not conformant yet. This layer follows that. With the setting on, `webgl` and its
+alias `experimental-webgl` work, and later `webgl2`.
+
+*Not taken:* offering only `experimental-webgl`, which Khronos would allow by default. PixiJS, for
+example, never asks for that name, and three.js and others need `webgl2`.
+
+### D-12. The layer lives in Broiler.Graphics
+
+This repository already owns EGL sessions, surfaces, device loss, CI with a software GL driver, and
+the packages that present. A repository of its own would first have to duplicate those. The packages
+below do not depend on the presenters, so they can still move out later.
+
+## Packages and dependencies
+
+| Package | Repository | Contents | May depend on |
+| --- | --- | --- | --- |
+| `Broiler.Native.OpenGLES` | Broiler.Native | Generated ES 3.0 and EGL tables, library loading | `Broiler.Native` |
+| `Broiler.Graphics.WebGL` | Broiler.Graphics | Devices, contexts, objects, state, validation, drawing buffer | `Broiler.Graphics`, `Broiler.Native.OpenGLES`, `…WebGL.Glsl` |
+| `Broiler.Graphics.WebGL.Glsl` | Broiler.Graphics | GLSL ES 1.00 and 3.00 front end | nothing |
+| `Broiler.Graphics.WebGL.JSeal` | Broiler.Graphics | WebIDL binding for JavaScript | `…WebGL`, `Broiler.JSeal` |
+| `Broiler.Graphics.WebGL.Wasm` | Broiler.Graphics | Import surface for WebAssembly | `…WebGL`, `Broiler.VM.Profile.WebAssembly` |
+
+Rules that a test should hold:
+
+1. `Broiler.Graphics.WebGL` names no JavaScript engine, no VM and no DOM type.
+2. `…WebGL.JSeal` references the JSeal contracts and no provider.
+3. No package here sets `AllowUnsafeBlocks`. Unsafe code stays in Broiler.Native.
+4. No package here contains a native binary.
+
+`Broiler.Graphics.WebGL.Wasm` serves WebAssembly guests inside a Broiler application. It is unrelated
+to the existing `Broiler.Graphics.WebAssembly`, which lets Broiler itself run inside a browser.
+
+## Contracts
+
+These sketches fix responsibilities. Names may change in review.
+
+### Native
+
+```csharp
+namespace Broiler.Native.OpenGLES;
+
+public sealed class GlesLibrary
+{
+    // Linux and Android: the system driver, by its known names.
+    public static bool TryOpenSystem(out GlesLibrary? library, out string diagnostic);
+
+    // Windows: ANGLE, from a folder the application names. Never the DLL search path.
+    public static GlesLibrary OpenFrom(string absoluteDirectory);
+}
+
+public sealed partial class GlesFunctions          // generated from gl.xml
+{
+    // Fails once, naming every core command the driver lacks.
+    public static GlesFunctions LoadCurrentContext(GlesLibrary library);
+
+    public void BindBuffer(uint target, uint buffer);
+    public void BufferSubData(uint target, nint offset, ReadOnlySpan<byte> data);
+    public void ReadPixels(int x, int y, int width, int height, uint format, uint type, Span<byte> destination);
+}
+```
+
+How many bytes `glTexImage2D` or `glReadPixels` touches depends on state that a span does not show.
+For those commands the core computes the size. Where the driver has variants that take the buffer's
+size (`glReadnPixelsKHR`, or ANGLE's robust client memory), the binding uses them, and the driver
+checks once more.
+
+### Core
+
+```csharp
+namespace Broiler.Graphics.WebGL;
+
+public sealed class WebGLDevice : IDisposable
+{
+    public static bool TryCreate(WebGLDeviceOptions options, out WebGLDevice? device, out string diagnostic);
+    public WebGLContext CreateContext(WebGLVersion version, WebGLContextAttributes attributes, int width, int height);
+}
+
+public sealed class WebGLContext : IDisposable
+{
+    public WebGLTurn EnterTurn();                  // makes the native context current; disposing it releases
+    public uint GetError();
+    public bool IsContextLost { get; }
+
+    public WebGLBuffer CreateBuffer();
+    public void BindBuffer(uint target, WebGLBuffer? buffer);
+    public void BufferSubData(uint target, long offset, ReadOnlySpan<byte> data);
+    public void DrawArrays(uint mode, int first, int count);
+    // … one method per WebGL operation. An invalid call records a GL error and changes nothing else.
+
+    public ILiveSurface Surface { get; }
+}
+```
+
+Creating a device for untrusted content fails, with a diagnostic, unless reads outside a buffer are
+harmless (robust buffer access, or an ANGLE WebGL context, which refuses such draws) and the driver can
+report a reset.
+
+### Shader front end
+
+```csharp
+public interface IWebGLShaderFrontEnd
+{
+    WebGLShaderResult Translate(WebGLShaderStage stage, string source, WebGLShaderLimits limits, WebGLShaderExtensions enabled);
+}
+
+public sealed record WebGLShaderResult(bool Succeeded, string InfoLog, string? DriverSource, WebGLShaderInterface? Interface);
+```
+
+`Interface` lists attributes, uniforms, blocks and varyings with the page's names and the names sent
+to the driver. The core validates uniforms and links against it instead of trusting the driver's
+reflection.
+
+### JavaScript host seam
+
+The binding needs a few things only a document knows:
+
+```csharp
+namespace Broiler.Graphics.WebGL.JSeal;
+
+public interface IWebGLScriptHost
+{
+    // Pixels of an image, canvas, video, ImageData or ImageBitmap, and whether they are origin-clean.
+    bool TryGetImageSource(IJsRealm realm, JsValue value, out WebGLImageSource source);
+
+    // Fires webglcontextlost or webglcontextrestored at the canvas. True if the page prevented the default.
+    bool DispatchContextEvent(JsValue canvas, string type, string statusMessage);
+
+    void QueueTask(Action task);
+}
+```
+
+HtmlBridge implements it for pages. A host without a DOM can implement it in a few lines and give its
+scripts WebGL without a browser.
+
+### Buffer views in JSeal
+
+An optional interface with its own capability bit, as JSeal's roadmap asks of new contracts:
+
+```csharp
+public interface IJsBufferViews                    // JsCapabilities.BufferViews = 1 << 12
+{
+    // An ArrayBuffer, SharedArrayBuffer, typed array or DataView, known by the engine's own type.
+    // Reads no property and runs no page code.
+    bool TryDescribe(JsValue value, out JsBufferRange range);
+
+    JsBufferStatus CopyOut(JsValue value, long byteOffset, Span<byte> destination);
+    JsBufferStatus CopyIn(JsValue value, long byteOffset, ReadOnlySpan<byte> source);
+}
+
+public readonly record struct JsBufferRange(JsBufferElement Element, long ByteLength, bool IsShared, bool IsDetached);
+```
+
+Offsets count from the start of the view. The cost depends on the range, not on the buffer behind it.
+
+### WebAssembly imports
+
+1. Imports use the module name `env` and the C name. An import the layer does not have makes the
+   module fail verification, not its first call.
+2. Object names are the layer's own numbers, never the driver's. 0 means none.
+3. A pointer range that leaves the module's memory traps, as the module's own load would. Every other
+   mistake is a GL error that `glGetError` returns.
+4. WebGL has no client-side arrays, no `glMapBufferRange` and no program binaries. The last two are
+   not importable.
+5. `glGetString` returns a pointer, so the string needs a place in the module's memory. The layer
+   calls the module's exported `malloc`. Without one, the function returns 0 and records an error.
+
+The profile needs a host function that can see the caller's memory. The core's channel carries 64-bit
+integers only, so this has to be a seam of the profile, as JSD-0024 is for JavaScript:
+
+```csharp
+public ref struct WasmHostCall                     // proposed for the profile, with WA-6
+{
+    public ReadOnlySpan<ulong> Arguments { get; }  // bit patterns, floats included
+    public Span<ulong> Results { get; }
+    public Span<byte> Memory { get; }              // memory 0 of the caller; ends with this call
+}
+```
+
+### Live surface
+
+```csharp
+namespace Broiler.Graphics.Rendering;
+
+public interface ILiveSurface
+{
+    ulong Id { get; }
+    int PixelWidth { get; }
+    int PixelHeight { get; }
+    long ContentVersion { get; }                   // moves when there is a new frame to show
+    BSurfaceAlpha Alpha { get; }                   // Opaque, Premultiplied or Straight
+    bool TryCopyFrame(Span<byte> rgba, int stride);
+}
+```
+
+`BBitmap` stores straight alpha and counts rows from the top. WebGL's default is premultiplied alpha,
+and GL counts rows from the bottom. The surface says which alpha it has, and `TryCopyFrame` always
+answers top row first. A GPU version without the copy is part of
+[milestone M10](roadmap.md#m10-gpu-presentation-and-platforms).
+
+## One call, from both guests
+
+**JavaScript:** `gl.bufferSubData(gl.ARRAY_BUFFER, 64, view)`
+
+1. The engine calls the binding with the receiver and three arguments.
+2. The binding looks the receiver up in its table of contexts. Anything else is a `TypeError`.
+3. It converts all arguments in WebIDL order. This can run page code, so it comes before anyone looks
+   at `view`.
+4. `TryDescribe(view)` answers the length. A value that is no buffer is a `TypeError`.
+5. The core opens a turn if none is open and checks the target, the bound buffer, and
+   `offset + length` in 64 bits. If a check fails, it records the error and returns.
+6. Only now are the bytes copied, into a pooled block, and passed to the driver.
+
+No page code runs between steps 4 and 6, so the view cannot change in between. A call that fails
+costs no copy.
+
+**WebAssembly:** `glBufferSubData(GL_ARRAY_BUFFER, 64, size, pointer)`
+
+1. The profile calls the host function with four integers and the caller's memory.
+2. The layer slices `memory[pointer..pointer + size]`. If the range does not fit, the module traps.
+3. The core makes the checks of step 5 above, in the same method.
+4. The slice goes to the driver without a copy in between.
+
+## Turns and threads
+
+EGL lets a context be current on one thread at a time. A second live thread is refused with
+`EGL_BAD_ACCESS`. The two engines use threads differently:
+
+- Broiler.JS runs page script on the thread that also lays out and presents.
+- The VM's JavaScript profile starts a new thread for every turn and waits for it to end.
+
+A *turn* fits both. The first GL call of a script, callback or job opens it and makes the native
+context current. Later calls only compare a field. When the script is done, the turn releases the
+context.
+
+The alternative is what the presenters do now: make the context current and release it around every
+operation. That took 675 ns here, several times the cost of a call from Broiler.JS.
+
+Three rules follow:
+
+1. **Whoever runs the script ends the turn.** HtmlBridge does it where its event loop already runs
+   the checkpoint after each task. For the VM, JSeal has to report the end of a turn. Until it does,
+   the binding releases after every call, which is slower but correct.
+2. **One tracker per thread knows what is current.** The presenters share it, or they would unbind a
+   WebGL context without either side noticing.
+3. **A thread that ends without releasing is a defect.** Mesa released the context by itself in the
+   test. The design does not rely on that.
+
+Later, a thread of its own for GL, or a separate process, could stand behind the same core. Every
+method that must wait for the driver's answer is therefore marked in the core from the beginning.
+
+## Security
+
+WebGL gives untrusted code access to the graphics driver. Each threat needs a place that stops it and
+a test that shows it.
+
+| Threat | Stopped by | Shown by |
+| --- | --- | --- |
+| Sizes that make the driver read or write past managed memory | 64-bit checked arithmetic in the core; spans and size-taking variants in Native | Unit tests at the limits, fuzzing |
+| Reading what another program left in GPU memory | Buffers are zeroed; textures and renderbuffers are cleared before first use | Reads of never-written objects, after filling memory with a pattern |
+| Vertices or array elements outside their bounds | The core checks index buffers; a robust context covers vertices; the front end clamps array indices | Conformance suite, `attribs` and `rendering` |
+| Shaders that attack the driver's compiler | Only checked and rewritten source reaches it; limits on size, nesting and count | Shader corpus, mutation fuzzing |
+| Objects of another context | The object table knows each object's context | Unit tests per object type |
+| Pixels of another origin | The host says whether an image is origin-clean; otherwise `SecurityError` | Browser tests with a second origin |
+| Draws that never end | Limits per context, a watch on GPU time, reset notification | Hang tests on a software driver |
+| A planted `libEGL.dll` | An absolute folder named by the application | A test that puts a decoy on the search path |
+| Recognising users by their GPU | Renderer strings are masked unless the host allows them | Unit test of the default |
+
+**What this does not cover.** The driver runs in the application's process. A driver bug that a valid
+WebGL call can trigger is a bug in the application. Browsers put the GPU into a separate process for
+this reason, and Broiler has none. Until it does, the documentation has to say so wherever the feature
+is switched on.
+
+## Measurements
+
+Taken on 2026-12-30 in a 4-core Linux container with .NET 10.0.16, Mesa 25.2.8 (llvmpipe) and the
+published Broiler packages: JSeal `preview.9`, VM `preview.6`, Graphics `preview.24`. Each number is
+the best of several short runs on one machine, so read them as orders of magnitude. The probes are not
+in the repository; roadmap task M0-2 adds them.
+
+**Drivers**
+
+| | Mesa ES 3.2 | ANGLE 2.1.21321 over Mesa |
+| --- | --- | --- |
+| ES 3.0 commands found, same table | 246 of 246 | 246 of 246 |
+| Triangle drawn and read back | exact | exact |
+| `while` loop in a WebGL 1 shader (must fail) | compiled | rejected |
+| `webgl_` prefix in a shader (must fail) | compiled | rejected |
+| Draw reads past the index buffer (must fail) | no error | `INVALID_OPERATION` |
+| Draw reads vertices past their buffer (may fail or read zeros) | no error | `INVALID_OPERATION` |
+| One call: marshalled delegate | 14.7 ns | 17.7 ns |
+| One call: function pointer | 3.1 ns | 7.2 ns |
+| `glReadPixels`, 1280x720 and 1920x1080 | 0.21 and 0.53 ms | 0.21 and 0.52 ms |
+
+ANGLE came from the NuGet package `Silk.NET.OpenGLES.ANGLE.Native` 2025.9.12 (BSD-3-Clause; `win-x64`,
+`win-x86`, `linux-x64`, `osx`). Its OpenGL and OpenGL ES back ends worked on a virtual X display. Its
+Vulkan back end did not start on the software driver, and the cause was not investigated. ANGLE on
+Windows was not tried.
+
+**Engines, through JSeal**
+
+| | broiler-js | broiler-vm |
+| --- | --- | --- |
+| One round of a loop that adds a number | 27 ns | 256 ns |
+| One round that calls a host function without arguments | 83 ns | 441 ns |
+| … with 3 numbers | 130 ns | 589 ns |
+| … with `null` and 4 numbers | 165 ns | 673 ns |
+| 2,000 empty calls per frame | 20,000 frames, still running | ended after 1,189 frames |
+| 1 MiB buffer reads | 256, still running | ended after 46 |
+| 64 bytes from a 4 MiB buffer | 0.8 ms, 4 MiB allocated | 80 ms, 37 MiB allocated |
+| 64 bytes from a 16 MiB buffer | 3.2 ms, 16 MiB allocated | ended |
+
+On the VM the fuel allowance was at 50,000,000 of 50,000,000 each time, while 1,222 of 1,000,000 host
+calls were used in the first case. A realm that has ended cannot be used again. The profile allows a
+host to grant at most 2^40 fuel. At one unit per byte that is 37 minutes of 1920x1080 video uploads at
+60 fps, so a larger allowance only moves the end.
+
+**Contexts and presentation**
+
+| | |
+| --- | --- |
+| Make current and release, per pair | 675 ns |
+| Switch between two contexts | 376 ns |
+| Make the current context current again | 131 ns |
+| ES renders into a texture of the desktop GL context through `EGLImage` | exact |
+| PNG encode, base64 and decode of one frame, 640x360 and 1280x720 | 131 and 483 ms |
+
+**WebAssembly:** a module that imports `env.glClear` is refused with `InvalidArtifact` and
+`UnknownFeature`. So are modules with an imported memory, bulk memory or sign extension. Modules with a
+data segment, a function table, a start function, a mutable global or floats run and give the right
+result.
+
+## Sources
+
+| Repository | Revision |
+| --- | --- |
+| Broiler.Graphics | `619d5bce9a` |
+| Broiler | `38426041ac` |
+| Broiler.Native | `837aec7919` |
+| Broiler.VM | `99251d89c0` |
+| Broiler.JSeal | `910e1b73a6` |
+| Broiler.HtmlBridge | `3fabb77018` |
+| Broiler.HTML | `b38c7df81b` |
+| Broiler.Layout | `4619f2b19f` |
+| Broiler.Browser | `b0f74e0afa` |
+| Broiler.JS | `c8386149d2` |
+| Broiler.Media | `8d8b3ba344` |
+| [KhronosGroup/WebGL](https://github.com/KhronosGroup/WebGL) (specifications, extensions, conformance suite; MIT) | `2b9666b8a8` |
+| [KhronosGroup/OpenGL-Registry](https://github.com/KhronosGroup/OpenGL-Registry) (`gl.xml`; Apache-2.0) | `6af574a140` |
+| [`@webref/idl`](https://www.npmjs.com/package/@webref/idl) (interface definitions) | 3.88.3 |
+
+- [WebGL 1.0](https://registry.khronos.org/webgl/specs/latest/1.0/) and
+  [WebGL 2.0](https://registry.khronos.org/webgl/specs/latest/2.0/). Section numbers in the roadmap
+  refer to these drafts.
+- [Rules for claiming conformance](https://github.com/KhronosGroup/WebGL/blob/main/sdk/tests/CONFORMANCE_RULES.txt)
+- Which WebGL version a library asks for was read in its npm package: `three` 0.188.0 (only `webgl2`
+  since r163), `maplibre-gl` 6.23.1, `playcanvas` 2.25.0, `@luma.gl/webgl` 9.4.2, `@babylonjs/core`
+  9.40.0 and `pixi.js` 8.24.0.

@@ -67,6 +67,11 @@ UI scheduling, input, clipboard, accessibility, and application-port work belong
 Broiler.UI and the browser host. Skia compatibility removal belongs to Broiler.HTML;
 Broiler.Graphics has no Skia package to remove.
 
+## WebGL
+
+A WebGL layer for JavaScript and WebAssembly guests is proposed and not started. It has
+its own [architecture](webgl/architecture.md) and [roadmap](webgl/roadmap.md).
+
 ## Release hardening
 
 Before claiming a new preview revision:

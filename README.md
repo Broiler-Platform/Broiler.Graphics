@@ -303,6 +303,7 @@ or endorsed by HTML Renderer or Yantra JS.
 
 - [CI, packages, and releases](docs/packaging.md)
 - [Current roadmap](docs/roadmap.md)
+- WebGL layer (proposal): [architecture](docs/webgl/architecture.md) and [roadmap](docs/webgl/roadmap.md)
 - [Human-review record](HUMAN_REVIEW.md)
 
 ## License

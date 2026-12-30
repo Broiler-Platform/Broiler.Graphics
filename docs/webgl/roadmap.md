@@ -1,0 +1,517 @@
+# WebGL layer: roadmap
+
+**Status: proposal.** No milestone has started. This plan builds the layer that
+[architecture.md](architecture.md) describes. Decisions `D-n` are explained there, and so are the
+measurements this plan refers to. Broiler.Browser and Broiler.HtmlBridge list WebGL as deferred under
+FP-09, and this plan takes up that entry.
+
+- [Overview](#overview)
+- [Decisions the owner has to take](#decisions-the-owner-has-to-take)
+- [Work in other repositories](#work-in-other-repositories)
+- Milestones: [M0](#m0-decisions-probes-and-pins) · [M1](#m1-opengl-es-bindings-in-broilernative) ·
+  [M2](#m2-one-triangle-through-every-layer) · [M3](#m3-the-webgl-1-core) ·
+  [M4](#m4-the-glsl-es-front-end) · [M5](#m5-webgl-1-for-javascript) ·
+  [M6](#m6-the-browser-behind-a-setting) · [M7](#m7-webgl-1-conformance) · [M8](#m8-webgl-2) ·
+  [M9](#m9-webassembly-modules) · [M10](#m10-gpu-presentation-and-platforms) ·
+  [M11](#m11-hardening-and-release) · [Later](#later)
+- [Test lanes](#test-lanes)
+- [Risks](#risks)
+- [Appendix A: every operation and its task](#appendix-a-every-operation-and-its-task)
+- [Appendix B: extensions](#appendix-b-extensions)
+
+**How to read it.** Sizes say how much there is to review, not how long it takes: **S** is one small
+pull request, **M** one substantial or a few small ones, **L** several with a design note first, and
+**XL** has to be split before it starts. There are no dates. A task is done when its last column is
+true and tested. A milestone is done when its exit gate holds. Counts of test pages refer to the
+conformance suite at the revision named in the architecture document.
+
+## Overview
+
+| | Result | Needs | Work in |
+| --- | --- | --- | --- |
+| **M0** | Decisions taken; probes and pinned sources in the repository | | Graphics, Native |
+| **M1** | Every OpenGL ES 3.0 command callable from safe C# | M0 | Native |
+| **M2** | One script draws a triangle on both engines and on two drivers | M1 | Graphics |
+| **M3** | All 137 operations of WebGL 1, from C# | M2 | Graphics |
+| **M4** | Shaders from untrusted sources | M0 | Graphics |
+| **M5** | WebGL 1 from JavaScript, without a browser | M3, U-1 to U-4 | Graphics, JSeal |
+| **M6** | WebGL in Broiler.Browser, behind a setting | M4, M5, U-8 | HtmlBridge, Layout, HTML, Browser |
+| **M7** | WebGL 1 passes the conformance suite | M6 | Graphics, Browser |
+| **M8** | WebGL 2, which current libraries ask for first | M4, M5; M6 to reach pages | Graphics |
+| **M9** | WebAssembly modules draw without JavaScript | M3, U-5, U-6; M4 for foreign modules | Graphics, VM |
+| **M10** | Frames stay on the GPU; Android and Windows | M6 | Graphics |
+| **M11** | Hardened and reviewed; on by default where conformance is shown | M7, U-9 | all |
+
+```mermaid
+flowchart LR
+  M0["M0<br/>decisions"] --> M1["M1<br/>bindings"] --> M2["M2<br/>one triangle"] --> M3["M3<br/>WebGL 1 core"]
+  M3 --> M5["M5<br/>JavaScript"] --> M6["M6<br/>browser"] --> M7["M7<br/>conformance"] --> M11["M11<br/>release"]
+  M0 --> M4["M4<br/>shader front end"] --> M6
+  M4 --> M8["M8<br/>WebGL 2"]
+  M5 --> M8
+  M6 --> M10["M10<br/>GPU, platforms"]
+  M3 --> M9["M9<br/>WebAssembly"]
+  JS["U-1 to U-4<br/>buffers, allowances"] --> M5
+  RAF["U-8<br/>frame time"] --> M6
+  WA["U-5, U-6<br/>imports, caller memory"] --> M9
+  VID["U-9<br/>video"] --> M11
+  M8 -.-> M11
+  M9 -.-> M11
+  M10 -.-> M11
+```
+
+Dotted lines count only if that part is released. The longest way to a page that draws is M0, M1, M2,
+M3, M5, M6.
+
+**WebGL 2 matters more than its place in the list suggests.** The current releases of three.js,
+MapLibre GL, PlayCanvas and luma.gl need `webgl2`. Babylon.js and PixiJS ask for it first and still
+fall back to `webgl`. WebGL 1 has to come first because WebGL 2 contains it, but M8 should not wait for
+the end of M7 (Q-10).
+
+**Three pieces of work can start early:**
+
+- **M4** needs no other milestone's code. It is the largest single piece, so it should start right
+  after M0.
+- **Live surfaces** (M6-1, M6-2, M6-5, M6-6, M6-7 and M6-9) replace the PNG route for the 2D canvas
+  too. They are worth doing even if WebGL is never switched on.
+- **U-1 to U-4** are small, belong to other repositories, and are needed by M5.
+
+**Useful places to stop:**
+
+| After | What works |
+| --- | --- |
+| M2 | Proof that the layers fit together |
+| M5 | Applications can give their *own* scripts 3D graphics, with or without a browser |
+| M6 | People can turn WebGL on. Pages that accept WebGL 1 draw |
+| M8-13 | So do pages that need WebGL 2 |
+| M11 | WebGL is on by default on the systems that pass |
+
+## Decisions the owner has to take
+
+| ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Question | Recommendation | Needed by |
+| --- | --- | --- | --- |
+| **Q-1** | Does the layer live in Broiler.Graphics or in a repository of its own? | Broiler.Graphics (D-12). | M0 |
+| **Q-2** | Broiler's own validator and shader front end, or ANGLE on every platform? | Its own, with ANGLE on Windows and as a test oracle (D-3, D-4). This choice has the largest effect on effort: with ANGLE everywhere, M4 falls away and M3 shrinks. The price is a third-party native library of 6 to 13 MB on platforms that have a driver. For Android no packaged build was found, and the one for `win-arm64` dates from 2023. | M0 |
+| **Q-3** | Who ships ANGLE on Windows? | The application, as it does with image codecs. A Broiler package only once WebGL on Windows is a supported feature. | M2 for tests, M10 to ship |
+| **Q-4** | How does Broiler.Native review 246 generated declarations? | The generator, its input and a sample are the unit of review. The generated file is excluded in `hairs.config.json`, with that reason. | M1 |
+| **Q-5** | Page allowances on the VM: refilled every turn, or a larger lifetime total? | Refilled (U-4). A total only moves the end. | M5 |
+| **Q-6** | May pages read the real GPU name? | Not by default. The privacy test pages that Broiler runs read it. | M6 |
+| **Q-7** | Which systems and GPUs are claimed, who runs the suite on them, and who submits the results to Khronos? | Linux first, with two vendors. Nothing is claimed that nobody runs. If nobody submits, WebGL stays behind the setting. | M7 |
+| **Q-8** | When does milestone WA-6 of the WebAssembly profile start? | Before M9-5. Nothing after that can be tested without it. | M9 |
+| **Q-9** | May pages use the driver inside the application's process by default? | Only after M11, and with a clear statement in the documentation. | M11 |
+| **Q-10** | What comes first after M6: the WebGL 1 list (M7) or WebGL 2 (M8)? | WebGL 2, up to M8-13. Four of the six libraries named above need it. | M6 |
+
+If nobody decides, the recommendation is what the tasks below assume.
+
+## Work in other repositories
+
+Each entry becomes an issue in its repository (M0-5). The last column says what the layer does until
+it is done.
+
+| ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Repository | Work | Done when | Until then |
+| --- | --- | --- | --- | --- |
+| **U-1** | Broiler.VM, JavaScript profile | Describe a buffer or view, and copy a range out of it and into it, on `JsHostRealm`. Known by the engine's own type; no page code runs; charged for the range. Extends JSD-0024 section 12. | 64 bytes cost the same in a 1 KiB and in a 16 MiB buffer; detached, resized, shared and foreign values each have a case | Reads copy the whole buffer. Writes go element by element, so `readPixels` works for small areas only |
+| **U-2** | Broiler.JS | Let a provider see the buffer, offset and length of a typed array and a `DataView`. Today they are partly `internal`. | The provider needs no property of the page's objects | As U-1 |
+| **U-3** | Broiler.JSeal | `IJsBufferViews` with the capability `BufferViews`, in both providers, with shared conformance cases. Adopt the VM's native buffer calls at the same time (JSeal I02 and I04; the pinned VM package already has them). | Pages that replace prototypes, getters or species change nothing | The binding's interim reader (M2-8) |
+| **U-4** | Broiler.VM and Broiler.JSeal | Implement `VmAllowanceMode.Replenishing` as ADR 0007 defines it, and let a JSeal host choose allowances. Look again at one fuel unit per copied byte. | A page runs 10 minutes at 60 turns a second with 2,000 calls and 8 MB of uploads each, and an endless loop is still stopped within one turn | WebGL on the VM is for tests only |
+| **U-5** | Broiler.VM, WebAssembly profile | WA-6: imports, linking and host functions. Already planned there. | As that plan says | M9-5 and what follows wait |
+| **U-6** | Broiler.VM, WebAssembly profile | A host function that sees the caller's memory for the length of the call. The planned channel carries integers only. | A range outside the memory cannot be read or written; nothing can keep the memory after the call | As U-5 |
+| **U-7** | Broiler.VM and Broiler.JSeal | Tell the host that a turn is about to end, on the turn's own thread. | A context bound in one turn can be bound in the next on any driver | Release after every call, about 0.7 µs each |
+| **U-8** | Broiler.HtmlBridge | Give `requestAnimationFrame` callbacks the frame's time instead of 0. | The value fits `performance.now()` and is the same for all callbacks of a frame | Time-based animations stand still |
+| **U-9** | Broiler.HtmlBridge and Broiler.Media | A `<video>` that plays and gives its current frame as pixels: H.264, or VP8 and VP9. Today `canPlayType` answers no, and the only video player runs on Windows and draws straight into a window. | `texture-npot-video.html` and `video-rotation.html` pass. Every other page that uses video skips itself without a codec | WebGL cannot be called conformant, so it stays off by default |
+
+## Milestones
+
+### M0. Decisions, probes and pins
+
+**Goal:** settle what shapes the packages, and make this plan's numbers repeatable.
+
+| ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
+| --- | --- | --- | --- |
+| M0-1 | Go through D-1 to D-12 and Q-1, Q-2 and Q-4. | S | Each says accepted, changed or rejected, by whom and when |
+| M0-2 | Add the probes behind the measurements as `Broiler.Graphics.WebGL.Diagnostic`. The suffix keeps a project from being packed. | M | One command prints the tables and writes JSON |
+| M0-3 | Pin every outside source by revision and SHA-256: interface definitions, `gl.xml`, the conformance suite, ANGLE for tests. | S | A script fetches them, checks them, and fails on a wrong hash |
+| M0-4 | Write the decision record in Broiler.Native for a generated package that serves several platforms (Q-4). | S | Accepted there, next to ADR 0001 |
+| M0-5 | File U-1 to U-9 where they belong, and point FP-09 at this plan. | S | The table above links to the issues |
+| M0-6 | Have a person read the [security table](architecture.md#security). | S | Reviewer, date and changes are recorded |
+
+**Exit gate:** M1 and M2 have no open decision, and the probes have run on one Linux and one Windows
+machine.
+
+### M1. OpenGL ES bindings in Broiler.Native
+
+**Goal:** one package, `Broiler.Native.OpenGLES`, for Linux, Android and ANGLE.
+
+**Order:** M1-2, then M1-1, M1-5 and M1-6. M1-3 and M1-4 do not depend on them.
+
+| ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
+| --- | --- | --- | --- |
+| M1-1 | Write the generator. It reads `gl.xml` and a list of commands, and writes function pointers, constants and methods. The output is checked in. | L | CI runs it again and nothing changes |
+| M1-2 | List the commands: the 246 of ES 3.0, and extension groups with a reason each (robustness, debug output, `EGLImage`, parallel compile, timer queries, indexed draw buffers, clip control). | S | A missing extension is a flag; a missing core command is one error that names them all |
+| M1-3 | Load the driver: by name on Linux and Android, from an absolute folder on Windows. | M | A decoy `libEGL.dll` on the search path is not loaded |
+| M1-4 | Bind EGL by hand, as today: displays (surfaceless, X11, ANGLE), context attributes, sync, images. | M | Contexts are created on Mesa and ANGLE with the same code |
+| M1-5 | Replace the pointers of 120 commands with spans. Where the size depends on state, say so in the signature and prefer the variants that take a size. | L | A project without `AllowUnsafeBlocks` can call everything |
+| M1-6 | Test it: every command resolves, and signatures match `gl.xml` when read by a second, separate reader. | M | The suite runs on Mesa in CI. The system package `libegl1` is enough |
+| M1-7 | Publish a small consumer with Native AOT and trimming. | S | No warnings; it draws a triangle |
+| M1-8 | Inventory, consumer guide, packaging, first preview; pin it here. | M | `Directory.Packages.props` names a published version |
+
+`LinuxOpenGlFunctions` and `AndroidGlesNative` stay for now. The presenters move over in M10.
+
+**Exit gate:** 246 of 246 commands on Mesa and on ANGLE in CI, through a published package.
+
+### M2. One triangle through every layer
+
+**Goal:** a thin version of everything, so that the layers meet before any of them is complete.
+
+**Order:** M2-1 to M2-3, then M2-4 to M2-6, then the binding (M2-7, M2-8) and the demo. The two ANGLE
+lanes can start once M2-2 is done, and should, because they decide how much the oracle is worth.
+
+| ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
+| --- | --- | --- | --- |
+| M2-1 | Add the projects and a test runner, wired into the solution, `eng/run-tests.sh` and the packaging documents. | S | CI builds, tests and packs them |
+| M2-2 | Create a device: find the driver, ask for a robust context, explain every refusal. | M | Each reason to refuse has a test |
+| M2-3 | Turns, and one tracker per thread that the presenters share (D-8). | M | The OpenGL tests still pass; a context and a presenter alternate on one thread |
+| M2-4 | First drawing buffer: colour, depth, stencil, resizing, and a copy with the top row first and straight alpha. | M | An asymmetric picture comes out the right way up |
+| M2-5 | The 25 operations a triangle needs (listed below), each with its errors. | M | Every one has a test for success and one for each error |
+| M2-6 | Trusted shaders only (D-4). | S | A context for untrusted content is refused, and the message says why |
+| M2-7 | First JSeal binding: interface objects, receiver checks, constants. | M | `gl instanceof WebGLRenderingContext`; a method called on a wrong receiver is a `TypeError` |
+| M2-8 | Interim buffer reader over what JSeal has now, behind the interface U-3 will fill. | S | Replacing it changes one class |
+| M2-9 | Run the same tests on ANGLE in CI on Linux. The library is fetched by hash and never packed. | M | Both drivers run on every pull request |
+| M2-10 | Run them on ANGLE over Direct3D 11 in CI on Windows, with the software adapter. This has not been tried. | M | As M2-9, or a written reason why not |
+| M2-11 | A demo that runs a script file and writes a PNG. | S | It is in `src/demos` |
+
+The 25 operations are `getError`, `createShader`, `shaderSource`, `compileShader`,
+`getShaderParameter`, `getShaderInfoLog`, `createProgram`, `attachShader`, `linkProgram`,
+`getProgramParameter`, `getProgramInfoLog`, `useProgram`, `getAttribLocation`, `getUniformLocation`,
+`uniform4f`, `createBuffer`, `bindBuffer`, `bufferData`, `enableVertexAttribArray`,
+`vertexAttribPointer`, `viewport`, `clearColor`, `clear`, `drawArrays` and `readPixels`.
+
+**Exit gate:** one unchanged script gives the same picture on Broiler.JS and the VM, on Mesa and ANGLE.
+Flat areas are equal, and edges differ by at most one step per channel. Creating and disposing 1,000
+contexts leaves nothing behind.
+
+### M3. The WebGL 1 core
+
+**Goal:** everything WebGL 1 can do, from C#, with WebGL's errors. Section numbers refer to the WebGL
+1.0 draft. [Appendix A](#appendix-a-every-operation-and-its-task) lists the operations of each task.
+
+**Order:** M3-1 and M3-3 first. M3-2 and M3-4 to M3-9 can then go on side by side. M3-14 starts with
+the first of them and grows with the rest.
+
+| ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
+| --- | --- | --- | --- |
+| M3-1 | Objects: creating, deleting, deleting while in use, and using an object of another context. | M | Every object type has all four cases |
+| M3-2 | State. The core knows its own state, and `getParameter` answers from a table: name, type, source (own state, driver limit, computed). | L | Every name in the interface definition has a row, and no query of own state reaches the driver |
+| M3-3 | Errors. One flag per code, as in GL. Errors from the layer's own work never reach the page. | S | Debug builds ask the driver after every call and fail on a surprise |
+| M3-4 | Buffers. A buffer is an index buffer or it is not, for life (6.1). New storage is zeroed. | M | Storage that was never written reads as zero |
+| M3-5 | Vertex input and drawing: offsets and strides (6.5), index buffer bounds (6.7), no current program (6.37), textures that are also the target (6.27). | L | Draws beyond the index buffer fail on Mesa too, which stays silent by itself |
+| M3-6 | Textures: allowed formats as a table, sizes in 64 bits, clearing before first use, flipping and premultiplying in managed code, cube maps, compressed data. | XL | Sizes at every limit are computed or refused, never wrapped |
+| M3-7 | Framebuffers and reading: the default framebuffer stands for the drawing buffer; combined depth and stencil (6.8); missing attachments (6.28, 6.29); reading outside (6.11). | L | Each incomplete state has a test |
+| M3-8 | Programs and uniforms. A location belongs to one link of one program. Types and counts are checked against the front end's list. A failed link (6.43). | L | A location from before a new link is refused |
+| M3-9 | Fixed-function state, with WebGL's extra rules for stencil, depth range, constant blending and line width (6.12, 6.14, 6.15, 6.30). | M | Each rule has a case that a plain ES driver accepts and the core refuses |
+| M3-10 | The full drawing buffer: all context attributes, antialiasing, clearing after presenting unless preserved, a smaller size when the wanted one is impossible, the live surface. | L | Each attribute is tested on and off |
+| M3-11 | Losing and restoring a context. The driver's reset status is asked for at the end of a turn. | M | Every operation has its defined answer while the context is lost |
+| M3-12 | The extension registry and the first 12 extensions ([Appendix B](#appendix-b-extensions)). | L | A constant of an extension is refused until the page asks for that extension |
+| M3-13 | Budgets: bytes per context and per page, and the number of contexts. | M | Going over gives `OUT_OF_MEMORY` or loses the oldest context, never a crash |
+| M3-14 | The comparison with ANGLE: random call sequences on both, shortened when they differ, and a list of differences that WebGL allows. | L | It runs every night and keeps what it finds |
+| M3-15 | A table from operation to section to tests. | S | CI fails for an operation without a test for success and one for each defined error |
+
+**M3-6 splits into** the format table with its size arithmetic; uploads from memory with the
+`pixelStorei` settings; clearing before first use; copies from a framebuffer; parameters, mipmaps and
+completeness, with WebGL 1's rules for sizes that are no power of two; compressed formats.
+
+**Exit gate:** M3-15 has no gaps. The nightly comparison has had no unexplained difference for seven
+nights. Calls with only numbers allocate nothing once warm.
+
+### M4. The GLSL ES front end
+
+**Goal:** the driver sees only shaders that Broiler has read, checked and written again.
+
+**Order:** the corpus (M4-10) comes first, because it shows at every step what is still missing. M4-1
+to M4-4 build on each other. Fuzzing (M4-11) starts with the parser.
+
+| ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
+| --- | --- | --- | --- |
+| M4-1 | Source text: allowed characters (6.21), line continuation, length of tokens and names (6.20, 6.23). | S | Every rule has a shader that passes and one that fails |
+| M4-2 | Preprocessor: macros, conditions, `defined` (6.34), `#version`, the place of `#extension` (6.35). | M | Expansion has a limit |
+| M4-3 | Parser and syntax tree. | L | Deep nesting ends in an error message, not in a stack overflow |
+| M4-4 | Types, scopes, precision, built-in functions and variables, overloads, constant expressions. | XL | Every built-in function has a case for each overload and one wrong call |
+| M4-5 | What WebGL 1 forbids: Appendix A of GLSL ES (loops and indexing), reserved prefixes, nested structures (6.22), colliding names (6.41). | M | The two shaders Mesa accepted in the probe are refused |
+| M4-6 | The shader's interface: attributes, uniforms, varyings, what is used, matching the two stages, packing (6.26). | M | It equals what ANGLE reports for the corpus |
+| M4-7 | Output in GLSL ES 3.00: renamed identifiers, clamped indices, initial values (6.32, 6.33, 6.39). | L | Mesa compiles the output for every shader the front end accepts |
+| M4-8 | Extensions in shaders: derivatives, fragment depth, texture level of detail, several draw buffers, `WEBGL_debug_shaders`. | M | They work on Mesa, which lacks one of the driver extensions |
+| M4-9 | Messages in ANGLE's form (`ERROR: 0:1: 'while' : …`). Pages parse them. | S | Line numbers equal ANGLE's for every failing shader of the corpus |
+| M4-10 | A corpus from the pinned suite, with ANGLE's verdicts. | M | It runs without a GPU on every pull request |
+| M4-11 | Fuzzing by changing valid shaders, with limits on time and memory. | M | It runs every night |
+
+**M4-4 splits into** types, conversions and scopes; built-in functions and variables; constant
+expressions; precision.
+
+**Exit gate:** the front end and ANGLE agree on every shader of `conformance/glsl` and
+`conformance/ogles` (457 pages), or the difference is listed with its section. Seven nights of fuzzing
+without a crash, a hang or a broken limit. Together with M3, this allows contexts for untrusted
+content without ANGLE.
+
+### M5. WebGL 1 for JavaScript
+
+**Goal:** the interface a page expects, on both engines, tested without a browser.
+
+**Order:** M5-1 to M5-3 first. M5-4 waits for U-3, and M5-11 for M5-4. The rest can go on side by side.
+
+| ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
+| --- | --- | --- | --- |
+| M5-1 | Generate names, lengths, overloads and constants from the pinned interface definition. The bodies are written by hand. | L | A definition without a body does not compile |
+| M5-2 | WebIDL conversions: numbers, nullable objects, sequences, dictionaries. | M | What throws and what is a GL error follows the definition |
+| M5-3 | Identity and lifetime (D-9). | M | `gl.getParameter(gl.ARRAY_BUFFER_BINDING) === buffer`; dropped objects are deleted in a later turn |
+| M5-4 | Buffers through U-3, for the operations that take a buffer or a list, and for `readPixels`. | M | The cost follows the range |
+| M5-5 | Arrays that WebGL returns, built with constructors taken before page code runs. | S | A page that replaces `Float32Array` changes nothing |
+| M5-6 | Images in `texImage2D` and `texSubImage2D`, through the host interface: `ImageData`, `<img>`, `<canvas>`. Video and `ImageBitmap` are refused by name until the bridge has them. | M | An image that is not origin-clean is a `SecurityError` |
+| M5-7 | Context attributes, and the lost, restored and creation-error events. | M | Preventing the default decides whether a context is restored |
+| M5-8 | Installing on demand. Both interfaces together have 1,712 constant properties. | S | A page that never uses WebGL pays for none of them |
+| M5-9 | Several realms, and disposal in any order. | M | Frames that go away take their contexts along |
+| M5-10 | One shared test suite for both providers. | M | A difference between engines is listed or fixed |
+| M5-11 | A runner for conformance pages without a browser: a small script supplies the few members of `document` and `window` that the suite's harness uses. | L | The first floor is recorded, and it may only rise |
+
+**Exit gate:** the interface equals the definition. The test of U-4 (10 minutes, 2,000 calls and 8 MB
+a turn) passes on both engines. 64 bytes from a 16 MiB buffer cost at most twice as much as from a
+1 KiB buffer.
+
+### M6. The browser, behind a setting
+
+**Goal:** real pages draw, for people who turn it on.
+
+**Order:** two strands. Live surfaces are M6-1, M6-2, M6-5, M6-6, M6-7 and M6-9, in this order. They
+can start now, and the WebRTC roadmap in the Broiler repository needs the same thing for live video
+(RTC-5). WebGL itself is M6-3, M6-4, M6-8, M6-10 and M6-11.
+
+| ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Where | Size | Done when |
+| --- | --- | --- | --- | --- |
+| M6-1 | `ILiveSurface` (D-10), with an implementation over a bitmap. | Graphics | M | A surface says when it has a new frame, and nothing repaints without one |
+| M6-2 | Images whose pixels can be replaced, on every renderer. | Graphics | M | A new frame needs no new image handle |
+| M6-3 | The host supplies WebGL contexts through `DomBridgeSessionOptions`, as it supplies the layout view. A canvas has one kind of context. Pixels of images and whether they are origin-clean come from `ICanvasHost.ImageSource`, which exists. | HtmlBridge | M | Without a supplier, everything is as today |
+| M6-4 | `toDataURL`, `drawImage` and resizing for a canvas with WebGL. | HtmlBridge | M | In the task that drew, they see the picture. Later they see a cleared buffer, unless it is preserved |
+| M6-5 | The render projection carries the surface's identity for hosts that ask for it. Others keep getting the PNG until M6-9. | HtmlBridge | S | For such a host, two frames of one page give the same document |
+| M6-6 | The canvas box paints from its surface, in the CPU renderer and in the render list. | Layout, HTML | M | Size, fit, clipping and opacity work as for an image |
+| M6-7 | If only surfaces changed, repaint without serializing, parsing or laying out. | HTML, Browser | L | Counters in a test stay at zero |
+| M6-8 | End the turn after every task, and use the frame time of U-8. | HtmlBridge | S | Between tasks no context is current; debug builds check it |
+| M6-9 | Move the 2D canvas to surfaces and remove the PNG route. | HtmlBridge, Layout | M | `data-broiler-canvas-bitmap` is gone, and the canvas tests pass |
+| M6-10 | The setting, off by default (D-11). Its text says that the implementation is not conformant yet. Renderer strings follow Q-6. | Browser | S | With it off, `getContext('webgl')` answers `null` as today. Two tests in the Broiler repository already check that |
+| M6-11 | Compare pages with Chromium: a triangle, a textured cube, and one scene each from Babylon.js and PixiJS. | Browser | M | Differences stay within a written tolerance |
+
+**Exit gate:** an animated page of 1280x720 runs without the document being laid out again. Putting a
+finished frame on the page costs at most a fiftieth of the PNG route on the same machine.
+
+### M7. WebGL 1 conformance
+
+**Goal:** all 971 pages of the suite that apply to WebGL 1. Khronos grants no exceptions, so there is
+no list of accepted failures.
+
+**Order:** M7-1 and M7-2 first, the rest side by side.
+
+| ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
+| --- | --- | --- | --- |
+| M7-1 | Run the suite in the browser through `--evaluate-page`, in parts, with a floor per folder that may only rise. The runner for the privacy test pages in the Broiler repository shows how. | L | A pull request that lowers a floor fails |
+| M7-2 | Run everything once and sort the failures: wrong answer, missing browser feature, crash. | S | Every group has an issue. Crashes come first |
+| M7-3 | Shaders: `glsl`, `ogles`. | L | 457 pages pass |
+| M7-4 | `textures`. 48 of its pages need `ImageBitmap` and skip themselves without it. | L | 162 of 164 pages pass; the other two wait for U-9 |
+| M7-5 | Objects, state and drawing: `attribs`, `buffers`, `limits`, `programs`, `reading`, `renderbuffers`, `rendering`, `state`, `uniforms`. | L | 139 pages pass |
+| M7-6 | Context and page: `canvas`, `context`, `misc`, `offscreencanvas`, `typedarrays`. The `offscreencanvas` pages accept that the feature is absent. | M | 75 pages pass |
+| M7-7 | `extensions`, `more` and the WebGL 1 part of `deqp`. | L | 136 pages pass |
+| M7-8 | Real GPUs (Q-7). | M | Reports with driver, revision and result are in the repository |
+| M7-9 | Ten public pages that accept WebGL 1, by hand. | M | Problems have issues or fixes |
+
+**Exit gate:** every page passes but the two that wait for U-9, on the software driver and on GPUs of
+two vendors.
+
+### M8. WebGL 2
+
+**Goal:** the 88 further operations, GLSL ES 3.00, and the 1,977 pages that need them. Section numbers
+refer to the WebGL 2.0 draft.
+
+**Order:** M8-9 is the long one and should start first. M8-1 to M8-7 can go on side by side. M8-13
+needs M6 and M8-1 to M8-10, but not the full lists of pages.
+
+| ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
+| --- | --- | --- | --- |
+| M8-1 | Vertex arrays, instancing, integer attributes (13 operations). | M | 52 pages pass |
+| M8-2 | Copying and reading buffers, indexed binding points (5). | M | 13 pages pass |
+| M8-3 | Textures with fixed storage, 3D and array textures, samplers (14). | XL | 1,339 pages pass. 884 of them upload from 13 kinds of image, so M5-6 decides much of this |
+| M8-4 | Several render targets, multisampling, blits, invalidation (12). | L | 181 pages pass |
+| M8-5 | Unsigned and non-square uniforms, uniform blocks (21). A draw fails if a block's buffer is too small (6.7). | L | 23 pages pass |
+| M8-6 | Queries and sync objects (13). Results never appear within the same frame (6.23, 6.39). | M | 4 pages pass |
+| M8-7 | Transform feedback, and no buffer in two roles at once (10; 6.3). | L | 39 pages pass |
+| M8-8 | Rules that belong to no single family: shader outputs match the target (6.21), samplers match the texture (6.22), primitive restart is always on (6.18), and the rest of section 6. | M | Every subsection has a test |
+| M8-9 | GLSL ES 3.00 in the front end, with `std140` as the only block layout (6.25). | XL | 187 pages pass |
+| M8-10 | The JavaScript binding, with 128 overloads and the `srcOffset` and `length` forms. | M | The interface equals the definition |
+| M8-11 | Extensions of WebGL 2 ([Appendix B](#appendix-b-extensions)). Those that became core disappear from the list. | L | 30 pages pass |
+| M8-12 | The rest of the suite: context, state, the mixed pages of `deqp`, and `wasm`. | L | 109 pages pass |
+| M8-13 | Offer `webgl2` behind the setting. Compare one scene each from three.js, MapLibre GL and PlayCanvas with Chromium. | M | Differences stay within the tolerance of M6-11 |
+
+**M8-3 splits into** fixed storage and its formats; 3D and array textures; samplers and completeness;
+uploads from each kind of image; compressed formats. **M8-9 splits into** syntax, with integers and
+`switch`; layouts and blocks; new built-in functions and samplers; output.
+
+**Exit gate:** a WebGL 2 run of the suite passes on the terms of M7. It has 2,865 pages: the 1,977
+above, and 888 of M7's, run again on a WebGL 2 context. Six pages of `conformance2/wasm` fail wherever
+`WebAssembly` does not exist, so a complete run also needs [L-1](#later).
+
+### M9. WebAssembly modules
+
+**Goal:** a module built from C or Rust draws through the same core, without JavaScript.
+
+**Order:** M9-1 to M9-4 work on a span of bytes and need only M3. M9-5 is the first that waits for U-5
+and U-6.
+
+| ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
+| --- | --- | --- | --- |
+| M9-1 | Write down the import surface: every function with its signature, and what differs from C. | M | It is a document with a version |
+| M9-2 | Object numbers in one table with the objects of JavaScript. | S | A number is never used twice in a context |
+| M9-3 | Generate the argument readers. `gl.xml` says how long most pointed-to data is. | L | Ranges at both ends of memory are right to the byte |
+| M9-4 | Write the odd ones by hand: `glShaderSource` with its table of pointers, and `glGetString` through the module's `malloc`. | M | A shader in several pieces compiles, with lengths and without |
+| M9-5 | Connect to the profile's host functions, with a signature identity for each. | M | An unknown `gl` import fails at verification and is named |
+| M9-6 | The module's life: the host creates the context, calls an exported frame function with the time, and ends the turn. | S | A module without that function is refused with a message |
+| M9-7 | Allowances. Every import is a host call. The default allows one million of them in a lifetime, the maximum 4.3 billion. | S | The 10 minutes of U-4 pass |
+| M9-8 | Test modules in C and Rust, built for the first WebAssembly feature set (`-mcpu=mvp`; `wasm32v1-none` in Rust). The profile refuses bulk memory and sign extension until its WA-8. Source and binary are checked in, and the compiler is pinned. | M | Building again gives the same binary |
+| M9-9 | One scene from both guests. | S | Same pixels, same errors |
+
+Two limits remain and must be documented. The profile gives a module at most 64 MiB of memory, and it
+interprets the code. Large game engines will not run well, whatever this layer does.
+
+**Exit gate:** M9-9 passes. No pointer a module can pass reads or writes outside its memory.
+
+### M10. GPU presentation and platforms
+
+**Goal:** a frame that was drawn on the GPU is shown without a trip through main memory.
+
+**Order:** M10-1 pays off only with M10-2, so they belong together. Android (M10-3) and Windows (M10-4,
+M10-5) do not depend on each other.
+
+| ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
+| --- | --- | --- | --- |
+| M10-1 | Linux: draw into a texture that the presenter can use, through `EGLImage`, with a fence between the two. The contexts share nothing else, so a lost page context leaves the presenter alone. | L | No tearing and no early read; the probe showed the exchange itself works |
+| M10-2 | Compositing: the page is still drawn on the CPU, with the canvas areas left open, and the GPU joins the layers. If something overlaps in a way layers cannot express, copy as before. | XL | Every case gives the picture of the copying route |
+| M10-3 | Android, with the presenter's ES context. Devices without robust buffer access need vertex ranges checked on the CPU, or are refused. | L | Tested on GPUs of two makers |
+| M10-4 | Windows: share ANGLE's texture with the Direct3D 11 device behind Direct2D. | L | A removed device ends as `BDeviceLostException` and recovers |
+| M10-5 | Windows: ship ANGLE as Q-3 decides, with its licence. | M | A clean machine runs the demo |
+| M10-6 | One round of frame callbacks per displayed frame. | M | Latency is measured before and after |
+| M10-7 | Move the presenters to the new bindings, and the Linux one to an ES context. All 22 GL functions it uses exist in ES 3.0. | M | Their tests pass, and Broiler.Native has one set of GL declarations |
+
+**M10-2 splits into** deciding which canvases can be layers; drawing the page with open areas; joining
+the layers on each presenter; falling back; comparing both routes.
+
+The Vulkan presenter keeps copying until it can present by itself (see the
+[Graphics roadmap](../roadmap.md#linux-backends)).
+
+**Exit gate:** on each platform claimed, frames reach the window without being read back, and the
+copying route still passes the same tests.
+
+### M11. Hardening and release
+
+**Goal:** something that may meet the open web.
+
+**Order:** M11-1 can start with M3 and M4. M11-8 and M11-9 come last. Everything else can be released
+without them, with the setting off by default.
+
+| ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
+| --- | --- | --- | --- |
+| M11-1 | Fuzz three surfaces all the time: shaders, call sequences, sizes. Keep what they find. | M | Two weeks without a new finding |
+| M11-2 | Watch GPU time with a fence at the end of each turn. A context that goes over is lost, and its page gets no new one until it is loaded again. | L | A shader that never ends does not stop the application |
+| M11-3 | A list of known bad drivers and their remedies, as data. | M | Every entry names driver, versions and the test that shows the fault |
+| M11-4 | Speed: drop calls that change nothing, keep compiled programs per driver, compile in parallel. | L | Measured on the pages of M6-11 and M8-13, before and after |
+| M11-5 | Long runs: an hour of animation, 10,000 contexts, pausing and resuming on Android. | M | Memory and handles stay level |
+| M11-6 | Documents: a guide for hosts, limits, a support table, and the statement about the driver inside the process. | M | A host can turn WebGL on by following the guide alone |
+| M11-7 | A security review by a person, `HUMAN_REVIEW.md`, third-party notices. | L | The reviewed revision is the released one |
+| M11-8 | Submit the results to Khronos (Q-7). Its rules say that an implementer does not judge its own conformance. | M | Khronos has accepted them |
+| M11-9 | Turn WebGL on by default, one system at a time (Q-9). | S | The support table names system, vendors and suite revision |
+
+**Exit gate:** M11-7 names no open serious finding, and the support table claims only what a lane
+shows.
+
+### Later
+
+These are not planned here. They are listed because something above refers to them.
+
+| ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Item | Why it waits |
+| --- | --- | --- |
+| **L-1** | The JavaScript API for WebAssembly. Emscripten output needs it. | It belongs to the bridge and JSeal. Its hard part is one memory that both engines see, which the WebAssembly profile's roadmap calls its "largest unpriced risk" |
+| **L-2** | `OffscreenCanvas` and WebGL in workers. | On the VM, JSeal does not offer worker realms yet |
+| **L-3** | GL on its own thread, then in its own process. | The core marks every call that waits for the driver, so this can come later. It is the real answer to Q-9 |
+| **L-4** | Use the browser's own WebGL when Broiler itself runs inside a browser. | Fits below the same core, in place of Broiler.Native |
+| **L-5** | macOS, WebGPU, WebXR. | Broiler.Graphics has no macOS backend; the others are projects of their own |
+
+## Test lanes
+
+| Lane | Runs on | When | Since |
+| --- | --- | --- | --- |
+| Core, binding and front end | Linux, Mesa software driver, both engines | Every pull request | M2 |
+| Oracle | Linux, ANGLE over Mesa on a virtual display | Every pull request; long comparison at night | M2 |
+| Windows | ANGLE over Direct3D 11, software adapter | Every pull request | M2, if M2-10 succeeds |
+| Shader corpus | Anywhere, no GPU | Every pull request | M4 |
+| Conformance without a browser | Linux | Every night, in parts | M5 |
+| Conformance in the browser | Linux | Every night, in parts | M7, with WebGL 2 from M8 |
+| Fuzzing and long runs | Linux | Every night | M4 |
+| Android | Emulator, then devices | Weekly | M10 |
+| Real GPUs | Machines of Q-7 | Before a claim or a release | M7 |
+
+A skipped test counts as a gap, not as a pass. `BROILER_REQUIRE_OPENGL=1` already makes the OpenGL
+tests fail instead of skipping, and the new lanes use it too.
+
+## Risks
+
+| ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Risk | Sign | Answer |
+| --- | --- | --- | --- |
+| **R-1** | The front end (M4) grows past what one project can carry. | M4-4 keeps splitting; differences with ANGLE stop falling | Return to Q-2. Linux on ANGLE stays possible at every point, because the device chooses the front end |
+| **R-2** | WA-6 does not start, and M9 waits. | No issue in progress when M5 is done | M9 is on no other milestone's path. Ship without it |
+| **R-3** | The VM's allowances stay as they are. | U-4 is open when M5 starts | Broiler.JS is the engine pages use, so M6 to M8 go on. WebGL on the VM stays a test |
+| **R-4** | The frame path crosses five repositories and stalls. | M6-5 is merged and M6-6 is not | Each step keeps the PNG route working until M6-9 removes it |
+| **R-5** | A driver bug becomes a hole in the application. | Fuzzing or a public report | Off by default until M11, limits and driver list there, a process of its own in L-3 |
+| **R-6** | Conformance cannot be claimed: nobody runs real GPUs, or video (U-9) does not come. | Q-7 has no names when M6 ends | WebGL stays behind the setting. Everything else can be released |
+| **R-7** | Human review cannot follow. In Broiler.Native 878 of 1,008 units are already waiting. | Generated files show up as unreviewed units | Q-4: review the generator, not its output |
+| **R-8** | The ANGLE package for tests changes or disappears. | The hash check fails | It is pinned by hash, and a copy belongs to the test assets, not to a release |
+| **R-9** | WebGL makes users easier to recognise. | The privacy test pages report new values | Q-6, and masked limits if that is not enough |
+
+## Appendix A: every operation and its task
+
+WebGL 1 has 137 operations on its context and WebGL 2 adds 88. Each appears once. The lists were
+checked against the pinned interface definitions.
+
+| Task&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | WebGL 1 operations |
+| --- | --- |
+| M3-1 (18) | `create`, `delete` and `is` for `Buffer`, `Framebuffer`, `Program`, `Renderbuffer`, `Shader`, `Texture` |
+| M3-2 (8) | `disable`, `enable`, `finish`, `flush`, `getParameter`, `hint`, `isEnabled`, `pixelStorei` |
+| M3-3 (1) | `getError` |
+| M3-4 (4) | `bindBuffer`, `bufferData`, `bufferSubData`, `getBufferParameter` |
+| M3-5 (15) | `disableVertexAttribArray`, `drawArrays`, `drawElements`, `enableVertexAttribArray`, `getVertexAttrib`, `getVertexAttribOffset`, `vertexAttrib1f` to `4f`, `vertexAttrib1fv` to `4fv`, `vertexAttribPointer` |
+| M3-6 (12) | `activeTexture`, `bindTexture`, `compressedTexImage2D`, `compressedTexSubImage2D`, `copyTexImage2D`, `copyTexSubImage2D`, `generateMipmap`, `getTexParameter`, `texImage2D`, `texParameterf`, `texParameteri`, `texSubImage2D` |
+| M3-7 (10) | `bindFramebuffer`, `bindRenderbuffer`, `checkFramebufferStatus`, `clear`, `framebufferRenderbuffer`, `framebufferTexture2D`, `getFramebufferAttachmentParameter`, `getRenderbufferParameter`, `readPixels`, `renderbufferStorage` |
+| M3-8 (39) | `attachShader`, `bindAttribLocation`, `compileShader`, `detachShader`, `getActiveAttrib`, `getActiveUniform`, `getAttachedShaders`, `getAttribLocation`, `getProgramInfoLog`, `getProgramParameter`, `getShaderInfoLog`, `getShaderParameter`, `getShaderPrecisionFormat`, `getShaderSource`, `getUniform`, `getUniformLocation`, `linkProgram`, `shaderSource`, `useProgram`, `validateProgram`; `uniform1` to `uniform4` with `f`, `i`, `fv`, `iv`; `uniformMatrix2fv` to `4fv` |
+| M3-9 (25) | `blendColor`, `blendEquation`, `blendEquationSeparate`, `blendFunc`, `blendFuncSeparate`, `clearColor`, `clearDepth`, `clearStencil`, `colorMask`, `cullFace`, `depthFunc`, `depthMask`, `depthRange`, `frontFace`, `lineWidth`, `polygonOffset`, `sampleCoverage`, `scissor`, `stencilFunc`, `stencilFuncSeparate`, `stencilMask`, `stencilMaskSeparate`, `stencilOp`, `stencilOpSeparate`, `viewport` |
+| M3-10 (2) | `drawingBufferStorage`, `getContextAttributes` |
+| M3-11 (1) | `isContextLost` |
+| M3-12 (2) | `getExtension`, `getSupportedExtensions` |
+
+| Task&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | WebGL 2 operations |
+| --- | --- |
+| M8-1 (13) | `create`, `delete`, `is` and `bind` for `VertexArray`; `drawArraysInstanced`, `drawElementsInstanced`, `drawRangeElements`, `vertexAttribDivisor`, `vertexAttribI4i`, `vertexAttribI4iv`, `vertexAttribI4ui`, `vertexAttribI4uiv`, `vertexAttribIPointer` |
+| M8-2 (5) | `bindBufferBase`, `bindBufferRange`, `copyBufferSubData`, `getBufferSubData`, `getIndexedParameter` |
+| M8-3 (14) | `create`, `delete`, `is` and `bind` for `Sampler`; `compressedTexImage3D`, `compressedTexSubImage3D`, `copyTexSubImage3D`, `getSamplerParameter`, `samplerParameterf`, `samplerParameteri`, `texImage3D`, `texStorage2D`, `texStorage3D`, `texSubImage3D` |
+| M8-4 (12) | `blitFramebuffer`, `clearBufferfi`, `clearBufferfv`, `clearBufferiv`, `clearBufferuiv`, `drawBuffers`, `framebufferTextureLayer`, `getInternalformatParameter`, `invalidateFramebuffer`, `invalidateSubFramebuffer`, `readBuffer`, `renderbufferStorageMultisample` |
+| M8-5 (21) | `uniform1` to `uniform4` with `ui` and `uiv`; the six non-square `uniformMatrix…fv`; `getActiveUniformBlockName`, `getActiveUniformBlockParameter`, `getActiveUniforms`, `getFragDataLocation`, `getUniformBlockIndex`, `getUniformIndices`, `uniformBlockBinding` |
+| M8-6 (13) | `create`, `delete`, `is`, `begin` and `end` for `Query`; `clientWaitSync`, `deleteSync`, `fenceSync`, `getQuery`, `getQueryParameter`, `getSyncParameter`, `isSync`, `waitSync` |
+| M8-7 (10) | `create`, `delete`, `is`, `bind`, `begin`, `end`, `pause` and `resume` for `TransformFeedback`; `getTransformFeedbackVarying`, `transformFeedbackVaryings` |
+
+## Appendix B: extensions
+
+The Khronos registry has 57 extensions at the pinned revision: 18 ratified, 36 approved by the
+community and 3 drafts. An extension is offered only if the driver has what it needs, a test covers it
+and its pages in the suite pass. A page never sees one by accident.
+
+| Task | Extensions |
+| --- | --- |
+| M3-12, the first 12 | `ANGLE_instanced_arrays`, `EXT_blend_minmax`, `EXT_texture_filter_anisotropic`, `OES_element_index_uint`, `OES_texture_float`, `OES_texture_float_linear`, `OES_texture_half_float`, `OES_texture_half_float_linear`, `OES_vertex_array_object`, `WEBGL_compressed_texture_s3tc`, `WEBGL_depth_texture`, `WEBGL_lose_context` |
+| M4-8, in shaders | `EXT_frag_depth`, `EXT_shader_texture_lod`, `OES_standard_derivatives`, `WEBGL_debug_shaders`, `WEBGL_draw_buffers` |
+| M6-10, as Q-6 decides | `WEBGL_debug_renderer_info` |
+| M8-11, common ones | `EXT_color_buffer_float`, `EXT_color_buffer_half_float`, `EXT_disjoint_timer_query_webgl2`, `EXT_float_blend`, `EXT_texture_compression_bptc`, `EXT_texture_compression_rgtc`, `EXT_texture_norm16`, `KHR_parallel_shader_compile`, `OES_draw_buffers_indexed`, `WEBGL_color_buffer_float`, `WEBGL_compressed_texture_astc`, `WEBGL_compressed_texture_etc`, `WEBGL_compressed_texture_s3tc_srgb`, `WEBGL_multi_draw` |
+
+The first three rows are all 18 ratified extensions. The rest of the registry is taken up when a page
+needs it.
