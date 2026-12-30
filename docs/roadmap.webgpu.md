@@ -1,11 +1,12 @@
 # WebGPU roadmap
 
-**Status, 2026-12-30: proposal.** Two things of what is described here exist: the empty projects with the
-test that guards them ([WG-C01](roadmap.webgpu.slices.md#wg-c01)), and the pinned conformance suite, which
-both script engines load ([WG-Q01](roadmap.webgpu.slices.md#wg-q01)). Two [decisions](#decisions-to-take)
-have been taken, on where the code lives and on the revision of the specification. The others are open, and
-no person has reviewed the plan. It was drafted with AI assistance, after reading the repositories it names
-and measuring what it relies on ([Appendix A](#appendix-a-measurements)).
+**Status, 2026-12-30: proposal, with the first parts built.** There are the projects with the test that
+guards them ([WG-C01](roadmap.webgpu.slices.md#wg-c01)), the pinned conformance suite, which both script
+engines load ([WG-Q01](roadmap.webgpu.slices.md#wg-q01)), and the object model of the core
+([WG-C02](roadmap.webgpu.slices.md#wg-c02)). Two [decisions](#decisions-to-take) have been taken, on where
+the code lives and on the revision of the specification. The others are open, and no person has reviewed the
+plan. It was drafted with AI assistance, after reading the repositories it names and measuring what it
+relies on ([Appendix A](#appendix-a-measurements)).
 
 The plan is one WebGPU implementation, written in C#, between Broiler.Native and the code that wants a
 GPU: JavaScript through Broiler.JSeal, and WebAssembly modules through the WebAssembly profile of
@@ -606,7 +607,7 @@ The first four help Broiler even if WebGPU is never finished.
 5. **[WG-C01](roadmap.webgpu.slices.md#wg-c01)**: the empty projects and their architecture test. Done.
 6. **[WG-Q01](roadmap.webgpu.slices.md#wg-q01)**: the pins, and the suite loading on both engines. Done.
 7. **[WG-N01](roadmap.webgpu.slices.md#wg-n01)**, Native: the record for a Vulkan package.
-8. **[WG-C02](roadmap.webgpu.slices.md#wg-c02)**: the object model.
+8. **[WG-C02](roadmap.webgpu.slices.md#wg-c02)**: the object model. Done.
 9. **[WG-C04](roadmap.webgpu.slices.md#wg-c04)**: limits, features and formats as generated tables.
 10. **[WG-S01](roadmap.webgpu.slices.md#wg-s01)**: the WGSL tokenizer. From here the core and the compiler
     can go on side by side.
@@ -682,7 +683,7 @@ agree.
 | The specification moves | It is a living draft. The last commit to it was two days before this plan. | Pins, and a slice that moves them |
 | Broiler.Native wants an assurance note on every declaration | Vulkan alone brings an estimated 130 functions, and structures to match | A generator writes the declarations with their notes; a test checks every size and offset. Reviewing them still takes a person. |
 | DXIL is LLVM bitcode with few descriptions | It is the largest unknown in M7 | A trial first (WG-D01). If it fails, HLSL through `d3dcompiler_47.dll` remains, with its limits. Vulkan already covers most Windows machines with a graphics card. |
-| The garbage collector decides when GPU memory is freed | A dropped texture is a few bytes to .NET and many megabytes to the card | `destroy()`, memory pressure, a cap per page (WG-C02, WG-Q05) |
+| The garbage collector decides when GPU memory is freed | A dropped texture is a few bytes to .NET and many megabytes to the card | `destroy()`, collections that the device asks for when it holds much more than before, a cap per page (WG-C02, WG-Q05) |
 | Calls from script are not free | 0.25 to 0.35 µs on Broiler.JS, 0.5 to 1 µs on the VM | Fine for thousands per frame. WG-J11 keeps the binding from adding garbage to that. |
 | Nobody reviews it | Broiler's own rule asks for a person's review before a release | WG-Q09, and slices small enough to read |
 
@@ -736,6 +737,7 @@ WG-Q01 and WG-Q07 turn the ones that matter into repeatable checks.
 | A compute shader of 133 SPIR-V words written by hand in C#, run through `libvulkan.so.1` with no package | Correct for all 1,024 elements; `spirv-val` accepts it |
 | Mesa's software driver from Ubuntu's own packages (25.2.8) | Vulkan 1.4.318. Meets the 22 limits compared with WebGPU's defaults, and has every feature WG-V01 asks for. |
 | Turning the suite into JavaScript with TypeScript alone | 1,030 files, 9 MiB, 8 s. What came out is counted under [How progress is proven](#how-progress-is-proven), the cases with Node.js. |
+| An 8 MB texture per frame, 60 frames a second, 200 MB of script heap. How to tell the garbage collector? | `GC.AddMemoryPressure` costs 15 full collections a second and 18% of a core, even if every texture is destroyed in time. Counting growth (WG-C02) costs nothing then, and 7 collections and 9% if they are dropped. |
 | A canvas to the painter as a PNG data URL, 640×360 | 64 ms to encode, 7 ms to decode |
 | The same, 1280×720 | 73 ms to encode, 21 ms to decode. Copying the pixels takes 0.3 ms. |
 | The same, 1920×1080 | 150 ms to encode, 47 ms to decode. Copying the pixels takes 0.4 ms. |

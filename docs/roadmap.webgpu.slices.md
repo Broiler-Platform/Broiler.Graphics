@@ -55,11 +55,13 @@ named beside them.
 
 *M1 · M · Broiler.Graphics · needs WG-C01*
 
+**Status:** Done on 2026-12-30.
+
 - **Work:** Build `GpuInstance`, `GpuAdapter`, `GpuDevice` and `GpuQueue`, and the base that all device
   objects share: label, device, valid or invalid, destroyed or not. An invalid object can still be passed
-  around. What is built from it is invalid too, and it never becomes valid again. A submission keeps what
-  it uses until the GPU is done. A finalizer only puts a number on a list that the device works off later.
-  Buffers and textures tell the garbage collector how much memory they hold.
+  around. What is built from it is invalid too, and it never becomes valid again. A submission keeps what it
+  uses until the GPU is done. A finalizer only leaves a note, which the device works off later. Buffers and
+  textures count for the memory they hold, and when that has grown enough, the device asks for a collection.
 - **Accept:** Shown with object kinds made for the test: what is built from an invalid object is invalid,
   and an object of another device is refused. An object destroyed while a submission uses it goes away after
   that submission, with a queue that the test advances by hand. A loop that drops 100,000 objects keeps the
@@ -74,7 +76,9 @@ named beside them.
 - **Work:** Define the command stream: fixed-size records in pooled memory, a table of the objects they
   name, and for each pass a list of what is used and how. Define what a backend offers: adapters, devices,
   creating and releasing each kind of resource, submitting streams for a serial number, and the last serial
-  the GPU has finished. Write down what the core has already checked, so that no backend checks it again.
+  the GPU has finished. Write down what the core has already checked, so that no backend checks it again. If
+  creating something fails for want of memory, the core has dropped objects collected, waits for them to go
+  back, and tries once more before it reports an error.
 - **Accept:** Tests compare streams through a text dump. Recording 10,000 commands allocates nothing once
   the pools are warm. A test backend can replay every kind of command. The contract names no platform type.
 
@@ -211,9 +215,10 @@ named beside them.
 
 *M1 · S · Broiler.Graphics · needs WG-C02*
 
-- **Work:** Define what a host implements: run this action on the page's thread, in order. Count
-  outstanding results in two kinds, those that will come and those that may never come (`device.lost`), so
-  that a host can tell whether to wait.
+- **Work:** Define what a host implements: run this action on the page's thread, in order. Count outstanding
+  results in two kinds, those that will come and those that may never come (`device.lost`), so that a host
+  can tell whether to wait. A finalizer that leaves the first note has the host call back as well, so that a
+  page that has stopped using WebGPU gives back what it dropped.
 - **Accept:** Results that are ready together arrive in one call. A host that is shutting down gets no more
   calls. With only results of the second kind outstanding, the number of expected ones is zero.
 

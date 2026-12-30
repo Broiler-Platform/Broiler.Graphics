@@ -70,8 +70,8 @@ Broiler.Graphics has no Skia package to remove.
 ## WebGPU
 
 [A plan](roadmap.webgpu.md) for a WebGPU implementation in this repository, in packages of its own, with
-its tasks in [roadmap.webgpu.slices.md](roadmap.webgpu.slices.md). It is a proposal. That the code lives
-here has been decided; the other decisions are open. So far the packages are empty projects.
+its tasks in [roadmap.webgpu.slices.md](roadmap.webgpu.slices.md). It is a proposal, and most of its
+decisions are open. The first parts are built: the projects, and the object model of the core.
 
 Today's packages would change in two places:
 

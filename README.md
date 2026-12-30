@@ -212,8 +212,8 @@ Directory.Packages.props central package dependency versions
 NuGet.config             hermetic NuGet.org configuration
 ```
 
-The `Broiler.Graphics.WebGpu*` projects belong to the [WebGPU roadmap](docs/roadmap.webgpu.md). They are
-empty so far, and not published.
+The `Broiler.Graphics.WebGpu*` projects belong to the [WebGPU roadmap](docs/roadmap.webgpu.md). They are at
+their beginning, and not published.
 
 External dependencies (`Broiler.Media.*`, `Broiler.Input.*`, `Broiler.Native.*`, and `Broiler.JSeal.*` for
 tests) are managed centrally in `Directory.Packages.props` and resolved directly from NuGet.org.

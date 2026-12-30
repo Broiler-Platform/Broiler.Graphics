@@ -22,7 +22,7 @@
     <!-- The browser interop is platform-gated, so the library builds without a
          browser-wasm RID under every configuration. -->
     <Project Path="src/Broiler.Graphics.WebAssembly/Broiler.Graphics.WebAssembly.csproj" />
-    <!-- WebGPU (docs/roadmap.webgpu.md): empty so far and not packable. They build everywhere, the backends too:
+    <!-- WebGPU (docs/roadmap.webgpu.md): at its beginning, and not packable. They build everywhere, the backends too:
          what those need of a system comes from Broiler.Native at run time. -->
     <Project Path="src/Broiler.Graphics.WebGpu/Broiler.Graphics.WebGpu.csproj" />
     <Project Path="src/Broiler.Graphics.WebGpu.Wgsl/Broiler.Graphics.WebGpu.Wgsl.csproj" />

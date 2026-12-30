@@ -18,6 +18,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The test runner makes object kinds of its own, and looks into the books of a device. -->
+    <InternalsVisibleTo Include="Broiler.Graphics.WebGpu.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Broiler.Graphics.WebGpu.Wgsl\Broiler.Graphics.WebGpu.Wgsl.csproj" />
   </ItemGroup>
 
