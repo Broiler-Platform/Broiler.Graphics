@@ -14,7 +14,7 @@ internal static class ArchitectureTests
 {
     private const string Core = "Broiler.Graphics.WebGpu";
 
-    /// <summary>The packages of WebGPU and what each may reference. Whoever needs another name here is taking a decision.</summary>
+    /// <summary>The packages of WebGPU and what each may reference. A new name is a decision, so it takes a change here that a reviewer sees.</summary>
     private static readonly Dictionary<string, Allowance> WebGpuPackages = new()
     {
         [Core + ".Wgsl"] = new(),
@@ -29,13 +29,10 @@ internal static class ArchitectureTests
         },
     };
 
-    /// <summary>What a backend may load. All of it belongs to the system or to the driver of the graphics card.</summary>
-    private static readonly string[] SystemLibraries = ["libvulkan.so.1", "vulkan-1.dll", "d3d12.dll", "dxgi.dll", "d3d11.dll"];
-
     /// <param name="References">What the project file may reference.</param>
     private sealed record Allowance(params string[] References)
     {
-        /// <summary>Whether it may contain unsafe code and load libraries of the system.</summary>
+        /// <summary>Whether it may contain unsafe code.</summary>
         public bool IsBackend { get; init; }
 
         /// <summary>What the packages among the references reference in turn.</summary>
@@ -102,8 +99,7 @@ internal static class ArchitectureTests
             copy => copy.AddPackage(Core + ".Metal"),
             $"{Core}.Metal is not in the table of this test.");
 
-        tests.Add(("a backend may load what belongs to the system, and nothing else may be loaded", NativeLibrariesAreTheSystems));
-        tests.Add(("compiled code gives away the libraries it loads and that it may be unsafe", CompiledCodeIsReadCorrectly));
+        tests.Add(("found when compiled: unsafe code, an import and a library that is loaded", CompiledViolationsAreFound));
     }
 
     private static void PackagesKeepToTheRules()
@@ -114,32 +110,26 @@ internal static class ArchitectureTests
         AssertViolations([], [.. Judge(Repository.ReadPackages(Repository.FindRoot())), .. assemblies.SelectMany(Judge)]);
     }
 
-    private static void NativeLibrariesAreTheSystems()
+    private static void CompiledViolationsAreFound()
     {
-        AssertViolations([], Judge(new AssemblyFacts(Core + ".Vulkan", AllowsUnsafe: true, ["libvulkan.so.1", "vulkan-1.dll"])));
-        AssertViolations([$"{Core}.Vulkan loads libdawn.so."], Judge(new AssemblyFacts(Core + ".Vulkan", AllowsUnsafe: true, ["libdawn.so", "libvulkan.so.1"])));
-        AssertViolations([$"{Core} loads vulkan-1.dll.", $"{Core} was compiled with unsafe code allowed."],
-            Judge(new AssemblyFacts(Core, AllowsUnsafe: true, ["vulkan-1.dll"])));
+        // This assembly holds all three, see PlantedCode and the project file. Here it stands in for a package.
+        AssemblyFacts planted = Repository.ReadAssembly(typeof(PlantedCode).Assembly.Location);
+        string[] native =
+        [
+            "imports from planted. Broiler.Native is the place for that.",
+            "loads native libraries itself. Broiler.Native is the place for that.",
+        ];
+        AssertViolations([.. native.Select(static text => $"{Core} {text}"), $"{Core} was compiled with unsafe code allowed."], Judge(planted with { Name = Core }));
+        AssertViolations(native.Select(static text => $"{Core}.Vulkan {text}"), Judge(planted with { Name = Core + ".Vulkan" }));
     }
 
-    private static void CompiledCodeIsReadCorrectly()
-    {
-        AssemblyFacts facts = Repository.ReadAssembly(typeof(PlantedCode).Assembly.Location);
-        AssertViolations([PlantedCode.Imported, PlantedCode.Loaded], facts.NativeLibraries.Where(static name => name.Contains("planted", StringComparison.Ordinal)));
-        if (!facts.AllowsUnsafe)
-            throw new InvalidOperationException("These tests are compiled with unsafe code allowed, and it was not seen.");
-    }
-
-    /// <summary>What this assembly holds only to be found. None of it is ever called.</summary>
+    /// <summary>Code that is here only to be found. None of it is ever called.</summary>
     private static class PlantedCode
     {
-        public const string Imported = "planted-import";
-        public const string Loaded = "runtimes/any/libplanted.so.1";
-
-        [DllImport(Imported)]
+        [DllImport("planted")]
         public static extern void Import();
 
-        public static bool Load() => NativeLibrary.TryLoad(Loaded, out _);
+        public static nint Load() => NativeLibrary.Load("planted");
     }
 
     /// <summary>The rules that the packages break, in words.</summary>
@@ -180,10 +170,12 @@ internal static class ArchitectureTests
 
     private static IEnumerable<string> Judge(AssemblyFacts assembly)
     {
-        bool isBackend = WebGpuPackages[assembly.Name].IsBackend;
-        foreach (string library in assembly.NativeLibraries.Except(isBackend ? SystemLibraries : [], StringComparer.OrdinalIgnoreCase))
-            yield return $"{assembly.Name} loads {library}.";
-        if (assembly.AllowsUnsafe && !isBackend)
+        // Decision 0001 of Broiler.Native: what is imported from the system is declared there and nowhere else.
+        foreach (string library in assembly.ImportsFrom)
+            yield return $"{assembly.Name} imports from {library}. Broiler.Native is the place for that.";
+        if (assembly.LoadsLibraries)
+            yield return $"{assembly.Name} loads native libraries itself. Broiler.Native is the place for that.";
+        if (assembly.AllowsUnsafe && !WebGpuPackages[assembly.Name].IsBackend)
             yield return $"{assembly.Name} was compiled with unsafe code allowed.";
     }
 
@@ -212,9 +204,9 @@ internal static class ArchitectureTests
     {
         string[] wanted = [.. expected.Order(StringComparer.Ordinal)], found = [.. actual.Order(StringComparer.Ordinal)];
         if (!wanted.SequenceEqual(found))
-            throw new InvalidOperationException($"expected {Show(wanted)}{Environment.NewLine}but found {Show(found)}");
+            throw new InvalidOperationException($"expected{Show(wanted)}{Environment.NewLine}but found{Show(found)}");
 
         static string Show(string[] violations) =>
-            violations.Length == 0 ? "nothing" : string.Concat(violations.Select(static violation => $"{Environment.NewLine}  {violation}"));
+            violations.Length == 0 ? " nothing" : string.Concat(violations.Select(static violation => $"{Environment.NewLine}  {violation}"));
     }
 }

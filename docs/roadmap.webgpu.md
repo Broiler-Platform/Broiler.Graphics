@@ -86,7 +86,9 @@ Tables generated from the W3C specifications carry the W3C notice, and what is g
 `webgpu.h` carries its BSD notice. Each notice lands in `THIRD_PARTY_NOTICES.md` in the change that
 brings the table.
 
-A test enforces the first two paragraphs ([WG-C01](roadmap.webgpu.slices.md#wg-c01)).
+A test holds the packages to the first two paragraphs ([WG-C01](roadmap.webgpu.slices.md#wg-c01)). They load
+no native library themselves, because that is for Broiler.Native to do. Its Vulkan package is held to the
+list above once it exists ([WG-V01](roadmap.webgpu.slices.md#wg-v01)).
 
 ### Other rules
 
@@ -409,8 +411,8 @@ Done when:
 - decisions 2, 3 and 12 have an answer from the owner;
 - the empty projects build and test on Windows and Linux, a release still contains the seven packages it
   contains today, and the architecture test fails for each planted violation: a third-party package, a core
-  that references a backend, one of today's packages that references WebGPU, a library that is not on the
-  list;
+  that references a backend, one of today's packages that references WebGPU, a package that loads a native
+  library itself;
 - both engines load every file of the pinned suite in CI, 700 files with 3,301 tests; and
 - the WebAssembly profile's plan for WA-6 names what WebGPU needs, or records why it refuses.
 

@@ -5,9 +5,9 @@ using System.Linq;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
+using System.Runtime.InteropServices;
 using System.Security;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 namespace Broiler.Graphics.WebGpu.Tests;
@@ -21,11 +21,12 @@ internal sealed record PackageFacts(string Name, bool IsInSolution, bool IsPacka
 
 /// <summary>What a compiled assembly shows.</summary>
 /// <param name="AllowsUnsafe">Whether it was compiled with unsafe code allowed.</param>
-/// <param name="NativeLibraries">The native libraries it names, to import from them or to load them itself.</param>
-internal sealed record AssemblyFacts(string Name, bool AllowsUnsafe, IReadOnlyList<string> NativeLibraries);
+/// <param name="LoadsLibraries">Whether it uses <see cref="NativeLibrary"/>, by which code loads a native library itself.</param>
+/// <param name="ImportsFrom">The native libraries whose functions it declares.</param>
+internal sealed record AssemblyFacts(string Name, bool AllowsUnsafe, bool LoadsLibraries, IReadOnlyList<string> ImportsFrom);
 
 /// <summary>Reads what the architecture test judges.</summary>
-internal static partial class Repository
+internal static class Repository
 {
     private const string Solution = "Broiler.Graphics.slnx";
 
@@ -127,34 +128,15 @@ internal static partial class Repository
     {
         using var file = new PEReader(File.OpenRead(path));
         MetadataReader metadata = file.GetMetadataReader();
-        var libraries = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> types = [.. metadata.TypeReferences.Select(type => metadata.GetString(metadata.GetTypeReference(type).Name))];
 
-        // An imported function names its library in the metadata.
-        for (int row = 1; row <= metadata.GetTableRowCount(TableIndex.ModuleRef); row++)
-            libraries.Add(metadata.GetString(metadata.GetModuleReference(MetadataTokens.ModuleReferenceHandle(row)).Name));
-
-        // Code that loads a library itself has the name in a string.
-        if (metadata.GetHeapSize(HeapIndex.UserString) > 1)
-        {
-            for (UserStringHandle text = MetadataTokens.UserStringHandle(1); !text.IsNil; text = metadata.GetNextHandle(text))
-            {
-                string value = metadata.GetUserString(text);
-                if (NativeLibraryName().IsMatch(value))
-                    libraries.Add(value);
-            }
-        }
-
-        // The compiler marks a module like this as soon as unsafe code is allowed in it, used or not.
-        bool allowsUnsafe = metadata.GetModuleDefinition().GetCustomAttributes()
-            .Select(attribute => metadata.GetCustomAttribute(attribute).Constructor)
-            .Where(static constructor => constructor.Kind == HandleKind.MemberReference)
-            .Select(constructor => metadata.GetMemberReference((MemberReferenceHandle)constructor).Parent)
-            .Where(static type => type.Kind == HandleKind.TypeReference)
-            .Any(type => metadata.GetString(metadata.GetTypeReference((TypeReferenceHandle)type).Name) == nameof(UnverifiableCodeAttribute));
-
-        return new AssemblyFacts(metadata.GetString(metadata.GetAssemblyDefinition().Name), allowsUnsafe, [.. libraries]);
+        return new AssemblyFacts(
+            metadata.GetString(metadata.GetAssemblyDefinition().Name),
+            // The compiler marks a module with this attribute as soon as unsafe code is allowed in it, used or not.
+            AllowsUnsafe: types.Contains(nameof(UnverifiableCodeAttribute)),
+            LoadsLibraries: types.Contains(nameof(NativeLibrary)),
+            // An assembly refers to another module only to import from it.
+            ImportsFrom: [.. Enumerable.Range(1, metadata.GetTableRowCount(TableIndex.ModuleRef))
+                .Select(row => metadata.GetString(metadata.GetModuleReference(MetadataTokens.ModuleReferenceHandle(row)).Name))]);
     }
-
-    [GeneratedRegex(@"^\S+(\.dll|\.dylib|\.so(\.\d+)*)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex NativeLibraryName();
 }

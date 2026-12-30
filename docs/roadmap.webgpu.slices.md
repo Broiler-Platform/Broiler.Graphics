@@ -38,14 +38,13 @@ named beside them.
 
 - **Work:** Add the packages of the design to this repository as empty projects: to the solution, the test
   script and CI. Mark them as not packable, so that releases stay as they are. Add an architecture test that
-  reads the project files, the resolved packages, and the names of the native libraries that shipped code
-  loads.
+  reads the project files, the resolved packages and the compiled assemblies.
 - **Accept:** CI is green on `ubuntu-24.04` and `windows-latest`, and packing gives the seven packages it
   gives today. The test fails for each of these when it is planted: a package that is not Broiler's; a
   reference from the WebGPU core to a backend, an engine or `Broiler.Graphics`; a reference from one of the
-  seven packages to a WebGPU package; JSeal or the VM in a package other than the two bindings; a native
-  library that is not on the list; unsafe code in a WebGPU project that is no backend. An empty host
-  publishes with NativeAOT and runs.
+  seven packages to a WebGPU package; JSeal or the VM in a package other than the two bindings; a WebGPU
+  package that imports from or loads a native library itself, which is for Broiler.Native to do; unsafe code
+  in a WebGPU project that is no backend. An empty host publishes with NativeAOT and runs.
 - **Exclude:** Any WebGPU type.
 
 <a id="wg-c02"></a>
@@ -467,8 +466,8 @@ named beside them.
   what the backend relies on: robust buffer access, dynamic rendering, the newer barriers, timeline
   semaphores, the Vulkan memory model, cube arrays, independent blending, shading per sample, 32-bit
   indices, and storage writes from fragment shaders. Honour `powerPreference`. Keep the identity numbers
-  that later tell whether two APIs use the same card. Have the architecture test read the assembly of
-  `Broiler.Native.Vulkan` as well, because that is where the names of the libraries will be.
+  that later tell whether two APIs use the same card. Have the architecture test read
+  `Broiler.Native.Vulkan` too, and hold the libraries it loads to the list in the roadmap.
 - **Accept:** Mesa's driver yields an adapter with at least the default limits. A card that lacks something
   is skipped, and the log says what it lacked. Two devices from one card do not affect each other.
 
