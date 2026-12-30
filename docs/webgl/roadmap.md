@@ -1,10 +1,11 @@
 # WebGL layer: roadmap
 
-**Status: proposal.** No milestone has started. Two decisions are taken: Broiler checks WebGL calls
-and shaders itself (Q-2), and it works without ANGLE (Q-3). This plan builds the layer that
-[architecture.md](architecture.md) describes. Decisions `D-n` are explained there, and so are the
-measurements this plan refers to. Broiler.Browser and Broiler.HtmlBridge list WebGL as deferred
-under FP-09, and this plan takes up that entry.
+**Status: proposal, with the first piece under way.** The shader front end
+([M4](#m4-the-glsl-es-front-end)) has been started, and nothing else has. Two decisions are taken:
+Broiler checks WebGL calls and shaders itself (Q-2), and it works without ANGLE (Q-3). This plan
+builds the layer that [architecture.md](architecture.md) describes. Decisions `D-n` are explained
+there, and so are the measurements this plan refers to. Broiler.Browser and Broiler.HtmlBridge list
+WebGL as deferred under FP-09, and this plan takes up that entry.
 
 - [Overview](#overview)
 - [Decisions the owner has to take](#decisions-the-owner-has-to-take)
@@ -91,7 +92,7 @@ for the end of M7 (Q-10).
 
 | ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Question | Recommendation | Needed by |
 | --- | --- | --- | --- |
-| **Q-1** | Does the layer live in Broiler.Graphics or in a repository of its own? | Broiler.Graphics (D-12). | M0 |
+| **Q-1** | Does the layer live in Broiler.Graphics or in a repository of its own? | Broiler.Graphics (D-12). The shader front end is being built there. | M0 |
 | **Q-2** | Broiler's own validator and shader front end, or ANGLE on every platform? | **Decided on 2026-12-30: its own** (D-3, D-4). ANGLE everywhere would have saved M4 and part of M3. The price would have been a third-party native library of 6 to 13 MB on every platform, and no packaged build was found for Android. | M0, done |
 | **Q-3** | Does WebGL on Windows need ANGLE? | **Decided on 2026-12-30: no.** The layer uses the graphics driver's OpenGL 4.3 or later (D-1). A PC without such a driver has no WebGL, unless the application adds an OpenGL ES library itself. Broiler neither ships nor tests one. | M1, done |
 | **Q-4** | How does Broiler.Native review 246 generated declarations? | The generator, its input and a sample are the unit of review. The generated file is excluded in `hairs.config.json`, with that reason. | M1 |
@@ -237,20 +238,24 @@ to M4-4 build on each other. Fuzzing (M4-11) starts with the parser.
 
 | ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
 | --- | --- | --- | --- |
-| M4-1 | Source text: allowed characters (6.21), line continuation, length of tokens and names (6.20, 6.23). | S | Every rule has a shader that passes and one that fails |
-| M4-2 | Preprocessor: macros, conditions, `defined` (6.34), `#version`, the place of `#extension` (6.35). | M | Expansion has a limit |
-| M4-3 | Parser and syntax tree. | L | Deep nesting ends in an error message, not in a stack overflow |
+| M4-1 | Source text: allowed characters (6.21), line continuation, length of tokens and names (6.20, 6.23). | S | **Done.** Every rule has a shader that passes and one that fails |
+| M4-2 | Preprocessor: macros, conditions, `defined` (6.34), `#version`, the place of `#extension` (6.35). | M | **Done.** Expansion has a limit |
+| M4-3 | Parser and syntax tree. | L | **Done.** Deep nesting ends in an error message, not in a stack overflow |
 | M4-4 | Types, scopes, precision, built-in functions and variables, overloads, constant expressions. | XL | Every built-in function has a case for each overload and one wrong call |
 | M4-5 | What WebGL 1 forbids: Appendix A of GLSL ES (loops and indexing), reserved prefixes, nested structures (6.22), colliding names (6.41). | M | The two shaders Mesa accepted in the probe are refused |
 | M4-6 | The shader's interface: attributes, uniforms, varyings, what is used, matching the two stages, packing (6.26). | M | It equals what Chromium reports for the corpus |
-| M4-7 | Output in GLSL ES 3.00: renamed identifiers, clamped indices, initial values (6.32, 6.33, 6.39). | L | Mesa compiles the output for every shader the front end accepts, on both kinds of context |
+| M4-7 | Output in GLSL ES 3.00: renamed identifiers, clamped indices, initial values (6.32, 6.33, 6.39). | L | Mesa compiles the output for every shader the front end accepts, on both kinds of context. The pages of the suite draw the same when their shaders are replaced by it |
 | M4-8 | Extensions in shaders: derivatives, fragment depth, texture level of detail, several draw buffers, `WEBGL_debug_shaders`. | M | They work on Mesa, which lacks one of the driver extensions |
 | M4-9 | Messages in the form that browsers use (`ERROR: 0:1: 'while' : …`). Pages parse them. | S | Line numbers equal Chromium's for every failing shader of the corpus |
-| M4-10 | A corpus from the pinned suite, with Chromium's verdicts written down. | M | It runs without a GPU and without a browser on every pull request |
-| M4-11 | Fuzzing by changing valid shaders, with limits on time and memory. | M | It runs every night |
+| M4-10 | A corpus from the pinned suite, with Chromium's verdicts written down. | M | **Done**, with 9,963 shaders from 540 pages. It runs without a GPU and without a browser on every pull request |
+| M4-11 | Fuzzing by changing valid shaders, with limits on time and memory. A short run is part of the tests already. | M | It runs every night |
 
 **M4-4 splits into** types, conversions and scopes; built-in functions and variables; constant
 expressions; precision.
+
+**Where it stands:** the front end refuses 1,365 of the 2,483 recorded shaders that Chromium refuses,
+and none that Chromium accepts. The others need M4-4 to M4-8, because what is wrong with them depends
+on what a name means. Until then the package is not published.
 
 **Exit gate:** the front end and Chromium agree on every shader of `conformance/glsl` and
 `conformance/ogles` (457 pages), or the difference is listed with its section. Seven nights of fuzzing

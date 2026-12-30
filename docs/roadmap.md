@@ -69,8 +69,9 @@ Broiler.Graphics has no Skia package to remove.
 
 ## WebGL
 
-A WebGL layer for JavaScript and WebAssembly guests is proposed and not started. It has
-its own [architecture](webgl/architecture.md) and [roadmap](webgl/roadmap.md).
+A WebGL layer for JavaScript and WebAssembly guests is planned. It has its own
+[architecture](webgl/architecture.md) and [roadmap](webgl/roadmap.md). Its shader front end,
+`Broiler.Graphics.WebGL.Glsl`, has been started and is not published yet.
 
 ## Release hardening
 

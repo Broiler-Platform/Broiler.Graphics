@@ -1,9 +1,10 @@
 # WebGL layer: architecture
 
-**Status: proposal.** None of this is in the code yet. D-1, D-3 and D-4 are decided. The other
-decisions below are recommendations until the owner takes them. The [roadmap](roadmap.md) plans the
-work. Statements about other repositories were read on 2026-12-30 at the revisions in
-[Sources](#sources), and the numbers in [Measurements](#measurements) were taken that day.
+**Status: proposal.** Only the first part of the shader front end is in the code yet, as
+`Broiler.Graphics.WebGL.Glsl`. D-1, D-3 and D-4 are decided. The other decisions below are
+recommendations until the owner takes them. The [roadmap](roadmap.md) plans the work. Statements about
+other repositories were read on 2026-12-30 at the revisions in [Sources](#sources), and the numbers in
+[Measurements](#measurements) were taken that day.
 
 - [What it is](#what-it-is)
 - [What the code says today](#what-the-code-says-today)
@@ -310,9 +311,9 @@ buffer access, which makes reads outside a buffer harmless, and can report a res
 ### Shader front end
 
 ```csharp
-public interface IWebGLShaderFrontEnd
+public static class WebGLShaderFrontEnd
 {
-    WebGLShaderResult Translate(WebGLShaderStage stage, string source, WebGLShaderLimits limits, WebGLShaderExtensions enabled);
+    public static WebGLShaderResult Translate(WebGLShaderStage stage, string source, WebGLShaderLimits limits, WebGLShaderExtensions enabled);
 }
 
 public sealed record WebGLShaderResult(bool Succeeded, string InfoLog, string? DriverSource, WebGLShaderInterface? Interface);
@@ -321,6 +322,10 @@ public sealed record WebGLShaderResult(bool Succeeded, string InfoLog, string? D
 `Interface` lists attributes, uniforms, blocks and varyings with the page's names and the names sent
 to the driver. The core validates uniforms and links against it instead of trusting the driver's
 reflection.
+
+So far the front end reads a shader's text, directives and grammar into a syntax tree. It does not know
+yet what a name means, so all of it is internal. The entry point above becomes public, and the package
+is published, when it can judge a whole shader.
 
 ### JavaScript host seam
 
