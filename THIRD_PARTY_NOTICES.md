@@ -7,8 +7,9 @@ complete for the rest of the repository.
 
 None of these packages is published yet.
 
-The enums and flags in [`Enums.g.cs`](src/Broiler.Graphics.WebGpu/Enums.g.cs) are generated from the source of the
-WebGPU specification, by [`eng/webgpu/generate.mjs`](eng/webgpu/generate.mjs). Their names have been fitted to C#.
+The files in [`src/Broiler.Graphics.WebGpu`](src/Broiler.Graphics.WebGpu) whose names end in `.g.cs` are generated
+from the source of the WebGPU specification, by [`eng/webgpu/generate.mjs`](eng/webgpu/generate.mjs): enums and flags,
+limits, features, and what each texture format can do. Their names have been fitted to C#.
 
 This software includes material derived from [WebGPU](https://www.w3.org/TR/webgpu/), as of revision `375fd0139868` of
 <https://github.com/gpuweb/gpuweb>. Copyright © 2026 World Wide Web Consortium.

@@ -12,6 +12,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\Broiler.Graphics.WebGpu\Broiler.Graphics.WebGpu.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Broiler.JSeal" />
     <PackageReference Include="Broiler.JSeal.BroilerJs" />
     <PackageReference Include="Broiler.JSeal.Vm" />

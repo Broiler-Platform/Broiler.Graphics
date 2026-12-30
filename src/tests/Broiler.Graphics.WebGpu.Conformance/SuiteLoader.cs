@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Broiler.JSeal;
 
 namespace Broiler.Graphics.WebGpu.Conformance;
@@ -42,6 +43,11 @@ internal sealed class SuiteLoader : IDisposable
     /// <summary>Loads a file and answers how many tests it registers.</summary>
     public int CountTests(string file) =>
         (int)_realm.ToNumber(_realm.Invoke(_countTests, JsValue.Undefined, [Require(Path.Combine(_folder, file))]));
+
+    /// <summary>Calls a function with what files of the suite export, and answers with the text that it returns.</summary>
+    /// <param name="function">A function expression in JavaScript, with a parameter for each file.</param>
+    public string Ask(string function, params string[] files) =>
+        _realm.ToJsString(_realm.Invoke(_realm.EvaluateHostScript(function, "host:question"), JsValue.Undefined, [.. files.Select(file => Require(Path.Combine(_folder, file)))]));
 
     /// <summary>
     /// Whether the realm still does anything. JSeal has no word for a realm that has ended, as one on the VM does when it has used

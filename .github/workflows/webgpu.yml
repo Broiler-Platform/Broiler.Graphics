@@ -32,7 +32,7 @@ concurrency:
 
 jobs:
   suite:
-    name: The conformance suite loads on both engines
+    name: What is taken from the specification and the suite is right
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -55,5 +55,5 @@ jobs:
       - name: Check that what is generated from the specification is up to date
         run: node eng/webgpu/generate.mjs --check
 
-      - name: Load the suite
+      - name: Compare the tables of the core with those of the suite, and load the suite
         run: dotnet run --project src/tests/Broiler.Graphics.WebGpu.Conformance -c Release

@@ -20,6 +20,8 @@
   <ItemGroup>
     <!-- The test runner makes object kinds of its own, and looks into the books of a device. -->
     <InternalsVisibleTo Include="Broiler.Graphics.WebGpu.Tests" />
+    <!-- The conformance program compares the tables with those of the official suite. -->
+    <InternalsVisibleTo Include="Broiler.Graphics.WebGpu.Conformance" />
   </ItemGroup>
 
   <ItemGroup>

@@ -8,20 +8,21 @@ using Broiler.JSeal.Vm;
 namespace Broiler.Graphics.WebGpu.Conformance;
 
 /// <summary>
-/// Loads the official WebGPU conformance suite on Broiler's script engines, and checks that no file and no test is missing. That
-/// is all so far: there is no WebGPU yet that a test could run on.
+/// Loads the official WebGPU conformance suite on Broiler's script engines, and checks that no file and no test is missing. No test
+/// runs yet, because there is no WebGPU that it could run on. But the tables that the suite has for its own use are compared with
+/// those of the core.
 /// </summary>
-/// <remarks>It loads on every engine, or on those named on the command line: <c>broiler-js</c>, <c>broiler-vm</c>.</remarks>
+/// <remarks>It does all of this, or only what is named on the command line: <c>tables</c>, or an engine to load on, <c>broiler-js</c> or <c>broiler-vm</c>.</remarks>
 internal static class Program
 {
     private static int Main(string[] names)
     {
         BroilerJsEngineProvider.Register();
         VmEngineProvider.Register();
-        string[] known = [.. JsEngineRegistry.All.Select(static engine => engine.Name)];
+        string[] known = ["tables", .. JsEngineRegistry.All.Select(static engine => engine.Name)];
         if (names.Except(known).Any())
         {
-            Console.Error.WriteLine($"The engines are {string.Join(" and ", known)}.");
+            Console.Error.WriteLine($"This knows {string.Join(", ", known)}.");
             return 2;
         }
 
@@ -37,9 +38,11 @@ internal static class Program
         }
 
         Console.WriteLine($"WebGPU CTS {suite.Revision}");
-        bool isComplete = true;
-        foreach (IJsEngineProvider engine in JsEngineRegistry.All.Where(engine => names.Length == 0 || names.Contains(engine.Name)))
+        bool isComplete = !IsWanted("tables") || new TableCheck(suite, JsEngineRegistry.All.First()).Run();
+        foreach (IJsEngineProvider engine in JsEngineRegistry.All.Where(engine => IsWanted(engine.Name)))
             isComplete &= new LoadCheck(suite, engine).Run();
         return isComplete ? 0 : 1;
+
+        bool IsWanted(string name) => names.Length == 0 || names.Contains(name);
     }
 }

@@ -1,25 +1,180 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readEnum, readFlags, readIdl, toIdentifier, writeEnum, writeEnums } from './generate.mjs';
+import { toIdentifier, writeEnum, writeFiles } from './generate.mjs';
+import { countComponents, readCondition, readEnum, readFeatures, readFlags, readFormats, readIdl, readLimits, readTable } from './specification.mjs';
 
-const specification = `Some text about \`enum GPUFruit\`.
+// A specification as small as it can be: written like the real one, with a few entries of each kind.
+const specification = `Some text about \`enum GPUFeatureName\`.
+
+### Limits ### {#limits}
+
+<table class=data>
+    <thead>
+        <tr><th>Limit name <th>Type <th>[=Limit class=] <th>[=limit/Default=] <th>[=limit/Compatibility Mode Default=]
+    </thead>
+
+    <tr><td><dfn>maxTextureDimension1D</dfn>
+        <td>{{GPUSize32}} <td>[=limit class/maximum=] <td>8192 <td>4096
+    <tr class=row-continuation><td colspan=5>
+        The maximum allowed value for the {{GPUTextureDescriptor/size}}.
+
+    <tr><td><dfn>maxBufferSize</dfn>
+        <td>{{GPUSize64}} <td>[=limit class/maximum=] <td colspan=2>268435456 bytes (256 MiB)
+    <tr><td><dfn>minUniformBufferOffsetAlignment</dfn>
+        <td>{{GPUSize32}} <td>[=limit class/alignment=] <td colspan=2>256 bytes
+</table>
 
 <script type=idl>
-enum GPUFruit {
-    // the usual ones
-    "apple",
-    "pear-green", // "not-a-fruit"
+[Exposed=(Window, Worker), SecureContext]
+interface GPUSupportedLimits {
+    readonly attribute unsigned long maxTextureDimension1D;
+    readonly attribute unsigned long long maxBufferSize;
+    readonly attribute unsigned long minUniformBufferOffsetAlignment;
+};
+</script>
+
+#### Feature Dependencies #### {#feature-dependencies}
+
+<table class=data>
+    <thead>
+        <tr><th>This feature... <th>requires these features and their dependencies.
+    </thead>
+    <tr><td>{{GPUFeatureName/"sliced-3d"}}
+        <td>
+            - {{GPUFeatureName/"compression"}}
+            - {{GPUFeatureName/"depth-more"}}
+</table>
+
+<script type=idl>
+enum GPUFeatureName {
+    // the first ones
+    "compression",
+    "sliced-3d", // "not-a-feature"
+    "depth-more",
+    "float-filterable",
 };
 </script>
 
 <script type=idl>
 [Exposed=(Window, Worker), SecureContext]
-namespace GPUJuice {
-    const GPUFlagsConstant FRESH      = 0x0001;
-    const GPUFlagsConstant WITH_SUGAR = 0x0200;
+namespace GPUTextureUsage {
+    const GPUFlagsConstant COPY_SRC        = 0x01;
+    const GPUFlagsConstant TEXTURE_BINDING = 0x04;
 };
 </script>
+
+<script type=idl>
+enum GPUTextureFormat {
+    "r8unorm",
+    "rg32float",
+    "bc1-rgba-unorm",
+    "bc1-rgba-unorm-srgb",
+    "depth32float-stencil8",
+};
+</script>
+
+# Feature Index # {#feature-index}
+
+<h3 id=depth-more data-dfn-type=enum-value data-dfn-for=GPUFeatureName>\`"depth-more"\`
+</h3>
+
+New {{GPUTextureFormat}} enum values:
+
+- {{GPUTextureFormat/"depth32float-stencil8"}}
+
+<h3 id=dom-gpufeaturename-sliced-3d data-dfn-type=enum-value data-dfn-for=GPUFeatureName>\`"sliced-3d"\`
+</h3>
+
+### Plain color formats ### {#plain-color-formats}
+
+All [$Validate texture format required features|supported$] plain color formats support usages
+{{GPUTextureUsage/COPY_SRC}}, {{GPUTextureUsage/COPY_DST}}, and
+{{GPUTextureUsage/TEXTURE_BINDING}}, and dimension {{GPUTextureDimension/"3d"}}.
+
+<table class=data>
+    <thead class=stickyheader>
+        <tr>
+            <th rowspan=2>Format
+            <th colspan=3>{{GPUTextureUsage/STORAGE_BINDING}}
+        <tr>
+            <th class=vertical><span>{{GPUStorageTextureAccess/"write-only"}}</span>
+    </thead>
+    <tr><th colspan=12>8 bits per component (1-byte [=render target component alignment=])
+    <tr>
+        <td>{{GPUTextureFormat/r8unorm}}
+        <td>
+        <td>{{GPUTextureSampleType/"float"}},<br/>{{GPUTextureSampleType/"unfilterable-float"}}
+        <td>&checkmark;
+        <td>&checkmark;
+        <td>&checkmark;
+        <td><!-- Metal -->
+        <td colspan=2>If {{GPUFeatureName/"sliced-3d"}} is enabled
+        <td>
+        <td colspan=2>1
+    <tr><th colspan=12>32 bits per component (4-byte [=render target component alignment=])
+    <tr>
+        <td>{{GPUTextureFormat/rg32float}}
+        <td>{{GPUFeatureName/"float-filterable"}}
+        <td>
+            <p>{{GPUTextureSampleType/"float"}} if {{GPUFeatureName/"float-filterable"}} is enabled
+            <p>{{GPUTextureSampleType/"unfilterable-float"}}
+        <td>&checkmark;
+        <td>
+        <td>
+        <td>
+        <td>
+        <td>
+        <td>
+        <td>8
+        <td>12
+</table>
+
+### Depth-stencil formats ### {#depth-formats}
+
+All [=depth-or-stencil formats=] support the {{GPUTextureUsage/COPY_SRC}}, {{GPUTextureUsage/COPY_DST}},
+{{GPUTextureUsage/TEXTURE_BINDING}}, and {{GPUTextureUsage/RENDER_ATTACHMENT}} usages.
+All of these formats support multisampling.
+
+<table class=data>
+    <tr>
+        <td rowspan=2 style="white-space: nowrap">{{GPUTextureFormat/depth32float-stencil8}}
+        <td rowspan=2>5 &minus; 8
+        <td>depth
+        <td>{{GPUTextureSampleType/"depth"}}, {{GPUTextureSampleType/"unfilterable-float"}}
+        <td>&checkmark;
+        <td>&cross;
+        <td>4
+        <td>{{GPUTextureFormat/depth32float}}
+    <tr>
+        <td>stencil
+        <td>{{GPUTextureSampleType/"uint"}}
+        <td colspan=2>&cross;
+        <td>&ndash;
+        <td>{{GPUTextureFormat/stencil8}}
+</table>
+
+### Packed formats ### {#packed-formats}
+
+All of these formats are [=filterable=].
+None of these formats are [=renderable=] or support multisampling.
+
+<table class=data>
+    <tr>
+        <td>{{GPUTextureFormat/bc1-rgba-unorm}}
+        <td rowspan=2>8
+        <td rowspan=2>{{GPUTextureSampleType/"float"}},<br/>{{GPUTextureSampleType/"unfilterable-float"}}
+        <td rowspan=2>4 &times; 4
+        <td rowspan=2>If {{GPUFeatureName/"sliced-3d"}} is enabled
+        <td rowspan=2>{{GPUFeatureName/compression}}
+    <tr>
+        <td>{{GPUTextureFormat/bc1-rgba-unorm-srgb}}
+</table>
 `;
+
+function change(from, to) {
+  assert.equal(specification.split(from).length, 2, from);
+  return specification.replace(from, to);
+}
 
 test('a name in C# can be told from the name in the specification', () => {
   for (const [name, identifier] of Object.entries({
@@ -48,11 +203,113 @@ test('a name in C# can be told from the name in the specification', () => {
 
 test('enums and flags are read as they stand, without their comments', () => {
   const idl = readIdl(specification);
-  assert.deepEqual(readEnum(idl, 'GPUFruit'), ['apple', 'pear-green']);
-  assert.deepEqual(readFlags(idl, 'GPUJuice'), [['FRESH', '0x0001'], ['WITH_SUGAR', '0x0200']]);
+  assert.deepEqual(readEnum(idl, 'GPUFeatureName'), ['compression', 'sliced-3d', 'depth-more', 'float-filterable']);
+  assert.deepEqual(readFlags(idl, 'GPUTextureUsage'), [['COPY_SRC', '0x01'], ['TEXTURE_BINDING', '0x04']]);
+});
+
+test('a table is read with every cell in each place that it covers', () => {
+  assert.deepEqual(readTable(`### Fruit ### {#fruit}
+
+<table>
+    <thead><tr><th rowspan=2>Name <th colspan=2 class=wide>Colors</thead>
+    <tr><th>first <th><span>second</span>
+    <tr><td>apple <!-- the usual one --> <td>red <td rowspan=2>green<br/>or yellow
+    <tr><td>pear <td>
+    <tr><td colspan=3>and so on
+</table>
+
+<table><tr><td>another one</table>
+`, 'Fruit'), [
+    ['Name', 'Colors', 'Colors'],
+    ['Name', 'first', 'second'],
+    ['apple', 'red', 'green or yellow'],
+    ['pear', '', 'green or yellow'],
+    ['and so on', 'and so on', 'and so on'],
+  ]);
+  assert.throws(() => readTable('### Fruit ### {#fruit}', 'Vegetables'), /Expected one heading "Vegetables"/);
+});
+
+test('a condition is always, never or a feature, and anything else is an error', () => {
+  assert.equal(readCondition('&checkmark;'), 'always');
+  assert.equal(readCondition('&check;'), 'always');
+  assert.equal(readCondition(''), 'never');
+  assert.equal(readCondition('&cross;'), 'never');
+  assert.equal(readCondition('If {{GPUFeatureName/"sliced-3d"}} is enabled'), 'sliced-3d');
+  assert.throws(() => readCondition('If {{GPUFeatureName/"sliced-3d"}} is not enabled'), /This is no condition/);
+  assert.throws(() => readCondition('sometimes'), /This is no condition/);
+});
+
+test('limits are read with their size, kind and default, and are those of the interface', () => {
+  assert.deepEqual(readLimits(specification), [
+    { name: 'maxTextureDimension1D', bits: 32, isAlignment: false, default: 8192 },
+    { name: 'maxBufferSize', bits: 64, isAlignment: false, default: 268435456 },
+    { name: 'minUniformBufferOffsetAlignment', bits: 32, isAlignment: true, default: 256 },
+  ]);
+  assert.throws(() => readLimits(change('attribute unsigned long long maxBufferSize;', 'attribute unsigned long long maxSize;')), /not that of the interface/);
+  assert.throws(() => readLimits(change('[=limit class/alignment=]', '[=limit class/minimum=]')), /something else than expected about minUniformBufferOffsetAlignment/);
+  assert.throws(() => readLimits(change('<td>8192', '<td>none')), /something else than expected about maxTextureDimension1D/);
+});
+
+test('features are read with what they require', () => {
+  assert.deepEqual(readFeatures(specification), [
+    { name: 'compression', requires: [] },
+    { name: 'sliced-3d', requires: ['compression', 'depth-more'] },
+    { name: 'depth-more', requires: [] },
+    { name: 'float-filterable', requires: [] },
+  ]);
+  assert.throws(() => readFeatures(change('<tr><td>{{GPUFeatureName/"sliced-3d"}}', '<tr><td>{{GPUFeatureName/"sliced"}}')), /something that is no feature/);
+});
+
+test('texture formats are read from all three tables', () => {
+  const never = { render: 'never', blend: 'never', multisample: 'never', resolve: 'never', writeOnly: 'never', readOnly: 'never', readWrite: 'never', in3D: 'never' };
+  const color = { sampleType: 'unfilterable-float', filterable: 'always', copySource: 'always', copyDestination: 'always' };
+  const compressed = {
+    ...never, blockWidth: 4, blockHeight: 4, feature: 'compression', memory: 8, in3D: 'sliced-3d', linear: 'bc1-rgba-unorm', color: { ...color, bytes: 8, components: 4 },
+  };
+  assert.deepEqual(readFormats(specification), [
+    {
+      ...never, name: 'r8unorm', linear: 'r8unorm', feature: undefined, blockWidth: 1, blockHeight: 1, memory: 1, color: { ...color, bytes: 1, components: 1 },
+      render: 'always', blend: 'always', multisample: 'always', writeOnly: 'sliced-3d', readOnly: 'sliced-3d', in3D: 'always', renderCost: 1, renderAlignment: 1,
+    },
+    {
+      ...never, name: 'rg32float', linear: 'rg32float', feature: 'float-filterable', blockWidth: 1, blockHeight: 1, memory: 8,
+      color: { ...color, filterable: 'float-filterable', bytes: 8, components: 2 }, render: 'always', in3D: 'always', renderCost: 12, renderAlignment: 4,
+    },
+    { ...compressed, name: 'bc1-rgba-unorm' },
+    { ...compressed, name: 'bc1-rgba-unorm-srgb' },
+    {
+      ...never, name: 'depth32float-stencil8', linear: 'depth32float-stencil8', feature: 'depth-more', blockWidth: 1, blockHeight: 1, memory: 8, render: 'always', multisample: 'always',
+      depth: { sampleType: 'depth', filterable: 'never', bytes: 4, format: 'depth32float', copySource: 'always', copyDestination: 'never' },
+      stencil: { sampleType: 'uint', filterable: 'never', bytes: 0, format: 'stencil8', copySource: 'never', copyDestination: 'never' },
+    },
+  ]);
+});
+
+test('formats that are not as expected are an error', () => {
+  for (const [from, to, message] of [
+    ['    "rg32float",\n', '', /in both: rg32float/],
+    ['    "r8unorm",\n', '    "r8unorm",\n    "r8snorm",\n', /in both: r8snorm/],
+    ['{{GPUTextureFormat/bc1-rgba-unorm-srgb}}', '{{GPUTextureFormat/r8unorm}}', /r8unorm is in two tables/],
+    ['None of these formats are [=renderable=]', 'Some of these formats are [=renderable=]', /no longer says: All of these formats are \[=filterable=\]/],
+    ['All of these formats support multisampling.', 'Most of these formats support multisampling.', /no longer says: All \[=depth-or-stencil formats=\]/],
+    ['<td>{{GPUTextureSampleType/"uint"}}', '<td>{{GPUTextureSampleType/"uint"}}, {{GPUTextureSampleType/"sint"}}', /Expected one sample type/],
+    ['- {{GPUTextureFormat/"depth32float-stencil8"}}', '- {{GPUTextureFormat/"bc1-rgba-unorm"}}', /two features for bc1-rgba-unorm/],
+  ]) {
+    assert.throws(() => readFormats(change(from, to)), message);
+  }
+});
+
+test('channels are counted by the name of a format', () => {
+  for (const [name, components] of Object.entries({
+    'r8unorm': 1, 'rg16float': 2, 'rgba8unorm-srgb': 4, 'bgra8unorm': 4, 'rgb10a2uint': 4, 'rg11b10ufloat': 3, 'rgb9e5ufloat': 3,
+    'bc1-rgba-unorm': 4, 'bc4-r-snorm': 1, 'bc5-rg-unorm': 2, 'bc6h-rgb-ufloat': 3, 'etc2-rgb8unorm': 3, 'etc2-rgb8a1unorm-srgb': 4, 'eac-r11unorm': 1, 'eac-rg11snorm': 2, 'astc-4x4-unorm': 4,
+  })) {
+    assert.equal(countComponents(name), components, name);
+  }
+  assert.throws(() => countComponents('stencil8'), /Cannot tell the channels of stencil8/);
 });
 
 test('nothing is written if the specification has dropped something, or if two names would be one', () => {
-  assert.throws(() => writeEnums(specification, '0123456789abcdef'), /The specification has no enum GPUAddressMode\./);
+  assert.throws(() => writeFiles(specification, '0123456789abcdef'), /Expected one enum GPUAddressMode in the specification, and found 0\./);
   assert.throws(() => writeEnum('GPUFruit', '', [['Apple', ','], ['Pear', ','], ['Apple', ',']]), /GPUFruit would have Apple twice\./);
 });
