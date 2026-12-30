@@ -152,6 +152,15 @@ internal static class GlslWords
     /// </summary>
     public static GlslTokenKind KindOf(string name) => Kinds.GetValueOrDefault(name, GlslTokenKind.Identifier);
 
+    /// <summary>How a precision is written. Empty if there is none.</summary>
+    public static string TextOf(GlslPrecision precision) => precision switch
+    {
+        GlslPrecision.Low => "lowp",
+        GlslPrecision.Medium => "mediump",
+        GlslPrecision.High => "highp",
+        _ => "",
+    };
+
     /// <summary>How an operator is written.</summary>
     public static string SignOf(GlslTokenKind kind) => kind switch
     {

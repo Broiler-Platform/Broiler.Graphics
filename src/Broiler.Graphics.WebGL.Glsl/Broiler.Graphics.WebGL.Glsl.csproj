@@ -12,15 +12,15 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>Broiler.Graphics.WebGL.Glsl</RootNamespace>
     <AssemblyName>Broiler.Graphics.WebGL.Glsl</AssemblyName>
-    <Description>GLSL ES front end for the Broiler WebGL layer: reads and checks shaders in managed code before a driver sees them.</Description>
+    <Description>GLSL ES front end for the Broiler WebGL layer: checks the shaders of a page in managed code and writes new ones for the graphics driver.</Description>
     <PackageTags>broiler;graphics;webgl;glsl;shader</PackageTags>
-    <!-- Not published yet. So far this reads a shader but does not check its types, so nobody should
-         take it for the check that stands between a page and a driver (docs/webgl/roadmap.md, M4). -->
+    <!-- Not published yet. The WebGL layer that needs it does not exist so far, and until then the few
+         public types can still change (docs/webgl/roadmap.md, M2 to M4). -->
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Nothing here is public until the front end can judge a whole shader. -->
+    <!-- Only GlslFrontEnd and what it takes and gives is public. -->
     <InternalsVisibleTo Include="Broiler.Graphics.WebGL.Glsl.Tests" />
   </ItemGroup>
 

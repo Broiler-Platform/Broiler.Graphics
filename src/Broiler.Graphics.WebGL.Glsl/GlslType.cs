@@ -93,20 +93,16 @@ internal readonly record struct GlslType(GlslBasicType Basic, int Columns = 1, i
 
     public bool ContainsArray => IsArray || (Structure?.ContainsArray ?? false);
 
-    public bool ContainsSampler => IsSampler || (Structure?.ContainsSampler ?? false);
+    public bool ContainsSampler => SamplerCount > 0;
 
     /// <summary>
     /// How many numbers or truth values it takes. A few nested arrays can ask for more than any number
     /// type holds, so this stops growing at <see cref="GlslStructure.LargestSize"/>.
     /// </summary>
-    public long Size
-    {
-        get
-        {
-            long element = Structure?.Size ?? (IsUnknown || IsVoid ? 0 : Columns * Rows);
-            return IsArray ? Math.Min(element, GlslStructure.LargestSize / ArraySize) * ArraySize : element;
-        }
-    }
+    public long Size => ForAllElements(Structure?.Size ?? (IsUnknown || IsVoid ? 0 : Columns * Rows));
+
+    /// <summary>How many samplers there are in it, with the same limit.</summary>
+    public long SamplerCount => ForAllElements(Structure?.SamplerCount ?? (IsSampler ? 1 : 0));
 
     /// <summary>The number of things that <c>[]</c> chooses from, or 0 if it cannot be used.</summary>
     public int IndexCount => IsArray ? ArraySize : IsMatrix ? Columns : IsVector ? Rows : 0;
@@ -115,6 +111,8 @@ internal readonly record struct GlslType(GlslBasicType Basic, int Columns = 1, i
     public GlslType Element => IsArray ? this with { ArraySize = 0 } : IsMatrix ? this with { Columns = 1 } : new(Basic);
 
     public GlslType ArrayOf(int size) => this with { ArraySize = size };
+
+    private long ForAllElements(long count) => IsArray ? Math.Min(count, GlslStructure.LargestSize / ArraySize) * ArraySize : count;
 
     /// <summary>The name as a shader writes it, such as <c>vec3</c> or <c>float[4]</c>.</summary>
     public override string ToString()
@@ -153,7 +151,7 @@ internal sealed class GlslStructure(string name) : GlslSymbol(name)
 
     public bool ContainsArray { get; private set; }
 
-    public bool ContainsSampler { get; private set; }
+    public long SamplerCount { get; private set; }
 
     /// <summary>The type of a field could not be worked out, so the size is not right either.</summary>
     public bool ContainsUnknown { get; private set; }
@@ -174,7 +172,7 @@ internal sealed class GlslStructure(string name) : GlslSymbol(name)
             return false;
         _fields.Add(added);
         ContainsArray |= type.ContainsArray;
-        ContainsSampler |= type.ContainsSampler;
+        SamplerCount = Math.Min(SamplerCount + type.SamplerCount, LargestSize);
         ContainsUnknown |= type.IsUnknown || (type.Structure?.ContainsUnknown ?? false);
         Nesting = Math.Max(Nesting, (type.Structure?.Nesting ?? 0) + 1);
         Size = Math.Min(Size + type.Size, LargestSize);

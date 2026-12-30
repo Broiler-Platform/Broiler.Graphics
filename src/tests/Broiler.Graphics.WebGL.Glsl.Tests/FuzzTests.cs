@@ -65,7 +65,7 @@ internal static class FuzzTests
         }
     }
 
-    private static void Damage(StringBuilder text, string[] sources, Random random)
+    public static void Damage(StringBuilder text, string[] sources, Random random)
     {
         int at = random.Next(text.Length + 1);
         int length = Math.Min(random.Next(1, 20), text.Length - at);

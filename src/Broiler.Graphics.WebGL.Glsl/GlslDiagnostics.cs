@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace Broiler.Graphics.WebGL.Glsl;
@@ -57,6 +58,19 @@ internal sealed class GlslDiagnostics(GlslLimits limits)
 
     public void Warning(GlslPosition position, string subject, string message) =>
         Add(GlslSeverity.Warning, position, subject, message);
+
+    /// <summary>
+    /// Ends the work with a message if there is hardly any stack left. The parser has made sure that the
+    /// tree is not too deep for a normal thread. This is for a host that calls with little left of it,
+    /// because running out of stack would end the whole process.
+    /// </summary>
+    public void EnsureStack(GlslNode place)
+    {
+        if (RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            return;
+        Error(place.Position, "", "shader is nested too deeply");
+        throw new GlslStopException();
+    }
 
     /// <summary>
     /// Puts the messages in the order of the text. Grammar and meaning are checked one after the other,

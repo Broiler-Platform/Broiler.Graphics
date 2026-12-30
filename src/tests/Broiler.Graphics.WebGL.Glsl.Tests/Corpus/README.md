@@ -5,7 +5,9 @@ The tests compare the shader front end with Chromium on what is in this folder.
 | File | Contents |
 | --- | --- |
 | `shaders.jsonl.br` | 9,963 different shaders that 540 pages of the Khronos WebGL conformance suite compile, with Chromium's verdict and message for each |
+| `programs.jsonl.br` | 6,380 programs that these pages link from those shaders, with Chromium's verdict and the attributes and uniforms that it reports |
 | `corner-cases.json` | 873 small shaders written for questions that the specification leaves open, with Chromium's answers |
+| `links.json` | 347 pairs of small shaders, written for questions about linking, with Chromium's answers |
 | `snippets.json` | About 2,800 pieces of shaders, one rule at a time, sorted into those that Chromium accepts and those that it refuses |
 | `tables.json` | Which types every operator, constructor and built-in function takes and gives, and what about 1,300 constant expressions come to |
 
@@ -22,11 +24,24 @@ differences:
 | Writing to `(a, b)` or `(true ? a : b)` | refuses | accepts | Only a variable or a part of one can be written to (GLSL ES 1.00, 5.8) |
 | Writing to `v.xx[1]` | refuses | accepts | A component comes twice (GLSL ES 1.00, 5.5 and 5.8) |
 | A field called `gl_Position` or `gl_PointSize` | refuses | accepts | No name of a shader's own may start with `gl_` (GLSL ES 1.00, 3.8) |
+| `(a, b)` where one of the two is an array or a sampler, or a structure with a sampler in it | refuses | accepts | They cannot be part of such an expression (GLSL ES 1.00, 4.1.7 and 5.9) |
+| A structure with a sampler in it as an `out` or `inout` parameter | refuses | accepts | A sampler cannot come out of a function (GLSL ES 1.00, 4.1.7) |
 | A parameter of type `void[2]` without a name | refuses | accepts | `void` is only for empty lists and results (GLSL ES 1.00, 4.1.1) |
 | More than 256 parentheses inside each other | refuses | accepts almost 10,000 | A limit of the front end. None of the 8,443 shaders tried from the suite and from five engines needs half of it |
 
-In `corner-cases.json` and `snippets.json` each of them stands under `different`, with its reason. An
-entry with a `line` reports its first error on another line than Chromium, because the mistake is there.
+When two shaders are linked, there are three more:
+
+| Program | Front end | Chromium | Reason |
+| --- | --- | --- | --- |
+| Uniforms that only fit if small ones go into the gaps beside large ones | accepts | refuses | Whatever fits by the rules of the specification has to be accepted (GLSL ES 1.00, Appendix A, 7; WebGL 1.0, 6.26) |
+| An invariant `gl_FragCoord` or `gl_PointCoord`, if the vertex shader declares `gl_Position` or `gl_PointSize` as invariant but never sets it | accepts | refuses | Only the declaration counts (GLSL ES 1.00, 4.6.4) |
+| A uniform whose structure has a sampler before another field in one shader, and after it in the other | refuses | accepts | The order of the fields is part of the type (GLSL ES 1.00, 4.2.4) |
+
+In the files each of them stands under `different`, with its reason. An entry with a `line` reports its
+first error on another line than Chromium, because the mistake is there.
+
+A driver may report fewer attributes and uniforms than Chromium does, and shorter arrays, because it
+finds out more about what a shader needs. The front end reports what Chromium reports.
 
 ## Recording again
 
@@ -35,11 +50,15 @@ needs a checkout of [KhronosGroup/WebGL](https://github.com/KhronosGroup/WebGL) 
 names; with any other revision it stops.
 
 ```bash
-node record-corpus.mjs ../../../../../WebGL shaders.jsonl.br
+node record-corpus.mjs ../../../../../WebGL shaders.jsonl.br programs.jsonl.br
 ```
 
 ```bash
 node record-corner-cases.mjs corner-cases.json
+```
+
+```bash
+node record-links.mjs links.json
 ```
 
 ```bash
@@ -52,7 +71,8 @@ node record-tables.mjs tables.json
 
 Recording again with the same Chromium gives the same files. To ask about something new, add a piece to
 either list of a group in `snippets.json`, or an entry with a name and a source to `corner-cases.json`,
-and run the tool. It moves the piece into the right list.
+or one with a name and two shaders to `links.json`, and run the tool. It moves the piece into the right
+list, or adds the answer.
 
 To look at the recorded shaders:
 

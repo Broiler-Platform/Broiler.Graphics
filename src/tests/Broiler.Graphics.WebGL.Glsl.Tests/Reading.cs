@@ -33,7 +33,7 @@ internal static class Reading
     };
 
     /// <summary>Checks everything about a shader.</summary>
-    public static (GlslShaderSyntax Shader, GlslDiagnostics Diagnostics) Check(
+    public static (GlslShader Shader, GlslDiagnostics Diagnostics) Check(
         GlslStage stage, string source, GlslExtensions extensions = GlslExtensions.None, GlslLimits? limits = null)
     {
         limits ??= GlslLimits.Default;
@@ -54,7 +54,7 @@ internal static class Reading
     /// <param name="stage">With a stage, everything is checked, and without one only the text and the grammar.</param>
     public static GlslShaderSyntax Accept(string source, GlslExtensions extensions = GlslExtensions.None, GlslLimits? limits = null, GlslStage? stage = null)
     {
-        (GlslShaderSyntax shader, GlslDiagnostics diagnostics) = stage is null ? Read(source, extensions, limits) : Check(stage.Value, source, extensions, limits);
+        (GlslShaderSyntax shader, GlslDiagnostics diagnostics) = JudgeOf(source, extensions, limits, stage);
         AssertEx.IsFalse(diagnostics.HasErrors, $"Expected no error in {Quote(source)}, but got {diagnostics.ToLog().Trim()}");
         return shader;
     }
@@ -63,11 +63,19 @@ internal static class Reading
     /// <param name="stage">With a stage, everything is checked, and without one only the text and the grammar.</param>
     public static void Refuse(string source, int line, string text, GlslExtensions extensions = GlslExtensions.None, GlslLimits? limits = null, GlslStage? stage = null)
     {
-        GlslDiagnostic? first = FirstError((stage is null ? Read(source, extensions, limits) : Check(stage.Value, source, extensions, limits)).Diagnostics);
+        GlslDiagnostic? first = FirstError(JudgeOf(source, extensions, limits, stage).Diagnostics);
         AssertEx.IsTrue(first is not null, $"Expected an error in {Quote(source)}.");
         AssertEx.IsTrue(
             first!.Value.Position.Line == line && first.Value.ToString().Contains(text, StringComparison.Ordinal),
             $"Expected '{text}' in line {line} of {Quote(source)}, but got {first}");
+    }
+
+    private static (GlslShaderSyntax Shader, GlslDiagnostics Diagnostics) JudgeOf(string source, GlslExtensions extensions, GlslLimits? limits, GlslStage? stage)
+    {
+        if (stage is null)
+            return Read(source, extensions, limits);
+        (GlslShader shader, GlslDiagnostics diagnostics) = Check(stage.Value, source, extensions, limits);
+        return (shader.Syntax, diagnostics);
     }
 
     public static GlslDiagnostic? FirstError(GlslDiagnostics diagnostics)

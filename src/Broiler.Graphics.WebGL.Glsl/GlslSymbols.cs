@@ -4,9 +4,12 @@ using System.Collections.Generic;
 namespace Broiler.Graphics.WebGL.Glsl;
 
 /// <summary>The two kinds of shader in WebGL.</summary>
-internal enum GlslStage : byte
+public enum GlslStage
 {
+    /// <summary>Runs once for each vertex and says where it is.</summary>
     Vertex,
+
+    /// <summary>Runs once for each pixel and says what colour it has.</summary>
     Fragment,
 }
 
@@ -45,8 +48,11 @@ internal sealed class GlslVariable(string name, GlslType type, GlslPrecision pre
 
     public GlslVariableKind Kind { get; } = kind;
 
-    /// <summary>Declared outside of all functions.</summary>
+    /// <summary>Declared by the shader, outside of all functions.</summary>
     public bool IsGlobal { get; init; }
+
+    /// <summary>It belongs to the language.</summary>
+    public bool IsBuiltIn => Name.StartsWith("gl_", StringComparison.Ordinal);
 
     /// <summary>The value of a <see cref="GlslVariableKind.Constant"/>.</summary>
     public GlslConstant? Value { get; init; }
@@ -59,6 +65,21 @@ internal sealed class GlslVariable(string name, GlslType type, GlslPrecision pre
     /// cannot write to it, and may use it as an index (GLSL ES 1.00, Appendix A, 4 and 5).
     /// </summary>
     public bool IsLoopIndex { get; set; }
+
+    /// <summary>A varying or an output that has to come out the same in every program that calculates it alike.</summary>
+    public bool IsInvariant { get; set; }
+
+    /// <summary>The initial value of a variable outside of functions.</summary>
+    public GlslExpression? InitialValue { get; init; }
+
+    /// <summary>
+    /// The shader names it somewhere, even if nothing ever gets there. This is the "static use" of the
+    /// specification, and two shaders have to agree about what they both use in this way.
+    /// </summary>
+    public bool IsStaticallyUsed { get; set; }
+
+    /// <summary>Something that can happen names it (<see cref="GlslPruner"/>). Pages only see active attributes and uniforms.</summary>
+    public bool IsActive { get; set; }
 }
 
 /// <param name="IsConst">Written with <c>const</c>. Whether a function is the same as one declared
@@ -122,13 +143,28 @@ internal sealed class GlslFunction(string name, GlslType returnType, IReadOnlyLi
 
     public IReadOnlyList<GlslParameter> Parameters { get; } = parameters;
 
+    /// <summary>
+    /// The precisions of the result and then of the parameters. Two declarations of a function can give
+    /// different ones. The highest counts, and it counts for both, because some drivers compare them.
+    /// </summary>
+    public GlslPrecision[] Precisions { get; } = new GlslPrecision[parameters.Count + 1];
+
     /// <summary>It has been declared without a body.</summary>
     public bool HasPrototype { get; set; }
 
-    public bool HasBody { get; set; }
+    public bool HasBody => Definition is not null;
 
     /// <summary>The functions of the shader that this one calls, each with the place of a call.</summary>
     public List<(GlslFunction Function, GlslPosition Position)> Calls { get; } = [];
+
+    /// <summary>The declaration that has the body.</summary>
+    public GlslFunctionDeclaration? Definition { get; set; }
+
+    /// <summary>
+    /// What is left of the body when everything is taken out that cannot do anything. Null if nothing
+    /// that can happen calls the function (<see cref="GlslPruner"/>).
+    /// </summary>
+    public GlslBlock? ActiveBody { get; set; }
 
     /// <summary>Functions that can be active at once when this one is called. Zero until it has been worked out.</summary>
     public int CallDepth { get; set; }

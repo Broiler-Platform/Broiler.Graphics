@@ -5,8 +5,9 @@ namespace Broiler.Graphics.WebGL.Glsl;
 
 /// <summary>The extensions of WebGL 1 that change what a shader may say.</summary>
 [Flags]
-internal enum GlslExtensions : byte
+public enum GlslExtensions
 {
+    /// <summary>No extension.</summary>
     None = 0,
 
     /// <summary><c>OES_standard_derivatives</c>: <c>dFdx</c>, <c>dFdy</c> and <c>fwidth</c>.</summary>
@@ -21,6 +22,7 @@ internal enum GlslExtensions : byte
     /// <summary><c>WEBGL_draw_buffers</c>: more than one element of <c>gl_FragData</c>.</summary>
     DrawBuffers = 8,
 
+    /// <summary>All of these.</summary>
     All = StandardDerivatives | FragmentDepth | ShaderTextureLod | DrawBuffers,
 }
 

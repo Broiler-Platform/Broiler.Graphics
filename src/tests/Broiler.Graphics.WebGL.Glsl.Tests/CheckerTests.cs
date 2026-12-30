@@ -343,7 +343,7 @@ internal static class CheckerTests
 
         int? ValueWith(string name, GlslExtensions extensions)
         {
-            GlslShaderSyntax shader = GlslReader.Check(GlslStage.Fragment, $"void main() {{ {name}; }}", extensions, resources, GlslLimits.Default, new GlslDiagnostics(GlslLimits.Default));
+            GlslShaderSyntax shader = GlslReader.Check(GlslStage.Fragment, $"void main() {{ {name}; }}", extensions, resources, GlslLimits.Default, new GlslDiagnostics(GlslLimits.Default)).Syntax;
             return ((GlslExpressionStatement)((GlslFunctionDeclaration)shader.Declarations[0]).Body!.Statements[0]).Expression!.Value?.Int(0);
         }
     }

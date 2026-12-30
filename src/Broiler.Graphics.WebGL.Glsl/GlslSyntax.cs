@@ -39,6 +39,12 @@ internal sealed class GlslTypeSyntax(GlslPosition position, GlslPrecision precis
 
     /// <summary>The fields, if this defines a structure.</summary>
     public IReadOnlyList<GlslFieldSyntax>? Fields { get; } = fields;
+
+    // What the checker finds out.
+    public GlslType Type { get; set; }
+
+    /// <summary>The precision that applies, whether it is written here or a default.</summary>
+    public GlslPrecision ActualPrecision { get; set; }
 }
 
 internal sealed class GlslFieldSyntax(GlslPosition position, GlslTypeSyntax type, string name, GlslExpression? arraySize) : GlslNode(position)
@@ -98,6 +104,9 @@ internal sealed class GlslVariableSyntax(GlslPosition position, string name, Gls
     public GlslExpression? ArraySize { get; } = arraySize;
 
     public GlslExpression? Initializer { get; } = initializer;
+
+    /// <summary>What the checker made of it.</summary>
+    public GlslVariable? Variable { get; set; }
 }
 
 /// <summary>A function, or with no body, the promise of one.</summary>
@@ -112,6 +121,9 @@ internal sealed class GlslFunctionDeclaration(
     public IReadOnlyList<GlslParameterSyntax> Parameters { get; } = parameters;
 
     public GlslBlock? Body { get; } = body;
+
+    /// <summary>What the checker made of it.</summary>
+    public GlslFunction? Function { get; set; }
 }
 
 internal enum GlslDirection : byte
@@ -135,6 +147,9 @@ internal sealed class GlslParameterSyntax(
     public string? Name { get; } = name;
 
     public GlslExpression? ArraySize { get; } = arraySize;
+
+    /// <summary>What the checker made of it.</summary>
+    public GlslVariable? Variable { get; set; }
 }
 
 // ---- statements ------------------------------------------------------------------------------------
@@ -276,6 +291,14 @@ internal sealed class GlslCallExpression(GlslPosition position, GlslTokenKind ca
     public string Name { get; } = name;
 
     public IReadOnlyList<GlslExpression> Arguments { get; } = arguments;
+
+    // What the checker finds out.
+
+    /// <summary>The function of the shader that is called. Null if it is one of the language.</summary>
+    public GlslFunction? Function { get; set; }
+
+    /// <summary>This makes a value from its parts and calls no function.</summary>
+    public bool IsConstructor { get; set; }
 }
 
 internal sealed class GlslIndexExpression(GlslPosition position, GlslExpression operand, GlslExpression index) : GlslExpression(position, Above(operand, index))

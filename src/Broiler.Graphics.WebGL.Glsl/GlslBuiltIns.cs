@@ -5,28 +5,37 @@ using System.Collections.Generic;
 namespace Broiler.Graphics.WebGL.Glsl;
 
 /// <summary>
-/// What the graphics driver can take, which shaders read as <c>gl_MaxVertexAttribs</c> and so on. The
-/// defaults are what every OpenGL ES 2.0 implementation has at least.
+/// What the graphics driver can take. Shaders read these numbers as <c>gl_MaxVertexAttribs</c> and so on,
+/// and pages as <c>MAX_VERTEX_ATTRIBS</c>. The defaults are what every implementation of OpenGL ES 2.0 has
+/// at least.
 /// </summary>
-internal sealed record GlslResources
+public sealed record GlslResources
 {
-    public static GlslResources Smallest { get; } = new();
-
+    /// <summary>Attributes of a vertex shader. A matrix counts once for each column.</summary>
     public int VertexAttribs { get; init; } = 8;
 
+    /// <summary>Vectors of four numbers for the uniforms of a vertex shader.</summary>
     public int VertexUniformVectors { get; init; } = 128;
 
+    /// <summary>Vectors of four numbers that go from the vertex shader to the fragment shader.</summary>
     public int VaryingVectors { get; init; } = 8;
 
+    /// <summary>Samplers of a vertex shader.</summary>
     public int VertexTextureImageUnits { get; init; }
 
+    /// <summary>Samplers of both shaders together. One that both use counts twice.</summary>
     public int CombinedTextureImageUnits { get; init; } = 8;
 
+    /// <summary>Samplers of a fragment shader.</summary>
     public int TextureImageUnits { get; init; } = 8;
 
+    /// <summary>Vectors of four numbers for the uniforms of a fragment shader.</summary>
     public int FragmentUniformVectors { get; init; } = 16;
 
-    /// <summary>Counts only while the page has <c>WEBGL_draw_buffers</c> enabled. Otherwise it is 1.</summary>
+    /// <summary>
+    /// Buffers that a fragment shader can draw to. This counts only while the page has
+    /// <c>WEBGL_draw_buffers</c> enabled. Otherwise there is one.
+    /// </summary>
     public int DrawBuffers { get; init; } = 1;
 }
 

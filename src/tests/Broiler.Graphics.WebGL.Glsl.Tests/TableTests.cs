@@ -70,7 +70,8 @@ internal static class TableTests
         string before = frame.GetProperty("before").GetString()!;
         string source = before + string.Join('\n', expressions.Select(text => text + ";")) + frame.GetProperty("after").GetString();
         GlslExtensions extensions = stage == "fragment" ? GlslExtensions.StandardDerivatives | GlslExtensions.ShaderTextureLod : GlslExtensions.None;
-        (GlslShaderSyntax shader, GlslDiagnostics diagnostics) = Reading.Check(glslStage, source, extensions, GlslLimits.Default with { Diagnostics = int.MaxValue });
+        (GlslShader checkedShader, GlslDiagnostics diagnostics) = Reading.Check(glslStage, source, extensions, GlslLimits.Default with { Diagnostics = int.MaxValue });
+        GlslShaderSyntax shader = checkedShader.Syntax;
         AssertEx.IsTrue(shader.IsComplete, $"The shader cannot be read: {Reading.FirstError(diagnostics)}");
 
         Dictionary<int, GlslDiagnostic> errors = diagnostics.Items.Where(item => item.Severity == GlslSeverity.Error)

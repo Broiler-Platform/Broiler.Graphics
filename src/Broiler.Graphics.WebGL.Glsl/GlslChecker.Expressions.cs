@@ -16,7 +16,7 @@ internal sealed partial class GlslChecker
     /// </summary>
     private void CheckExpression(GlslExpression expression)
     {
-        EnsureStack(expression);
+        _diagnostics.EnsureStack(expression);
         switch (expression)
         {
             case GlslLiteral literal: CheckLiteral(literal); break;
@@ -98,6 +98,7 @@ internal sealed partial class GlslChecker
         CheckExtension(variable.Extension, name);
         if (name.Name is "gl_FragColor" or "gl_FragData")
             CheckOutputs(name);
+        variable.IsStaticallyUsed = true;
         name.Variable = variable;
         name.Type = variable.Type;
         name.Value = variable.Value;
@@ -396,6 +397,13 @@ internal sealed partial class GlslChecker
         {
             CheckExpression(item);
             expression.Sources |= item.Sources;
+
+            // Neither can be an operand (GLSL ES 1.00, 4.1.7 and 5.9). Browsers let this pass.
+            if (item.Type.IsArray || item.Type.ContainsSampler)
+            {
+                Error(item, ",", $"'{item.Type}' cannot be part of an expression with commas");
+                return;
+            }
         }
 
         GlslExpression last = expression.Items[^1];
@@ -480,6 +488,7 @@ internal sealed partial class GlslChecker
         var signature = new GlslSignature(call.Name, [.. call.Arguments.Select(argument => argument.Type)]);
         if (_functions.TryGetValue(signature, out GlslFunction? function))
         {
+            call.Function = function;
             call.Type = function.ReturnType;
             call.Sources = GlslSources.Other;
             _function?.Calls.Add((function, call.Position));
@@ -512,6 +521,7 @@ internal sealed partial class GlslChecker
         // The type would be clear even with a wrong argument, but not whether the value is constant.
         if (!isKnown || type.Structure is { ContainsUnknown: true })
             return;
+        call.IsConstructor = true;
         call.Type = type;
         if ((type.IsStructure ? ProblemWithFields(type, call.Arguments) : ProblemWithComponents(type, call.Arguments)) is { } problem)
         {

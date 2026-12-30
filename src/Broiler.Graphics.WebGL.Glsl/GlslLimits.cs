@@ -62,6 +62,12 @@ internal sealed record GlslLimits
     /// <summary>Numbers in one uniform. How many of them the driver can take is checked when a program is linked.</summary>
     public long UniformComponents { get; init; } = 1 << 29;
 
+    /// <summary>
+    /// Characters that the driver gets. Every variable starts with a value, and a structure can need
+    /// dozens of numbers for that, so a short shader can become a long one.
+    /// </summary>
+    public int OutputLength { get; init; } = 1 << 24;
+
     /// <summary>Messages kept per shader.</summary>
     public int Diagnostics { get; init; } = 100;
 

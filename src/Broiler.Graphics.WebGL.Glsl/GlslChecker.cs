@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Runtime.CompilerServices;
 
 namespace Broiler.Graphics.WebGL.Glsl;
 
@@ -21,6 +20,9 @@ internal sealed partial class GlslChecker
     private readonly GlslDiagnostics _diagnostics;
     private readonly GlslScopes _scopes = new();
     private readonly Dictionary<GlslSignature, GlslFunction> _functions = [];
+    private readonly List<GlslVariable> _globals = [];
+    private readonly List<GlslVariable> _builtIns = [];
+    private GlslFunction? _main;
 
     /// <summary>The function whose body is being checked. Null outside of functions.</summary>
     private GlslFunction? _function;
@@ -42,11 +44,12 @@ internal sealed partial class GlslChecker
     }
 
     /// <summary>Checks a shader that has been read. After a syntax error, that is the part before it.</summary>
-    public static void Check(GlslShaderSyntax shader, GlslStage stage, GlslResources resources, GlslLimits limits, GlslDiagnostics diagnostics)
+    public static GlslShader Check(GlslShaderSyntax shader, GlslStage stage, GlslResources resources, GlslLimits limits, GlslDiagnostics diagnostics)
     {
         var checker = new GlslChecker(shader, stage, limits, diagnostics);
         checker._scopes.Precisions = GlslPrecisions.For(stage);
-        foreach (GlslVariable variable in GlslBuiltIns.Variables(stage, shader.Extensions.Available, resources))
+        checker._builtIns.AddRange(GlslBuiltIns.Variables(stage, shader.Extensions.Available, resources));
+        foreach (GlslVariable variable in checker._builtIns)
             checker._scopes.TryDeclare(variable);
 
         try
@@ -60,6 +63,15 @@ internal sealed partial class GlslChecker
         {
             // The message says why.
         }
+
+        // This pragma is about what leaves a shader. Browsers give it no meaning for what comes into one.
+        if (shader.InvariantVaryings && stage == GlslStage.Vertex)
+        {
+            foreach (GlslVariable variable in checker._globals.Concat(checker._builtIns))
+                variable.IsInvariant |= variable.Kind is GlslVariableKind.Varying or GlslVariableKind.BuiltInOutput;
+        }
+
+        return new GlslShader(stage, shader, checker._globals, checker._builtIns, checker._main);
     }
 
     // ---- errors ------------------------------------------------------------------------------------
@@ -70,16 +82,6 @@ internal sealed partial class GlslChecker
     {
         _diagnostics.Error(position, subject, message);
         return new GlslStopException();
-    }
-
-    /// <summary>
-    /// The parser has made sure that the tree is not too deep. This is for a host that calls with little
-    /// stack left, because running out of it would end the whole process.
-    /// </summary>
-    private void EnsureStack(GlslNode place)
-    {
-        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
-            throw Stop(place.Position, "", "shader is nested too deeply");
     }
 
     // ---- names -------------------------------------------------------------------------------------
@@ -110,7 +112,9 @@ internal sealed partial class GlslChecker
             GlslTokenKind.Identifier => FindStructure(syntax),
             _ => GlslType.Of(syntax.Keyword),
         };
-        return (type, PrecisionOf(syntax, type));
+        syntax.Type = type;
+        syntax.ActualPrecision = PrecisionOf(syntax, type);
+        return (type, syntax.ActualPrecision);
     }
 
     private GlslType FindStructure(GlslTypeSyntax syntax)
@@ -228,7 +232,9 @@ internal sealed partial class GlslChecker
         GlslSymbol? symbol = _scopes.Find(declaration.Name);
         bool canBe = symbol is GlslVariable { Kind: GlslVariableKind.Varying or GlslVariableKind.BuiltInOutput }
             || symbol is { Name: "gl_FragCoord" or "gl_PointCoord" };
-        if (!canBe)
+        if (canBe)
+            ((GlslVariable)symbol!).IsInvariant = true;
+        else
             Error(declaration, declaration.Name, symbol is null ? "name is not declared" : "only a varying can be invariant");
     }
 
@@ -251,7 +257,10 @@ internal sealed partial class GlslChecker
         }
 
         foreach (GlslVariableSyntax variable in declaration.Variables)
+        {
             CheckVariable(storage, type, precision, variable);
+            variable.Variable!.IsInvariant = declaration.IsInvariant;
+        }
     }
 
     /// <summary>Why a variable of this kind cannot have this type, or null if it can (GLSL ES 1.00, 4.3).</summary>
@@ -306,7 +315,15 @@ internal sealed partial class GlslChecker
             GlslStorage.Varying => GlslVariableKind.Varying,
             _ => GlslVariableKind.Ordinary,
         };
-        Declare(new GlslVariable(syntax.Name, type, precision, kind) { IsGlobal = _scopes.IsGlobal, Value = value }, syntax.Position);
+        syntax.Variable = new GlslVariable(syntax.Name, type, precision, kind)
+        {
+            IsGlobal = _scopes.IsGlobal,
+            Value = value,
+            InitialValue = _scopes.IsGlobal ? syntax.Initializer : null,
+        };
+        Declare(syntax.Variable, syntax.Position);
+        if (_scopes.IsGlobal)
+            _globals.Add(syntax.Variable);
     }
 
     /// <summary>
@@ -375,6 +392,7 @@ internal sealed partial class GlslChecker
             variables[i] = CheckParameter(syntax.Parameters[i]);
 
         GlslFunction function = DeclareFunction(syntax, returnType, variables);
+        syntax.Function = function;
         if (syntax.Body is null)
         {
             // Nothing can use these names, so two of them may even be the same.
@@ -412,14 +430,15 @@ internal sealed partial class GlslChecker
             Error(syntax, name, "a parameter cannot be of type 'void'");
             type = GlslType.Unknown;
         }
-        else if (type.IsSampler && syntax.Direction != GlslDirection.In)
+        else if (type.ContainsSampler && syntax.Direction != GlslDirection.In)
         {
             Error(syntax, name, "a sampler cannot come out of a function");
         }
 
         if (type.Size > _limits.VariableComponents)
             Error(syntax, name, "is too large for a parameter");
-        return new GlslVariable(name, type, precision, syntax.IsConst ? GlslVariableKind.ConstantParameter : GlslVariableKind.Ordinary);
+        syntax.Variable = new GlslVariable(name, type, precision, syntax.IsConst ? GlslVariableKind.ConstantParameter : GlslVariableKind.Ordinary);
+        return syntax.Variable;
     }
 
     /// <summary>
@@ -451,10 +470,16 @@ internal sealed partial class GlslChecker
             CheckFunctionName(syntax, signature, returnType);
         }
 
+        function.Precisions[0] = Highest(function.Precisions[0], syntax.ReturnType.ActualPrecision);
+        for (int i = 0; i < variables.Length; i++)
+            function.Precisions[i + 1] = Highest(function.Precisions[i + 1], variables[i].Precision);
         function.HasPrototype |= syntax.Body is null;
-        function.HasBody |= syntax.Body is not null;
+        if (syntax.Body is not null)
+            function.Definition ??= syntax;
         return function;
     }
+
+    private static GlslPrecision Highest(GlslPrecision first, GlslPrecision second) => first > second ? first : second;
 
     private void CheckFunctionName(GlslFunctionDeclaration syntax, GlslSignature signature, GlslType returnType)
     {
@@ -477,7 +502,9 @@ internal sealed partial class GlslChecker
     /// </summary>
     private void CheckFunctionsTogether()
     {
-        if (!_functions.TryGetValue(new GlslSignature("main", []), out GlslFunction? main) || !main.HasBody)
+        if (_functions.TryGetValue(new GlslSignature("main", []), out GlslFunction? main) && main.HasBody)
+            _main = main;
+        else
             _diagnostics.Error(_shader.End, "main", "shader has no function void main()");
 
         foreach (GlslFunction function in _functions.Values)

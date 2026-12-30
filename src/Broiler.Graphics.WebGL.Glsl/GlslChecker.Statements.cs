@@ -10,7 +10,7 @@ internal sealed partial class GlslChecker
 
     private void CheckStatement(GlslStatement statement)
     {
-        EnsureStack(statement);
+        _diagnostics.EnsureStack(statement);
         switch (statement)
         {
             case GlslBlock block:

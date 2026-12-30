@@ -802,9 +802,33 @@
 "float d[2]; d[2-1] = 1.;",
 "float d[2]; d[int(1.9)] = 1.;",
 "float d[2]; d[int(-.5)] = 1.;",
-"const int c = 3; const int d = c - 4; float e[2]; e[d + 1] = 1.;"
+"const int c = 3; const int d = c - 4; float e[2]; e[d + 1] = 1.;",
+"(t2, 1.);",
+"(1., t2);",
+"(1., t2, 1.);",
+"(x2, 1.);",
+"(1., x2);",
+"(us, 1.);",
+"(1., us);",
+"(a, 1.);",
+"(1., a);",
+"(s, 1.);",
+"(1., s);",
+"f = (x2, 1.);",
+"f = (x2[0], 1.);",
+"f = (a.x, 1.);",
+"f = (a.x[0], 1.);",
+"f = (1., x2)[0];",
+"f = (1., a.x)[0];",
+"f = texture2D((t2, t2), v2).x;",
+"f = texture2D((us).t, v2).x;",
+"x2, 1.;",
+"1., t2;"
 ],
 "refused": [
+"f = texture2D((1., us).t, v2).x;",
+"(1., a) = a;",
+"for (int k = 0; k < 2; k++, x2) { }",
 "f=q;",
 "q=1.;",
 "q();",
@@ -1034,7 +1058,22 @@
 "v2.xy[2];"
 ],
 "different": {
-"(f, f) = 1.;": "Only a variable or a part of one can be written to, no other expression (GLSL ES 1.00, 5.8)."
+"(f, f) = 1.;": "Only a variable or a part of one can be written to, no other expression (GLSL ES 1.00, 5.8).",
+"(x2, 1.);": "An array can only be indexed, passed to a function or stand in parentheses (GLSL ES 1.00, 5.9).",
+"(1., x2);": "An array can only be indexed, passed to a function or stand in parentheses (GLSL ES 1.00, 5.9).",
+"f = (x2, 1.);": "An array can only be indexed, passed to a function or stand in parentheses (GLSL ES 1.00, 5.9).",
+"f = (a.x, 1.);": "An array can only be indexed, passed to a function or stand in parentheses (GLSL ES 1.00, 5.9).",
+"f = (1., x2)[0];": "An array can only be indexed, passed to a function or stand in parentheses (GLSL ES 1.00, 5.9).",
+"f = (1., a.x)[0];": "An array can only be indexed, passed to a function or stand in parentheses (GLSL ES 1.00, 5.9).",
+"x2, 1.;": "An array can only be indexed, passed to a function or stand in parentheses (GLSL ES 1.00, 5.9).",
+"texture2D((1., t2), v2);": "A sampler, or a structure that contains one, can only be passed to a function, stand in parentheses, or be taken apart with [] and . (GLSL ES 1.00, 4.1.7).",
+"(t2, 1.);": "A sampler, or a structure that contains one, can only be passed to a function, stand in parentheses, or be taken apart with [] and . (GLSL ES 1.00, 4.1.7).",
+"(1., t2);": "A sampler, or a structure that contains one, can only be passed to a function, stand in parentheses, or be taken apart with [] and . (GLSL ES 1.00, 4.1.7).",
+"(1., t2, 1.);": "A sampler, or a structure that contains one, can only be passed to a function, stand in parentheses, or be taken apart with [] and . (GLSL ES 1.00, 4.1.7).",
+"(us, 1.);": "A sampler, or a structure that contains one, can only be passed to a function, stand in parentheses, or be taken apart with [] and . (GLSL ES 1.00, 4.1.7).",
+"(1., us);": "A sampler, or a structure that contains one, can only be passed to a function, stand in parentheses, or be taken apart with [] and . (GLSL ES 1.00, 4.1.7).",
+"f = texture2D((t2, t2), v2).x;": "A sampler, or a structure that contains one, can only be passed to a function, stand in parentheses, or be taken apart with [] and . (GLSL ES 1.00, 4.1.7).",
+"1., t2;": "A sampler, or a structure that contains one, can only be passed to a function, stand in parentheses, or be taken apart with [] and . (GLSL ES 1.00, 4.1.7)."
 }
 },
 {
@@ -1436,7 +1475,13 @@
 "void f(inout void a[2]) {}",
 "struct Q { void a; };",
 "struct Q { void a[2]; };"
-]
+],
+"different": {
+"void f(out ST a) {}": "A sampler cannot come out of a function, and neither can a structure that contains one (GLSL ES 1.00, 4.1.7).",
+"void f(inout ST a) {}": "A sampler cannot come out of a function, and neither can a structure that contains one (GLSL ES 1.00, 4.1.7).",
+"void f(out ST a[2]) {}": "A sampler cannot come out of a function, and neither can a structure that contains one (GLSL ES 1.00, 4.1.7).",
+"void f(inout ST a[2]) {}": "A sampler cannot come out of a function, and neither can a structure that contains one (GLSL ES 1.00, 4.1.7)."
+}
 },
 {
 "name": "types of variables in a vertex shader",

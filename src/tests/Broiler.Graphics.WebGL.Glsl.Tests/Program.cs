@@ -20,7 +20,10 @@ internal static class Program
         SnippetTests.Register(tests);
         TableTests.Register(tests);
         CorpusTests.Register(tests);
+        WriterTests.Register(tests);
+        LinkerTests.Register(tests);
         FuzzTests.Register(tests);
+        DriverTests.Register(tests);
 
         int passed = 0;
         var failures = new List<string>();
