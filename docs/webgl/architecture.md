@@ -1,6 +1,6 @@
 # WebGL layer: architecture
 
-**Status: proposal.** Only the first part of the shader front end is in the code yet, as
+**Status: proposal.** Only the shader front end for WebGL 1 is in the code yet, as
 `Broiler.Graphics.WebGL.Glsl`. D-1, D-3 and D-4 are decided. The other decisions below are
 recommendations until the owner takes them. The [roadmap](roadmap.md) plans the work. Statements about
 other repositories were read on 2026-12-30 at the revisions in [Sources](#sources), and the numbers in
@@ -137,7 +137,7 @@ second, each with an error query, which is enough for a nightly run.
 library, and no packaged build was found for Android. Checks in the JavaScript binding were not
 taken either, because WebAssembly would then need a second set.
 
-### D-4. Shaders pass a front end, and until one exists only trusted shaders run
+### D-4. Shaders pass a front end
 
 **Decided on 2026-12-30** (Q-2 in the roadmap).
 
@@ -149,8 +149,9 @@ reason. On Mesa's ES 3 context the driver extension `GL_EXT_shader_texture_lod` 
 same function is part of GLSL ES 3.00. With 1.00 output, WebGL's `EXT_shader_texture_lod` could not be
 offered there.
 
-Before the front end exists, a context can be created only if the host declares its shaders its own
-(`WebGLShaderTrust.HostAuthored`). No page may reach such a context.
+For WebGL 1 the front end exists. Until the core checks every other call as well, a context can be
+created only if the host declares its shaders its own (`WebGLShaderTrust.HostAuthored`). The same goes
+for WebGL 2 until the front end can read GLSL ES 3.00. No page may reach such a context.
 
 ### D-5. JavaScript binds at JSeal, not at the VM's host surface
 
@@ -310,23 +311,50 @@ buffer access, which makes reads outside a buffer harmless, and can report a res
 
 ### Shader front end
 
+This part exists, for WebGL 1:
+
 ```csharp
-public static class WebGLShaderFrontEnd
+namespace Broiler.Graphics.WebGL.Glsl;
+
+public static class GlslFrontEnd
 {
-    public static WebGLShaderResult Translate(WebGLShaderStage stage, string source, WebGLShaderLimits limits, WebGLShaderExtensions enabled);
+    public static GlslTranslation Translate(GlslStage stage, string source, GlslExtensions extensions, GlslResources resources);
+    public static GlslProgram Link(GlslTranslation vertex, GlslTranslation fragment, GlslResources resources);
 }
 
-public sealed record WebGLShaderResult(bool Succeeded, string InfoLog, string? DriverSource, WebGLShaderInterface? Interface);
+public sealed class GlslTranslation
+{
+    public GlslStage Stage { get; }
+    public string InfoLog { get; }
+    public string? DriverSource { get; }           // null if the shader has an error
+}
+
+public sealed class GlslProgram
+{
+    public bool IsLinked { get; }
+    public string InfoLog { get; }
+    public string VertexSource { get; }            // nearly always the DriverSource of the shader
+    public string FragmentSource { get; }
+    public IReadOnlyList<GlslActiveVariable> Attributes { get; }
+    public IReadOnlyList<GlslActiveVariable> Uniforms { get; }
+    public int ColorOutputs { get; }               // 0 if the shader gives no colour
+}
+
+public sealed record GlslActiveVariable(string Name, string DriverName, uint Type, int Size);
 ```
 
-`Interface` lists attributes, uniforms, blocks and varyings with the page's names and the names sent
-to the driver. The core validates uniforms and links against it instead of trusting the driver's
-reflection.
+`compileShader` calls `Translate`, and the driver compiles what comes out. `linkProgram` calls `Link`.
+If the shaders fit together, the driver links the two sources of the program. The core answers
+questions about attributes and uniforms from these lists instead of trusting the driver's reflection,
+which depends on how much the driver optimizes.
 
-So far the front end judges a WebGL 1 shader: it reads the text into a syntax tree, checks names,
-types and the rules of WebGL, and gives messages. It does not write shaders yet, and it does not
-describe their interface. So all of it is internal, and the entry point above becomes public when it
-can do both.
+What the driver gets does the same as the page's shader, with three additions: an index that is not
+constant is clamped, every variable starts with a value, and what the language leaves open in constant
+expressions has been decided. Each name gets a prefix, so it cannot mean anything else to the driver.
+The [roadmap](roadmap.md#m4-the-glsl-es-front-end) lists the other changes.
+
+Inside, one step follows the other: preprocessor, parser, checker, pruner, writer. The pruner takes out
+what can never happen, and what the rest names is active.
 
 ### JavaScript host seam
 

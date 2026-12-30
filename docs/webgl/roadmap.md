@@ -1,11 +1,12 @@
 # WebGL layer: roadmap
 
-**Status: proposal, with the first piece under way.** The shader front end
-([M4](#m4-the-glsl-es-front-end)) has been started, and nothing else has. Two decisions are taken:
-Broiler checks WebGL calls and shaders itself (Q-2), and it works without ANGLE (Q-3). This plan
-builds the layer that [architecture.md](architecture.md) describes. Decisions `D-n` are explained
-there, and so are the measurements this plan refers to. Broiler.Browser and Broiler.HtmlBridge list
-WebGL as deferred under FP-09, and this plan takes up that entry.
+**Status: proposal, with the first piece built.** The shader front end for WebGL 1
+([M4](#m4-the-glsl-es-front-end)) checks shaders and writes them for the driver. Only its nightly runs
+are missing. Nothing else has been started. Two decisions are taken: Broiler checks WebGL calls and
+shaders itself (Q-2), and it works without ANGLE (Q-3). This plan builds the layer that
+[architecture.md](architecture.md) describes. Decisions `D-n` are explained there, and so are the
+measurements this plan refers to. Broiler.Browser and Broiler.HtmlBridge list WebGL as deferred under
+FP-09, and this plan takes up that entry.
 
 - [Overview](#overview)
 - [Decisions the owner has to take](#decisions-the-owner-has-to-take)
@@ -222,6 +223,12 @@ start with the first of them and grow with the rest.
 | M3-15 | A table from operation to section to tests. | S | CI fails for an operation without a test for success and one for each defined error |
 | M3-16 | Even out a desktop context: the six differences listed under [D-1](architecture.md#d-1-one-native-interface-the-commands-of-opengl-es-30). | M | Every test of this milestone passes on both kinds of context |
 
+**What the shader front end leaves to the core** (M3-5, M3-8): it gives a program's attributes and
+uniforms with two names, one for the page and one for the driver. The driver may know fewer of them, or
+shorter arrays, because it finds out more about what a shader needs. The page should not notice. The
+front end also says how many buffers a program draws to. If there are none, the pixels stay as they are
+(6.38). Chromium answers such a draw with `INVALID_OPERATION`, unless all colours are masked.
+
 **M3-6 splits into** the format table with its size arithmetic; uploads from memory with the
 `pixelStorei` settings; clearing before first use; copies from a framebuffer; parameters, mipmaps and
 completeness, with WebGL 1's rules for sizes that are no power of two; compressed formats.
@@ -243,9 +250,9 @@ to M4-4 build on each other. Fuzzing (M4-11) starts with the parser.
 | M4-3 | Parser and syntax tree. | L | **Done.** Deep nesting ends in an error message, not in a stack overflow |
 | M4-4 | Types, scopes, precision, built-in functions and variables, overloads, constant expressions. | XL | **Done.** Every built-in function has a case for each overload and one wrong call |
 | M4-5 | What WebGL 1 forbids: Appendix A of GLSL ES (loops and indexing), reserved prefixes, nested structures (6.22). | M | **Done.** The two shaders Mesa accepted in the probe are refused |
-| M4-6 | The shader's interface: attributes, uniforms, varyings, what is used, matching the two stages, packing (6.26), colliding names (6.41). | M | It equals what Chromium reports for the corpus |
-| M4-7 | Output in GLSL ES 3.00: renamed identifiers, clamped indices, initial values (6.32, 6.33, 6.39). | L | Mesa compiles the output for every shader the front end accepts, on both kinds of context. The pages of the suite draw the same when their shaders are replaced by it |
-| M4-8 | Extensions in shaders: derivatives, fragment depth, texture level of detail, several draw buffers, `WEBGL_debug_shaders`. They are checked already, but not written yet. | M | They work on Mesa, which lacks one of the driver extensions |
+| M4-6 | The shader's interface: attributes, uniforms, varyings, what is used, matching the two stages, packing (6.26), colliding names (6.41). | M | **Done.** It equals what Chromium reports for the 6,378 programs of the corpus whose shaders the front end knows |
+| M4-7 | Output in GLSL ES 3.00: renamed identifiers, clamped indices, initial values (6.32, 6.33, 6.39). | L | **Done.** Mesa compiles the output for every shader the front end accepts, on both kinds of context, and links every program. The pages of the suite draw the same when their shaders are replaced by it |
+| M4-8 | Extensions in shaders: derivatives, fragment depth, texture level of detail, several draw buffers, `WEBGL_debug_shaders`. | M | **Done.** They work on Mesa, which lacks one of the driver extensions |
 | M4-9 | Messages in the form that browsers use (`ERROR: 0:1: 'while' : …`). Pages parse them. | S | **Done.** Line numbers equal Chromium's for every failing shader of the corpus, except for two that have two mistakes, where Chromium names the second one first |
 | M4-10 | A corpus from the pinned suite, with Chromium's verdicts written down. | M | **Done**, with 9,963 shaders from 540 pages. It runs without a GPU and without a browser on every pull request |
 | M4-11 | Fuzzing by changing valid shaders, with limits on time and memory. A short run is part of the tests already. | M | It runs every night |
@@ -256,22 +263,48 @@ expressions; precision.
 **Where it stands:** the front end and Chromium agree on 9,940 of the 9,963 recorded shaders. In 15,
 two underscores follow each other in a name, which WebGL allows (6.44) and Chromium does not. The other
 8 need extensions that the front end does not have yet. The two also agree on about 2,800 pieces of
-shaders and on every combination of types for operators, constructors and built-in functions. The few
-other differences are on purpose, and [a list][differences] gives the section for each. The package is
-not published until it can also write shaders (M4-6 to M4-8).
+shaders, on 347 pairs of small ones, and on every combination of types for operators, constructors and
+built-in functions. The few other differences are on purpose, and [a list][differences] gives the
+section for each. The package is not published yet, because nothing outside this repository can use it
+before the core exists.
+
+**How the output was checked.** On every pull request, Mesa compiles all recorded shaders that the
+front end accepts and links their programs, with both kinds of context, and draws small shaders whose
+result is known. Three more checks were made once, by hand, on 2026-12-30:
+
+- 513 pages of the suite ran in Chromium with the front end in charge of every shader and program. Of
+  about 191,800 checks, 61 on 13 pages failed. Most of those fail with the pages' own shaders as well,
+  because the test needs a context for WebGL 2, where a few rules are different. Of the others, 8 need
+  an extension that the front end does not have, and 8 are about double underscores (see
+  [M7](#m7-webgl-1-conformance)).
+- About 4,600 random shaders, each some 5,000 characters long, drew the same in both versions: 2,800 in
+  Chromium and 1,800 on Mesa. A single one did not. There, Chromium's own compiler for GLSL ES 3.00 was
+  wrong, and Mesa drew it right.
+- The Khronos reference compiler took the output of 60,000 shaders, most of them made by random
+  changes.
+
+M3-14 brings a comparison with Chromium that runs every night.
 
 [differences]: ../../src/tests/Broiler.Graphics.WebGL.Glsl.Tests/Corpus/README.md#where-the-front-end-decides-differently
 
-**What M4-7 has to translate**, beyond names and indices, because GLSL ES 3.00 is stricter here:
+**What the output does differently**, beyond names and indices, because GLSL ES 3.00 and drivers are
+stricter here:
 
-- An index into an array of samplers or into `gl_FragData` has to be constant (GLSL ES 3.00, 4.1.7.1
-  and 4.3.6). WebGL 1 also allows the counter of a loop, so each element needs a branch of its own.
+- An index into an array of samplers has to be constant (GLSL ES 3.00, 4.1.7.1). WebGL 1 also allows
+  the counter of a loop, so such a call goes to a new function with a branch for each element. The same
+  holds for outputs (4.3.6), so `gl_FragData` is an ordinary array that is copied at the end.
 - An initial value outside of functions has to be constant (4.3). WebGL 1 also allows uniforms and
   other such variables (6.33), so these assignments move to the start of `main`.
 - Only outputs can be invariant (4.6.1), so a fragment shader loses the word before its varyings.
 - Functions of the language cannot be overloaded (6.1), so a shader's own `sin(int)` gets another name.
 - Sizes of arrays and constant indices are written as numbers. Where the language leaves a result open,
   such as `pow(0.0, 0.0)`, the driver could otherwise calculate another size than the check did.
+- Whether a function without a value can stand between commas is up to the driver (5.9). A new function
+  makes the call and gives a value.
+- Browsers link two shaders that give one sampler different precisions, and drivers do not. Such a
+  program gets new versions of both, with `highp` samplers.
+- What can never happen is left out: functions nobody calls, branches that a constant decides, and
+  variables without use. Pages see from that which attributes and uniforms are active.
 
 **Exit gate:** the front end and Chromium agree on every shader of `conformance/glsl` and
 `conformance/ogles` (457 pages), or the difference is listed with its section. Seven nights of fuzzing
@@ -346,6 +379,12 @@ no list of accepted failures.
 | M7-7 | `extensions`, `more` and the WebGL 1 part of `deqp`. | L | 136 pages pass |
 | M7-8 | Real GPUs (Q-7). | M | Reports with driver, revision and result are in the repository |
 | M7-9 | Ten public pages that accept WebGL 1, by hand. | M | Problems have issues or fixes |
+
+**Two pages of M7-3 cannot pass as they are.** WebGL allows two underscores in a row in a name (6.44),
+and so does the front end. `shader-with-reserved-words.html` wants such names to be refused, as
+Chromium does. `shader-with-double-underscore.html` wants them to be accepted, but it uses an attribute
+in a fragment shader, so it fails everywhere. Both have to be reported to Khronos. If no change comes
+before results are submitted, the front end can refuse these names, too.
 
 **Exit gate:** every page passes but the two that wait for U-9, on the software driver and on GPUs of
 two vendors.
@@ -470,7 +509,7 @@ These are not planned here. They are listed because something above refers to th
 
 | Lane | Runs on | When | Since |
 | --- | --- | --- | --- |
-| Core, binding and front end | Linux, Mesa software driver, both engines, both kinds of context | Every pull request | M2 |
+| Core, binding and front end | Linux, Mesa software driver, both engines, both kinds of context | Every pull request | M2. The front end is in it already |
 | Reference | Linux, Chromium through Playwright | Every night | M3 |
 | Windows | PCs with graphics from NVIDIA, AMD and Intel | Before a release | M2 |
 | Shader corpus | Anywhere, no GPU | Every pull request | M4 |

@@ -58,8 +58,8 @@ It validates:
 - Assembly binaries and XML documentation files for IntelliSense.
 - Snupkg symbol packages.
 
-`Broiler.Graphics.WebGL.Glsl` is marked as not packable on purpose. It cannot check a whole shader yet
-(see the [WebGL roadmap](webgl/roadmap.md#m4-the-glsl-es-front-end)).
+`Broiler.Graphics.WebGL.Glsl` is marked as not packable on purpose. The WebGL layer that needs it does
+not exist yet (see the [WebGL roadmap](webgl/roadmap.md#m4-the-glsl-es-front-end)).
 
 Use Windows to pack the complete package set (the Direct2D backend can only be tested there).
 The output directory must be empty before packing to prevent publishing stale artifacts; specify
