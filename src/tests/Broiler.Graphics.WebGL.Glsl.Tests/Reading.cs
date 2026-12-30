@@ -19,6 +19,29 @@ internal static class Reading
     /// </summary>
     public static GlslLimits LimitsForWritten { get; } = GlslLimits.Default with { Nesting = 4 * GlslLimits.Default.Nesting };
 
+    /// <summary>What Chromium said about its graphics driver when the shaders were recorded.</summary>
+    public static GlslResources ChromiumResources { get; } = new()
+    {
+        VertexAttribs = 16,
+        VertexUniformVectors = 4096,
+        VaryingVectors = 31,
+        VertexTextureImageUnits = 32,
+        CombinedTextureImageUnits = 64,
+        TextureImageUnits = 32,
+        FragmentUniformVectors = 4096,
+        DrawBuffers = 8,
+    };
+
+    /// <summary>Checks everything about a shader.</summary>
+    public static (GlslShaderSyntax Shader, GlslDiagnostics Diagnostics) Check(
+        GlslStage stage, string source, GlslExtensions extensions = GlslExtensions.None, GlslLimits? limits = null)
+    {
+        limits ??= GlslLimits.Default;
+        var diagnostics = new GlslDiagnostics(limits);
+        return (GlslReader.Check(stage, source, extensions, ChromiumResources, limits, diagnostics), diagnostics);
+    }
+
+    /// <summary>Checks only the text and the grammar.</summary>
     public static (GlslShaderSyntax Shader, GlslDiagnostics Diagnostics) Read(
         string source, GlslExtensions extensions = GlslExtensions.None, GlslLimits? limits = null)
     {
@@ -27,17 +50,20 @@ internal static class Reading
         return (GlslReader.Read(source, extensions, limits, diagnostics), diagnostics);
     }
 
-    public static GlslShaderSyntax Accept(string source, GlslExtensions extensions = GlslExtensions.None, GlslLimits? limits = null)
+    /// <summary>Expects no error.</summary>
+    /// <param name="stage">With a stage, everything is checked, and without one only the text and the grammar.</param>
+    public static GlslShaderSyntax Accept(string source, GlslExtensions extensions = GlslExtensions.None, GlslLimits? limits = null, GlslStage? stage = null)
     {
-        (GlslShaderSyntax shader, GlslDiagnostics diagnostics) = Read(source, extensions, limits);
+        (GlslShaderSyntax shader, GlslDiagnostics diagnostics) = stage is null ? Read(source, extensions, limits) : Check(stage.Value, source, extensions, limits);
         AssertEx.IsFalse(diagnostics.HasErrors, $"Expected no error in {Quote(source)}, but got {diagnostics.ToLog().Trim()}");
         return shader;
     }
 
     /// <summary>Expects an error, the first one of which is on <paramref name="line"/> and contains <paramref name="text"/>.</summary>
-    public static void Refuse(string source, int line, string text, GlslExtensions extensions = GlslExtensions.None, GlslLimits? limits = null)
+    /// <param name="stage">With a stage, everything is checked, and without one only the text and the grammar.</param>
+    public static void Refuse(string source, int line, string text, GlslExtensions extensions = GlslExtensions.None, GlslLimits? limits = null, GlslStage? stage = null)
     {
-        GlslDiagnostic? first = FirstError(Read(source, extensions, limits).Diagnostics);
+        GlslDiagnostic? first = FirstError((stage is null ? Read(source, extensions, limits) : Check(stage.Value, source, extensions, limits)).Diagnostics);
         AssertEx.IsTrue(first is not null, $"Expected an error in {Quote(source)}.");
         AssertEx.IsTrue(
             first!.Value.Position.Line == line && first.Value.ToString().Contains(text, StringComparison.Ordinal),

@@ -224,7 +224,7 @@ internal static class PreprocessorTests
 
         // This is one expression, not a line and a source.
         AssertEx.AreEqual("2 0", Reading.Tokens("#line 5 -3\n__LINE__ __FILE__"));
-        AssertEx.AreEqual(new GlslPosition(7, 100), Reading.FirstError(Reading.Read("#line 100 7\n@").Diagnostics)!.Value.Position);
+        AssertEx.AreEqual(new GlslPosition(7, 100, Offset: 12), Reading.FirstError(Reading.Read("#line 100 7\n@").Diagnostics)!.Value.Position);
         foreach (string wrong in new[] { "", " foo", " 1 2 3", " 1.0", " 2147483648" })
             Reading.Refuse("#line" + wrong + Reading.Main, 1, "ERROR");
     }

@@ -6,7 +6,8 @@ namespace Broiler.Graphics.WebGL.Glsl;
 /// Builds the syntax tree of a shader by the grammar of GLSL ES 1.00 (specification, chapter 9).
 /// <para>
 /// The first syntax error ends the work, as it does in browsers: after it, everything would be a
-/// guess. What was read before it stays in the tree, so that it can still be checked.
+/// guess. What was read before it stays in the tree, even the start of a function, so that it can still
+/// be checked.
 /// </para>
 /// </summary>
 internal sealed partial class GlslParser
@@ -17,6 +18,7 @@ internal sealed partial class GlslParser
 
     private GlslToken? _following;
     private int _nesting;
+    private bool _hasStopped;
 
     private GlslParser(GlslPreprocessor preprocessor, GlslLimits limits, GlslDiagnostics diagnostics)
     {
@@ -29,7 +31,7 @@ internal sealed partial class GlslParser
     /// Reads a whole shader. Tokens are asked for as they are needed, so messages come in the order of
     /// the text, and nothing after a syntax error is looked at. Errors go to <paramref name="diagnostics"/>.
     /// </summary>
-    public static IReadOnlyList<GlslDeclaration> Parse(GlslPreprocessor preprocessor, GlslLimits limits, GlslDiagnostics diagnostics)
+    public static GlslShaderSyntax Parse(GlslPreprocessor preprocessor, GlslLimits limits, GlslDiagnostics diagnostics)
     {
         var parser = new GlslParser(preprocessor, limits, diagnostics);
         var declarations = new List<GlslDeclaration>();
@@ -41,10 +43,10 @@ internal sealed partial class GlslParser
         }
         catch (GlslStopException)
         {
-            // The message says why.
+            parser.End();
         }
 
-        return declarations;
+        return new GlslShaderSyntax(declarations, preprocessor.Extensions, preprocessor.InvariantVaryings, parser.Current.Position, !parser._hasStopped);
     }
 
     // ---- reading tokens ----------------------------------------------------------------------------
@@ -82,10 +84,23 @@ internal sealed partial class GlslParser
 
     private GlslStopException Stop(GlslToken token, string message) => Stop(token.Position, token.Text, message);
 
+    /// <summary>
+    /// Reports what ends the work. Whatever is open after that has no proper end either, and nobody
+    /// needs to be told.
+    /// </summary>
     private GlslStopException Stop(GlslPosition position, string subject, string message)
     {
-        _diagnostics.Error(position, subject, message);
+        if (!_hasStopped)
+            _diagnostics.Error(position, subject, message);
         return new GlslStopException();
+    }
+
+    /// <summary>Makes the text end here, so that everything that is open comes to its end too.</summary>
+    private void End()
+    {
+        _hasStopped = true;
+        _following = null;
+        Current = new GlslToken(GlslTokenKind.EndOfFile, "end of shader", Current.Position);
     }
 
     /// <summary>
@@ -113,7 +128,9 @@ internal sealed partial class GlslParser
                 return ParseInvariant();
         }
 
-        if (!StartsDeclaration())
+        // Here a name can only be a type. "Light;" declares nothing, but it is allowed like "float;".
+        bool isTypeAlone = start.Kind == GlslTokenKind.Identifier && NextKind is GlslTokenKind.Semicolon or GlslTokenKind.Comma;
+        if (!isTypeAlone && !StartsDeclaration())
             throw SyntaxError();
 
         (bool isInvariant, GlslStorage storage) = ParseStorage();

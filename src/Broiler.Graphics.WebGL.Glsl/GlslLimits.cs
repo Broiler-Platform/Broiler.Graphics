@@ -32,11 +32,35 @@ internal sealed record GlslLimits
     public int ExpansionSteps { get; init; } = 1 << 22;
 
     /// <summary>
-    /// How deep blocks, statements, parentheses, operators and macro arguments may nest, and how deep
-    /// the resulting tree may be. Whatever walks the tree later can then recurse without looking.
-    /// Browsers draw the line at the same number.
+    /// How deep blocks, statements, parentheses, operators, macro arguments and calls of functions may
+    /// nest, and how deep the resulting tree may be. Whatever walks the tree later can then recurse
+    /// without looking. Browsers draw the line at the same number.
     /// </summary>
     public int Nesting { get; init; } = 256;
+
+    /// <summary>Parameters of one function. This and the next number are the same as in browsers.</summary>
+    public int Parameters { get; init; } = 255;
+
+    /// <summary>Fields of one structure.</summary>
+    public int Fields { get; init; } = (1 << 14) - 1;
+
+    /// <summary>
+    /// Numbers calculated while the shader is read. A structure of structures of structures can hold
+    /// billions of them, and a shader can then compare two such values.
+    /// </summary>
+    public long ConstantComponents { get; init; } = 1 << 24;
+
+    /// <summary>
+    /// Numbers in one variable that is no uniform. Every running copy of the shader has its own, and
+    /// there can be thousands. As in browsers, this is just below 64 KB.
+    /// </summary>
+    public long VariableComponents { get; init; } = (1 << 14) - 1;
+
+    /// <summary>Numbers in all such variables together, 16 MB as in browsers.</summary>
+    public long PrivateComponents { get; init; } = 1 << 22;
+
+    /// <summary>Numbers in one uniform. How many of them the driver can take is checked when a program is linked.</summary>
+    public long UniformComponents { get; init; } = 1 << 29;
 
     /// <summary>Messages kept per shader.</summary>
     public int Diagnostics { get; init; } = 100;

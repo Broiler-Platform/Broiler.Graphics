@@ -9,37 +9,21 @@ namespace Broiler.Graphics.WebGL.Glsl.Tests;
 /// <summary>
 /// Compares the front end with Chromium (roadmap M4-10): on the shaders of the Khronos conformance suite,
 /// and on small shaders for questions that the specification leaves open.
-/// <para>
-/// A shader that Chromium accepts must never be refused. The other way round the front end is not
-/// finished: it does not know types and scopes yet, so many bad shaders still pass. The numbers of those
-/// it does refuse may only rise.
-/// </para>
 /// </summary>
 internal static partial class CorpusTests
 {
-    // Raise these when more bad shaders are caught. Never lower them.
-    private const int SuiteFloor = 1365;
-    private const int CornerCaseFloor = 360;
-
-    /// <summary>
-    /// Where the first error is on another line than in Chromium, and why that is right or will change.
-    /// </summary>
-    private static readonly Dictionary<string, string> OtherLines = new(StringComparer.Ordinal)
-    {
-        ["text: line after continuation counts as"] = "Chromium knows that a name is no type without looking at the next token, which has an error of its own.",
-        ["statements: { do {} while (k) }"] = "Chromium first complains about the kind of loop. That check comes with roadmap task M4-5.",
-    };
+    private const string ReservedWords = "conformance/glsl/misc/shader-with-reserved-words.html";
 
     public static void Register(List<(string Name, Action Body)> tests)
     {
-        foreach ((string name, Func<IReadOnlyList<RecordedShader>> shaders, int floor) in new[]
+        foreach ((string name, Func<IReadOnlyList<RecordedShader>> shaders) in new[]
         {
-            ("suite", (Func<IReadOnlyList<RecordedShader>>)(() => ShaderCorpus.Suite), SuiteFloor),
-            ("corner cases", () => ShaderCorpus.CornerCases, CornerCaseFloor),
+            ("suite", (Func<IReadOnlyList<RecordedShader>>)(() => ShaderCorpus.Suite)),
+            ("corner cases", () => ShaderCorpus.CornerCases),
         })
         {
-            tests.Add(($"{name}: whatever Chromium accepts is accepted", () => AcceptedShadersAreAccepted(shaders())));
-            tests.Add(($"{name}: no fewer bad shaders are refused than before", () => BadShadersAreRefused(shaders(), floor)));
+            tests.Add(($"{name}: whatever Chromium accepts is accepted", () => VerdictsAreTheSame(shaders(), whereAccepted: true)));
+            tests.Add(($"{name}: whatever Chromium refuses is refused", () => VerdictsAreTheSame(shaders(), whereAccepted: false)));
             tests.Add(($"{name}: the first error is on the line that Chromium names", () => LinesAreTheSame(shaders())));
             tests.Add(($"{name}: a shader written back from its tree has the same tree", () => TreesSurviveWriting(shaders())));
         }
@@ -47,40 +31,38 @@ internal static partial class CorpusTests
         tests.Add(("suite: hardly any shader needs an extension that does not exist here", FewShadersAreLeftOut));
     }
 
-    private static void AcceptedShadersAreAccepted(IReadOnlyList<RecordedShader> shaders)
+    private static void VerdictsAreTheSame(IReadOnlyList<RecordedShader> shaders, bool whereAccepted)
     {
-        var refused = new List<string>();
-        foreach ((RecordedShader shader, GlslDiagnostics diagnostics) in ReadAll(shaders))
+        var wrong = new List<string>();
+        foreach ((RecordedShader shader, GlslDiagnostics diagnostics) in CheckAll(shaders.Where(shader => shader.Accepted == whereAccepted)))
         {
-            if (shader.Accepted && diagnostics.HasErrors)
-                refused.Add($"{shader.Name} ({shader.Stage}): {Reading.FirstError(diagnostics)}");
+            bool isDifferent = shader.Different is not null || IsDoubleUnderscore(shader);
+            if (diagnostics.HasErrors != (shader.Accepted == isDifferent))
+                wrong.Add($"{shader.Name} ({shader.Stage}): {Reading.FirstError(diagnostics)?.ToString() ?? shader.Log}");
         }
 
-        AssertEx.IsTrue(refused.Count == 0, Describe(refused, "shaders are refused although Chromium accepts them"));
+        AssertEx.IsTrue(wrong.Count == 0, Describe(wrong, whereAccepted ? "shaders are refused although Chromium accepts them" : "shaders are accepted although Chromium refuses them"));
     }
 
-    private static void BadShadersAreRefused(IReadOnlyList<RecordedShader> shaders, int floor)
-    {
-        int refused = ReadAll(shaders).Count(result => !result.Shader.Accepted && result.Diagnostics.HasErrors);
-        int all = shaders.Count(shader => !shader.Accepted);
-        Console.WriteLine($"         {refused} of {all} that Chromium refuses");
-        AssertEx.IsTrue(refused >= floor, $"Only {refused} bad shaders are refused, and it was {floor} before.");
-        AssertEx.IsTrue(refused == floor, $"{refused} bad shaders are refused now. Please raise the floor from {floor}, so that it stays that way.");
-    }
+    /// <summary>Chromium still refuses names with two underscores in a row. WebGL 1.0 allows them (6.44).</summary>
+    private static bool IsDoubleUnderscore(RecordedShader shader) =>
+        !shader.Accepted && shader.Log.Split('\n')[0].Contains("two consecutive underscores", StringComparison.Ordinal);
 
     private static void LinesAreTheSame(IReadOnlyList<RecordedShader> shaders)
     {
         var different = new List<string>();
-        foreach ((RecordedShader shader, GlslDiagnostics diagnostics) in ReadAll(shaders))
+        foreach ((RecordedShader shader, GlslDiagnostics diagnostics) in CheckAll(shaders.Where(shader => !shader.Accepted)))
         {
-            // For a few errors, such as an expression that is too complex, Chromium names no line.
+            // For a few errors, such as a missing main function, Chromium names no line or line -1.
             Match place = PlaceOfError().Match(shader.Log);
-            if (shader.Accepted || !place.Success || Reading.FirstError(diagnostics) is not { } error)
+            int line = shader.Line ?? (place.Success ? int.Parse(place.Groups["line"].Value, CultureInfo.InvariantCulture) : -1);
+            if (line < 0 || Reading.FirstError(diagnostics) is not { } error)
                 continue;
-            var expected = new GlslPosition(
-                int.Parse(place.Groups["source"].Value, CultureInfo.InvariantCulture),
-                int.Parse(place.Groups["line"].Value, CultureInfo.InvariantCulture));
-            if (error.Position != expected && !OtherLines.ContainsKey(shader.Name))
+            int source = int.Parse(place.Groups["source"].Value, CultureInfo.InvariantCulture);
+
+            // Chromium looks at the name of a structure after its fields.
+            bool isKnown = shader.Name == ReservedWords && shader.Source.Contains("struct ", StringComparison.Ordinal);
+            if ((error.Position.Source, error.Position.Line) != (source, line) && !isKnown)
                 different.Add($"{shader.Name}: {error} | Chromium: {place.Value}");
         }
 
@@ -112,16 +94,16 @@ internal static partial class CorpusTests
         AssertEx.AreEqual(8, left, $"{left} shaders of the suite are left out because of their extensions.");
     }
 
-    private static IEnumerable<(RecordedShader Shader, GlslDiagnostics Diagnostics)> ReadAll(IReadOnlyList<RecordedShader> shaders)
+    private static IEnumerable<(RecordedShader Shader, GlslDiagnostics Diagnostics)> CheckAll(IEnumerable<RecordedShader> shaders)
     {
         foreach (RecordedShader shader in shaders)
         {
             if (shader.Extensions is { } extensions)
-                yield return (shader, Reading.Read(shader.Source, extensions).Diagnostics);
+                yield return (shader, Reading.Check(shader.Stage, shader.Source, extensions).Diagnostics);
         }
     }
 
-    private static string Describe(List<string> items, string what) =>
+    public static string Describe(List<string> items, string what) =>
         $"{items.Count} {what}:\n           {string.Join("\n           ", items.Take(20))}";
 
     [GeneratedRegex(@"^ERROR: (?<source>-?\d+):(?<line>-?\d+): .*", RegexOptions.Multiline)]

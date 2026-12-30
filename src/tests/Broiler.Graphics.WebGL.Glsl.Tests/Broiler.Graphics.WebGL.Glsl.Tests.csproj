@@ -19,6 +19,8 @@
     <!-- Shaders with Chromium's verdicts; see Corpus/README.md. -->
     <EmbeddedResource Include="Corpus\shaders.jsonl.br" LogicalName="shaders.jsonl.br" />
     <EmbeddedResource Include="Corpus\corner-cases.json" LogicalName="corner-cases.json" />
+    <EmbeddedResource Include="Corpus\snippets.json" LogicalName="snippets.json" />
+    <EmbeddedResource Include="Corpus\tables.json" LogicalName="tables.json" />
   </ItemGroup>
 
 </Project>

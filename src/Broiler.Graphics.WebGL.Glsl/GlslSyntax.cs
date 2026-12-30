@@ -4,8 +4,8 @@ using System.Collections.Generic;
 namespace Broiler.Graphics.WebGL.Glsl;
 
 /// <summary>
-/// A piece of a shader's syntax tree. The tree holds what the shader says, not what it means: names are
-/// not looked up and types are not worked out.
+/// A piece of a shader's syntax tree. The parser makes the tree and puts in what the shader says. What
+/// that means, the types of expressions and what names stand for, is added by <see cref="GlslChecker"/>.
 /// </summary>
 internal abstract class GlslNode(GlslPosition position)
 {
@@ -208,10 +208,34 @@ internal sealed class GlslJumpStatement(GlslPosition position, GlslTokenKind kin
 
 // ---- expressions -----------------------------------------------------------------------------------
 
+/// <summary>What the value of an expression is made from, apart from constants.</summary>
+[Flags]
+internal enum GlslSources : byte
+{
+    None = 0,
+
+    /// <summary>The counter of a loop that is still running.</summary>
+    LoopIndex = 1,
+
+    /// <summary>Uniforms, and variables outside of functions. The initial value of such a variable may use them.</summary>
+    Global = 2,
+
+    /// <summary>Anything else, and everything that changes a variable on the way.</summary>
+    Other = 4,
+}
+
 /// <param name="depth">Levels of the tree from here down, this one included.</param>
 internal abstract class GlslExpression(GlslPosition position, int depth) : GlslNode(position)
 {
     public int Depth { get; } = depth;
+
+    // What the checker finds out.
+    public GlslType Type { get; set; }
+
+    /// <summary>The value, if this is a constant expression.</summary>
+    public GlslConstant? Value { get; set; }
+
+    public GlslSources Sources { get; set; }
 
     protected static int Above(GlslExpression child) => child.Depth + 1;
 
@@ -237,6 +261,9 @@ internal sealed class GlslLiteral(GlslPosition position, GlslTokenKind kind, str
 internal sealed class GlslNameExpression(GlslPosition position, string name) : GlslExpression(position, 1)
 {
     public string Name { get; } = name;
+
+    /// <summary>What the checker found under this name.</summary>
+    public GlslVariable? Variable { get; set; }
 }
 
 /// <summary>A call of a function, or the making of a value from its parts: <c>f(a, b)</c>, <c>vec2(a, b)</c>.</summary>

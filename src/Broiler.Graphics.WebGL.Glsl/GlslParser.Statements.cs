@@ -9,8 +9,17 @@ internal sealed partial class GlslParser
         Enter();
         GlslPosition position = Expect(GlslTokenKind.LeftBrace).Position;
         var statements = new List<GlslStatement>();
-        while (!TryTake(GlslTokenKind.RightBrace))
-            statements.Add(ParseStatement());
+        try
+        {
+            while (!_hasStopped && !TryTake(GlslTokenKind.RightBrace))
+                statements.Add(ParseStatement());
+        }
+        catch (GlslStopException)
+        {
+            // The statements before the error are still worth a look.
+            End();
+        }
+
         Leave();
         return new GlslBlock(position, statements);
     }

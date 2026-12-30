@@ -6,7 +6,7 @@ using System.Text;
 namespace Broiler.Graphics.WebGL.Glsl.Tests;
 
 /// <summary>
-/// Damages recorded shaders at random and reads them (a first step of roadmap M4-11). Whatever comes in,
+/// Damages recorded shaders at random and checks them (a first step of roadmap M4-11). Whatever comes in,
 /// the front end has to answer with a tree or with a message. The random numbers always start the same
 /// way, so a failure can be repeated.
 /// </summary>
@@ -22,6 +22,7 @@ internal static class FuzzTests
         "\n#elif B\n", "\n#else\n", "\n#endif\n", "\n#line 7\n", "\n#line -1 2\n", "\n#error a\n", "\n#pragma STDGL invariant(all)\n", "\n#extension all : warn\n", "\n#version 100\n", " defined ", " __LINE__ ",
         " A ", " B ", " F(", " G(1, ", " if (", " else ", " for (;;) ", " while (", " do ", " return ", " struct ", " struct S { ", " const ", " uniform ", " varying ", " invariant ", " highp ", " precision ",
         " void ", " float ", " vec4 ", " vec4(", " mat2 ", " sampler2D ", " true ", " a ", " gl_FragColor ", " switch ", " in ", " out ",
+        " for (int i = 0; i < 3; i++) ", " float a = 1.; ", " const int B = 2; ", " struct S { float a[2]; vec4 b; } s; ", " s ", " S(", ".xyzw", ".a[1]", "[i]", "[2]", " uniform S t; ", " a = a * 2.; ", " float f(float a) { return a; } ", " f(a) ", " vec2(1, 2.) ", " true ? ", " mat3(1.) ",
     ];
 
     public static void Register(List<(string Name, Action Body)> tests)
@@ -33,7 +34,11 @@ internal static class FuzzTests
     private static void DamagedShadersAreHarmless()
     {
         var random = new Random(20261230);
-        string[] sources = [.. ShaderCorpus.Suite.Concat(ShaderCorpus.CornerCases).Select(shader => shader.Source).Where(source => source.Length < 3000)];
+        string[] sources =
+        [
+            .. ShaderCorpus.Suite.Concat(ShaderCorpus.CornerCases).Select(shader => shader.Source).Where(source => source.Length < 3000),
+            .. ShaderCorpus.Snippets.SelectMany(group => group.Accepted.Select(snippet => group.Before + snippet + group.After)),
+        ];
         int accepted = 0;
         for (int round = 0; round < Rounds; round++)
         {
@@ -87,13 +92,18 @@ internal static class FuzzTests
         }
     }
 
-    /// <summary>Reads a shader, and if it is in order, writes it and reads it again. Answers whether it is.</summary>
+    /// <summary>
+    /// Checks a shader in both roles. If its grammar is in order, it is also written and read again.
+    /// Answers whether the grammar is in order.
+    /// </summary>
     private static bool Check(string source, string name)
     {
         // Little macros can still ask for a lot, so the work they may cause is kept small here.
         GlslLimits limits = GlslLimits.Default with { ExpansionSteps = 20_000 };
         try
         {
+            Reading.Check(GlslStage.Vertex, source, GlslExtensions.All, limits);
+            Reading.Check(GlslStage.Fragment, source, GlslExtensions.All, limits);
             (GlslShaderSyntax tree, GlslDiagnostics diagnostics) = Reading.Read(source, GlslExtensions.All, limits);
             string written = SyntaxText.Of(tree);
             if (diagnostics.HasErrors)

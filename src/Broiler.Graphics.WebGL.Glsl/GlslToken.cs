@@ -141,7 +141,7 @@ internal readonly record struct GlslToken(
     public bool IsNamed(string text) => Kind == GlslTokenKind.Identifier && Text == text;
 }
 
-/// <summary>The words of GLSL ES 1.00 (specification, 3.7 and 3.8).</summary>
+/// <summary>The words of GLSL ES 1.00 (specification, 3.7 and 3.8), and how its operators are written.</summary>
 internal static class GlslWords
 {
     private static readonly FrozenDictionary<string, GlslTokenKind> Kinds = Build();
@@ -151,6 +151,46 @@ internal static class GlslWords
     /// are ordinary names in a WebGL 1 shader, and there are shaders that use them.
     /// </summary>
     public static GlslTokenKind KindOf(string name) => Kinds.GetValueOrDefault(name, GlslTokenKind.Identifier);
+
+    /// <summary>How an operator is written.</summary>
+    public static string SignOf(GlslTokenKind kind) => kind switch
+    {
+        GlslTokenKind.Plus => "+",
+        GlslTokenKind.Minus => "-",
+        GlslTokenKind.Star => "*",
+        GlslTokenKind.Slash => "/",
+        GlslTokenKind.Percent => "%",
+        GlslTokenKind.Not => "!",
+        GlslTokenKind.Tilde => "~",
+        GlslTokenKind.Less => "<",
+        GlslTokenKind.Greater => ">",
+        GlslTokenKind.And => "&",
+        GlslTokenKind.Or => "|",
+        GlslTokenKind.Xor => "^",
+        GlslTokenKind.Increment => "++",
+        GlslTokenKind.Decrement => "--",
+        GlslTokenKind.ShiftLeft => "<<",
+        GlslTokenKind.ShiftRight => ">>",
+        GlslTokenKind.LessOrEqual => "<=",
+        GlslTokenKind.GreaterOrEqual => ">=",
+        GlslTokenKind.EqualTo => "==",
+        GlslTokenKind.NotEqualTo => "!=",
+        GlslTokenKind.LogicalAnd => "&&",
+        GlslTokenKind.LogicalOr => "||",
+        GlslTokenKind.LogicalXor => "^^",
+        GlslTokenKind.Assign => "=",
+        GlslTokenKind.AddAssign => "+=",
+        GlslTokenKind.SubtractAssign => "-=",
+        GlslTokenKind.MultiplyAssign => "*=",
+        GlslTokenKind.DivideAssign => "/=",
+        GlslTokenKind.RemainderAssign => "%=",
+        GlslTokenKind.ShiftLeftAssign => "<<=",
+        GlslTokenKind.ShiftRightAssign => ">>=",
+        GlslTokenKind.AndAssign => "&=",
+        GlslTokenKind.OrAssign => "|=",
+        GlslTokenKind.XorAssign => "^=",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "This is not an operator."),
+    };
 
     private static FrozenDictionary<string, GlslTokenKind> Build()
     {

@@ -45,12 +45,12 @@ internal sealed class GlslScanner
         get
         {
             CountJoints(_index);
-            return new GlslPosition(_source, _line);
+            return new GlslPosition(_source, _line, _index);
         }
         set
         {
             CountJoints(_index);
-            (_source, _line) = value;
+            (_source, _line) = (value.Source, value.Line);
         }
     }
 

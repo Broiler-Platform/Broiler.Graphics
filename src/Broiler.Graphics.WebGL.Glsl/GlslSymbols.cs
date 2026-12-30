@@ -1,0 +1,248 @@
+using System;
+using System.Collections.Generic;
+
+namespace Broiler.Graphics.WebGL.Glsl;
+
+/// <summary>The two kinds of shader in WebGL.</summary>
+internal enum GlslStage : byte
+{
+    Vertex,
+    Fragment,
+}
+
+/// <summary>Something with a name that a scope can hold.</summary>
+internal abstract class GlslSymbol(string name)
+{
+    public string Name { get; } = name;
+}
+
+internal enum GlslVariableKind : byte
+{
+    /// <summary>A variable of the shader's own, or a parameter.</summary>
+    Ordinary,
+
+    /// <summary>A variable with <c>const</c>, whose value is known.</summary>
+    Constant,
+
+    /// <summary>A parameter with <c>const</c>. It cannot be written to, but its value is not known.</summary>
+    ConstantParameter,
+    Attribute,
+    Uniform,
+    Varying,
+
+    /// <summary>A variable of the language that can only be read, such as <c>gl_FragCoord</c>.</summary>
+    BuiltInInput,
+
+    /// <summary>A variable of the language that can be written to, such as <c>gl_Position</c>.</summary>
+    BuiltInOutput,
+}
+
+internal sealed class GlslVariable(string name, GlslType type, GlslPrecision precision, GlslVariableKind kind) : GlslSymbol(name)
+{
+    public GlslType Type { get; } = type;
+
+    public GlslPrecision Precision { get; } = precision;
+
+    public GlslVariableKind Kind { get; } = kind;
+
+    /// <summary>Declared outside of all functions.</summary>
+    public bool IsGlobal { get; init; }
+
+    /// <summary>The value of a <see cref="GlslVariableKind.Constant"/>.</summary>
+    public GlslConstant? Value { get; init; }
+
+    /// <summary>The extension that has to be enabled in the shader for this to be used.</summary>
+    public GlslExtensions Extension { get; init; }
+
+    /// <summary>
+    /// Set while the body of the loop is checked that this counts. Until the loop is over, the shader
+    /// cannot write to it, and may use it as an index (GLSL ES 1.00, Appendix A, 4 and 5).
+    /// </summary>
+    public bool IsLoopIndex { get; set; }
+}
+
+/// <param name="IsConst">Written with <c>const</c>. Whether a function is the same as one declared
+/// earlier depends on this too.</param>
+internal readonly record struct GlslParameter(GlslType Type, GlslDirection Direction = GlslDirection.In, bool IsConst = false);
+
+/// <summary>The name and the types of the arguments, which together say which function is meant.</summary>
+internal readonly struct GlslSignature(string name, IReadOnlyList<GlslType> types) : IEquatable<GlslSignature>
+{
+    private readonly string _name = name;
+    private readonly IReadOnlyList<GlslType> _types = types;
+
+    public bool HasUnknownTypes
+    {
+        get
+        {
+            foreach (GlslType type in _types)
+            {
+                if (type.IsUnknown)
+                    return true;
+            }
+
+            return false;
+        }
+    }
+
+    public bool Equals(GlslSignature other)
+    {
+        if (_name != other._name || _types.Count != other._types.Count)
+            return false;
+        for (int i = 0; i < _types.Count; i++)
+        {
+            if (_types[i] != other._types[i])
+                return false;
+        }
+
+        return true;
+    }
+
+    public override bool Equals(object? obj) => obj is GlslSignature other && Equals(other);
+
+    public override int GetHashCode()
+    {
+        var hash = default(HashCode);
+        hash.Add(_name, StringComparer.Ordinal);
+        foreach (GlslType type in _types)
+            hash.Add(type);
+        return hash.ToHashCode();
+    }
+
+    /// <summary>Such as <c>mix(vec3, vec3, float)</c>.</summary>
+    public override string ToString() => $"{_name}({string.Join(", ", _types)})";
+}
+
+/// <summary>A function of the shader.</summary>
+internal sealed class GlslFunction(string name, GlslType returnType, IReadOnlyList<GlslParameter> parameters)
+{
+    public string Name { get; } = name;
+
+    public GlslType ReturnType { get; } = returnType;
+
+    public IReadOnlyList<GlslParameter> Parameters { get; } = parameters;
+
+    /// <summary>It has been declared without a body.</summary>
+    public bool HasPrototype { get; set; }
+
+    public bool HasBody { get; set; }
+
+    /// <summary>The functions of the shader that this one calls, each with the place of a call.</summary>
+    public List<(GlslFunction Function, GlslPosition Position)> Calls { get; } = [];
+
+    /// <summary>Functions that can be active at once when this one is called. Zero until it has been worked out.</summary>
+    public int CallDepth { get; set; }
+}
+
+/// <summary>
+/// Stands for all functions of one name. The scopes hold only this, because a variable or structure
+/// of that name hides all of them at once. The functions themselves are found by their signature.
+/// </summary>
+internal sealed class GlslFunctionName(string name) : GlslSymbol(name)
+{
+    /// <summary>
+    /// The type of a parameter could not be worked out. A call that fits none of the functions may then
+    /// have meant that one.
+    /// </summary>
+    public bool HasUnknownTypes { get; set; }
+}
+
+/// <summary>
+/// What the names in a shader mean at the place that is being checked. There is one table for all
+/// scopes, and leaving a scope puts back what it had hidden. So looking up a name costs the same at
+/// any depth.
+/// </summary>
+internal sealed class GlslScopes
+{
+    private readonly Dictionary<string, Entry> _visible = new(StringComparer.Ordinal);
+    private readonly Stack<Scope> _outer = [];
+    private Scope _current = new(new GlslPrecisions());
+
+    public bool IsGlobal => _outer.Count == 0;
+
+    /// <summary>The precision that applies where a declaration does not give one.</summary>
+    public ref GlslPrecisions Precisions => ref _current.Precisions;
+
+    public void Enter()
+    {
+        _outer.Push(_current);
+        _current = new Scope(_current.Precisions);
+    }
+
+    public void Leave()
+    {
+        foreach (string name in _current.Names)
+        {
+            if (_visible[name].Hidden is { } hidden)
+                _visible[name] = hidden;
+            else
+                _visible.Remove(name);
+        }
+
+        _current = _outer.Pop();
+    }
+
+    public GlslSymbol? Find(string name) => _visible.GetValueOrDefault(name)?.Symbol;
+
+    /// <summary>Gives a name a meaning in this scope. Answers false if it has one here already.</summary>
+    public bool TryDeclare(GlslSymbol symbol)
+    {
+        Entry? known = _visible.GetValueOrDefault(symbol.Name);
+        if (known?.Scope == _current)
+            return false;
+        _visible[symbol.Name] = new Entry(symbol, _current, known);
+        _current.Names.Add(symbol.Name);
+        return true;
+    }
+
+    private sealed record Entry(GlslSymbol Symbol, Scope Scope, Entry? Hidden);
+
+    private sealed class Scope(GlslPrecisions precisions)
+    {
+        public GlslPrecisions Precisions = precisions;
+
+        public List<string> Names { get; } = [];
+    }
+}
+
+/// <summary>The default precision of each type that has one (GLSL ES 1.00, 4.5.3).</summary>
+internal struct GlslPrecisions
+{
+    private GlslPrecision _float;
+    private GlslPrecision _int;
+    private GlslPrecision _sampler2D;
+    private GlslPrecision _samplerCube;
+
+    public static GlslPrecisions For(GlslStage stage) => new()
+    {
+        // A fragment shader has to say what precision it wants for floating point numbers.
+        _float = stage == GlslStage.Vertex ? GlslPrecision.High : GlslPrecision.None,
+        _int = stage == GlslStage.Vertex ? GlslPrecision.High : GlslPrecision.Medium,
+        _sampler2D = GlslPrecision.Low,
+        _samplerCube = GlslPrecision.Low,
+    };
+
+    /// <summary><see cref="GlslPrecision.None"/> if there is no default, or if the type has no precision at all.</summary>
+    public GlslPrecision this[GlslBasicType basic]
+    {
+        readonly get => basic switch
+        {
+            GlslBasicType.Float => _float,
+            GlslBasicType.Int => _int,
+            GlslBasicType.Sampler2D => _sampler2D,
+            GlslBasicType.SamplerCube => _samplerCube,
+            _ => GlslPrecision.None,
+        };
+        set
+        {
+            switch (basic)
+            {
+                case GlslBasicType.Float: _float = value; break;
+                case GlslBasicType.Int: _int = value; break;
+                case GlslBasicType.Sampler2D: _sampler2D = value; break;
+                case GlslBasicType.SamplerCube: _samplerCube = value; break;
+                default: throw new ArgumentOutOfRangeException(nameof(basic), basic, "This type has no precision.");
+            }
+        }
+    }
+}

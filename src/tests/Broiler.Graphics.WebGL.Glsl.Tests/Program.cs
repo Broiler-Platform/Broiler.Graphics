@@ -16,6 +16,9 @@ internal static class Program
         SourceTextTests.Register(tests);
         PreprocessorTests.Register(tests);
         ParserTests.Register(tests);
+        CheckerTests.Register(tests);
+        SnippetTests.Register(tests);
+        TableTests.Register(tests);
         CorpusTests.Register(tests);
         FuzzTests.Register(tests);
 

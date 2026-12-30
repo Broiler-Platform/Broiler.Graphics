@@ -4,6 +4,8 @@
 //
 // Each entry is written by hand and has a name, a source and, where needed, "stage": "vertex" or a list
 // of extensions. This tool fills in "accepted" and "log". To add a case, add an entry and run it again.
+// "different" says why the front end decides against Chromium on purpose, and "line" is the line of its
+// first error where that is not the one that Chromium names.
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -32,11 +34,11 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 const browser = await chromium.launch();
 const page = await browser.newPage();
 const answered = [];
-for (const { name, stage, extensions, source } of cases) {
+for (const { name, stage, extensions, source, different, line } of cases) {
   const { accepted, log } = await page.evaluate(ask, { stage, extensions, source });
   answered.push({
     name, ...stage ? { stage } : {}, ...extensions ? { extensions } : {}, source, accepted,
-    ...log.trim() ? { log: log.replaceAll('\0', '').trimEnd() } : {},
+    ...log.trim() ? { log: log.replaceAll('\0', '').trimEnd() } : {}, ...different ? { different } : {}, ...line ? { line } : {},
   });
 }
 const chromiumVersion = browser.version();

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 
 namespace Broiler.Graphics.WebGL.Glsl;
@@ -9,7 +10,9 @@ namespace Broiler.Graphics.WebGL.Glsl;
 /// A place in a shader: the line, counted from 1, and the number of the source string. Both follow
 /// the text until a <c>#line</c> directive says otherwise.
 /// </summary>
-internal readonly record struct GlslPosition(int Source, int Line);
+/// <param name="Offset">Characters before it, without joined line ends. This tells which of two places
+/// comes first, whatever <c>#line</c> has done to the numbers.</param>
+internal readonly record struct GlslPosition(int Source, int Line, int Offset = 0);
 
 internal enum GlslSeverity : byte
 {
@@ -36,7 +39,11 @@ internal readonly record struct GlslDiagnostic(GlslSeverity Severity, GlslPositi
 /// </summary>
 internal sealed class GlslDiagnostics(GlslLimits limits)
 {
-    private readonly List<GlslDiagnostic> _items = [];
+    // Enough for every message about names of ordinary length. The types of a call with a thousand
+    // arguments would help nobody.
+    private const int MessageLength = 1000;
+
+    private List<GlslDiagnostic> _items = [];
 
     public IReadOnlyList<GlslDiagnostic> Items => _items;
 
@@ -51,6 +58,12 @@ internal sealed class GlslDiagnostics(GlslLimits limits)
     public void Warning(GlslPosition position, string subject, string message) =>
         Add(GlslSeverity.Warning, position, subject, message);
 
+    /// <summary>
+    /// Puts the messages in the order of the text. Grammar and meaning are checked one after the other,
+    /// but whoever reads the messages wants to start at the top.
+    /// </summary>
+    public void Sort() => _items = [.. _items.OrderBy(item => item.Position.Offset)];
+
     /// <summary>All messages, one per line, as a shader's info log shows them.</summary>
     public string ToLog()
     {
@@ -62,10 +75,9 @@ internal sealed class GlslDiagnostics(GlslLimits limits)
 
     private void Add(GlslSeverity severity, GlslPosition position, string subject, string message)
     {
-        if (_items.Count >= limits.Diagnostics)
-            return;
-        if (subject.Length > limits.TokenLength)
-            subject = string.Concat(subject.AsSpan(0, limits.TokenLength), "…");
-        _items.Add(new GlslDiagnostic(severity, position, subject, message));
+        if (_items.Count < limits.Diagnostics)
+            _items.Add(new GlslDiagnostic(severity, position, Shorten(subject, limits.TokenLength), Shorten(message, MessageLength)));
     }
+
+    private static string Shorten(string text, int length) => text.Length <= length ? text : string.Concat(text.AsSpan(0, length), "…");
 }

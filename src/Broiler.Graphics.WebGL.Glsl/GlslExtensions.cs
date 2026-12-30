@@ -54,6 +54,9 @@ internal sealed class GlslExtensionSet(GlslExtensions available)
 
     private readonly Dictionary<GlslExtensions, GlslExtensionBehavior> _behaviors = [];
 
+    /// <summary>The extensions that the page has enabled on its context.</summary>
+    public GlslExtensions Available { get; } = available;
+
     /// <summary>The names of the extensions that exist for this shader.</summary>
     public IEnumerable<string> AvailableNames
     {
@@ -61,7 +64,7 @@ internal sealed class GlslExtensionSet(GlslExtensions available)
         {
             foreach ((GlslExtensions extension, string name) in Names)
             {
-                if (available.HasFlag(extension))
+                if (Available.HasFlag(extension))
                     yield return name;
             }
         }
@@ -70,12 +73,23 @@ internal sealed class GlslExtensionSet(GlslExtensions available)
     public GlslExtensionBehavior this[GlslExtensions extension] =>
         _behaviors.GetValueOrDefault(extension, GlslExtensionBehavior.Disable);
 
+    public static string NameOf(GlslExtensions extension)
+    {
+        foreach ((GlslExtensions known, string name) in Names)
+        {
+            if (known == extension)
+                return name;
+        }
+
+        throw new ArgumentOutOfRangeException(nameof(extension), extension, "This is not one extension.");
+    }
+
     /// <summary>Applies a directive. Answers false if this shader has no extension of that name.</summary>
     public bool TrySet(string name, GlslExtensionBehavior behavior)
     {
         foreach ((GlslExtensions extension, string known) in Names)
         {
-            if (known == name && available.HasFlag(extension))
+            if (known == name && Available.HasFlag(extension))
             {
                 _behaviors[extension] = behavior;
                 return true;
@@ -89,7 +103,7 @@ internal sealed class GlslExtensionSet(GlslExtensions available)
     {
         foreach ((GlslExtensions extension, _) in Names)
         {
-            if (available.HasFlag(extension))
+            if (Available.HasFlag(extension))
                 _behaviors[extension] = behavior;
         }
     }
