@@ -1,9 +1,9 @@
 # WebGL layer: architecture
 
-**Status: proposal.** None of this is in the code yet. D-3 and D-4 are decided. The other decisions
-below are recommendations until the owner takes them. The [roadmap](roadmap.md) plans the work.
-Statements about other repositories were read on 2026-12-30 at the revisions in [Sources](#sources),
-and the numbers in [Measurements](#measurements) were taken that day.
+**Status: proposal.** None of this is in the code yet. D-1, D-3 and D-4 are decided. The other
+decisions below are recommendations until the owner takes them. The [roadmap](roadmap.md) plans the
+work. Statements about other repositories were read on 2026-12-30 at the revisions in
+[Sources](#sources), and the numbers in [Measurements](#measurements) were taken that day.
 
 - [What it is](#what-it-is)
 - [What the code says today](#what-the-code-says-today)
@@ -45,9 +45,9 @@ rules, whichever guest makes the call.
                     │ objects, state, validation │      │ GLSL ES front end        │
                     └─────────────┬──────────────┘      └──────────────────────────┘
                     ┌─────────────▼──────────────┐
-                    │ Broiler.Native.OpenGLES    │  one table: EGL and OpenGL ES 3.0
+                    │ Broiler.Native.OpenGLES    │  one table: the commands of OpenGL ES 3.0
                     └─────────────┬──────────────┘
-              Mesa, NVIDIA (Linux) │ system driver (Android) │ ANGLE (Windows)
+       EGL: the system's OpenGL ES driver (Linux, Android) │ WGL: the OpenGL driver (Windows)
 ```
 
 ## What the code says today
@@ -69,25 +69,50 @@ These facts shape the design. Each was read in the source or measured, not assum
 
 ## Decisions
 
-### D-1. OpenGL ES 3.0 through EGL is the only native interface
+### D-1. One native interface: the commands of OpenGL ES 3.0
 
-WebGL is defined against OpenGL ES. With an ES driver below, shaders need no translation into
-another dialect, and the differences between desktop GL and ES do not arise. A single function table
-resolved all 246 commands and drew the same triangle on Mesa and on ANGLE. WebGL 1 runs on the same
-ES 3.0 context.
+**Decided on 2026-12-30** (Q-3 in the roadmap).
+
+WebGL is defined against OpenGL ES. Linux and Android have ES drivers, reached through EGL. Windows
+has none, but the graphics card's own OpenGL driver can take their place. OpenGL 4.3 and later
+contains all 246 commands of ES 3.0 and accepts shaders written in GLSL ES 3.00. There, the layer
+creates a desktop context through WGL. A single function table resolved every command and drew the
+same triangle on both kinds of context. WebGL 1 and WebGL 2 both run on it.
+
+A desktop context differs in six places:
+
+| Difference | Seen in the probe | Remedy |
+| --- | --- | --- |
+| Points ignore the size that the shader sets | 1 pixel, not 64 | Switch on `GL_PROGRAM_POINT_SIZE` |
+| Colours are not converted when drawing into sRGB | 128, not 187 | Switch on `GL_FRAMEBUFFER_SRGB` |
+| Cube maps are not filtered across their edges | Off by default | Switch on `GL_TEXTURE_CUBE_MAP_SEAMLESS` |
+| Luminance and alpha textures do not exist | `INVALID_VALUE` | Red or red-green textures with a swizzle |
+| A float texture with an unsized format loses its range | 64, not 159 | Always ask for a sized format |
+| A few queries fail, such as `GL_RED_BITS` | `INVALID_ENUM` | The core knows the answer itself |
+
+The remedies for points, sRGB, luminance, alpha and float textures were tried and gave the right
+pixels. Mesa offers both kinds of context, so CI on Linux can test both. Only WGL itself needs a
+Windows PC, and nothing has been tried on one yet.
+
+Windows by itself brings only OpenGL 1.1. On a PC without a proper graphics driver, such as many
+virtual machines, there is no WebGL, and `getContext` answers `null`. An application that needs more
+can name a folder with an OpenGL ES library of its choice. Broiler neither ships nor tests one.
 
 The context is separate from the desktop GL context that `LinuxOpenGlCpuPresentSession` uses to
 present.
 
-*Not taken:* desktop OpenGL, which needs a GLSL translator and WGL on Windows; Vulkan or Direct3D
-directly, which amounts to writing a GL driver.
+*Not taken:* ANGLE, the library with which Chrome and Firefox turn OpenGL ES into Direct3D on
+Windows. It reaches more PCs and behaves alike on all of them, but it is a third-party native
+library that would have to ship with every application. Vulkan or Direct3D directly were not taken
+either, because that amounts to writing a GL driver.
 
 ### D-2. The bindings are one generated package, `Broiler.Native.OpenGLES`
 
 224 of the 246 commands are missing on Linux and 223 on Android. Writing both sets by hand would mean
 two copies of the same declarations in a repository where 878 of 1,008 units still await human review.
 Khronos publishes the signatures in `gl.xml` under Apache-2.0, the licence Broiler uses, so a
-generator can write one copy for every platform.
+generator can write one copy for every platform. Only creating a context differs: EGL is bound in this
+package, and WGL in `Broiler.Native.Windows`, which already owns the window functions that WGL needs.
 
 The package offers a safe surface. 120 of the 246 commands take pointers. Those take a `Span<byte>`
 instead, so a pointer and its length cannot disagree and callers need no unsafe code. Inside,
@@ -97,32 +122,31 @@ function pointers replace marshalled delegates: 3.1 ns per call instead of 14.7.
 
 **Decided on 2026-12-30** (Q-2 in the roadmap).
 
-A plain ES driver does not know WebGL's rules. Mesa compiled both test shaders that WebGL must
-reject. It also reported no error when a draw read past the end of the index buffer, which WebGL
-requires to be `INVALID_OPERATION`. ANGLE applies WebGL's rules when asked for a WebGL context, and
-caught all three, but Linux and Android use their own drivers.
+A plain driver does not know WebGL's rules. Mesa compiled both test shaders that WebGL must reject. It
+also reported no error when a draw read past the end of the index buffer, which WebGL requires to be
+`INVALID_OPERATION`. Chromium refused all three. So the core validates everywhere.
 
-So the core validates everywhere. ANGLE then has a second use: as an oracle. The same calls go to the
-managed validator over Mesa and to an ANGLE WebGL context, and the errors and pixels must agree, except
-where WebGL allows more than one answer. Vertices outside a buffer are such a case: a driver may
-refuse the draw or read zeros. ANGLE's published `linux-x64` binaries ran here on a virtual display,
-which CI already starts.
+The second opinion in tests comes from Chromium, which other Broiler test suites already use as their
+reference. The same calls go to the managed core and to a page in Chromium, and the errors and pixels
+must agree, except where WebGL allows more than one answer. Vertices outside a buffer are such a case:
+an implementation may refuse the draw or read zeros. Chromium answered about 11,000 random calls a
+second, each with an error query, which is enough for a nightly run.
 
-*Not taken:* ANGLE on every platform. It would put a third-party native library where a working
-driver exists, and the current .NET redistribution has no `win-arm64` and no Android build. Checks in
-the JavaScript binding were not taken either, because WebAssembly would then need a second set.
+*Not taken:* leaving the checks to ANGLE. That would tie every platform to a third-party native
+library, and no packaged build was found for Android. Checks in the JavaScript binding were not
+taken either, because WebAssembly would then need a second set.
 
 ### D-4. Shaders pass a front end, and until one exists only trusted shaders run
 
 **Decided on 2026-12-30** (Q-2 in the roadmap).
 
-On an ANGLE WebGL context, ANGLE's own translator does the work. Everywhere else, a front end in
-managed code parses the shader, checks it, rewrites it and hands the driver new source. It is a
-separate package without native code, so that it can be tested and fuzzed alone.
+A front end in managed code parses the shader, checks it, rewrites it and hands the driver new source.
+It is a separate package without native code, so that it can be tested and fuzzed alone.
 
-It writes GLSL ES 3.00 for both input dialects. On Mesa's ES 3 context the driver extension
-`GL_EXT_shader_texture_lod` is absent, while the same function is part of GLSL ES 3.00. With 1.00
-output, WebGL's `EXT_shader_texture_lod` could not be offered there.
+It writes GLSL ES 3.00 for both input dialects, which both kinds of context accept. There is a second
+reason. On Mesa's ES 3 context the driver extension `GL_EXT_shader_texture_lod` is absent, while the
+same function is part of GLSL ES 3.00. With 1.00 output, WebGL's `EXT_shader_texture_lod` could not be
+offered there.
 
 Before the front end exists, a context can be created only if the host declares its shaders its own
 (`WebGLShaderTrust.HostAuthored`). No page may reach such a context.
@@ -172,10 +196,10 @@ What the context still uses, such as a bound texture, it holds strongly.
 
 ### D-10. A frame reaches the page as a live surface, not as document content
 
-Today's route costs 483 ms for one 1280x720 frame in PNG encoding and decoding alone, before the page
-is laid out again. A canvas instead gets a *live surface*: an identity, a size and a version that moves
-when there is a new frame. The document carries the identity, the painter asks for the pixels, and a
-new frame repaints the canvas without touching the document.
+Today's route costs 483 ms for one 1280x720 frame in PNG encoding and decoding alone, before the
+page is laid out again. A canvas instead gets a *live surface*: an identity, a size and a version
+that moves when there is a new frame. The document carries the identity, the painter asks for the
+pixels, and a new frame repaints the canvas without touching the document.
 
 Nothing in this is special to WebGL. The 2D canvas can use the same route, and the WebRTC roadmap in
 the Broiler repository asks for the same thing for live video (RTC-5). The contract therefore does not
@@ -184,10 +208,10 @@ name a canvas.
 ### D-11. Off, then a setting, then on by default
 
 Khronos asks a new implementation not to offer `webgl` by default before it conforms. That means no
-failing test on GPUs of two vendors per operating system. There are no exceptions, and Khronos decides
-from submitted results. An option that turns WebGL on earlier is allowed if its documentation says that
-the implementation is not conformant yet. This layer follows that. With the setting on, `webgl` and its
-alias `experimental-webgl` work, and later `webgl2`.
+failing test on GPUs of two vendors per operating system. There are no exceptions, and Khronos
+decides from submitted results. An option that turns WebGL on earlier is allowed if its
+documentation says that the implementation is not conformant yet. This layer follows that. With the
+setting on, `webgl` and its alias `experimental-webgl` work, and later `webgl2`.
 
 *Not taken:* offering only `experimental-webgl`, which Khronos would allow by default. PixiJS, for
 example, never asks for that name, and three.js and others need `webgl2`.
@@ -202,8 +226,8 @@ below do not depend on the presenters, so they can still move out later.
 
 | Package | Repository | Contents | May depend on |
 | --- | --- | --- | --- |
-| `Broiler.Native.OpenGLES` | Broiler.Native | Generated ES 3.0 and EGL tables, library loading | `Broiler.Native` |
-| `Broiler.Graphics.WebGL` | Broiler.Graphics | Devices, contexts, objects, state, validation, drawing buffer | `Broiler.Graphics`, `Broiler.Native.OpenGLES`, `…WebGL.Glsl` |
+| `Broiler.Native.OpenGLES` | Broiler.Native | Generated table of ES 3.0, EGL, library loading | `Broiler.Native` |
+| `Broiler.Graphics.WebGL` | Broiler.Graphics | Devices, contexts, objects, state, validation, drawing buffer | `Broiler.Graphics`, `Broiler.Native.OpenGLES`, `Broiler.Native.Windows` for WGL, `…WebGL.Glsl` |
 | `Broiler.Graphics.WebGL.Glsl` | Broiler.Graphics | GLSL ES 1.00 and 3.00 front end | nothing |
 | `Broiler.Graphics.WebGL.JSeal` | Broiler.Graphics | WebIDL binding for JavaScript | `…WebGL`, `Broiler.JSeal` |
 | `Broiler.Graphics.WebGL.Wasm` | Broiler.Graphics | Import surface for WebAssembly | `…WebGL`, `Broiler.VM.Profile.WebAssembly` |
@@ -229,17 +253,19 @@ namespace Broiler.Native.OpenGLES;
 
 public sealed class GlesLibrary
 {
-    // Linux and Android: the system driver, by its known names.
+    // Linux and Android: the system's OpenGL ES driver, by its known names.
     public static bool TryOpenSystem(out GlesLibrary? library, out string diagnostic);
 
-    // Windows: ANGLE, from a folder the application names. Never the DLL search path.
+    // Another OpenGL ES library, from a folder the application names. Never the DLL search path.
     public static GlesLibrary OpenFrom(string absoluteDirectory);
+
+    public nint GetProcAddress(string name);
 }
 
 public sealed partial class GlesFunctions          // generated from gl.xml
 {
-    // Fails once, naming every core command the driver lacks.
-    public static GlesFunctions LoadCurrentContext(GlesLibrary library);
+    // Fails once, naming every core command the driver lacks. The lookup comes from EGL or from WGL.
+    public static GlesFunctions LoadCurrentContext(Func<string, nint> getProcAddress);
 
     public void BindBuffer(uint target, uint buffer);
     public void BufferSubData(uint target, nint offset, ReadOnlySpan<byte> data);
@@ -249,8 +275,7 @@ public sealed partial class GlesFunctions          // generated from gl.xml
 
 How many bytes `glTexImage2D` or `glReadPixels` touches depends on state that a span does not show.
 For those commands the core computes the size. Where the driver has variants that take the buffer's
-size (`glReadnPixelsKHR`, or ANGLE's robust client memory), the binding uses them, and the driver
-checks once more.
+size, such as `glReadnPixels`, the binding uses them, and the driver checks once more.
 
 ### Core
 
@@ -279,9 +304,8 @@ public sealed class WebGLContext : IDisposable
 }
 ```
 
-Creating a device for untrusted content fails, with a diagnostic, unless reads outside a buffer are
-harmless (robust buffer access, or an ANGLE WebGL context, which refuses such draws) and the driver can
-report a reset.
+Creating a device for untrusted content fails, with a diagnostic, unless the driver offers robust
+buffer access, which makes reads outside a buffer harmless, and can report a reset.
 
 ### Shader front end
 
@@ -410,7 +434,7 @@ costs no copy.
 
 ## Turns and threads
 
-EGL lets a context be current on one thread at a time. A second live thread is refused with
+EGL and WGL let a context be current on one thread at a time. EGL refuses a second live thread with
 `EGL_BAD_ACCESS`. The two engines use threads differently:
 
 - Broiler.JS runs page script on the thread that also lays out and presents.
@@ -423,7 +447,7 @@ context.
 The alternative is what the presenters do now: make the context current and release it around every
 operation. That took 675 ns here, several times the cost of a call from Broiler.JS.
 
-Three rules follow:
+Four rules follow:
 
 1. **Whoever runs the script ends the turn.** HtmlBridge does it where its event loop already runs
    the checkpoint after each task. For the VM, JSeal has to report the end of a turn. Until it does,
@@ -432,6 +456,9 @@ Three rules follow:
    WebGL context without either side noticing.
 3. **A thread that ends without releasing is a defect.** Mesa released the context by itself in the
    test. The design does not rely on that.
+4. **On Windows, the hidden window that WGL needs belongs to the device.** Windows destroys a window
+   when the thread that made it ends, and on the VM every turn has a thread of its own. So the window
+   is created on a thread of the host, never during a turn.
 
 Later, a thread of its own for GL, or a separate process, could stand behind the same core. Every
 method that must wait for the driver's answer is therefore marked in the core from the beginning.
@@ -450,7 +477,7 @@ a test that shows it.
 | Objects of another context | The object table knows each object's context | Unit tests per object type |
 | Pixels of another origin | The host says whether an image is origin-clean; otherwise `SecurityError` | Browser tests with a second origin |
 | Draws that never end | Limits per context, a watch on GPU time, reset notification | Hang tests on a software driver |
-| A planted `libEGL.dll` | An absolute folder named by the application | A test that puts a decoy on the search path |
+| A planted `opengl32.dll` or `libEGL.dll` | Windows' library comes from the system folder only, any other from an absolute folder that the application names | A test that puts decoys on the search path |
 | Recognising users by their GPU | Renderer strings are masked unless the host allows them | Unit test of the default |
 
 **What this does not cover.** The driver runs in the application's process. A driver bug that a valid
@@ -467,22 +494,20 @@ in the repository; roadmap task M0-2 adds them.
 
 **Drivers**
 
-| | Mesa ES 3.2 | ANGLE 2.1.21321 over Mesa |
-| --- | --- | --- |
-| ES 3.0 commands found, same table | 246 of 246 | 246 of 246 |
-| Triangle drawn and read back | exact | exact |
-| `while` loop in a WebGL 1 shader (must fail) | compiled | rejected |
-| `webgl_` prefix in a shader (must fail) | compiled | rejected |
-| Draw reads past the index buffer (must fail) | no error | `INVALID_OPERATION` |
-| Draw reads vertices past their buffer (may fail or read zeros) | no error | `INVALID_OPERATION` |
-| One call: marshalled delegate | 14.7 ns | 17.7 ns |
-| One call: function pointer | 3.1 ns | 7.2 ns |
-| `glReadPixels`, 1280x720 and 1920x1080 | 0.21 and 0.53 ms | 0.21 and 0.52 ms |
+| | Mesa, OpenGL ES 3.2 | Mesa, desktop OpenGL 4.5 | Chromium 159 |
+| --- | --- | --- | --- |
+| ES 3.0 commands found, same table | 246 of 246 | 246 of 246 | |
+| Robust buffer access and reset notification | yes | yes | |
+| Triangle drawn and read back | exact | exact | exact |
+| `while` loop in a WebGL 1 shader (must fail) | compiled | compiled | rejected |
+| `webgl_` prefix in a shader (must fail) | compiled | compiled | rejected |
+| Draw reads past the index buffer (must fail) | no error | no error | `INVALID_OPERATION` |
+| Draw reads vertices past their buffer (may fail or read zeros) | no error | no error | no error |
 
-ANGLE came from the NuGet package `Silk.NET.OpenGLES.ANGLE.Native` 2025.9.12 (BSD-3-Clause; `win-x64`,
-`win-x86`, `linux-x64`, `osx`). Its OpenGL and OpenGL ES back ends worked on a virtual X display. Its
-Vulkan back end did not start on the software driver, and the cause was not investigated. ANGLE on
-Windows was not tried.
+The desktop context has the core profile. On the ES context one call took 14.7 ns through a
+marshalled delegate and 3.1 ns through a function pointer, and `glReadPixels` took 0.21 ms for
+1280x720 and 0.53 ms for 1920x1080. Chromium ran headless on its software driver. It answered
+200,000 random calls, each followed by `getError`, in 18 seconds.
 
 **Engines, through JSeal**
 
@@ -513,9 +538,9 @@ host to grant at most 2^40 fuel. At one unit per byte that is 37 minutes of 1920
 | PNG encode, base64 and decode of one frame, 640x360 and 1280x720 | 131 and 483 ms |
 
 **WebAssembly:** a module that imports `env.glClear` is refused with `InvalidArtifact` and
-`UnknownFeature`. So are modules with an imported memory, bulk memory or sign extension. Modules with a
-data segment, a function table, a start function, a mutable global or floats run and give the right
-result.
+`UnknownFeature`. So are modules with an imported memory, bulk memory or sign extension. Modules
+with a data segment, a function table, a start function, a mutable global or floats run and give the
+right result.
 
 ## Sources
 

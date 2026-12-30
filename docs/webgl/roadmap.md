@@ -1,9 +1,10 @@
 # WebGL layer: roadmap
 
-**Status: proposal.** No milestone has started. One decision is taken: Broiler checks WebGL calls and
-shaders itself (Q-2). This plan builds the layer that [architecture.md](architecture.md) describes.
-Decisions `D-n` are explained there, and so are the measurements this plan refers to. Broiler.Browser
-and Broiler.HtmlBridge list WebGL as deferred under FP-09, and this plan takes up that entry.
+**Status: proposal.** No milestone has started. Two decisions are taken: Broiler checks WebGL calls
+and shaders itself (Q-2), and it works without ANGLE (Q-3). This plan builds the layer that
+[architecture.md](architecture.md) describes. Decisions `D-n` are explained there, and so are the
+measurements this plan refers to. Broiler.Browser and Broiler.HtmlBridge list WebGL as deferred
+under FP-09, and this plan takes up that entry.
 
 - [Overview](#overview)
 - [Decisions the owner has to take](#decisions-the-owner-has-to-take)
@@ -31,7 +32,7 @@ conformance suite at the revision named in the architecture document.
 | --- | --- | --- | --- |
 | **M0** | Decisions taken; probes and pinned sources in the repository | | Graphics, Native |
 | **M1** | Every OpenGL ES 3.0 command callable from safe C# | M0 | Native |
-| **M2** | One script draws a triangle on both engines and on two drivers | M1 | Graphics |
+| **M2** | One script draws a triangle on both engines and on both kinds of OpenGL context | M1 | Graphics |
 | **M3** | All 137 operations of WebGL 1, from C# | M2 | Graphics |
 | **M4** | Shaders from untrusted sources | M0 | Graphics |
 | **M5** | WebGL 1 from JavaScript, without a browser | M3, U-1 to U-4 | Graphics, JSeal |
@@ -65,8 +66,8 @@ M3, M5, M6.
 
 **WebGL 2 matters more than its place in the list suggests.** The current releases of three.js,
 MapLibre GL, PlayCanvas and luma.gl need `webgl2`. Babylon.js and PixiJS ask for it first and still
-fall back to `webgl`. WebGL 1 has to come first because WebGL 2 contains it, but M8 should not wait for
-the end of M7 (Q-10).
+fall back to `webgl`. WebGL 1 has to come first because WebGL 2 contains it, but M8 should not wait
+for the end of M7 (Q-10).
 
 **Three pieces of work can start early:**
 
@@ -91,8 +92,8 @@ the end of M7 (Q-10).
 | ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Question | Recommendation | Needed by |
 | --- | --- | --- | --- |
 | **Q-1** | Does the layer live in Broiler.Graphics or in a repository of its own? | Broiler.Graphics (D-12). | M0 |
-| **Q-2** | Broiler's own validator and shader front end, or ANGLE on every platform? | **Decided on 2026-12-30: its own**, with ANGLE on Windows and as a test oracle (D-3, D-4). ANGLE everywhere would have saved M4 and part of M3. The price would have been a third-party native library of 6 to 13 MB on platforms that have a driver. For Android no packaged build was found, and the one for `win-arm64` dates from 2023. | M0, done |
-| **Q-3** | Who ships ANGLE on Windows? | The application, as it does with image codecs. A Broiler package only once WebGL on Windows is a supported feature. | M2 for tests, M10 to ship |
+| **Q-2** | Broiler's own validator and shader front end, or ANGLE on every platform? | **Decided on 2026-12-30: its own** (D-3, D-4). ANGLE everywhere would have saved M4 and part of M3. The price would have been a third-party native library of 6 to 13 MB on every platform, and no packaged build was found for Android. | M0, done |
+| **Q-3** | Does WebGL on Windows need ANGLE? | **Decided on 2026-12-30: no.** The layer uses the graphics driver's OpenGL 4.3 or later (D-1). A PC without such a driver has no WebGL, unless the application adds an OpenGL ES library itself. Broiler neither ships nor tests one. | M1, done |
 | **Q-4** | How does Broiler.Native review 246 generated declarations? | The generator, its input and a sample are the unit of review. The generated file is excluded in `hairs.config.json`, with that reason. | M1 |
 | **Q-5** | Page allowances on the VM: refilled every turn, or a larger lifetime total? | Refilled (U-4). A total only moves the end. | M5 |
 | **Q-6** | May pages read the real GPU name? | Not by default. The privacy test pages that Broiler runs read it. | M6 |
@@ -128,9 +129,9 @@ it is done.
 
 | ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
 | --- | --- | --- | --- |
-| M0-1 | Go through D-1 to D-12 and Q-1, Q-2 and Q-4. D-3, D-4 and Q-2 are decided. | S | Each says accepted, changed or rejected, by whom and when |
+| M0-1 | Go through D-1 to D-12 and Q-1, Q-2 and Q-4. D-1, D-3, D-4 and Q-2 are decided. | S | Each says accepted, changed or rejected, by whom and when |
 | M0-2 | Add the probes behind the measurements as `Broiler.Graphics.WebGL.Diagnostic`. The suffix keeps a project from being packed. | M | One command prints the tables and writes JSON |
-| M0-3 | Pin every outside source by revision and SHA-256: interface definitions, `gl.xml`, the conformance suite, ANGLE for tests. | S | A script fetches them, checks them, and fails on a wrong hash |
+| M0-3 | Pin every outside source by revision and SHA-256: interface definitions, `gl.xml`, the conformance suite. Chromium is pinned through the version of Playwright. | S | A script fetches them, checks them, and fails on a wrong hash |
 | M0-4 | Write the decision record in Broiler.Native for a generated package that serves several platforms (Q-4). | S | Accepted there, next to ADR 0001 |
 | M0-5 | File U-1 to U-9 where they belong, and point FP-09 at this plan. | S | The table above links to the issues |
 | M0-6 | Have a person read the [security table](architecture.md#security). | S | Reviewer, date and changes are recorded |
@@ -140,31 +141,34 @@ machine.
 
 ### M1. OpenGL ES bindings in Broiler.Native
 
-**Goal:** one package, `Broiler.Native.OpenGLES`, for Linux, Android and ANGLE.
+**Goal:** one package, `Broiler.Native.OpenGLES`, for Linux, Android and Windows.
 
-**Order:** M1-2, then M1-1, M1-5 and M1-6. M1-3 and M1-4 do not depend on them.
+**Order:** M1-2, then M1-1, M1-5 and M1-6. M1-3, M1-4 and M1-9 do not depend on them. M1-8 comes last.
 
 | ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
 | --- | --- | --- | --- |
 | M1-1 | Write the generator. It reads `gl.xml` and a list of commands, and writes function pointers, constants and methods. The output is checked in. | L | CI runs it again and nothing changes |
 | M1-2 | List the commands: the 246 of ES 3.0, and extension groups with a reason each (robustness, debug output, `EGLImage`, parallel compile, timer queries, indexed draw buffers, clip control). | S | A missing extension is a flag; a missing core command is one error that names them all |
-| M1-3 | Load the driver: by name on Linux and Android, from an absolute folder on Windows. | M | A decoy `libEGL.dll` on the search path is not loaded |
-| M1-4 | Bind EGL by hand, as today: displays (surfaceless, X11, ANGLE), context attributes, sync, images. | M | Contexts are created on Mesa and ANGLE with the same code |
+| M1-3 | Load the driver: by name on Linux and Android, from the system folder on Windows, or from an absolute folder that the application names. | M | Decoys of `opengl32.dll` and `libEGL.dll` on the search path are not loaded |
+| M1-4 | Bind EGL by hand, as today: displays (surfaceless, X11), context attributes, sync, images. | M | ES contexts and desktop contexts are created on Mesa with the same code |
 | M1-5 | Replace the pointers of 120 commands with spans. Where the size depends on state, say so in the signature and prefer the variants that take a size. | L | A project without `AllowUnsafeBlocks` can call everything |
 | M1-6 | Test it: every command resolves, and signatures match `gl.xml` when read by a second, separate reader. | M | The suite runs on Mesa in CI. The system package `libegl1` is enough |
 | M1-7 | Publish a small consumer with Native AOT and trimming. | S | No warnings; it draws a triangle |
 | M1-8 | Inventory, consumer guide, packaging, first preview; pin it here. | M | `Directory.Packages.props` names a published version |
+| M1-9 | Bind WGL by hand in `Broiler.Native.Windows`: hidden window (see [threads](architecture.md#turns-and-threads)), pixel format, context attributes, robustness. The commands of OpenGL 1.1 come from `opengl32.dll` itself, all others from `wglGetProcAddress`. | M | The table is complete on a Windows PC with a graphics driver. Without one, the error says so |
 
 `LinuxOpenGlFunctions` and `AndroidGlesNative` stay for now. The presenters move over in M10.
 
-**Exit gate:** 246 of 246 commands on Mesa and on ANGLE in CI, through a published package.
+**Exit gate:** 246 of 246 commands through a published package, in CI on both kinds of Mesa context
+and once on a Windows PC.
 
 ### M2. One triangle through every layer
 
 **Goal:** a thin version of everything, so that the layers meet before any of them is complete.
 
-**Order:** M2-1 to M2-3, then M2-4 to M2-6, then the binding (M2-7, M2-8) and the demo. The two ANGLE
-lanes can start once M2-2 is done, and should, because they decide how much the oracle is worth.
+**Order:** M2-1 to M2-3, then M2-4 to M2-6, then the binding (M2-7, M2-8) and the demo. The desktop
+context (M2-9) and the look at Windows (M2-10) can start once M2-2 is done. They should, because they
+show early whether the Windows route holds.
 
 | ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
 | --- | --- | --- | --- |
@@ -176,8 +180,8 @@ lanes can start once M2-2 is done, and should, because they decide how much the 
 | M2-6 | Trusted shaders only (D-4). | S | A context for untrusted content is refused, and the message says why |
 | M2-7 | First JSeal binding: interface objects, receiver checks, constants. | M | `gl instanceof WebGLRenderingContext`; a method called on a wrong receiver is a `TypeError` |
 | M2-8 | Interim buffer reader over what JSeal has now, behind the interface U-3 will fill. | S | Replacing it changes one class |
-| M2-9 | Run the same tests on ANGLE in CI on Linux. The library is fetched by hash and never packed. | M | Both drivers run on every pull request |
-| M2-10 | Run them on ANGLE over Direct3D 11 in CI on Windows, with the software adapter. This has not been tried. | M | As M2-9, or a written reason why not |
+| M2-9 | Run the same tests on a desktop OpenGL 4.3 context in CI on Linux. It is the kind that Windows drivers offer. | S | Both kinds of context run on every pull request |
+| M2-10 | Run the probes and the triangle on Windows PCs with graphics from NVIDIA, AMD and Intel. This has not been tried. | M | A table names card, driver, OpenGL version, robust access and result. If one maker's driver does not work, Q-3 is looked at again |
 | M2-11 | A demo that runs a script file and writes a PNG. | S | It is in `src/demos` |
 
 The 25 operations are `getError`, `createShader`, `shaderSource`, `compileShader`,
@@ -186,17 +190,17 @@ The 25 operations are `getError`, `createShader`, `shaderSource`, `compileShader
 `uniform4f`, `createBuffer`, `bindBuffer`, `bufferData`, `enableVertexAttribArray`,
 `vertexAttribPointer`, `viewport`, `clearColor`, `clear`, `drawArrays` and `readPixels`.
 
-**Exit gate:** one unchanged script gives the same picture on Broiler.JS and the VM, on Mesa and ANGLE.
-Flat areas are equal, and edges differ by at most one step per channel. Creating and disposing 1,000
-contexts leaves nothing behind.
+**Exit gate:** one unchanged script gives the same picture on Broiler.JS and the VM, on an ES
+context and on a desktop context. Flat areas are equal, and edges differ by at most one step per
+channel. Creating and disposing 1,000 contexts leaves nothing behind.
 
 ### M3. The WebGL 1 core
 
 **Goal:** everything WebGL 1 can do, from C#, with WebGL's errors. Section numbers refer to the WebGL
 1.0 draft. [Appendix A](#appendix-a-every-operation-and-its-task) lists the operations of each task.
 
-**Order:** M3-1 and M3-3 first. M3-2 and M3-4 to M3-9 can then go on side by side. M3-14 starts with
-the first of them and grows with the rest.
+**Order:** M3-1 and M3-3 first. M3-2 and M3-4 to M3-9 can then go on side by side. M3-14 and M3-16
+start with the first of them and grow with the rest.
 
 | ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
 | --- | --- | --- | --- |
@@ -213,8 +217,9 @@ the first of them and grows with the rest.
 | M3-11 | Losing and restoring a context. The driver's reset status is asked for at the end of a turn. | M | Every operation has its defined answer while the context is lost |
 | M3-12 | The extension registry and the first 12 extensions ([Appendix B](#appendix-b-extensions)). | L | A constant of an extension is refused until the page asks for that extension |
 | M3-13 | Budgets: bytes per context and per page, and the number of contexts. | M | Going over gives `OUT_OF_MEMORY` or loses the oldest context, never a crash |
-| M3-14 | The comparison with ANGLE: random call sequences on both, shortened when they differ, and a list of differences that WebGL allows. | L | It runs every night and keeps what it finds |
+| M3-14 | The comparison with Chromium: random call sequences on both, shortened when they differ, and a list of differences that WebGL allows. | L | It runs every night and keeps what it finds |
 | M3-15 | A table from operation to section to tests. | S | CI fails for an operation without a test for success and one for each defined error |
+| M3-16 | Even out a desktop context: the six differences listed under [D-1](architecture.md#d-1-one-native-interface-the-commands-of-opengl-es-30). | M | Every test of this milestone passes on both kinds of context |
 
 **M3-6 splits into** the format table with its size arithmetic; uploads from memory with the
 `pixelStorei` settings; clearing before first use; copies from a framebuffer; parameters, mipmaps and
@@ -237,26 +242,27 @@ to M4-4 build on each other. Fuzzing (M4-11) starts with the parser.
 | M4-3 | Parser and syntax tree. | L | Deep nesting ends in an error message, not in a stack overflow |
 | M4-4 | Types, scopes, precision, built-in functions and variables, overloads, constant expressions. | XL | Every built-in function has a case for each overload and one wrong call |
 | M4-5 | What WebGL 1 forbids: Appendix A of GLSL ES (loops and indexing), reserved prefixes, nested structures (6.22), colliding names (6.41). | M | The two shaders Mesa accepted in the probe are refused |
-| M4-6 | The shader's interface: attributes, uniforms, varyings, what is used, matching the two stages, packing (6.26). | M | It equals what ANGLE reports for the corpus |
-| M4-7 | Output in GLSL ES 3.00: renamed identifiers, clamped indices, initial values (6.32, 6.33, 6.39). | L | Mesa compiles the output for every shader the front end accepts |
+| M4-6 | The shader's interface: attributes, uniforms, varyings, what is used, matching the two stages, packing (6.26). | M | It equals what Chromium reports for the corpus |
+| M4-7 | Output in GLSL ES 3.00: renamed identifiers, clamped indices, initial values (6.32, 6.33, 6.39). | L | Mesa compiles the output for every shader the front end accepts, on both kinds of context |
 | M4-8 | Extensions in shaders: derivatives, fragment depth, texture level of detail, several draw buffers, `WEBGL_debug_shaders`. | M | They work on Mesa, which lacks one of the driver extensions |
-| M4-9 | Messages in ANGLE's form (`ERROR: 0:1: 'while' : …`). Pages parse them. | S | Line numbers equal ANGLE's for every failing shader of the corpus |
-| M4-10 | A corpus from the pinned suite, with ANGLE's verdicts. | M | It runs without a GPU on every pull request |
+| M4-9 | Messages in the form that browsers use (`ERROR: 0:1: 'while' : …`). Pages parse them. | S | Line numbers equal Chromium's for every failing shader of the corpus |
+| M4-10 | A corpus from the pinned suite, with Chromium's verdicts written down. | M | It runs without a GPU and without a browser on every pull request |
 | M4-11 | Fuzzing by changing valid shaders, with limits on time and memory. | M | It runs every night |
 
 **M4-4 splits into** types, conversions and scopes; built-in functions and variables; constant
 expressions; precision.
 
-**Exit gate:** the front end and ANGLE agree on every shader of `conformance/glsl` and
+**Exit gate:** the front end and Chromium agree on every shader of `conformance/glsl` and
 `conformance/ogles` (457 pages), or the difference is listed with its section. Seven nights of fuzzing
 without a crash, a hang or a broken limit. Together with M3, this allows contexts for untrusted
-content without ANGLE.
+content.
 
 ### M5. WebGL 1 for JavaScript
 
 **Goal:** the interface a page expects, on both engines, tested without a browser.
 
-**Order:** M5-1 to M5-3 first. M5-4 waits for U-3, and M5-11 for M5-4. The rest can go on side by side.
+**Order:** M5-1 to M5-3 first. M5-4 waits for U-3, and M5-11 for M5-4. The rest can go on side by
+side.
 
 | ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
 | --- | --- | --- | --- |
@@ -383,16 +389,16 @@ interprets the code. Large game engines will not run well, whatever this layer d
 
 **Goal:** a frame that was drawn on the GPU is shown without a trip through main memory.
 
-**Order:** M10-1 pays off only with M10-2, so they belong together. Android (M10-3) and Windows (M10-4,
-M10-5) do not depend on each other.
+**Order:** M10-1 pays off only with M10-2, so they belong together. Android (M10-3) and Windows
+(M10-4, M10-5) do not depend on each other.
 
 | ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
 | --- | --- | --- | --- |
 | M10-1 | Linux: draw into a texture that the presenter can use, through `EGLImage`, with a fence between the two. The contexts share nothing else, so a lost page context leaves the presenter alone. | L | No tearing and no early read; the probe showed the exchange itself works |
 | M10-2 | Compositing: the page is still drawn on the CPU, with the canvas areas left open, and the GPU joins the layers. If something overlaps in a way layers cannot express, copy as before. | XL | Every case gives the picture of the copying route |
 | M10-3 | Android, with the presenter's ES context. Devices without robust buffer access need vertex ranges checked on the CPU, or are refused. | L | Tested on GPUs of two makers |
-| M10-4 | Windows: share ANGLE's texture with the Direct3D 11 device behind Direct2D. | L | A removed device ends as `BDeviceLostException` and recovers |
-| M10-5 | Windows: ship ANGLE as Q-3 decides, with its licence. | M | A clean machine runs the demo |
+| M10-4 | Windows: share the texture with the Direct3D 11 device behind Direct2D, through an extension of the graphics driver (`WGL_NV_DX_interop2` or `GL_EXT_memory_object_win32`). Without one, copy as before. | L | A removed device ends as `BDeviceLostException` and recovers |
+| M10-5 | Windows on real PCs: the tests of M3 and M6 with graphics from NVIDIA, AMD and Intel. Faults go into the driver list (M11-3). | M | The support table names makers, driver versions and results |
 | M10-6 | One round of frame callbacks per displayed frame. | M | Latency is measured before and after |
 | M10-7 | Move the presenters to the new bindings, and the Linux one to an ES context. All 22 GL functions it uses exist in ES 3.0. | M | Their tests pass, and Broiler.Native has one set of GL declarations |
 
@@ -419,7 +425,7 @@ without them, with the setting off by default.
 | M11-3 | A list of known bad drivers and their remedies, as data. | M | Every entry names driver, versions and the test that shows the fault |
 | M11-4 | Speed: drop calls that change nothing, keep compiled programs per driver, compile in parallel. | L | Measured on the pages of M6-11 and M8-13, before and after |
 | M11-5 | Long runs: an hour of animation, 10,000 contexts, pausing and resuming on Android. | M | Memory and handles stay level |
-| M11-6 | Documents: a guide for hosts, limits, a support table, and the statement about the driver inside the process. | M | A host can turn WebGL on by following the guide alone |
+| M11-6 | Documents: a guide for hosts, limits, a support table, what happens on a PC without a graphics driver, and the statement about the driver inside the process. | M | A host can turn WebGL on by following the guide alone |
 | M11-7 | A security review by a person, `HUMAN_REVIEW.md`, third-party notices. | L | The reviewed revision is the released one |
 | M11-8 | Submit the results to Khronos (Q-7). Its rules say that an implementer does not judge its own conformance. | M | Khronos has accepted them |
 | M11-9 | Turn WebGL on by default, one system at a time (Q-9). | S | The support table names system, vendors and suite revision |
@@ -443,15 +449,18 @@ These are not planned here. They are listed because something above refers to th
 
 | Lane | Runs on | When | Since |
 | --- | --- | --- | --- |
-| Core, binding and front end | Linux, Mesa software driver, both engines | Every pull request | M2 |
-| Oracle | Linux, ANGLE over Mesa on a virtual display | Every pull request; long comparison at night | M2 |
-| Windows | ANGLE over Direct3D 11, software adapter | Every pull request | M2, if M2-10 succeeds |
+| Core, binding and front end | Linux, Mesa software driver, both engines, both kinds of context | Every pull request | M2 |
+| Reference | Linux, Chromium through Playwright | Every night | M3 |
+| Windows | PCs with graphics from NVIDIA, AMD and Intel | Before a release | M2 |
 | Shader corpus | Anywhere, no GPU | Every pull request | M4 |
 | Conformance without a browser | Linux | Every night, in parts | M5 |
 | Conformance in the browser | Linux | Every night, in parts | M7, with WebGL 2 from M8 |
 | Fuzzing and long runs | Linux | Every night | M4 |
 | Android | Emulator, then devices | Weekly | M10 |
 | Real GPUs | Machines of Q-7 | Before a claim or a release | M7 |
+
+Hosted build machines for Windows have no graphics driver, so the Windows lane needs real PCs. What is
+special about desktop contexts is still tested on every pull request, on Linux.
 
 A skipped test counts as a gap, not as a pass. `BROILER_REQUIRE_OPENGL=1` already makes the OpenGL
 tests fail instead of skipping, and the new lanes use it too.
@@ -460,14 +469,14 @@ tests fail instead of skipping, and the new lanes use it too.
 
 | ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Risk | Sign | Answer |
 | --- | --- | --- | --- |
-| **R-1** | The front end (M4) grows past what one project can carry. | M4-4 keeps splitting; differences with ANGLE stop falling | Reopen Q-2. Linux on ANGLE stays possible at every point, because the device chooses the front end |
+| **R-1** | The front end (M4) grows past what one project can carry. | M4-4 keeps splitting; differences with Chromium stop falling | Offer WebGL 1 shaders first and GLSL ES 3.00 later. If that is not enough, reopen Q-2 |
 | **R-2** | WA-6 does not start, and M9 waits. | No issue in progress when M5 is done | M9 is on no other milestone's path. Ship without it |
 | **R-3** | The VM's allowances stay as they are. | U-4 is open when M5 starts | Broiler.JS is the engine pages use, so M6 to M8 go on. WebGL on the VM stays a test |
 | **R-4** | The frame path crosses five repositories and stalls. | M6-5 is merged and M6-6 is not | Each step keeps the PNG route working until M6-9 removes it |
 | **R-5** | A driver bug becomes a hole in the application. | Fuzzing or a public report | Off by default until M11, limits and driver list there, a process of its own in L-3 |
 | **R-6** | Conformance cannot be claimed: nobody runs real GPUs, or video (U-9) does not come. | Q-7 has no names when M6 ends | WebGL stays behind the setting. Everything else can be released |
 | **R-7** | Human review cannot follow. In Broiler.Native 878 of 1,008 units are already waiting. | Generated files show up as unreviewed units | Q-4: review the generator, not its output |
-| **R-8** | The ANGLE package for tests changes or disappears. | The hash check fails | It is pinned by hash, and a copy belongs to the test assets, not to a release |
+| **R-8** | Graphics drivers on Windows are missing, too old or too different. | M2-10 finds PCs that fail, or the suite fails on one maker's driver only | The driver list (M11-3) first. If that is not enough, reopen Q-3: an OpenGL ES library fits below the same table |
 | **R-9** | WebGL makes users easier to recognise. | The privacy test pages report new values | Q-6, and masked limits if that is not enough |
 
 ## Appendix A: every operation and its task
