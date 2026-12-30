@@ -1,8 +1,9 @@
 # WebGPU roadmap
 
-**Status, 2026-12-30: proposal.** Nothing described here exists yet. One decision has been taken: the code
-will live in this repository. The others are open, and no person has reviewed the plan. It was drafted with
-AI assistance, after reading the repositories it names and measuring what it relies on
+**Status, 2026-12-30: proposal.** Of what is described here, only the empty projects and the test that
+guards them exist ([WG-C01](roadmap.webgpu.slices.md#wg-c01)). One decision has been taken: the code lives
+in this repository. The others are open, and no person has reviewed the plan. It was drafted with AI
+assistance, after reading the repositories it names and measuring what it relies on
 ([Appendix A](#appendix-a-measurements)).
 
 The plan is one WebGPU implementation, written in C#, between Broiler.Native and the code that wants a

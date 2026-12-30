@@ -79,6 +79,11 @@ jobs:
       - name: Test
         run: bash ./eng/run-tests.sh Release
 
+      - name: Publish the WebGPU demo with NativeAOT and run it
+        run: |
+          dotnet publish src/demos/Broiler.Graphics.WebGpu.Demo -c Release --use-current-runtime -p:PublishAot=true -o "$RUNNER_TEMP/webgpu-demo" --nologo
+          "$RUNNER_TEMP/webgpu-demo/Broiler.Graphics.WebGpu.Demo"
+
       - name: Pack and verify every package
         if: matrix.os == 'windows-latest'
         shell: pwsh

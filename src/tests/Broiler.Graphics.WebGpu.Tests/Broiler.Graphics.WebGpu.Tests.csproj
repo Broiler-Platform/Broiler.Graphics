@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Broiler.Graphics.WebGpu.Tests</RootNamespace>
+    <AssemblyName>Broiler.Graphics.WebGpu.Tests</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <!-- Not needed by any test. It makes this assembly one that the architecture test must recognize; see PlantedCode. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- All of the packages: the architecture test reads their assemblies from the folder it runs in. -->
+    <ProjectReference Include="..\..\Broiler.Graphics.WebGpu\Broiler.Graphics.WebGpu.csproj" />
+    <ProjectReference Include="..\..\Broiler.Graphics.WebGpu.Wgsl\Broiler.Graphics.WebGpu.Wgsl.csproj" />
+    <ProjectReference Include="..\..\Broiler.Graphics.WebGpu.Vulkan\Broiler.Graphics.WebGpu.Vulkan.csproj" />
+    <ProjectReference Include="..\..\Broiler.Graphics.WebGpu.Direct3D12\Broiler.Graphics.WebGpu.Direct3D12.csproj" />
+    <ProjectReference Include="..\..\Broiler.Graphics.WebGpu.Software\Broiler.Graphics.WebGpu.Software.csproj" />
+    <ProjectReference Include="..\..\Broiler.Graphics.WebGpu.JSeal\Broiler.Graphics.WebGpu.JSeal.csproj" />
+    <ProjectReference Include="..\..\Broiler.Graphics.WebGpu.WasmImports\Broiler.Graphics.WebGpu.WasmImports.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -22,6 +22,15 @@
     <!-- The browser interop is platform-gated, so the library builds without a
          browser-wasm RID under every configuration. -->
     <Project Path="src/Broiler.Graphics.WebAssembly/Broiler.Graphics.WebAssembly.csproj" />
+    <!-- WebGPU (docs/roadmap.webgpu.md): empty so far and not packable. They build everywhere, the backends too:
+         what those need of a system comes from Broiler.Native at run time. -->
+    <Project Path="src/Broiler.Graphics.WebGpu/Broiler.Graphics.WebGpu.csproj" />
+    <Project Path="src/Broiler.Graphics.WebGpu.Wgsl/Broiler.Graphics.WebGpu.Wgsl.csproj" />
+    <Project Path="src/Broiler.Graphics.WebGpu.Vulkan/Broiler.Graphics.WebGpu.Vulkan.csproj" />
+    <Project Path="src/Broiler.Graphics.WebGpu.Direct3D12/Broiler.Graphics.WebGpu.Direct3D12.csproj" />
+    <Project Path="src/Broiler.Graphics.WebGpu.Software/Broiler.Graphics.WebGpu.Software.csproj" />
+    <Project Path="src/Broiler.Graphics.WebGpu.JSeal/Broiler.Graphics.WebGpu.JSeal.csproj" />
+    <Project Path="src/Broiler.Graphics.WebGpu.WasmImports/Broiler.Graphics.WebGpu.WasmImports.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="src/tests/Broiler.Graphics.Tests/Broiler.Graphics.Tests.csproj" />
@@ -35,6 +44,7 @@
     </Project>
     <Project Path="src/tests/Broiler.Graphics.Android.Tests/Broiler.Graphics.Android.Tests.csproj" />
     <Project Path="src/tests/Broiler.Graphics.WebAssembly.Tests/Broiler.Graphics.WebAssembly.Tests.csproj" />
+    <Project Path="src/tests/Broiler.Graphics.WebGpu.Tests/Broiler.Graphics.WebGpu.Tests.csproj" />
   </Folder>
   <Folder Name="/demos/">
     <!-- Windows-only: builds under the *-Windows configurations exclusively. -->
@@ -48,5 +58,7 @@
     <Project Path="src/demos/Broiler.Graphics.Linux.Demo/Broiler.Graphics.Linux.Demo.csproj">
       <Build Project="false" />
     </Project>
+    <!-- Builds everywhere. CI also publishes it with NativeAOT and runs the result. -->
+    <Project Path="src/demos/Broiler.Graphics.WebGpu.Demo/Broiler.Graphics.WebGpu.Demo.csproj" />
   </Folder>
 </Solution>

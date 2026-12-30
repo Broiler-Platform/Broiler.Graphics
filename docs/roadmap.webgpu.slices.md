@@ -1,7 +1,7 @@
 # WebGPU slices
 
 The tasks of the [WebGPU roadmap](roadmap.webgpu.md), which has the design, the decisions and the
-milestones. None of them has started.
+milestones. A card that has been started says so in a status line.
 
 **Reading a card.** The line under a title gives the milestone, the size, the repository that owns the
 change, and what has to be finished first. S is one pull request, M is two to four, and L is five to ten
@@ -467,7 +467,8 @@ named beside them.
   what the backend relies on: robust buffer access, dynamic rendering, the newer barriers, timeline
   semaphores, the Vulkan memory model, cube arrays, independent blending, shading per sample, 32-bit
   indices, and storage writes from fragment shaders. Honour `powerPreference`. Keep the identity numbers
-  that later tell whether two APIs use the same card.
+  that later tell whether two APIs use the same card. Have the architecture test read the assembly of
+  `Broiler.Native.Vulkan` as well, because that is where the names of the libraries will be.
 - **Accept:** Mesa's driver yields an adapter with at least the default limits. A card that lacks something
   is skipped, and the log says what it lacked. Two devices from one card do not affect each other.
 

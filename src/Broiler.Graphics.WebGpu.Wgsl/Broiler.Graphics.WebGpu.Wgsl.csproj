@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <IsTrimmable>true</IsTrimmable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>Broiler.Graphics.WebGpu.Wgsl</RootNamespace>
+    <AssemblyName>Broiler.Graphics.WebGpu.Wgsl</AssemblyName>
+    <!-- Stays out of releases until docs/roadmap.webgpu.md says otherwise. -->
+    <IsPackable>false</IsPackable>
+    <Description>The compiler front end for WGSL, the shader language of WebGPU: from source text to a checked module, its reflection and a typed intermediate form.</Description>
+    <PackageTags>broiler;graphics;webgpu;wgsl;shader;compiler</PackageTags>
+  </PropertyGroup>
+
+</Project>

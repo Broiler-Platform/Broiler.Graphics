@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <IsTrimmable>true</IsTrimmable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>Broiler.Graphics.WebGpu.WasmImports</RootNamespace>
+    <AssemblyName>Broiler.Graphics.WebGpu.WasmImports</AssemblyName>
+    <!-- Stays out of releases until docs/roadmap.webgpu.md says otherwise. -->
+    <IsPackable>false</IsPackable>
+    <Description>The functions of webgpu.h over Broiler.Graphics.WebGpu, as imports for WebAssembly modules that run on Broiler.VM.</Description>
+    <PackageTags>broiler;graphics;webgpu;webassembly;wasm</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Broiler.Graphics.WebGpu\Broiler.Graphics.WebGpu.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -203,7 +203,7 @@ Vulkan device, and evdev diagnostics. See the [roadmap](docs/roadmap.md#linux-ba
 ```text
 src/                     runtime assemblies, one directory per package
 src/tests/               self-hosted test runner executables
-src/demos/               Windows and Linux demo applications (never packaged)
+src/demos/               Windows, Linux and WebGPU demo applications (never packaged)
 eng/                     packaging scripts, test runners, and metadata
 docs/                    roadmap, packaging, and CI/CD documentation
 .github/workflows/       CI and release publishing pipelines
@@ -211,6 +211,9 @@ Broiler.Graphics.slnx    solution containing all libraries, tests, and demos
 Directory.Packages.props central package dependency versions
 NuGet.config             hermetic NuGet.org configuration
 ```
+
+The `Broiler.Graphics.WebGpu*` projects belong to the [WebGPU roadmap](docs/roadmap.webgpu.md). They are
+empty so far, and not published.
 
 External dependencies (`Broiler.Media.*`, `Broiler.Input.*`, `Broiler.Native.*`) are managed centrally
 in `Directory.Packages.props` and resolved directly from NuGet.org.
@@ -231,7 +234,7 @@ bash ./eng/run-tests.sh Release
 node --test eng/resolve-preview-version.test.mjs
 ```
 
-The test script automatically executes the core, WebAssembly, and Android test suites,
+The test script automatically executes the core, WebAssembly, Android, and WebGPU test suites,
 and explicitly compiles and executes the platform-specific suite for the host operating system
 (Windows Direct2D or Linux).
 

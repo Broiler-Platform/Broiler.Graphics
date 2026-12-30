@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <IsTrimmable>true</IsTrimmable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>Broiler.Graphics.WebGpu</RootNamespace>
+    <AssemblyName>Broiler.Graphics.WebGpu</AssemblyName>
+    <!-- Stays out of releases until docs/roadmap.webgpu.md says otherwise. -->
+    <IsPackable>false</IsPackable>
+    <Description>WebGPU for Broiler: the object model, its validation, command streams and queues. Platform-neutral; the backends and the bindings for scripts and WebAssembly modules are packages of their own.</Description>
+    <PackageTags>broiler;graphics;webgpu;gpu</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Broiler.Graphics.WebGpu.Wgsl\Broiler.Graphics.WebGpu.Wgsl.csproj" />
+  </ItemGroup>
+
+</Project>

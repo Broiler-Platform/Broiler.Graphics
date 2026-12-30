@@ -49,6 +49,9 @@ case "$(uname -s)" in
   *) echo 'Skipping platform suites: Windows or Linux is required.' ;;
 esac
 
+# Last, because its architecture test also reads what the platform suites above have restored.
+run_suite Broiler.Graphics.WebGpu.Tests
+
 echo
 if [ -n "$failed" ]; then
   echo "Failed suites:$failed" >&2
