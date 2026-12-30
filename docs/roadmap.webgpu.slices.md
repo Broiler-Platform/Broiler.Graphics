@@ -36,6 +36,8 @@ named beside them.
 
 *M0 · S · Broiler.Graphics · needs nothing*
 
+**Status:** Done on 2026-12-30, in `2be608e`.
+
 - **Work:** Add the packages of the design to this repository as empty projects: to the solution, the test
   script and CI. Mark them as not packable, so that releases stay as they are. Add an architecture test that
   reads the project files, the resolved packages and the compiled assemblies.

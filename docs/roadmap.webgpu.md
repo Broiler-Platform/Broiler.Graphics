@@ -602,7 +602,7 @@ The first four help Broiler even if WebGPU is never finished.
 3. **[WG-J01](roadmap.webgpu.slices.md#wg-j01)**, JSeal: use the VM's own buffer operations. The work is
    prepared and the package it waited for is out.
 4. **[WG-W01](roadmap.webgpu.slices.md#wg-w01)**, VM: put the memory question into WA-6 while it is open.
-5. **[WG-C01](roadmap.webgpu.slices.md#wg-c01)**: the empty projects and their architecture test.
+5. **[WG-C01](roadmap.webgpu.slices.md#wg-c01)**: the empty projects and their architecture test. Done.
 6. **[WG-Q01](roadmap.webgpu.slices.md#wg-q01)**: the pins, and the suite loading on both engines.
 7. **[WG-N01](roadmap.webgpu.slices.md#wg-n01)**, Native: the record for a Vulkan package.
 8. **[WG-C02](roadmap.webgpu.slices.md#wg-c02)**: the object model.
