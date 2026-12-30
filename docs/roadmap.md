@@ -69,14 +69,19 @@ Broiler.Graphics has no Skia package to remove.
 
 ## WebGPU
 
-[A proposal](roadmap.webgpu.md) plans a WebGPU implementation for the platform, with one card per task in
-[roadmap.webgpu.slices.md](roadmap.webgpu.slices.md). Nothing has started, and the plan recommends a
-repository of its own for the code. Two of its tasks would change this repository:
+[A plan](roadmap.webgpu.md) for a WebGPU implementation in this repository, in packages of its own, with
+its tasks in [roadmap.webgpu.slices.md](roadmap.webgpu.slices.md). It is a proposal. That the code lives
+here has been decided; the other decisions are open, and nothing has started.
+
+Today's packages would change in two places:
 
 - [WG-P11](roadmap.webgpu.slices.md#wg-p11): images in a render list whose pixels may change from one
   replay to the next; and
 - [WG-P12](roadmap.webgpu.slices.md#wg-p12): canvas textures that Direct2D draws without copying them
   through CPU memory.
+
+The Vulkan replay under [Linux backends](#linux-backends) and a renderer on the WebGPU core would do much
+the same job, so it is worth choosing one before starting either.
 
 ## Release hardening
 
