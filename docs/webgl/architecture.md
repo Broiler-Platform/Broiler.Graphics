@@ -93,7 +93,8 @@ A desktop context differs in six places:
 
 The remedies for points, sRGB, luminance, alpha and float textures were tried and gave the right
 pixels. Mesa offers both kinds of context, so CI on Linux can test both. Only WGL itself needs a
-Windows PC, and nothing has been tried on one yet.
+Windows PC. Its bindings have run under Wine, with Mesa as the driver, and a Windows build machine has
+shown how a PC without a graphics driver is reported. A PC with one has not been tried yet.
 
 Windows by itself brings only OpenGL 1.1. On a PC without a proper graphics driver, such as many
 virtual machines, there is no WebGL, and `getContext` answers `null`. An application that needs more
@@ -115,9 +116,12 @@ Khronos publishes the signatures in `gl.xml` under Apache-2.0, the licence Broil
 generator can write one copy for every platform. Only creating a context differs: EGL is bound in this
 package, and WGL in `Broiler.Native.Windows`, which already owns the window functions that WGL needs.
 
-The package offers a safe surface. 120 of the 246 commands take pointers. Those take a `Span<byte>`
-instead, so a pointer and its length cannot disagree and callers need no unsafe code. Inside,
-function pointers replace marshalled delegates: 3.1 ns per call instead of 14.7.
+The package offers a safe surface. 120 of the 246 commands take pointers. Those take a span instead, so
+a pointer and its length cannot disagree and callers need no unsafe code. Inside, function pointers
+replace marshalled delegates: 3.1 ns per call instead of 14.7.
+
+It is written (M1). ADR 0002 in Broiler.Native has the details, among them what stands in for each kind
+of pointer and what a person reviews in place of the generated files.
 
 ### D-3. The managed core checks every call, whatever driver is below
 
@@ -125,7 +129,9 @@ function pointers replace marshalled delegates: 3.1 ns per call instead of 14.7.
 
 A plain driver does not know WebGL's rules. Mesa compiled both test shaders that WebGL must reject. It
 also reported no error when a draw read past the end of the index buffer, which WebGL requires to be
-`INVALID_OPERATION`. Chromium refused all three. So the core validates everywhere.
+`INVALID_OPERATION`. Chromium refused all three. A name that a driver does not expect can even crash
+it: Mesa 25.2.8 calls a function that is not there when `glGetIntegerv` asks for `GL_DEVICE_LUID_EXT`.
+So the core validates everywhere, and hands on only names from its own lists.
 
 The second opinion in tests comes from Chromium, which other Broiler test suites already use as their
 reference. The same calls go to the managed core and to a page in Chromium, and the errors and pixels
@@ -261,6 +267,7 @@ public sealed class GlesLibrary
     // Another OpenGL ES library, from a folder the application names. Never the DLL search path.
     public static GlesLibrary OpenFrom(string absoluteDirectory);
 
+    public EglFunctions Egl { get; }               // opens an EglDisplay, which creates contexts
     public nint GetProcAddress(string name);
 }
 
@@ -269,9 +276,21 @@ public sealed partial class GlesFunctions          // generated from gl.xml
     // Fails once, naming every core command the driver lacks. The lookup comes from EGL or from WGL.
     public static GlesFunctions LoadCurrentContext(Func<string, nint> getProcAddress);
 
+    public bool IsDesktop { get; }
+    public bool HasRobustness { get; }             // one flag for each group of extensions
+
     public void BindBuffer(uint target, uint buffer);
     public void BufferSubData(uint target, nint offset, ReadOnlySpan<byte> data);
-    public void ReadPixels(int x, int y, int width, int height, uint format, uint type, Span<byte> destination);
+    public void ReadPixels(int x, int y, int width, int height, uint format, uint type, [UncheckedLength] Span<byte> pixels);
+}
+
+namespace Broiler.Native.Windows.OpenGL;
+
+public sealed class WglDisplay : IDisposable       // the hidden window and the driver behind it
+{
+    public static WglDisplay Open();               // says so if the PC has no graphics driver
+    public nint CreateContext(ReadOnlySpan<int> attributes, nint shareContext = 0);
+    public nint GetProcAddress(string name);
 }
 ```
 
@@ -540,8 +559,9 @@ in the repository; roadmap task M0-2 adds them.
 
 The desktop context has the core profile. On the ES context one call took 14.7 ns through a
 marshalled delegate and 3.1 ns through a function pointer, and `glReadPixels` took 0.21 ms for
-1280x720 and 0.53 ms for 1920x1080. Chromium ran headless on its software driver. It answered
-200,000 random calls, each followed by `getError`, in 18 seconds.
+1280x720 and 0.53 ms for 1920x1080. The finished bindings take 3.1 ns too, checks included, and 16 ns
+for a state query. Chromium ran headless on its software driver. It answered 200,000 random calls, each
+followed by `getError`, in 18 seconds.
 
 **Engines, through JSeal**
 

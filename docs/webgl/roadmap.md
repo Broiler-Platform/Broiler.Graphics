@@ -1,9 +1,11 @@
 # WebGL layer: roadmap
 
-**Status: proposal, with the first piece built.** The shader front end for WebGL 1
+**Status: proposal, with two pieces built.** The shader front end for WebGL 1
 ([M4](#m4-the-glsl-es-front-end)) checks shaders and writes them for the driver. Only its nightly runs
-are missing. Nothing else has been started. Two decisions are taken: Broiler checks WebGL calls and
-shaders itself (Q-2), and it works without ANGLE (Q-3). This plan builds the layer that
+are missing. The OpenGL ES bindings ([M1](#m1-opengl-es-bindings-in-broilernative)) are written, on a
+branch of Broiler.Native. A published package and a run on a Windows PC with a graphics driver are
+missing. Nothing else has been started. Two decisions are taken: Broiler checks WebGL calls and shaders
+itself (Q-2), and it works without ANGLE (Q-3). This plan builds the layer that
 [architecture.md](architecture.md) describes. Decisions `D-n` are explained there, and so are the
 measurements this plan refers to. Broiler.Browser and Broiler.HtmlBridge list WebGL as deferred under
 FP-09, and this plan takes up that entry.
@@ -96,7 +98,7 @@ for the end of M7 (Q-10).
 | **Q-1** | Does the layer live in Broiler.Graphics or in a repository of its own? | Broiler.Graphics (D-12). The shader front end is being built there. | M0 |
 | **Q-2** | Broiler's own validator and shader front end, or ANGLE on every platform? | **Decided on 2026-12-30: its own** (D-3, D-4). ANGLE everywhere would have saved M4 and part of M3. The price would have been a third-party native library of 6 to 13 MB on every platform, and no packaged build was found for Android. | M0, done |
 | **Q-3** | Does WebGL on Windows need ANGLE? | **Decided on 2026-12-30: no.** The layer uses the graphics driver's OpenGL 4.3 or later (D-1). A PC without such a driver has no WebGL, unless the application adds an OpenGL ES library itself. Broiler neither ships nor tests one. | M1, done |
-| **Q-4** | How does Broiler.Native review 246 generated declarations? | The generator, its input and a sample are the unit of review. The generated file is excluded in `hairs.config.json`, with that reason. | M1 |
+| **Q-4** | How does Broiler.Native review 246 generated declarations? | The generator, its input and a sample are the unit of review. The generated file is excluded in `hairs.config.json`, with that reason. ADR 0002 on the M1 branch proposes this. Merging it decides the question. | M1 |
 | **Q-5** | Page allowances on the VM: refilled every turn, or a larger lifetime total? | Refilled (U-4). A total only moves the end. | M5 |
 | **Q-6** | May pages read the real GPU name? | Not by default. The privacy test pages that Broiler runs read it. | M6 |
 | **Q-7** | Which systems and GPUs are claimed, who runs the suite on them, and who submits the results to Khronos? | Linux first, with two vendors. Nothing is claimed that nobody runs. If nobody submits, WebGL stays behind the setting. | M7 |
@@ -133,8 +135,8 @@ it is done.
 | --- | --- | --- | --- |
 | M0-1 | Go through D-1 to D-12 and Q-1, Q-2 and Q-4. D-1, D-3, D-4 and Q-2 are decided. | S | Each says accepted, changed or rejected, by whom and when |
 | M0-2 | Add the probes behind the measurements as `Broiler.Graphics.WebGL.Diagnostic`. The suffix keeps a project from being packed. | M | One command prints the tables and writes JSON |
-| M0-3 | Pin every outside source by revision and SHA-256: interface definitions, `gl.xml`, the conformance suite. Chromium is pinned through the version of Playwright. | S | A script fetches them, checks them, and fails on a wrong hash |
-| M0-4 | Write the decision record in Broiler.Native for a generated package that serves several platforms (Q-4). | S | Accepted there, next to ADR 0001 |
+| M0-3 | Pin every outside source by revision and SHA-256: interface definitions, `gl.xml`, the conformance suite. Chromium is pinned through the version of Playwright. | S | A script fetches them, checks them, and fails on a wrong hash. For `gl.xml` that is **done** (M1) |
+| M0-4 | Write the decision record in Broiler.Native for a generated package that serves several platforms (Q-4). | S | Accepted there, next to ADR 0001. It is **written**, as ADR 0002 |
 | M0-5 | File U-1 to U-9 where they belong, and point FP-09 at this plan. | S | The table above links to the issues |
 | M0-6 | Have a person read the [security table](architecture.md#security). | S | Reviewer, date and changes are recorded |
 
@@ -147,22 +149,24 @@ machine.
 
 **Order:** M1-2, then M1-1, M1-5 and M1-6. M1-3, M1-4 and M1-9 do not depend on them. M1-8 comes last.
 
+**Where it is:** on a branch of Broiler.Native that is not merged yet. The marks below refer to it.
+
 | ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
 | --- | --- | --- | --- |
-| M1-1 | Write the generator. It reads `gl.xml` and a list of commands, and writes function pointers, constants and methods. The output is checked in. | L | CI runs it again and nothing changes |
-| M1-2 | List the commands: the 246 of ES 3.0, and extension groups with a reason each (robustness, debug output, `EGLImage`, parallel compile, timer queries, indexed draw buffers, clip control). | S | A missing extension is a flag; a missing core command is one error that names them all |
-| M1-3 | Load the driver: by name on Linux and Android, from the system folder on Windows, or from an absolute folder that the application names. | M | Decoys of `opengl32.dll` and `libEGL.dll` on the search path are not loaded |
-| M1-4 | Bind EGL by hand, as today: displays (surfaceless, X11), context attributes, sync, images. | M | ES contexts and desktop contexts are created on Mesa with the same code |
-| M1-5 | Replace the pointers of 120 commands with spans. Where the size depends on state, say so in the signature and prefer the variants that take a size. | L | A project without `AllowUnsafeBlocks` can call everything |
-| M1-6 | Test it: every command resolves, and signatures match `gl.xml` when read by a second, separate reader. | M | The suite runs on Mesa in CI. The system package `libegl1` is enough |
-| M1-7 | Publish a small consumer with Native AOT and trimming. | S | No warnings; it draws a triangle |
-| M1-8 | Inventory, consumer guide, packaging, first preview; pin it here. | M | `Directory.Packages.props` names a published version |
-| M1-9 | Bind WGL by hand in `Broiler.Native.Windows`: hidden window (see [threads](architecture.md#turns-and-threads)), pixel format, context attributes, robustness. The commands of OpenGL 1.1 come from `opengl32.dll` itself, all others from `wglGetProcAddress`. | M | The table is complete on a Windows PC with a graphics driver. Without one, the error says so |
+| M1-1 | Write the generator. It reads `gl.xml` and a list of commands, and writes function pointers, constants and methods. The output is checked in. | L | **Done.** CI runs it again and nothing changes |
+| M1-2 | List the commands: the 246 of ES 3.0, and extension groups with a reason each (robustness, debug output, `EGLImage`, parallel compile, timer queries, indexed draw buffers, clip control). | S | **Done**, with 22 commands in eight groups. A missing extension is a flag; a missing core command is one error that names them all |
+| M1-3 | Load the driver: by name on Linux and Android, from the system folder on Windows, or from an absolute folder that the application names. | M | **Done.** Decoys of `opengl32.dll` and `libEGL.dll` on the search path are not loaded |
+| M1-4 | Bind EGL by hand, as today: displays (surfaceless, X11), context attributes, sync, images. | M | **Done.** ES contexts and desktop contexts are created on Mesa with the same code |
+| M1-5 | Replace the pointers of 120 commands with spans. Where the size depends on state, say so in the signature and prefer the variants that take a size. | L | **Done.** A project without `AllowUnsafeBlocks` calls everything: the tests are one |
+| M1-6 | Test it: every command resolves, and signatures match `gl.xml` when read by a second, separate reader. | M | **Done.** The suite calls every command on both kinds of contexts, on Mesa in CI. The system package `libegl1` is enough |
+| M1-7 | Publish a small consumer with Native AOT and trimming. | S | **Done** with the tests themselves, 2.4 MB. No warnings; it draws a triangle |
+| M1-8 | Inventory, consumer guide, packaging, first preview; pin it here. | M | `Directory.Packages.props` names a published version. **Open:** the owner merges and publishes. The rest is written |
+| M1-9 | Bind WGL by hand in `Broiler.Native.Windows`: hidden window (see [threads](architecture.md#turns-and-threads)), pixel format, context attributes, robustness. The commands of OpenGL 1.1 come from `opengl32.dll` itself, all others from `wglGetProcAddress`. | M | The table is complete on a Windows PC with a graphics driver. Without one, the error says so. **Written:** complete under Wine, and the error was seen on a Windows build machine. **Open:** a PC with a driver, and robust contexts, which Wine does not offer |
 
 `LinuxOpenGlFunctions` and `AndroidGlesNative` stay for now. The presenters move over in M10.
 
 **Exit gate:** 246 of 246 commands through a published package, in CI on both kinds of Mesa context
-and once on a Windows PC.
+and once on a Windows PC. CI is done. The package and the PC are open.
 
 ### M2. One triangle through every layer
 
@@ -535,7 +539,7 @@ tests fail instead of skipping, and the new lanes use it too.
 | **R-4** | The frame path crosses five repositories and stalls. | M6-5 is merged and M6-6 is not | Each step keeps the PNG route working until M6-9 removes it |
 | **R-5** | A driver bug becomes a hole in the application. | Fuzzing or a public report | Off by default until M11, limits and driver list there, a process of its own in L-3 |
 | **R-6** | Conformance cannot be claimed: nobody runs real GPUs, or video (U-9) does not come. | Q-7 has no names when M6 ends | WebGL stays behind the setting. Everything else can be released |
-| **R-7** | Human review cannot follow. In Broiler.Native 878 of 1,008 units are already waiting. | Generated files show up as unreviewed units | Q-4: review the generator, not its output |
+| **R-7** | Human review cannot follow. In Broiler.Native 878 of 1,008 units were waiting before M1, and it adds 174. | Generated files show up as unreviewed units | Q-4: review the generator, not its output |
 | **R-8** | Graphics drivers on Windows are missing, too old or too different. | M2-10 finds PCs that fail, or the suite fails on one maker's driver only | The driver list (M11-3) first. If that is not enough, reopen Q-3: an OpenGL ES library fits below the same table |
 | **R-9** | WebGL makes users easier to recognise. | The privacy test pages report new values | Q-6, and masked limits if that is not enough |
 
