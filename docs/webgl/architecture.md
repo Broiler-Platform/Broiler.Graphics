@@ -1,9 +1,9 @@
 # WebGL layer: architecture
 
-**Status: proposal.** None of this is in the code yet, and the decisions below are recommendations
-until the owner takes them. The [roadmap](roadmap.md) plans the work. Statements about other
-repositories were read on 2026-12-30 at the revisions in [Sources](#sources), and the numbers in
-[Measurements](#measurements) were taken that day.
+**Status: proposal.** None of this is in the code yet. D-3 and D-4 are decided. The other decisions
+below are recommendations until the owner takes them. The [roadmap](roadmap.md) plans the work.
+Statements about other repositories were read on 2026-12-30 at the revisions in [Sources](#sources),
+and the numbers in [Measurements](#measurements) were taken that day.
 
 - [What it is](#what-it-is)
 - [What the code says today](#what-the-code-says-today)
@@ -95,6 +95,8 @@ function pointers replace marshalled delegates: 3.1 ns per call instead of 14.7.
 
 ### D-3. The managed core checks every call, whatever driver is below
 
+**Decided on 2026-12-30** (Q-2 in the roadmap).
+
 A plain ES driver does not know WebGL's rules. Mesa compiled both test shaders that WebGL must
 reject. It also reported no error when a draw read past the end of the index buffer, which WebGL
 requires to be `INVALID_OPERATION`. ANGLE applies WebGL's rules when asked for a WebGL context, and
@@ -111,6 +113,8 @@ driver exists, and the current .NET redistribution has no `win-arm64` and no And
 the JavaScript binding were not taken either, because WebAssembly would then need a second set.
 
 ### D-4. Shaders pass a front end, and until one exists only trusted shaders run
+
+**Decided on 2026-12-30** (Q-2 in the roadmap).
 
 On an ANGLE WebGL context, ANGLE's own translator does the work. Everywhere else, a front end in
 managed code parses the shader, checks it, rewrites it and hands the driver new source. It is a

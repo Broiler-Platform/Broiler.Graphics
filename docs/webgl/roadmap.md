@@ -1,9 +1,9 @@
 # WebGL layer: roadmap
 
-**Status: proposal.** No milestone has started. This plan builds the layer that
-[architecture.md](architecture.md) describes. Decisions `D-n` are explained there, and so are the
-measurements this plan refers to. Broiler.Browser and Broiler.HtmlBridge list WebGL as deferred under
-FP-09, and this plan takes up that entry.
+**Status: proposal.** No milestone has started. One decision is taken: Broiler checks WebGL calls and
+shaders itself (Q-2). This plan builds the layer that [architecture.md](architecture.md) describes.
+Decisions `D-n` are explained there, and so are the measurements this plan refers to. Broiler.Browser
+and Broiler.HtmlBridge list WebGL as deferred under FP-09, and this plan takes up that entry.
 
 - [Overview](#overview)
 - [Decisions the owner has to take](#decisions-the-owner-has-to-take)
@@ -91,7 +91,7 @@ the end of M7 (Q-10).
 | ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Question | Recommendation | Needed by |
 | --- | --- | --- | --- |
 | **Q-1** | Does the layer live in Broiler.Graphics or in a repository of its own? | Broiler.Graphics (D-12). | M0 |
-| **Q-2** | Broiler's own validator and shader front end, or ANGLE on every platform? | Its own, with ANGLE on Windows and as a test oracle (D-3, D-4). This choice has the largest effect on effort: with ANGLE everywhere, M4 falls away and M3 shrinks. The price is a third-party native library of 6 to 13 MB on platforms that have a driver. For Android no packaged build was found, and the one for `win-arm64` dates from 2023. | M0 |
+| **Q-2** | Broiler's own validator and shader front end, or ANGLE on every platform? | **Decided on 2026-12-30: its own**, with ANGLE on Windows and as a test oracle (D-3, D-4). ANGLE everywhere would have saved M4 and part of M3. The price would have been a third-party native library of 6 to 13 MB on platforms that have a driver. For Android no packaged build was found, and the one for `win-arm64` dates from 2023. | M0, done |
 | **Q-3** | Who ships ANGLE on Windows? | The application, as it does with image codecs. A Broiler package only once WebGL on Windows is a supported feature. | M2 for tests, M10 to ship |
 | **Q-4** | How does Broiler.Native review 246 generated declarations? | The generator, its input and a sample are the unit of review. The generated file is excluded in `hairs.config.json`, with that reason. | M1 |
 | **Q-5** | Page allowances on the VM: refilled every turn, or a larger lifetime total? | Refilled (U-4). A total only moves the end. | M5 |
@@ -101,7 +101,7 @@ the end of M7 (Q-10).
 | **Q-9** | May pages use the driver inside the application's process by default? | Only after M11, and with a clear statement in the documentation. | M11 |
 | **Q-10** | What comes first after M6: the WebGL 1 list (M7) or WebGL 2 (M8)? | WebGL 2, up to M8-13. Four of the six libraries named above need it. | M6 |
 
-If nobody decides, the recommendation is what the tasks below assume.
+Where nobody has decided yet, the tasks below assume the recommendation.
 
 ## Work in other repositories
 
@@ -128,7 +128,7 @@ it is done.
 
 | ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
 | --- | --- | --- | --- |
-| M0-1 | Go through D-1 to D-12 and Q-1, Q-2 and Q-4. | S | Each says accepted, changed or rejected, by whom and when |
+| M0-1 | Go through D-1 to D-12 and Q-1, Q-2 and Q-4. D-3, D-4 and Q-2 are decided. | S | Each says accepted, changed or rejected, by whom and when |
 | M0-2 | Add the probes behind the measurements as `Broiler.Graphics.WebGL.Diagnostic`. The suffix keeps a project from being packed. | M | One command prints the tables and writes JSON |
 | M0-3 | Pin every outside source by revision and SHA-256: interface definitions, `gl.xml`, the conformance suite, ANGLE for tests. | S | A script fetches them, checks them, and fails on a wrong hash |
 | M0-4 | Write the decision record in Broiler.Native for a generated package that serves several platforms (Q-4). | S | Accepted there, next to ADR 0001 |
@@ -460,7 +460,7 @@ tests fail instead of skipping, and the new lanes use it too.
 
 | ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Risk | Sign | Answer |
 | --- | --- | --- | --- |
-| **R-1** | The front end (M4) grows past what one project can carry. | M4-4 keeps splitting; differences with ANGLE stop falling | Return to Q-2. Linux on ANGLE stays possible at every point, because the device chooses the front end |
+| **R-1** | The front end (M4) grows past what one project can carry. | M4-4 keeps splitting; differences with ANGLE stop falling | Reopen Q-2. Linux on ANGLE stays possible at every point, because the device chooses the front end |
 | **R-2** | WA-6 does not start, and M9 waits. | No issue in progress when M5 is done | M9 is on no other milestone's path. Ship without it |
 | **R-3** | The VM's allowances stay as they are. | U-4 is open when M5 starts | Broiler.JS is the engine pages use, so M6 to M8 go on. WebGL on the VM stays a test |
 | **R-4** | The frame path crosses five repositories and stalls. | M6-5 is merged and M6-6 is not | Each step keeps the PNG route working until M6-9 removes it |
