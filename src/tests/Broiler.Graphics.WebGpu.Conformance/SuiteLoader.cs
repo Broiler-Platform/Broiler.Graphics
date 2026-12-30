@@ -28,7 +28,7 @@ internal sealed class SuiteLoader : IDisposable
               globalThis[name] ??= () => 0;
             """, "host:globals");
 
-        // The constants are interfaces of WebGPU. Until the binding brings them, the suite's own copy will do.
+        // WebGPU has its constants in namespaces such as GPUBufferUsage. Until the binding brings them, the suite's own copy will do.
         JsValue define = _realm.EvaluateHostScript("""
             (({ GPUConst }) => {
               for (const [name, values] of Object.entries(GPUConst)) globalThis['GPU' + name] ??= values;
