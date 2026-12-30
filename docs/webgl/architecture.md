@@ -323,9 +323,10 @@ public sealed record WebGLShaderResult(bool Succeeded, string InfoLog, string? D
 to the driver. The core validates uniforms and links against it instead of trusting the driver's
 reflection.
 
-So far the front end reads a shader's text, directives and grammar into a syntax tree. It does not know
-yet what a name means, so all of it is internal. The entry point above becomes public, and the package
-is published, when it can judge a whole shader.
+So far the front end judges a WebGL 1 shader: it reads the text into a syntax tree, checks names,
+types and the rules of WebGL, and gives messages. It does not write shaders yet, and it does not
+describe their interface. So all of it is internal, and the entry point above becomes public when it
+can do both.
 
 ### JavaScript host seam
 
