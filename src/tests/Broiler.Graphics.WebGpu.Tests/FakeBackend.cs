@@ -56,6 +56,7 @@ internal sealed class FakeDevice : IGpuBackendDevice
 {
     private readonly int _thread = Environment.CurrentManagedThreadId;
     private readonly FakeCommands _commands;
+    private readonly object _progress = new();
     private ulong _finished;
 
     public FakeDevice(DevicePlan plan, string label)
@@ -103,13 +104,34 @@ internal sealed class FakeDevice : IGpuBackendDevice
     {
         get
         {
-            Watch(!IsDisposed, "It was asked for its progress after it had gone back.");
-            return _finished;
+            lock (_progress)
+            {
+                if (IsDisposed)
+                    Complaints.Add("It was asked for its progress after it had gone back.");
+                WhenAsked?.Invoke();
+                return _finished;
+            }
         }
     }
 
+    /// <summary>Something that happens just when somebody asks how far the GPU is.</summary>
+    public Action? WhenAsked { get; set; }
+
+    /// <summary>How many other threads are waiting for the GPU right now.</summary>
+    public int WaitingThreads { get; private set; }
+
+    /// <summary>All other threads that have ever waited for the GPU.</summary>
+    public HashSet<Thread> Waiters { get; } = [];
+
     /// <summary>Lets the GPU finish everything up to a submission.</summary>
-    public void Finish(ulong serial) => _finished = serial;
+    public void Finish(ulong serial)
+    {
+        lock (_progress)
+        {
+            _finished = Math.Max(_finished, serial);
+            Monitor.PulseAll(_progress);
+        }
+    }
 
     ulong IGpuBackendDevice.Submit(ReadOnlySpan<CommandStream> streams)
     {
@@ -122,18 +144,38 @@ internal sealed class FakeDevice : IGpuBackendDevice
 
     bool IGpuBackendDevice.WaitFor(ulong serial, TimeSpan timeout)
     {
-        Watch(serial <= Submitted, "It was to wait for a submission that there never was.");
-        Waits++;
-        Finish(serial);
-        return true;
+        // The thread of the page cannot wait for what the test does later, so for that one the GPU finishes right away.
+        if (Environment.CurrentManagedThreadId == _thread)
+        {
+            Watch(serial <= Submitted, "It was to wait for a submission that there never was.");
+            Waits++;
+            Finish(serial);
+            return true;
+        }
+
+        lock (_progress)
+        {
+            if (serial > Submitted)
+                Complaints.Add("It was to wait for a submission that there never was.");
+            Waiters.Add(Thread.CurrentThread);
+            WaitingThreads++;
+            while (_finished < serial)
+                Monitor.Wait(_progress);
+            WaitingThreads--;
+            return true;
+        }
     }
 
     public void Dispose()
     {
-        Watch(!IsDisposed, "It went back twice.");
-        Watch(Alive == 0, $"It went back before {Alive} of its resources.");
-        Watch(_finished >= Submitted, "It went back while its GPU was working.");
-        IsDisposed = true;
+        lock (_progress)
+        {
+            Watch(!IsDisposed, "It went back twice.");
+            Watch(Alive == 0, $"It went back before {Alive} of its resources.");
+            Watch(_finished >= Submitted, "It went back while its GPU was working.");
+            Watch(WaitingThreads == 0, "It went back while a thread was waiting for it.");
+            IsDisposed = true;
+        }
     }
 
     public void Watch(bool isRight, string complaint)

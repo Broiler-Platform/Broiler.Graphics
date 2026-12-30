@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using System.Threading.Tasks;
 using Broiler.Graphics.WebGpu.Backends;
 using static Broiler.Graphics.WebGpu.Tests.Setup;
 
@@ -382,9 +383,11 @@ internal static class ObjectTests
         foreach (FakeDevice backend in fake.Devices)
             AssertClean(backend);
 
-        // A page that has been left may still have a call under way.
-        Check.Equal(null, Request(instance), "An adapter of an instance that was disposed");
-        Check.True(!Device(adapter).IsValid && fake.Devices.Count == 2, "A device of an older adapter is lost.");
+        // A page that has been left may still have a call under way. The host is gone, so the answers are there at once.
+        Task<GpuAdapter?> another = instance.RequestAdapterAsync();
+        Check.True(another.IsCompleted && another.Result is null, "There is no adapter any more.");
+        Task<GpuDevice> late = adapter.RequestDeviceAsync();
+        Check.True(late.IsCompleted && !late.Result.IsValid && fake.Devices.Count == 2, "A device of an older adapter is lost.");
     }
 
     /// <summary>Makes something that nobody refers to afterwards.</summary>

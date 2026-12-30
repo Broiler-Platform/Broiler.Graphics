@@ -53,18 +53,18 @@ public sealed class GpuAdapter
         // The specification has a TypeError for the first and an OperationError for the others.
         GpuFeatures missing = descriptor.RequiredFeatures & ~Features;
         if (missing != GpuFeatures.None)
-            return Task.FromException<GpuDevice>(new ArgumentException($"This adapter lacks a feature that is required: {Capabilities.NamesOf(missing)}."));
+            return _instance.Results.Fail<GpuDevice>(new ArgumentException($"This adapter lacks a feature that is required: {Capabilities.NamesOf(missing)}."));
         if (_state == State.Consumed)
-            return Task.FromException<GpuDevice>(new InvalidOperationException("This adapter has given its device already. For another device, request another adapter."));
+            return _instance.Results.Fail<GpuDevice>(new InvalidOperationException("This adapter has given its device already. For another device, request another adapter."));
         if (Enum.GetValues<GpuLimit>().Select(limit => FindProblem(limit, descriptor.RequiredLimits[limit])).FirstOrDefault(static problem => problem is not null) is { } problem)
-            return Task.FromException<GpuDevice>(new InvalidOperationException(problem));
+            return _instance.Results.Fail<GpuDevice>(new InvalidOperationException(problem));
 
         var plan = new DevicePlan(
             Capabilities.WithRequired(descriptor.RequiredFeatures | GpuFeatures.CoreFeaturesAndLimits),
             descriptor.RequiredLimits.ForDevice());
         DeviceResources? resources = _state == State.Valid ? _instance.OpenDevice(_backend, plan, descriptor.Label) : null;
         _state = resources is null ? State.Expired : State.Consumed;
-        return Task.FromResult(new GpuDevice(resources, descriptor, plan, Info));
+        return _instance.Results.Return(new GpuDevice(resources, descriptor, plan, Info));
     }
 
     /// <summary>What keeps this adapter from giving a device with a limit, or null if nothing does.</summary>

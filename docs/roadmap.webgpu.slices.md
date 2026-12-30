@@ -231,12 +231,17 @@ that are about commands, and complains when one is broken.
 
 *M1 · S · Broiler.Graphics · needs WG-C02*
 
+**Status:** Done on 2026-12-30.
+
 - **Work:** Define what a host implements: run this action on the page's thread, in order. Count outstanding
   results in two kinds, those that will come and those that may never come (`device.lost`), so that a host
-  can tell whether to wait. A finalizer that leaves the first note has the host call back as well, so that a
-  page that has stopped using WebGPU gives back what it dropped.
+  can tell whether to wait. While a result depends on the GPU, a thread waits for that. A finalizer that
+  leaves a note has the host call back as well, and so does a timer after a submission, so that a page that
+  has stopped using WebGPU gives back what it dropped. Bring an event loop for applications that have none.
 - **Accept:** Results that are ready together arrive in one call. A host that is shutting down gets no more
-  calls. With only results of the second kind outstanding, the number of expected ones is zero.
+  calls. With only results of the second kind outstanding, the number of expected ones is zero. Several
+  instances can share a host. The thread is there only while it is needed, and nobody waits for a later
+  submission than their own.
 
 ## S: WGSL
 
@@ -514,11 +519,12 @@ that are about commands, and complains when one is broken.
 
 *M4 · M · Broiler.Graphics · needs WG-V01, WG-C12, WG-C14*
 
-- **Work:** Command pools that are used again once their work is done, one timeline semaphore per queue as
-  the serial number, the thread that waits for it, and the list of what to release at each serial.
-- **Accept:** Ten thousand small submissions keep memory flat. The waiting thread exists only while
-  something is outstanding. Closing a device with work under way ends without a complaint from the
-  validation layers.
+- **Work:** Command pools that are used again once their work is done, and one timeline semaphore per queue
+  as the serial number. The core has a thread that waits for it (WG-C14), so the page's thread and that one
+  can wait at the same time.
+- **Accept:** Ten thousand small submissions keep memory flat. If a page asks after each of them whether it
+  is done, the answers come in order, and what the waiting thread costs is recorded. Closing a device with
+  work under way ends without a complaint from the validation layers.
 
 <a id="wg-v04"></a>
 
@@ -1029,9 +1035,11 @@ that are about commands, and complains when one is broken.
 
 *M3 · S · Broiler.Graphics · needs WG-J08, WG-C14*
 
-- **Work:** The nine members that give a promise, settled on the page's thread through the host.
-- **Accept:** The two orders of WG-C12 hold as script sees them. After a realm is closed, nothing settles and
-  nothing throws.
+- **Work:** The nine members that give a promise, settled on the page's thread through the host. On the VM,
+  every call into the realm from outside costs a turn of its own. So the binding brings a host that wraps
+  the one of the application, and runs each action of the core inside a single such call.
+- **Accept:** The two orders of WG-C12 hold as script sees them. A hundred promises that settle together
+  take one turn on the VM. After a realm is closed, nothing settles and nothing throws.
 
 <a id="wg-j10"></a>
 
@@ -1266,8 +1274,9 @@ that are about commands, and complains when one is broken.
 
 - **Work:** One more member of `DomBridgeSessionOptions`, beside those for layout, network and cookies.
   Through it a host adds members to `navigator` and a kind of canvas context. HtmlBridge hands over the
-  realm, whether the page is a secure context, the canvas with its size, the page's event loop, and the end
-  of each frame, after the animation callbacks. It asks back for the current picture, and tells the host
+  realm, whether the page is a secure context, the canvas with its size, and the end of each frame, after
+  the animation callbacks. It also hands over the page's event loop: a way to post a task from any thread,
+  and one to say that results are sure to come. It asks back for the current picture, and tells the host
   when the page is left. HtmlBridge names no WebGPU type and references no WebGPU package.
 - **Accept:** Shown with a kind of context made up for the test: a capture of a page that draws once after
   an `await` shows the drawing, a result that may never come does not keep the page busy, and a canvas keeps

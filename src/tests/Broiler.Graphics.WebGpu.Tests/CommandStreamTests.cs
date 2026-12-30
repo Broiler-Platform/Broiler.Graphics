@@ -372,7 +372,7 @@ internal static class CommandStreamTests
             stream.EndRenderPass();
         });
         AssertNoticed("Something of another device was used.", static (stream, things) =>
-            stream.ClearBuffer(Thing.Make(Device(Request(new GpuInstance(new GpuInstanceOptions { Backends = [new FakeBackend()] })))), 0, 4));
+            stream.ClearBuffer(Thing.Make(Device(Request(Open(new FakeBackend())))), 0, 4));
         AssertNoticed("results was used after it had gone back.", static (stream, things) =>
         {
             stream.ClearBuffer(things.Results, 0, 4);

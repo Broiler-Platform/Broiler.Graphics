@@ -4,8 +4,9 @@
 guards them ([WG-C01](roadmap.webgpu.slices.md#wg-c01)), the pinned conformance suite, which both script
 engines load ([WG-Q01](roadmap.webgpu.slices.md#wg-q01)), the object model of the core
 ([WG-C02](roadmap.webgpu.slices.md#wg-c02)), the command streams with the contract for backends
-([WG-C03](roadmap.webgpu.slices.md#wg-c03)), and limits, features and texture formats
-([WG-C04](roadmap.webgpu.slices.md#wg-c04)). Two [decisions](#decisions-to-take) have been taken, on where
+([WG-C03](roadmap.webgpu.slices.md#wg-c03)), limits, features and texture formats
+([WG-C04](roadmap.webgpu.slices.md#wg-c04)), and the way by which results reach the host
+([WG-C14](roadmap.webgpu.slices.md#wg-c14)). Two [decisions](#decisions-to-take) have been taken, on where
 the code lives and on the revision of the specification. The others are open, and no person has reviewed the
 plan. It was drafted with AI assistance, after reading the repositories it names and measuring what it
 relies on ([Appendix A](#appendix-a-measurements)).
@@ -195,9 +196,10 @@ binding and a backend ([WG-P07](roadmap.webgpu.slices.md#wg-p07)).
 
 ### What it looks like in code
 
-A sketch to show where the seams are. The names are not final, but for the contract with the backends: that
-exists since WG-C03, in [`Backends`](../src/Broiler.Graphics.WebGpu/Backends), and what the core promises is
-written there.
+A sketch to show where the seams are. The names are not final, but for two parts that exist: what a host
+implements ([`IGpuHost`](../src/Broiler.Graphics.WebGpu/IGpuHost.cs), since WG-C14), and the contract with
+the backends ([`Backends`](../src/Broiler.Graphics.WebGpu/Backends), since WG-C03). What the two sides
+promise each other is written there.
 
 ```csharp
 // A host gives a realm a GPU, with the backends it chose, in order of preference.
@@ -213,11 +215,11 @@ GpuBinding.Install(realm, navigator, gpu);         // from the JSeal binding: na
 /// <summary>What a host implements: the one way by which the core says something later.</summary>
 public interface IGpuHost
 {
-    /// <summary>Runs the results on the page's thread, in order. Called from any thread.</summary>
-    void Post(IReadOnlyList<Action> results);
+    /// <summary>Runs an action soon, on the page's thread. Called from any thread.</summary>
+    void Post(Action action);
 
-    /// <summary>How many results are still sure to come. A capture waits until there are none.</summary>
-    void ExpectedResultsChanged(int count);
+    /// <summary>More results are sure to come than before, or fewer. A capture waits for all of them.</summary>
+    void ExpectedResultsChanged(int change);
 }
 ```
 
@@ -270,11 +272,17 @@ adapter, the software adapter and a text dump for debugging.
   a content timeline and a device timeline; both run on this thread. Results are still delivered later,
   as script expects.
 - **Pool threads** compile pipelines for `createRenderPipelineAsync` and its sibling.
-- **One thread per device** sleeps until the GPU reaches the next submission, and only while something is
-  outstanding.
-- **Results go back through the host.** The core never touches a realm. It gives the host an action to
-  run on the page's thread, and actions that are ready together travel together: on the VM, every entry
-  into a realm that is not running costs a turn of its own.
+- **One thread per device** sleeps until the GPU reaches the next submission, and only while a result
+  depends on that. It stays a tenth of a second longer, so that an animation does not start one for every
+  frame.
+- **Results go back through the host.** The core never touches a realm. When a result is ready, the host
+  gets one action to run on the page's thread, and whatever else is ready by then comes with it. The JSeal
+  binding runs that action inside a single call into the realm ([WG-J09](roadmap.webgpu.slices.md#wg-j09)),
+  because on the VM every call from outside costs a turn of its own.
+- **What a page has dropped** goes back in such an action as well. Finalizers ask for one when the collector
+  has found something. So does a timer two seconds after a submission, because a submission holds on to what
+  it uses until someone sees that the GPU has finished. In this way a page that has stopped drawing gives
+  back its memory too.
 
 A page counts as busy while a result is outstanding, so that a capture waits for it. `device.lost` must
 not count: it normally never settles, and a page that asks for it would never be finished.
@@ -624,8 +632,9 @@ The first four help Broiler even if WebGPU is never finished.
 10. **[WG-C04](roadmap.webgpu.slices.md#wg-c04)**: limits, features and formats as generated tables. Done.
 11. **[WG-S01](roadmap.webgpu.slices.md#wg-s01)**: the WGSL tokenizer. From here the core and the compiler
     can go on side by side.
-12. **[WG-C14](roadmap.webgpu.slices.md#wg-c14)**: results go back through the host. Errors, mapping and the
-    queue build on it.
+12. **[WG-C14](roadmap.webgpu.slices.md#wg-c14)**: results go back through the host. Done.
+13. **[WG-C05](roadmap.webgpu.slices.md#wg-c05)**: error scopes, uncaptured errors and losing the device.
+    Everything that checks a call reports to them.
 
 ## Work in other repositories
 

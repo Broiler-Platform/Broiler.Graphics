@@ -195,7 +195,7 @@ internal static class CapabilityTests
             // The next one is taken instead, so one bad driver does not take WebGPU from the page.
             var log = new List<string>();
             FakeBackend broken = new() { Features = features, Limits = limits ?? new() }, good = new();
-            using var instance = new GpuInstance(new GpuInstanceOptions { Backends = [broken, good], Log = log.Add });
+            using var instance = new GpuInstance(new GpuInstanceOptions { Backends = [broken, good], Host = Loop, Log = log.Add });
             Device(Request(instance));
             Check.Equal((0, 1), (broken.Devices.Count, good.Devices.Count), "Devices of the broken adapter and of the good one");
             Check.Equal($"The adapter Fake is not offered. {reason}", string.Join(" | ", log), "The log");
@@ -283,7 +283,16 @@ internal static class CapabilityTests
     private static void AssertRefused<TException>(string message, GpuAdapter adapter, GpuDeviceDescriptor descriptor)
         where TException : Exception
     {
-        Exception? exception = adapter.RequestDeviceAsync(descriptor).Exception?.InnerException;
+        Exception? exception = null;
+        try
+        {
+            Device(adapter, descriptor);
+        }
+        catch (Exception refusal)
+        {
+            exception = refusal;
+        }
+
         Check.Equal((typeof(TException), message), (exception?.GetType(), exception?.Message), "How the request was refused");
     }
 

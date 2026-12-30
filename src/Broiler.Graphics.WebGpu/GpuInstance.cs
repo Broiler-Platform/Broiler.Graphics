@@ -12,11 +12,17 @@ public sealed class GpuInstanceOptions
     /// <summary>The backends to look for adapters in, the preferred one first.</summary>
     public required IReadOnlyList<IGpuBackend> Backends { get; init; }
 
+    /// <summary>The event loop of the application. All results come through it.</summary>
+    public required IGpuHost Host { get; init; }
+
     /// <summary>
     /// Takes notes for whoever develops the host, for example why an adapter is not offered. They may say something about the machine, so
     /// they are not for pages.
     /// </summary>
     public Action<string>? Log { get; init; }
+
+    /// <summary>A clock that tests can turn.</summary>
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
 }
 
 /// <summary>What kind of adapter to look for.</summary>
@@ -29,12 +35,16 @@ public sealed class GpuRequestAdapterOptions
 /// <summary>Where WebGPU begins. A page has one, and so has any other application.</summary>
 /// <remarks>
 /// <para>An instance and everything that comes from it belong to one thread. That is the thread of the page, if there is a page.</para>
-/// <para>Whoever makes an instance disposes it, for example when a page is left. That ends all of its devices.</para>
+/// <para>What takes a while is a <see cref="Task"/>. It never finishes before the call returns, even if the result is known by then. It
+/// finishes on the same thread, while the host runs what it was given, and whoever awaits it goes on right there.</para>
+/// <para>Whoever makes an instance disposes it, for example when a page is left. That ends all of its devices, and cancels the results
+/// that have not come yet.</para>
 /// </remarks>
 public sealed class GpuInstance : IDisposable
 {
     private readonly IGpuBackend[] _backends;
     private readonly Action<string>? _log;
+    private readonly TimeProvider _clock;
     private readonly List<DeviceResources> _devices = [];
     private bool _isDisposed;
 
@@ -44,7 +54,12 @@ public sealed class GpuInstance : IDisposable
         ArgumentNullException.ThrowIfNull(options);
         _backends = [.. options.Backends];
         _log = options.Log;
+        _clock = options.Clock;
+        Results = new ResultQueue(options.Host, () => _devices.RemoveAll(static device => device.Look()));
     }
+
+    /// <summary>The way back to the thread of the page.</summary>
+    internal ResultQueue Results { get; }
 
     /// <summary>Looks for an adapter. Every request answers with a new one, because each gives a single device.</summary>
     /// <returns>The adapter, or null if there is none of that kind.</returns>
@@ -56,16 +71,18 @@ public sealed class GpuInstance : IDisposable
             ? null
             : _backends.SelectMany(static backend => backend.FindAdapters())
                 .FirstOrDefault(adapter => (adapter.IsFallback || !needsFallback) && KeepsGuarantees(adapter));
-        return Task.FromResult(adapter is null ? null : new GpuAdapter(this, adapter));
+        return Results.Return(adapter is null ? null : new GpuAdapter(this, adapter));
     }
 
-    /// <summary>Ends every device, waits for their GPUs to finish, and gives everything back.</summary>
+    /// <summary>Ends every device, waits for their GPUs to finish, and gives everything back. After that, the host is never called again.</summary>
     public void Dispose()
     {
         _isDisposed = true;
+        Results.Close();
         foreach (DeviceResources device in _devices)
             device.CloseAndWait();
         _devices.Clear();
+        Results.Cancel();
     }
 
     /// <summary>Opens a device and takes it into the books. Null if the adapter gives none.</summary>
@@ -75,7 +92,7 @@ public sealed class GpuInstance : IDisposable
         if (_isDisposed || adapter.CreateDevice(plan, label) is not { } device)
             return null;
 
-        var resources = new DeviceResources(device);
+        var resources = new DeviceResources(device, Results, _clock);
         _devices.Add(resources);
         return resources;
     }

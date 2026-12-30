@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Threading.Tasks;
 using Broiler.Graphics.WebGpu.Backends;
 
 namespace Broiler.Graphics.WebGpu.Tests;
@@ -7,7 +8,10 @@ namespace Broiler.Graphics.WebGpu.Tests;
 /// <summary>The way to a device, and other steps that many tests have in common.</summary>
 internal static class Setup
 {
-    public static GpuInstance Open(params FakeBackend[] backends) => new(new GpuInstanceOptions { Backends = backends });
+    /// <summary>The event loop of all tests that do not bring one of their own.</summary>
+    public static GpuEventLoop Loop { get; } = new();
+
+    public static GpuInstance Open(params FakeBackend[] backends) => new(new GpuInstanceOptions { Backends = backends, Host = Loop });
 
     public static (GpuInstance Instance, GpuDevice Device, FakeDevice Backend) OpenDevice()
     {
@@ -18,10 +22,14 @@ internal static class Setup
     }
 
     public static GpuAdapter? Request(GpuInstance instance, GpuRequestAdapterOptions? options = null) =>
-        instance.RequestAdapterAsync(options).GetAwaiter().GetResult();
+        Loop.Run(() => instance.RequestAdapterAsync(options));
 
-    public static GpuDevice Device(GpuAdapter? adapter, GpuDeviceDescriptor? descriptor = null) =>
-        adapter!.RequestDeviceAsync(descriptor).GetAwaiter().GetResult();
+    public static GpuDevice Device(GpuAdapter? adapter, GpuDeviceDescriptor? descriptor = null) => Loop.Run(() =>
+    {
+        Task<GpuDevice> device = adapter!.RequestDeviceAsync(descriptor);
+        Check.True(!device.IsCompleted, "The answer comes later, whatever it is.");
+        return device;
+    });
 
     /// <summary>Has the GPU work with these.</summary>
     /// <returns>The number of the submission.</returns>

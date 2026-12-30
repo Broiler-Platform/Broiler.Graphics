@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace Broiler.Graphics.WebGpu.Tests;
 
@@ -13,10 +14,20 @@ internal static class Program
         CapabilityTests.Register(tests);
         CommandStreamTests.Register(tests);
         BackendContractTests.Register(tests);
+        ResultTests.Register(tests);
 
         int failures = 0;
+        string current = "";
+        // Where threads wait for each other, a mistake may show in this way.
+        using var watchdog = new Timer(_ =>
+        {
+            Console.Error.WriteLine($"FAIL {current}: it does not come to an end");
+            Environment.Exit(1);
+        });
         foreach ((string name, Action body) in tests)
         {
+            current = name;
+            watchdog.Change(TimeSpan.FromMinutes(2), Timeout.InfiniteTimeSpan);
             try
             {
                 body();

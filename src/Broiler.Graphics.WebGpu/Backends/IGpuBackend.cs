@@ -55,8 +55,9 @@ public interface IGpuBackendAdapter
 /// set. For what shaders compute, there will be passes in the core that a backend can use (WG-S11).</item>
 /// </list>
 /// <para>A backend throws nothing. What cannot be created is answered with a <see cref="CreationFailure"/>.</para>
-/// <para>The core makes its calls from one thread. There are two exceptions. A thread that waits for the GPU uses
-/// <see cref="FinishedSerial"/> and <see cref="WaitFor"/>, and pipelines may be created on several threads at a time.</para>
+/// <para>The core makes its calls from one thread. There are two exceptions. Another thread waits for the GPU: it uses
+/// <see cref="FinishedSerial"/> and <see cref="WaitFor"/> at any time, also while the first one does. And pipelines may be created on
+/// several threads at a time.</para>
 /// <para>The device is disposed last, after everything that was created on it, and when the GPU has finished every submission.</para>
 /// </remarks>
 public interface IGpuBackendDevice : IDisposable
