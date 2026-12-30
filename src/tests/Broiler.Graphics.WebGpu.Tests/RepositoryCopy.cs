@@ -41,12 +41,36 @@ internal sealed class RepositoryCopy : IDisposable
 
     public void Replace(string package, string old, string replacement) => Edit(FindProject(package), old, replacement);
 
-    /// <summary>Has the restore of a package bring in one more, as if one of its references did.</summary>
-    public void AddResolved(string package, string name)
+    /// <summary>Has the restore of a package bring in one more, because something that it references does.</summary>
+    /// <param name="through">What brings it in.</param>
+    public void AddResolved(string package, string through, string name) => EditAssets(package, assets =>
+    {
+        JsonObject target = assets["targets"]!.AsObject().First().Value!.AsObject();
+        JsonObject library = target.First(library => library.Key.StartsWith(through + "/", StringComparison.Ordinal)).Value!.AsObject();
+        if (library["dependencies"] is not JsonObject dependencies)
+            library["dependencies"] = dependencies = [];
+        dependencies[name] = "1.0.0";
+        target[$"{name}/1.0.0"] = new JsonObject { ["type"] = "package" };
+    });
+
+    /// <summary>Has the SDK add a build tool to a package, as it does for NativeAOT, and that tool bring in another package.</summary>
+    public void AddTool(string package, string tool, string name) => EditAssets(package, assets =>
+    {
+        JsonObject target = assets["targets"]!.AsObject().First().Value!.AsObject();
+        target[$"{tool}/1.0.0"] = new JsonObject { ["type"] = "package", ["dependencies"] = new JsonObject { [name] = "1.0.0" } };
+        target[$"{name}/1.0.0"] = new JsonObject { ["type"] = "package" };
+        assets["projectFileDependencyGroups"]!.AsObject().First().Value!.AsArray().Add($"{tool} >= 1.0.0");
+        JsonObject framework = assets["project"]!["frameworks"]!.AsObject().First().Value!.AsObject();
+        if (framework["dependencies"] is not JsonObject dependencies)
+            framework["dependencies"] = dependencies = [];
+        dependencies[tool] = new JsonObject { ["suppressParent"] = "All", ["target"] = "Package", ["version"] = "[1.0.0, )", ["autoReferenced"] = true };
+    });
+
+    private void EditAssets(string package, Action<JsonNode> edit)
     {
         string file = Path.Combine(Root, "src", package, "obj", "project.assets.json");
         JsonNode assets = JsonNode.Parse(File.ReadAllText(file))!;
-        assets["libraries"]![$"{name}/1.0.0"] = new JsonObject { ["type"] = "package" };
+        edit(assets);
         File.WriteAllText(file, assets.ToJsonString());
     }
 

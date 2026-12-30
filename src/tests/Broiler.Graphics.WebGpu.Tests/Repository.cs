@@ -16,7 +16,8 @@ namespace Broiler.Graphics.WebGpu.Tests;
 /// <summary>What the files of a package say about it, before anything of it runs.</summary>
 /// <param name="Name">The name of its folder under <c>src/</c>, which is also that of the package.</param>
 /// <param name="References">What its project file references: projects, packages and loose assemblies.</param>
-/// <param name="Resolved">Everything the last restore brought in for it, by whatever way. Null if it was not restored.</param>
+/// <param name="Resolved">Everything the last restore brought in for it, by whatever way. Null if it was not restored. The build
+/// tools of the SDK are left out, with all that they bring along.</param>
 internal sealed record PackageFacts(string Name, bool IsInSolution, bool IsPackable, bool AllowsUnsafe,
     IReadOnlyList<string> References, IReadOnlyList<string>? Resolved);
 
@@ -90,7 +91,7 @@ internal static class Repository
         using JsonDocument assets = JsonDocument.Parse(File.ReadAllBytes(file));
 
         // The SDK adds build tools of its own, such as the analyzer for trimming. It marks them, and keeps them out of packages.
-        var tools = new HashSet<string>();
+        var tools = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (JsonProperty framework in assets.RootElement.GetProperty("project").GetProperty("frameworks").EnumerateObject())
         {
             if (!framework.Value.TryGetProperty("dependencies", out JsonElement dependencies))
@@ -106,9 +107,27 @@ internal static class Repository
             }
         }
 
-        return [.. assets.RootElement.GetProperty("libraries").EnumerateObject()
-            .Select(static library => library.Name.Split('/')[0])
-            .Where(name => !tools.Contains(name))];
+        // What the package references itself, and from there on what each of these does.
+        var open = new Stack<string>(assets.RootElement.GetProperty("projectFileDependencyGroups").EnumerateObject()
+            .SelectMany(static group => group.Value.EnumerateArray())
+            .Select(static reference => reference.GetString()!.Split(' ')[0])
+            .Where(name => !tools.Contains(name)));
+        ILookup<string, string> references = assets.RootElement.GetProperty("targets").EnumerateObject()
+            .SelectMany(static target => target.Value.EnumerateObject())
+            .Where(static library => library.Value.TryGetProperty("dependencies", out _))
+            .SelectMany(static library => library.Value.GetProperty("dependencies").EnumerateObject(),
+                static (library, reference) => (Name: library.Name.Split('/')[0], Reference: reference.Name))
+            .ToLookup(static pair => pair.Name, static pair => pair.Reference, StringComparer.OrdinalIgnoreCase);
+        var resolved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (open.TryPop(out string? name))
+        {
+            if (!resolved.Add(name))
+                continue;
+            foreach (string reference in references[name])
+                open.Push(reference);
+        }
+
+        return [.. resolved];
     }
 
     public static AssemblyFacts ReadAssembly(string path)

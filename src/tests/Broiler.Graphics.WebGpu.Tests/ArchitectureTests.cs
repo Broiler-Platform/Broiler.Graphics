@@ -51,7 +51,7 @@ internal static class ArchitectureTests
             copy => copy.AddItem(Core + ".Vulkan", """<PackageReference Include="Silk.NET.Vulkan" />"""),
             $"{Core}.Vulkan references Silk.NET.Vulkan.");
         Plant("one that comes in through another package",
-            copy => copy.AddResolved(Core + ".Vulkan", "Silk.NET.Core"),
+            copy => copy.AddResolved(Core + ".Vulkan", through: Core, "Silk.NET.Core"),
             $"{Core}.Vulkan brings in Silk.NET.Core.");
         Plant("a loose assembly",
             copy => copy.AddItem(Core + ".Wgsl", """<Reference Include="Tint, Version=1.0.0.0"><HintPath>lib\Tint.dll</HintPath></Reference>"""),
@@ -69,7 +69,7 @@ internal static class ArchitectureTests
             copy => copy.AddItem(Core + ".JSeal", """<PackageReference Include="Broiler.JSeal.BroilerJs" />"""),
             $"{Core}.JSeal references Broiler.JSeal.BroilerJs.");
         Plant("a backend that knows the VM",
-            copy => copy.AddResolved(Core + ".Software", "Broiler.VM.Runtime"),
+            copy => copy.AddResolved(Core + ".Software", through: Core, "Broiler.VM.Runtime"),
             $"{Core}.Software brings in Broiler.VM.Runtime.");
 
         // Every package from before, so that none is overlooked. The Windows one has a project file by another name.
@@ -86,7 +86,7 @@ internal static class ArchitectureTests
         }
 
         Plant("the VM that comes in through another package",
-            copy => copy.AddResolved("Broiler.Graphics", "Broiler.VM.Runtime"),
+            copy => copy.AddResolved("Broiler.Graphics", through: "Broiler.Media.Image", "Broiler.VM.Runtime"),
             "Broiler.Graphics references Broiler.VM.Runtime.");
         Plant("unsafe code in the core",
             copy => copy.Replace(Core, "<AllowUnsafeBlocks>false<", "<AllowUnsafeBlocks>true<"),
@@ -101,6 +101,8 @@ internal static class ArchitectureTests
             copy => copy.AddPackage(Core + ".Metal"),
             $"{Core}.Metal is not in the table of this test.");
 
+        tests.Add(("the tools of the SDK, and what they bring along, are not held against a package", () =>
+            AssertFound(static copy => copy.AddTool(Core, "Microsoft.DotNet.ILCompiler", "runtime.any.Microsoft.DotNet.ILCompiler"), [])));
         tests.Add(("found when compiled: unsafe code, an import and a library that is loaded", CompiledViolationsAreFound));
     }
 
