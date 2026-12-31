@@ -328,10 +328,21 @@ So a number is rounded to 64 bits before its size counts.
 
 *M2 · M · Broiler.Graphics · needs WG-S01*
 
+**Status:** Done on 2026-12-31. The parser takes what the grammar takes, and nothing else. The conformance
+program checks that with 300,000 modules. It takes each rule of the grammar and breaks it in every way: a
+part is missing, or there twice, or something else is in its place or beside it. There is one exception, on
+purpose: by the letter, `a & b && c` is `a & b & (&c)`, which never has a type, so the message asks for
+parentheses instead. All 132 examples of the specification parse. So do all modules in the suite's tests
+that are meant to be right, although 14 of them ask for two extensions that the pinned specification does
+not have. The specification has no limit for brackets and for long sums. Here, 128 expressions can be in
+each other because of brackets or signs, and 512 in any way, as in Chrome.
+
 - **Work:** Write a parser for the 124 rules of the grammar, with the directives `enable`, `requires` and
   `diagnostic`. In an expression, `--` is two signs, because the specification takes the longest token that
-  fits in its place. After an error, go on at the next declaration, so that one run reports more than one
-  mistake. Stop at the nesting limits the specification sets.
+  fits in its place. The grammar takes any name for an attribute or an extension, so check these as well:
+  whether there is one of that name, where it stands, and how many arguments it has. After an error, go on
+  at the next declaration, so that one run reports more than one mistake. Stop at the nesting limits the
+  specification sets.
 - **Accept:** Every example in the specification parses, except where its text speaks of a syntax error.
   Source nested 10,000 deep gives an error and not a stack overflow.
 
@@ -377,9 +388,9 @@ So a number is rounded to 64 bits before its size counts.
 
 *M2 · M · Broiler.Graphics · needs WG-S05*
 
-- **Work:** Behaviour analysis (does every path return, can this loop end), `switch`, `continuing`, all
-  forms of assignment, `must_use`, `const_assert`, pointers as parameters, and the check that two pointers
-  do not reach the same memory.
+- **Work:** Behaviour analysis (does every path return, can this loop end), where `break`, `continue` and
+  `return` can be, `switch` and its `default`, `continuing`, all forms of assignment, `must_use`,
+  `const_assert`, pointers as parameters, and the check that two pointers do not reach the same memory.
 - **Accept:** The specification's examples for behaviours, and a test for each rule.
 
 <a id="wg-s07"></a>
@@ -390,7 +401,7 @@ So a number is rounded to 64 bits before its size counts.
 
 - **Work:** Alignment, sizes and offsets, with the extra constraints of uniform buffers. Address spaces and
   access. Entry points: inputs and outputs, built-in values, interpolation, workgroup size, binding numbers
-  used twice.
+  used twice. Attributes: which values they can have, which go together, and which need an extension.
 - **Accept:** Layouts match the specification's worked examples byte for byte. A test for each rule.
 
 <a id="wg-s08"></a>
@@ -401,7 +412,7 @@ So a number is rounded to 64 bits before its size counts.
 
 - **Work:** The analysis that finds derivatives, barriers and subgroup operations in places where
   neighbouring invocations may have taken different paths, and the `diagnostic` filters that soften or
-  silence such findings.
+  silence such findings. A filter for a rule that nobody knows is worth a warning.
 - **Accept:** The specification's five worked examples. The analysis stays proportional to the size of the
   function.
 

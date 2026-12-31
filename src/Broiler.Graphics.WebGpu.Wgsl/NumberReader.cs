@@ -63,7 +63,7 @@ internal static class NumberReader
         // Nowhere in the language, a word or a number can follow a number. So whatever is there was meant to belong to it.
         int rest = NameCharacters.MeasureRest(text[length..]);
         if (mistake is null && rest > 0)
-            mistake = $"it would be one without {Quote(text.Slice(length, rest))}";
+            mistake = $"it would be one without {ProblemList.Quote(text.Slice(length, rest))}";
         length += rest;
 
         long bits = 0;
@@ -75,12 +75,9 @@ internal static class NumberReader
             _ when isHexadecimal => ReadHexadecimalFloat(kind, significand, exponent, out bits),
             _ => ReadDecimalFloat(kind, number, out bits),
         };
-        problem = fault is null ? null : $"{Quote(text[..length])} {fault}.";
+        problem = fault is null ? null : $"{ProblemList.Quote(text[..length])} {fault}.";
         return new Token(kind, start, length, fault is null ? bits : 0);
     }
-
-    /// <summary>Shows a part of a module in a message, or the beginning of it if it is long.</summary>
-    private static string Quote(ReadOnlySpan<char> text) => text.Length <= 40 ? $"'{text}'" : $"'{text[..40]}…'";
 
     private static int CountDigits(ReadOnlySpan<char> text, bool isHexadecimal)
     {

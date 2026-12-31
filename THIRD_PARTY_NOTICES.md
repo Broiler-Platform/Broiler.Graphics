@@ -13,8 +13,9 @@ None of these packages is published yet.
 
 The files in [`src/Broiler.Graphics.WebGpu`](src/Broiler.Graphics.WebGpu) are generated from the source of the WebGPU
 specification: enums and flags, limits, features, and what each texture format can do.
-[`Vocabulary.g.cs`](src/Broiler.Graphics.WebGpu.Wgsl/Vocabulary.g.cs) is generated from the source of the WGSL
-specification: the words and signs of the language. The names have been fitted to C#.
+[`Vocabulary.g.cs`](src/Broiler.Graphics.WebGpu.Wgsl/Vocabulary.g.cs) and
+[`Extensions.g.cs`](src/Broiler.Graphics.WebGpu.Wgsl/Extensions.g.cs) are generated from the source of the WGSL
+specification: the words and signs of the language, and its extensions. The names have been fitted to C#.
 
 This software includes material derived from [WebGPU](https://www.w3.org/TR/webgpu/) and
 [WebGPU Shading Language](https://www.w3.org/TR/WGSL/), as of revision `375fd0139868` of
@@ -69,7 +70,7 @@ and with the hashes in [`eng/webgpu/pins.json`](eng/webgpu/pins.json).
 
 | What | Whose | License | What it is used for |
 |---|---|---|---|
-| [WebGPU and WGSL specifications](https://github.com/gpuweb/gpuweb) at `375fd0139868` | The contributors to the W3C's GPU for the Web group | [W3C Software and Document License](https://www.w3.org/copyright/software-license-2023/) for the documents, BSD 3-Clause for the software | Interfaces and tables are generated from them |
+| [WebGPU and WGSL specifications](https://github.com/gpuweb/gpuweb) at `375fd0139868` | The contributors to the W3C's GPU for the Web group | [W3C Software and Document License](https://www.w3.org/copyright/software-license-2023/) for the documents, BSD 3-Clause for the software | Interfaces and tables are generated from them, and the parser for WGSL is compared with their grammar and their examples |
 | [WebGPU conformance test suite](https://github.com/gpuweb/cts) at `0042084b762e` | Copyright 2019 WebGPU CTS Contributors | BSD 3-Clause | Loaded on both script engines, and later run |
 | One file of the [Unicode Character Database](https://www.unicode.org/ucd/) 14.0.0, from [ICU](https://github.com/unicode-org/icu) at `a56dde820dc3` | Copyright © 1991-2020 Unicode, Inc. | The one above | A table is generated from it |
 | [`webgpu.h`](https://github.com/webgpu-native/webgpu-headers) at `a1dc77409bb2` | Copyright (c) 2019, "WebGPU native" developers | BSD 3-Clause | The interface that WebAssembly modules are to get |

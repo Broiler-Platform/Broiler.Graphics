@@ -7,6 +7,8 @@ namespace Broiler.Graphics.WebGpu.Wgsl;
 /// <param name="Bits">What a number is worth, for <see cref="Integer"/> or <see cref="Float"/>.</param>
 internal readonly record struct Token(TokenKind Kind, int Start, int Length, long Bits = 0)
 {
+    public int End => Start + Length;
+
     /// <summary>The value of an integer.</summary>
     public long Integer => Bits;
 

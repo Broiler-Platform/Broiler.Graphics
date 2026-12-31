@@ -249,7 +249,8 @@ LIBGL_ALWAYS_SOFTWARE=1 BROILER_REQUIRE_OPENGL=1 xvfb-run -a bash ./eng/run-test
 With `BROILER_REQUIRE_OPENGL=1` they fail instead of skipping.
 
 The official WebGPU conformance suite is not part of that. These two commands fetch it at a pinned revision,
-and load it on both of Broiler's script engines. The first run needs about two minutes:
+load it on both of Broiler's script engines, and compare our tables and our parser for shaders with the suite
+and the specification. The first run needs about two minutes:
 
 ```bash
 node eng/webgpu/fetch.mjs

@@ -111,7 +111,9 @@ The CI workflow runs on pushes to `main` and on pull requests:
 
 The long checks of the [WebGPU work](roadmap.webgpu.md) are a workflow of their own. It starts on pushes to
 `main` and on pull requests that change something these checks depend on, and publishing does not wait for it.
-So far it fetches the official conformance suite and loads it on both of Broiler's script engines.
+So far it fetches the official conformance suite and loads it on both of Broiler's script engines. It also
+compares what the core knows with the suite and with the specification: the tables of limits, features and
+formats, and the grammar of the shader language.
 
 ### Publishing (`publish.yml`)
 

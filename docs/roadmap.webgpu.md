@@ -14,8 +14,9 @@ and samplers ([WG-C07](roadmap.webgpu.slices.md#wg-c07)), layouts and bind group
 ([WG-C10](roadmap.webgpu.slices.md#wg-c10)), the queue ([WG-C12](roadmap.webgpu.slices.md#wg-c12)), the
 adapter without a GPU ([WG-C13](roadmap.webgpu.slices.md#wg-c13)), and the way by which results reach the
 host ([WG-C14](roadmap.webgpu.slices.md#wg-c14)). Of the shader compiler, which is
-[M2](#m2-wgsl-understood), there is the first step, from the source to its tokens
-([WG-S01](roadmap.webgpu.slices.md#wg-s01)). Two [decisions](#decisions-to-take) have been taken, on where
+[M2](#m2-wgsl-understood), there are the first two steps, from the source of a module to its tokens
+([WG-S01](roadmap.webgpu.slices.md#wg-s01)) and on to its syntax tree
+([WG-S02](roadmap.webgpu.slices.md#wg-s02)). Two [decisions](#decisions-to-take) have been taken, on where
 the code lives and on the revision of the specification. The others are open, and no person has reviewed the
 plan. It was drafted with AI assistance, after reading the repositories it names and measuring what it
 relies on ([Appendix A](#appendix-a-measurements)).
@@ -482,9 +483,9 @@ Slices: [WG-S01](roadmap.webgpu.slices.md#wg-s01) to [WG-S10](roadmap.webgpu.sli
 
 Done when:
 
-- the 126 examples in the WGSL specification get the verdict that its text gives them. This takes a list made
-  by hand: the markup calls 7 of them errors, the text calls 3 of those valid, and other examples mix valid
-  and invalid lines;
+- the 132 examples in the WGSL specification get the verdict that its text gives them. This takes a list made
+  by hand: the markup expects errors in 7 of them, the text calls 3 of those valid, and other examples mix
+  valid and invalid lines;
 - the IR of every accepted module passes the verifier and survives a round trip through its text form;
 - pipelines are checked against their shaders on the null adapter; and
 - compile time and memory grow in proportion to the size of the source, up to the limits WGSL sets.
@@ -660,8 +661,9 @@ The first four help Broiler even if WebGPU is never finished.
 17. **[WG-C10](roadmap.webgpu.slices.md#wg-c10)**: command encoders and copies. Done.
 18. **[WG-C13](roadmap.webgpu.slices.md#wg-c13)**: the null adapter. Done.
 19. **[WG-C12](roadmap.webgpu.slices.md#wg-c12)**: the queue, the last card of M1. Done.
-20. **[WG-S02](roadmap.webgpu.slices.md#wg-s02)**: the WGSL parser, and from there on the other cards of the
-    compiler in their order. The core waits for them.
+20. **[WG-S02](roadmap.webgpu.slices.md#wg-s02)**: the WGSL parser. Done.
+21. **[WG-S03](roadmap.webgpu.slices.md#wg-s03)**: names and declarations, and from there on the other cards of
+    the compiler in their order. The core waits for them.
 
 ## Work in other repositories
 

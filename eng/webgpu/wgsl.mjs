@@ -1,7 +1,8 @@
-// Reads what generate.mjs needs for the WGSL compiler: the words and signs of the language, out of the source of its specification, and
-// the characters that names can have, out of a file of Unicode. As in specification.mjs, whatever does not look as expected is an error.
+// Reads what generate.mjs needs for the WGSL compiler: the words and signs of the language and its extensions, out of the source of its
+// specification, and the characters that names can have, out of a file of Unicode. As in specification.mjs, whatever does not look as
+// expected is an error.
 
-import { only } from './specification.mjs';
+import { only, readTable } from './specification.mjs';
 
 // The definitions that a section lists. Each has to have the form that is expected there.
 function readDefinitions(specification, heading, form) {
@@ -36,6 +37,23 @@ export function readSigns(specification) {
   const others = signs.filter(({ text }) => !text).map(({ name }) => name);
   if (others.join() !== notWritten.join()) throw new Error(`The specification has other tokens that are not written in a module than expected: ${others.join(', ')}`);
   return signs.filter(({ text }) => text);
+}
+
+// What a module can enable, with the feature of WebGPU that a device needs for it.
+export function readExtensions(specification) {
+  return readTable(specification, 'Enable Extensions').slice(1).map(([name, feature]) => {
+    const extension = { name: name.match(/^`(\w+)`$/)?.[1], feature: feature.match(/"([\w-]+)"/)?.[1] };
+    if (!extension.name || !extension.feature) throw new Error(`The table of extensions has something else than expected: ${name}, ${feature}`);
+    return extension;
+  });
+}
+
+// What a module can require. It has these anyway, if the implementation has them.
+export function readLanguageExtensions(specification) {
+  return readTable(specification, 'Language Extensions').slice(1).map(([name]) => {
+    if (!/^\w+$/.test(name)) throw new Error(`The table of language extensions has something else than expected: ${name}`);
+    return name;
+  });
 }
 
 export function readUnicodeVersion(specification) {

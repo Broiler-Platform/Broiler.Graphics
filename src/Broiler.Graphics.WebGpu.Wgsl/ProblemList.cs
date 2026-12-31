@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using Broiler.Graphics.WebGpu.Wgsl.Syntax;
 
 namespace Broiler.Graphics.WebGpu.Wgsl;
 
@@ -19,5 +21,17 @@ internal sealed class ProblemList
     {
         if (_problems.Count < Most)
             _problems.Add(new Problem(start, length, message));
+    }
+
+    public void Add(SyntaxNode place, string message) => Add(place.Start, place.End - place.Start, message);
+
+    /// <summary>Shows a part of a module in a message, or the beginning of it if it is long.</summary>
+    public static string Quote(ReadOnlySpan<char> text)
+    {
+        const int most = 40;
+        if (text.Length <= most)
+            return $"'{text}'";
+        // Some characters have two units, which belong together.
+        return $"'{text[..(char.IsHighSurrogate(text[most - 1]) ? most - 1 : most)]}…'";
     }
 }

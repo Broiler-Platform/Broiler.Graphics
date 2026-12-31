@@ -1,0 +1,83 @@
+using System.Collections.Generic;
+
+namespace Broiler.Graphics.WebGpu.Wgsl.Syntax;
+
+/// <summary>A whole module.</summary>
+/// <param name="Extensions">What it enables.</param>
+/// <param name="Severities">How bad the findings of some rules are to be, by the name of the rule.</param>
+/// <param name="Declarations">Everything that it declares, in the order of the source.</param>
+/// <param name="Assertions">Its assertions outside of functions.</param>
+internal sealed record Module(
+    Extensions Extensions, IReadOnlyDictionary<string, Severity> Severities, Declaration[] Declarations, ConstAssertStatement[] Assertions);
+
+/// <summary>Gives something a name.</summary>
+internal abstract class Declaration(Name name, int start, int end) : SyntaxNode(start, end)
+{
+    public Name Name { get; } = name;
+}
+
+internal enum VariableKind
+{
+    Const,
+    Override,
+    Let,
+    Var,
+}
+
+/// <summary>The declaration of a variable or a value: <c>var&lt;private&gt; a : i32 = 1</c>. It is the same in and outside of functions.</summary>
+/// <param name="templateArguments">What is behind <c>var</c>: the address space, and how it can be accessed.</param>
+internal sealed class VariableDeclaration(
+    VariableKind kind, SyntaxAttribute[] attributes, Expression[] templateArguments, Name name, NameExpression? type, Expression? initializer, int start, int end)
+    : Declaration(name, start, end)
+{
+    public VariableKind Kind { get; } = kind;
+
+    public SyntaxAttribute[] Attributes { get; } = attributes;
+
+    public Expression[] TemplateArguments { get; } = templateArguments;
+
+    public NameExpression? Type { get; } = type;
+
+    public Expression? Initializer { get; } = initializer;
+}
+
+internal sealed class FunctionDeclaration(
+    SyntaxAttribute[] attributes, Name name, Parameter[] parameters, SyntaxAttribute[] returnAttributes, NameExpression? returnType, BlockStatement body, int start, int end)
+    : Declaration(name, start, end)
+{
+    public SyntaxAttribute[] Attributes { get; } = attributes;
+
+    public Parameter[] Parameters { get; } = parameters;
+
+    public SyntaxAttribute[] ReturnAttributes { get; } = returnAttributes;
+
+    public NameExpression? ReturnType { get; } = returnType;
+
+    public BlockStatement Body { get; } = body;
+}
+
+internal sealed class Parameter(SyntaxAttribute[] attributes, Name name, NameExpression type, int start, int end) : Declaration(name, start, end)
+{
+    public SyntaxAttribute[] Attributes { get; } = attributes;
+
+    public NameExpression Type { get; } = type;
+}
+
+internal sealed class StructDeclaration(Name name, StructMember[] members, int start, int end) : Declaration(name, start, end)
+{
+    public StructMember[] Members { get; } = members;
+}
+
+internal sealed class StructMember(SyntaxAttribute[] attributes, Name name, NameExpression type, int start, int end) : SyntaxNode(start, end)
+{
+    public SyntaxAttribute[] Attributes { get; } = attributes;
+
+    public Name Name { get; } = name;
+
+    public NameExpression Type { get; } = type;
+}
+
+internal sealed class AliasDeclaration(Name name, NameExpression type, int start, int end) : Declaration(name, start, end)
+{
+    public NameExpression Type { get; } = type;
+}

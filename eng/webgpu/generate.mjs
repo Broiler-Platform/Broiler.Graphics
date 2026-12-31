@@ -1,6 +1,6 @@
 // Writes what the pinned specifications spell out, so that nobody types it by hand. For the WebGPU core, these are enums and flags,
-// limits, features, and what each texture format can do. For the WGSL compiler, these are the words and signs of the language, and the
-// characters that names can have. What this writes is committed.
+// limits, features, and what each texture format can do. For the WGSL compiler, these are the words and signs of the language, its
+// extensions, and the characters that names can have. What this writes is committed.
 //
 //   node eng/webgpu/fetch.mjs               once before, because it fetches what this reads
 //   node eng/webgpu/generate.mjs
@@ -11,7 +11,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPins } from './fetch.mjs';
 import { readEnum, readFeatures, readFlags, readFormats, readIdl, readLimits } from './specification.mjs';
-import { readKeywords, readProperty, readReservedWords, readSigns, readUnicodeVersion } from './wgsl.mjs';
+import { readExtensions, readKeywords, readLanguageExtensions, readProperty, readReservedWords, readSigns, readUnicodeVersion } from './wgsl.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -251,6 +251,45 @@ ${reserved.map((word, index) => `        ${index === 0 ? '' : 'or '}"${word}"`).
 ${longestFirst.map(({ name, text }) => `        [${[...text].map(character => `'${character}'`).join(', ')}, ..] => (TokenKind.${toIdentifier(name)}, ${text.length}),`).join('\n')}
         _ => (TokenKind.Unknown, 0),
     };
+
+    /// <summary>How a keyword or a sign is written. Other tokens have no text that is always the same.</summary>
+    public static string GetText(TokenKind kind) => kind switch
+    {
+${keywords.map(word => `        TokenKind.${toIdentifier(word)} => "${word}",`).join('\n')}
+        TokenKind.TemplateArgsStart => "<",
+        TokenKind.TemplateArgsEnd => ">",
+${signs.map(({ name, text }) => `        TokenKind.${toIdentifier(name)} => "${text}",`).join('\n')}
+        _ => "",
+    };
+}`;
+}
+
+export function writeExtensions({ webgpu, wgsl }) {
+  const extensions = readExtensions(wgsl), features = readEnum(readIdl(webgpu), 'GPUFeatureName');
+  const unknown = extensions.find(({ feature }) => !features.includes(feature));
+  if (unknown) throw new Error(`The extension ${unknown.name} needs the feature ${unknown.feature}, and WebGPU has no such feature.`);
+  return `/// <summary>What a module can use only if it enables it, and if the device has the feature for it.</summary>
+[Flags]
+internal enum Extensions
+{
+    None = 0,
+${extensions.map(({ name }, index) => `    ${toIdentifier(name)} = 1 << ${index}, // ${name}`).join('\n')}
+}
+
+/// <summary>The extensions by name.</summary>
+internal static class ExtensionTable
+{
+    /// <summary>Every extension with its name in a module, and the name of the feature.</summary>
+    public static readonly (Extensions Extension, string Name, string Feature)[] All =
+    [
+${extensions.map(({ name, feature }) => `        (Extensions.${toIdentifier(name)}, "${name}", "${feature}"),`).join('\n')}
+    ];
+
+    /// <summary>What a module can use without enabling it. It can say that it requires it, but that changes nothing.</summary>
+    public static readonly string[] LanguageExtensions =
+    [
+${readLanguageExtensions(wgsl).map(name => `        "${name}",`).join('\n')}
+    ];
 }`;
 }
 
@@ -291,6 +330,7 @@ const files = {
     from: 'webgpu', using: ['static Broiler.Graphics.WebGpu.GpuFeatures', 'static Broiler.Graphics.WebGpu.TextureFormatInfo'], write: ({ webgpu }) => writeFormats(webgpu),
   },
   'Broiler.Graphics.WebGpu.Wgsl/Vocabulary.g.cs': { from: 'wgsl', using: ['System'], write: writeVocabulary },
+  'Broiler.Graphics.WebGpu.Wgsl/Extensions.g.cs': { from: 'wgsl', using: ['System'], write: writeExtensions },
   'Broiler.Graphics.WebGpu.Wgsl/NameCharacters.g.cs': { from: 'unicode', using: ['System'], write: writeNameCharacters },
 };
 
