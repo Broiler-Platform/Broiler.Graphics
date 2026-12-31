@@ -112,10 +112,17 @@ that are about commands, and complains when one is broken.
 
 *M1 · S · Broiler.Graphics · needs WG-C02, WG-C14*
 
+**Status:** Done on 2026-12-31.
+
 - **Work:** Keep one stack of error scopes per device, with the three filters. What no scope takes goes to
-  `uncapturederror`. Losing the device, through `destroy()` or through the backend, settles `lost` once.
+  `uncapturederror`, and from there to the host's log, unless somebody handles it. Losing the device,
+  through `destroy()` or through the backend, settles `lost` once, and then everything that waits for the
+  GPU. Give the contract for backends a way to say that the GPU is lost, and the kinds of objects one way to
+  be created that turns whatever goes wrong into an error.
 - **Accept:** The innermost scope with the right filter gets the error. Popping an empty stack fails with
-  `OperationError`. After a loss, creating objects reports nothing.
+  `OperationError`. After a loss, creating objects reports nothing. A device that is only dropped never
+  settles `lost`, and nobody keeps it by waiting for that. Things, devices and instances that end in any
+  order leave nothing behind, and nobody waits forever.
 
 <a id="wg-c06"></a>
 
@@ -674,8 +681,8 @@ that are about commands, and complains when one is broken.
 
 *M5 · S · Broiler.Graphics · needs WG-V10*
 
-- **Work:** Turn a lost device into `device.lost` and settle everything outstanding. Look for leftovers when
-  the process ends.
+- **Work:** Tell the core that the GPU is lost (WG-C05), wherever a call of the driver may say so, also on
+  the thread that waits. Look for leftovers when the process ends.
 - **Accept:** A test hook causes the loss at each stage of a frame. After 1,000 devices, no native object and
   no thread is left.
 
@@ -721,7 +728,7 @@ that are about commands, and complains when one is broken.
 *M7 · M · Broiler.Graphics · needs WG-N04, WG-C03, WG-C04, WG-C12*
 
 - **Work:** Adapters with their limits and features, fences as serial numbers, command allocators that are
-  used again, and the same release list as in the Vulkan backend.
+  used again, and the loss of the device, in which every fence shows the highest number there is.
 - **Accept:** The device tests of the Vulkan backend pass unchanged. WARP reports itself as a fallback
   adapter.
 
@@ -1428,9 +1435,10 @@ brings it.
 - **Work:** Write the threat model along the specification's own chapters on security and privacy: undefined
   behaviour, uninitialised memory, bounds, driver bugs, timing, denial of service, telling users apart. The
   specification lets a page tell at most 32 kinds of machine apart by limits and features, so round what
-  adapters report. Cap each page's GPU memory, devices and pipelines being compiled. A shader that never
-  ends makes the system reset the graphics card; the page then loses its device, and after a few losses it
-  gets no new adapter.
+  adapters report. Cap each page's GPU memory, devices and pipelines being compiled, and what it can fill of
+  the host's memory without the script engine noticing, such as error scopes. A shader that never ends makes
+  the system reset the graphics card; the page then loses its device, and after a few losses it gets no new
+  adapter.
 - **Accept:** Every danger has an answer or is written down as accepted. Each cap has a test. A page that
   loses three devices gets `null` from `requestAdapter()`.
 

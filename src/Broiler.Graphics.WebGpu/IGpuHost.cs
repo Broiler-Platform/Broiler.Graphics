@@ -18,8 +18,10 @@ public interface IGpuHost
 
     /// <summary>Says that more results than before are sure to come, or fewer. As long as there are any, a page is not finished.</summary>
     /// <remarks>
-    /// This is called on the thread that uses the instance. A result that may never come does not count, such as the loss of a device. An
-    /// instance that is disposed takes back those that have not come.
+    /// <para>A result that may never come does not count, such as the loss of a device. An instance that is disposed takes back those that
+    /// have not come.</para>
+    /// <para>This is called on the thread that uses the instance, and in the middle of other things. So it uses nothing of the
+    /// instance.</para>
     /// </remarks>
     /// <param name="change">What to add to the number of results that are sure to come. It is negative when some have come.</param>
     void ExpectedResultsChanged(int change);

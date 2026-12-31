@@ -96,7 +96,7 @@ internal static partial class BackendContractTests
             {
                 string label = typeof(T).Name[11..];
                 Thing thing = Thing.Make(device, label, plan, create);
-                Check.Equal(null, thing.Problem, $"What is wrong with the {label}");
+                Check.True(thing.IsValid, $"The {label} is valid.");
                 made.Add(thing);
                 expected.Add((plan, label));
                 return (T)thing.Entry!.Resource;
@@ -156,7 +156,7 @@ internal static partial class BackendContractTests
             Drop("one");
             Drop("two");
             Thing next = Thing.Make(device, "next");
-            Check.Equal(null, next.Problem, "What is wrong with the next one");
+            Check.True(next.IsValid, "There is room for the next one.");
             Check.Equal("one two", string.Join(' ', backend.Returned.Order()), "What has gone back");
             Check.Equal("kept one two next next", string.Join(' ', backend.Asked.Select(static asked => asked.Label)), "What the backend was asked for");
             GC.KeepAlive(kept);
@@ -195,8 +195,9 @@ internal static partial class BackendContractTests
         using (instance)
         {
             backend.Room = 1;
-            Thing kept = Thing.Make(device, "kept"), next = Thing.Make(device, "next");
-            Check.Equal((false, "There is not enough memory."), (next.IsValid, next.Problem), "Whether the next one is valid, and what is wrong with it");
+            Thing kept = Thing.Make(device, "kept"), next = kept;
+            string? error = ErrorOf(device, () => next = Thing.Make(device, "next"), GpuErrorFilter.OutOfMemory);
+            Check.Equal((false, "The thing \"next\" could not be created. There is not enough memory."), (next.IsValid, error), "Whether the next one is valid, and what is wrong with it");
             Check.Equal("kept next next", string.Join(' ', backend.Asked.Select(static asked => asked.Label)), "What the backend was asked for");
 
             // It is no worse for that: once there is room, there are things again.
@@ -214,7 +215,7 @@ internal static partial class BackendContractTests
         {
             // The words are no sign: a backend that means the lack of memory says so with the one value for it.
             backend.Failure = new CreationFailure(CreationFailure.OutOfMemory.Message);
-            Check.Equal(CreationFailure.OutOfMemory.Message, Thing.Make(device).Problem, "What is wrong with a thing");
+            Check.Equal("The thing \"a\" could not be created. There is not enough memory.", ErrorOf(device, () => Thing.Make(device, "a"), GpuErrorFilter.Internal), "What is wrong with a thing");
             Check.Equal(1, backend.Asked.Count, "How often the backend was asked");
         }
 

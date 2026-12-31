@@ -8,7 +8,7 @@ internal static class Program
     private static void Main()
     {
         var loop = new GpuEventLoop();
-        using var instance = new GpuInstance(new GpuInstanceOptions { Backends = [], Host = loop });
+        using var instance = new GpuInstance(new GpuInstanceOptions { Backends = [], Host = loop, Log = Console.Error.WriteLine });
         loop.Run(async () =>
         {
             GpuAdapter? adapter = await instance.RequestAdapterAsync();

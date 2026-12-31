@@ -16,9 +16,10 @@ public sealed class GpuInstanceOptions
     public required IGpuHost Host { get; init; }
 
     /// <summary>
-    /// Takes notes for whoever develops the host, for example why an adapter is not offered. They may say something about the machine, so
-    /// they are not for pages.
+    /// Takes notes for whoever develops the host, for example why an adapter is not offered, how a device was lost, or which errors nobody
+    /// has handled. They may say something about the machine, so they are not for pages.
     /// </summary>
+    /// <remarks>This is called in the middle of other things, so it uses nothing of the instance.</remarks>
     public Action<string>? Log { get; init; }
 
     /// <summary>A clock that tests can turn.</summary>
@@ -74,15 +75,29 @@ public sealed class GpuInstance : IDisposable
         return Results.Return(adapter is null ? null : new GpuAdapter(this, adapter));
     }
 
-    /// <summary>Ends every device, waits for their GPUs to finish, and gives everything back. After that, the host is never called again.</summary>
+    /// <summary>
+    /// Ends every device, waits for their GPUs to finish, and gives everything back. After that, neither the host nor the log is called again.
+    /// </summary>
     public void Dispose()
     {
         _isDisposed = true;
         Results.Close();
+        GpuDevice?[] owners = [.. _devices.Select(static device => device.Owner)];
         foreach (DeviceResources device in _devices)
             device.CloseAndWait();
         _devices.Clear();
+
+        // This runs code of the application, so everything else is done by now.
         Results.Cancel();
+        foreach (GpuDevice? owner in owners)
+            owner?.CancelLost();
+    }
+
+    /// <summary>Takes a note for whoever develops the host.</summary>
+    internal void Log(string note)
+    {
+        if (!_isDisposed)
+            _log?.Invoke(note);
     }
 
     /// <summary>Opens a device and takes it into the books. Null if the adapter gives none.</summary>
@@ -105,7 +120,7 @@ public sealed class GpuInstance : IDisposable
     {
         string[] broken = [.. Capabilities.FindBrokenGuarantees(adapter.Features, adapter.Limits)];
         if (broken.Length > 0)
-            _log?.Invoke($"The adapter {adapter.Name} is not offered. {string.Join(' ', broken)}");
+            Log($"The adapter {adapter.Name} is not offered. {string.Join(' ', broken)}");
         return broken.Length == 0;
     }
 }

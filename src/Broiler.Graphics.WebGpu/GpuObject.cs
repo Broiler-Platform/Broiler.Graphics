@@ -43,7 +43,10 @@ public abstract class GpuObject
     private protected abstract string Kind { get; }
 
     /// <summary>What it is, and its label.</summary>
-    public override string ToString() => Label.Length == 0 ? $"{Kind} without a label" : $"{Kind} \"{Label}\"";
+    public override string ToString() => Describe(Kind, Label);
+
+    /// <summary>What an object is called in messages, even if there is none yet.</summary>
+    internal static string Describe(string kind, string label) => label.Length == 0 ? $"{kind} without a label" : $"{kind} \"{label}\"";
 
     /// <summary>What keeps this from being used on a device, or null if nothing does.</summary>
     /// <remarks>The specification asks whether an object is "valid to use with" another one. It comes to the same: both have a device.</remarks>

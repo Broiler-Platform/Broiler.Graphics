@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using Broiler.Graphics.WebGpu.Backends;
 
 namespace Broiler.Graphics.WebGpu;
@@ -17,24 +18,40 @@ public sealed class GpuDeviceDescriptor : GpuObjectDescriptor
 }
 
 /// <summary>A connection to a GPU, and the owner of everything that is created on it.</summary>
-public sealed class GpuDevice : GpuObject
+public sealed partial class GpuDevice : GpuObject
 {
-    /// <param name="resources">Its books. Null for a device that was lost from the beginning.</param>
-    internal GpuDevice(DeviceResources? resources, GpuDeviceDescriptor descriptor, DevicePlan plan, GpuAdapterInfo adapterInfo)
+    private readonly GpuInstance _instance;
+
+    /// <param name="resources">Its books. Null for a device that is lost from the beginning.</param>
+    internal GpuDevice(GpuInstance instance, DeviceResources? resources, GpuDeviceDescriptor descriptor, DevicePlan plan, GpuAdapterInfo adapterInfo)
         : base(device: null, descriptor.Label)
     {
+        _instance = instance;
         Resources = resources;
         Features = plan.Features;
         Limits = plan.Limits;
         AdapterInfo = adapterInfo;
         Queue = new GpuQueue(this, descriptor.DefaultQueue);
         if (resources is null)
+        {
             GC.SuppressFinalize(this);
+
+            // The application learns this before it gets the device.
+            const string Message = "The adapter could not give a device.";
+            Lost = instance.Results.Return(new GpuDeviceLostInfo(GpuDeviceLostReason.Unknown, Message));
+            instance.Log($"The {this} is lost from the beginning. {Message}");
+        }
+        else
+        {
+            resources.Owner = this;
+            _loss = instance.Results.Begin<GpuDeviceLostInfo>(mayNeverCome: true);
+            Lost = _loss.Task;
+        }
     }
 
     /// <summary>
-    /// The device was dropped, and everything on it as well, because each object knows its device. The instance finds the note when it
-    /// is used next.
+    /// The device was dropped, and everything on it as well, because each object knows its device. This leaves a note, and has the host
+    /// call, so that somebody reads it.
     /// </summary>
     ~GpuDevice() => Resources?.AbandonAll();
 
@@ -58,9 +75,5 @@ public sealed class GpuDevice : GpuObject
     private protected override string Kind => "device";
 
     /// <summary>Destroys the device and everything on it. What the GPU still works with goes back when it has finished.</summary>
-    public void Destroy()
-    {
-        GC.SuppressFinalize(this);
-        Resources?.Close();
-    }
+    public void Destroy() => Lose(GpuDeviceLostReason.Destroyed, "The application destroyed the device.");
 }

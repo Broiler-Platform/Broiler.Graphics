@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -35,6 +34,7 @@ internal static class ResultTests
         tests.Add(("the first note of a finalizer has the host call back", FinalizersHaveTheHostCall));
         tests.Add(("a page that stops gives back what its last submission used", IdlePageGivesBack));
         tests.Add(("a device that was destroyed goes back as soon as the GPU has finished", DestroyedDeviceGoesBackByItself));
+        tests.Add(("who waits for the GPU of a device that was dropped is told when it has finished", DroppedDeviceIsWaitedFor));
         tests.Add(("the event loop runs what is there, and no more", LoopRunsWhatIsDue));
         tests.Add(("the event loop keeps everything on its thread", LoopKeepsItsThread));
     }
@@ -541,32 +541,44 @@ internal static class ResultTests
         var clock = new ManualClock();
         using GpuInstance instance = Open(host, clock, fake);
         GpuDevice device = RunDevice(host, instance);
-        Thing thing = Thing.Make(device, "thing");
-        bool hasCome = false;
-        device.Resources!.WhenFinished(Submit(device, thing), () => hasCome = true);
+        Submit(device, Thing.Make(device, "thing"));
         device.Destroy();
         host.Run();
         Check.Equal((false, 1), (fake.Devices[0].IsDisposed, fake.Devices[0].Alive), "Whether the device has gone back while the GPU works, and things that are left");
+        fake.Devices[0].Finish(1);
+        host.RunNext();
+        AssertClean(fake.Devices[0]);
 
-        // What was asked for before still comes, even if the page calls something after the GPU has finished, and before the host does.
+        // Nobody looks after it any more.
+        int calls = host.Calls;
+        clock.Advance(TimeSpan.FromHours(1));
+        Check.Equal(calls, host.Calls, "Calls of the host an hour later");
+    }
+
+    private static void DroppedDeviceIsWaitedFor()
+    {
+        var host = new ManualHost();
+        var fake = new FakeBackend();
+        using GpuInstance instance = Open(host, null, fake);
+        bool hasCome = false;
+        Drop();
+        CollectGarbage();
+        host.Run();
+        Check.Equal((false, false), (hasCome, fake.Devices[0].IsDisposed), "Whether the result has come while the GPU works, and the device has gone back");
+
+        // It still comes if the page calls something after the GPU has finished, and before the host does.
         fake.Devices[0].Finish(1);
         instance.Sweep();
         host.RunNext();
         Check.Equal((true, true), (hasCome, fake.Devices[0].IsDisposed), "Whether the result has come, and the device has gone back");
         AssertClean(fake.Devices[0]);
 
-        // And without anybody who waits for a result.
-        device = RunDevice(host, instance);
-        Submit(device, Thing.Make(device, "thing"));
-        device.Destroy();
-        fake.Devices[1].Finish(1);
-        host.RunNext();
-        AssertClean(fake.Devices[1]);
-
-        // Nobody looks after them any more.
-        int calls = host.Calls;
-        clock.Advance(TimeSpan.FromHours(1));
-        Check.Equal(calls, host.Calls, "Calls of the host an hour later");
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void Drop()
+        {
+            GpuDevice device = RunDevice(host, instance);
+            device.Resources!.WhenFinished(Submit(device), () => hasCome = true);
+        }
     }
 
     private static void LoopRunsWhatIsDue()
@@ -624,33 +636,6 @@ internal static class ResultTests
         Check.True(SynchronizationContext.Current == before, "The thread is as it was.");
     }
 
-    private static GpuInstance Open(ManualHost host, TimeProvider? clock = null, FakeBackend? backend = null) =>
-        new(new GpuInstanceOptions { Backends = [backend ?? new FakeBackend()], Host = host, Clock = clock ?? new ManualClock() });
-
-    private static GpuDevice RunDevice(ManualHost host, GpuInstance instance)
-    {
-        Task<GpuAdapter?> adapter = instance.RequestAdapterAsync();
-        host.Run();
-        return RunDevice(host, adapter.Result!);
-    }
-
-    private static GpuDevice RunDevice(ManualHost host, GpuAdapter adapter)
-    {
-        Task<GpuDevice> device = adapter.RequestDeviceAsync();
-        host.Run();
-        return device.Result;
-    }
-
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void DropThing(GpuDevice device) => Thing.Make(device);
-
-    private static void WaitUntil(Func<bool> isSo, string expectation)
-    {
-        long start = Stopwatch.GetTimestamp();
-        while (!isSo())
-        {
-            Check.True(Stopwatch.GetElapsedTime(start) < TimeSpan.FromSeconds(20), expectation);
-            Thread.Sleep(1);
-        }
-    }
 }

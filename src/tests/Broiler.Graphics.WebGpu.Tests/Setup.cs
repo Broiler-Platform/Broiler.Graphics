@@ -1,5 +1,7 @@
 using System;
+using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Broiler.Graphics.WebGpu.Backends;
 
@@ -12,6 +14,24 @@ internal static class Setup
     public static GpuEventLoop Loop { get; } = new();
 
     public static GpuInstance Open(params FakeBackend[] backends) => new(new GpuInstanceOptions { Backends = backends, Host = Loop });
+
+    /// <summary>One whose host does what the test tells it, on a clock that stands still unless the test turns it.</summary>
+    public static GpuInstance Open(ManualHost host, TimeProvider? clock = null, FakeBackend? backend = null, Action<string>? log = null) =>
+        new(new GpuInstanceOptions { Backends = [backend ?? new FakeBackend()], Host = host, Clock = clock ?? new ManualClock(), Log = log });
+
+    public static GpuDevice RunDevice(ManualHost host, GpuInstance instance)
+    {
+        Task<GpuAdapter?> adapter = instance.RequestAdapterAsync();
+        host.Run();
+        return RunDevice(host, adapter.Result!);
+    }
+
+    public static GpuDevice RunDevice(ManualHost host, GpuAdapter adapter, GpuDeviceDescriptor? descriptor = null)
+    {
+        Task<GpuDevice> device = adapter.RequestDeviceAsync(descriptor);
+        host.Run();
+        return device.Result;
+    }
 
     public static (GpuInstance Instance, GpuDevice Device, FakeDevice Backend) OpenDevice()
     {
@@ -41,10 +61,29 @@ internal static class Setup
         return device.Queue.Submit(stream);
     }
 
+    /// <summary>What goes wrong when something is done, in the words of the device. Null if nothing does.</summary>
+    public static string? ErrorOf(GpuDevice device, Action action, GpuErrorFilter filter = GpuErrorFilter.Validation)
+    {
+        device.PushErrorScope(filter);
+        action();
+        return Loop.Run(device.PopErrorScopeAsync)?.Message;
+    }
+
     public static void CollectGarbage()
     {
         GC.Collect();
         GC.WaitForPendingFinalizers();
+    }
+
+    /// <summary>Waits for something that another thread does.</summary>
+    public static void WaitUntil(Func<bool> isSo, string expectation)
+    {
+        long start = Stopwatch.GetTimestamp();
+        while (!isSo())
+        {
+            Check.True(Stopwatch.GetElapsedTime(start) < TimeSpan.FromSeconds(20), expectation);
+            Thread.Sleep(1);
+        }
     }
 
     /// <summary>Whether a backend got everything back, and was treated as promised.</summary>

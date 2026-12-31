@@ -21,6 +21,8 @@ const enums = {
   GPUBufferBindingType: 'What a shader does with a buffer.',
   GPUCompareFunction: 'When a comparison is passed.',
   GPUCullMode: 'Which side of a triangle is not drawn.',
+  GPUDeviceLostReason: 'Why a device was lost.',
+  GPUErrorFilter: 'The kinds of errors, and which of them an error scope takes.',
   GPUFilterMode: 'How a sampler gets from texels to a value.',
   GPUFrontFace: 'Which side of a triangle is its front, by the order of its corners.',
   GPUIndexFormat: 'How indices lie in a buffer.',

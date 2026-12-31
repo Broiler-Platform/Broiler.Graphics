@@ -64,7 +64,7 @@ public sealed class GpuAdapter
             descriptor.RequiredLimits.ForDevice());
         DeviceResources? resources = _state == State.Valid ? _instance.OpenDevice(_backend, plan, descriptor.Label) : null;
         _state = resources is null ? State.Expired : State.Consumed;
-        return _instance.Results.Return(new GpuDevice(resources, descriptor, plan, Info));
+        return _instance.Results.Return(new GpuDevice(_instance, resources, descriptor, plan, Info));
     }
 
     /// <summary>What keeps this adapter from giving a device with a limit, or null if nothing does.</summary>

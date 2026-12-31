@@ -24,6 +24,7 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
     private readonly PriorityQueue<Action, (ulong Serial, long Order)> _waiting = new();
     private readonly GpuWaiter _waiter = new(backend, results.CallBack);
     private readonly HeldMemory _memory = new();
+    private readonly WeakReference<GpuDevice?> _owner = new(null);
     private ulong _lastSubmission;
     private long _order;
     private bool _isGone;
@@ -36,7 +37,14 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
     private volatile bool _isTimerSet;
     private ITimer? _timer;
 
-    /// <summary>Whether the device has ended: it was destroyed, or nobody has it any more.</summary>
+    /// <summary>The device that these are the books of. They do not hold on to it, so this is null once it was dropped.</summary>
+    public GpuDevice? Owner
+    {
+        get => _owner.TryGetTarget(out GpuDevice? device) ? device : null;
+        set => _owner.SetTarget(value);
+    }
+
+    /// <summary>Whether the device has ended: it was destroyed or lost, or nobody has it any more.</summary>
     public bool IsClosed { get; private set; }
 
     /// <summary>Whether a thread waits for the GPU.</summary>
@@ -71,10 +79,17 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
     }
 
     /// <summary>Hands streams to the GPU. What they name stays until it has finished, whatever becomes of the objects.</summary>
-    /// <returns>The number of the submission.</returns>
+    /// <returns>The number of the submission. If the device has ended, or does so now, this is of no use any more.</returns>
     public ulong Submit(ReadOnlySpan<CommandStream> streams)
     {
         Sweep();
+        if (IsClosed)
+        {
+            foreach (CommandStream stream in streams)
+                Streams.Return(stream);
+            return _lastSubmission;
+        }
+
         _lastSubmission = backend.Submit(streams);
         foreach (CommandStream stream in streams)
         {
@@ -84,7 +99,17 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
         }
 
         LookLater();
+        EndIfLost();
         return _lastSubmission;
+    }
+
+    /// <summary>Asks the backend whether the GPU is lost. If so, the device hears of it, and ends.</summary>
+    /// <returns>Whether the device has ended, now or before.</returns>
+    public bool EndIfLost()
+    {
+        if (!IsClosed && backend.Loss is { } message)
+            Owner?.Lose(GpuDeviceLostReason.Unknown, message);
+        return IsClosed;
     }
 
     /// <summary>Has something done when the GPU has finished a submission, on the thread of the page and in one of the host's calls.</summary>
@@ -94,9 +119,9 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
     /// </remarks>
     public void WhenFinished(ulong serial, Action action)
     {
-        if (_isGone)
+        if (IsClosed)
         {
-            // Then the GPU has finished all of them, and nobody looks after this device any more.
+            // Nobody waits for a GPU that is lost.
             results.Add(action);
             return;
         }
@@ -112,6 +137,7 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
     /// <returns>Whether nothing is left, as with <see cref="Sweep"/>.</returns>
     public bool Look()
     {
+        EndIfLost();
         if (_waiting.Count > 0)
         {
             ulong finished = backend.FinishedSerial;
@@ -171,7 +197,7 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
     public bool Sweep()
     {
         if (_isDropped)
-            Close();
+            Close(isLost: false);
 
         for (Entry? entry = Interlocked.Exchange(ref _dropped, null); entry is not null;)
         {
@@ -205,12 +231,18 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
     }
 
     /// <summary>Ends the device. Everything goes back: now, or when the GPU has finished its last submission.</summary>
-    public void Close()
+    /// <param name="isLost">
+    /// Whether the device was destroyed or lost. Then nobody waits for the GPU any longer. If the device was only dropped, somebody may still
+    /// want to know when the GPU has finished.
+    /// </param>
+    public void Close(bool isLost)
     {
         if (IsClosed)
             return;
 
         IsClosed = true;
+        while (isLost && _waiting.TryDequeue(out Action? action, out _))
+            action();
 
         // The GPU may use a thing through another one, as it does a sampler through its bind group. Only the group has a note of that. As long
         // as the page has the group, it has the sampler as well. But here all of them go at the same time, so all of them wait.
@@ -225,7 +257,7 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
     /// <summary>Ends the device, and returns when everything has gone back. What still waits for the GPU is forgotten.</summary>
     public void CloseAndWait()
     {
-        Close();
+        Close(isLost: false);
         _waiting.Clear();
         while (!Sweep())
             backend.WaitFor(_lastSubmission, Timeout.InfiniteTimeSpan);

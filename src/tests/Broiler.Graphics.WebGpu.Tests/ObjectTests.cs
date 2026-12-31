@@ -81,7 +81,7 @@ internal static class ObjectTests
         backend.IsUnplugged = true;
         GpuDevice device = Device(adapter, new GpuDeviceDescriptor { Label = "gone" });
         Check.True(!device.IsValid && device.Queue is not null, "The device is there, and lost.");
-        Check.Equal("The device \"gone\" is lost.", Thing.Make(device).Problem, "What is wrong with a thing on it");
+        Check.Equal((false, "The device \"gone\" is lost."), (Thing.Make(device).IsValid, device.FindProblem(device)), "Whether there are things on it, and what is wrong with it");
         device.Destroy();
 
         // It does not come back, even if the backend does.
@@ -109,18 +109,18 @@ internal static class ObjectTests
         {
             var other = Device(Request(instance));
             Thing stranger = Thing.Make(other, "stranger");
-            Thing invalid = Thing.Make(device, "a", parts: stranger);
-            Thing next = Thing.Make(device, "b", parts: [Thing.Make(device, "fine"), invalid]);
-            Thing last = Thing.Make(device, "c", parts: next);
+            Thing invalid = Thing.Make(device, "a", parts: stranger), next = stranger, last = stranger;
+            Check.Equal("The thing \"b\" could not be created. The thing \"a\" is invalid.",
+                ErrorOf(device, () => next = Thing.Make(device, "b", parts: [Thing.Make(device, "fine"), invalid])), "What is wrong with b");
+            Check.Equal("The thing \"c\" could not be created. The thing \"b\" is invalid.",
+                ErrorOf(device, () => last = Thing.Make(device, "c", parts: next)), "What is wrong with c");
             Check.Equal((false, false, false), (invalid.IsValid, next.IsValid, last.IsValid), "Whether they are valid");
-            Check.Equal("The thing \"a\" is invalid.", next.Problem, "What is wrong with b");
-            Check.Equal("The thing \"b\" is invalid.", last.Problem, "What is wrong with c");
 
             // Nothing that is done to them makes them valid.
             stranger.Destroy();
             invalid.Label = "other";
             invalid.Destroy();
-            Check.True(!invalid.IsValid && Thing.Make(device, parts: invalid).Problem == "The thing \"other\" is invalid.", "It stays invalid.");
+            Check.Equal((false, "The thing \"other\" is invalid."), (invalid.IsValid, invalid.FindProblem(device)), "Whether it is valid now, and what is wrong with it");
             Check.Equal(1, backend.Alive, "Things that the backend has: only the one that is fine");
         }
     }
@@ -131,7 +131,8 @@ internal static class ObjectTests
         using (instance)
         {
             GpuDevice other = Device(Request(instance));
-            Check.Equal("The thing \"mine\" belongs to another device.", Thing.Make(other, parts: Thing.Make(device, "mine")).Problem, "What is wrong with a thing");
+            Check.Equal("The thing without a label could not be created. The thing \"mine\" belongs to another device.",
+                ErrorOf(other, () => Thing.Make(other, parts: Thing.Make(device, "mine"))), "What is wrong with a thing");
             Check.Equal("The queue without a label belongs to another device.", device.Queue.FindProblem(other), "What is wrong with a queue");
             Check.Equal(null, device.Queue.FindProblem(device), "What is wrong with the queue on its own device");
         }

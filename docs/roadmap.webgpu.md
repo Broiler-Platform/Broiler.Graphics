@@ -1,11 +1,12 @@
 # WebGPU roadmap
 
-**Status, 2026-12-30: proposal, with the first parts built.** There are the projects with the test that
+**Status, 2026-12-31: proposal, with the first parts built.** There are the projects with the test that
 guards them ([WG-C01](roadmap.webgpu.slices.md#wg-c01)), the pinned conformance suite, which both script
 engines load ([WG-Q01](roadmap.webgpu.slices.md#wg-q01)), the object model of the core
 ([WG-C02](roadmap.webgpu.slices.md#wg-c02)), the command streams with the contract for backends
 ([WG-C03](roadmap.webgpu.slices.md#wg-c03)), limits, features and texture formats
-([WG-C04](roadmap.webgpu.slices.md#wg-c04)), and the way by which results reach the host
+([WG-C04](roadmap.webgpu.slices.md#wg-c04)), errors and the loss of a device
+([WG-C05](roadmap.webgpu.slices.md#wg-c05)), and the way by which results reach the host
 ([WG-C14](roadmap.webgpu.slices.md#wg-c14)). Two [decisions](#decisions-to-take) have been taken, on where
 the code lives and on the revision of the specification. The others are open, and no person has reviewed the
 plan. It was drafted with AI assistance, after reading the repositories it names and measuring what it
@@ -325,10 +326,10 @@ engines `transfer()` does it today ([WG-J05](roadmap.webgpu.slices.md#wg-j05)).
 | What happened | What the page sees |
 |---|---|
 | A wrong type, a missing member, a number out of its range | An exception from the call itself |
-| Wrong use of the API | An invalid object, and one error in the innermost matching error scope or in `uncapturederror` |
+| Wrong use of the API | An invalid object, and one error in the innermost matching error scope or in `uncapturederror`. If the page does not handle that, the host's log has it. |
 | No memory | `GPUOutOfMemoryError`, the same way |
 | The driver refused something valid, or our code failed | `GPUInternalError`, the same way, and an entry in the host's log |
-| The device is gone | `device.lost` settles. Later calls do nothing and report nothing, as specified. |
+| The device is gone | `device.lost` settles, and then everything that was waiting for the GPU. Later calls do nothing and report nothing, as specified. Unless the page destroyed the device itself, the host's log has an entry. |
 
 ### A canvas on the screen
 
@@ -634,7 +635,9 @@ The first four help Broiler even if WebGPU is never finished.
     can go on side by side.
 12. **[WG-C14](roadmap.webgpu.slices.md#wg-c14)**: results go back through the host. Done.
 13. **[WG-C05](roadmap.webgpu.slices.md#wg-c05)**: error scopes, uncaptured errors and losing the device.
-    Everything that checks a call reports to them.
+    Done.
+14. **[WG-C06](roadmap.webgpu.slices.md#wg-c06)**: buffers and their mapping states, the first real objects of
+    a device.
 
 ## Work in other repositories
 

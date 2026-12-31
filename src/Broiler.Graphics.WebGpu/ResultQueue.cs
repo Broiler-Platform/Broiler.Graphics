@@ -39,11 +39,17 @@ internal sealed class ResultQueue(IGpuHost host, Action look)
         }
         else if (!mayNeverCome)
         {
-            _expected.Add(result);
-            host.ExpectedResultsChanged(+1);
+            Expect(result);
         }
 
         return result;
+    }
+
+    /// <summary>Has the host wait for a result. For one that might never come, this is called when it is certain that it does, and before it is there.</summary>
+    public void Expect(PendingResult result)
+    {
+        _expected.Add(result);
+        host.ExpectedResultsChanged(+1);
     }
 
     /// <summary>A result that is known already. It is there at once only if the host is gone.</summary>

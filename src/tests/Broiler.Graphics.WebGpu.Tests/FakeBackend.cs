@@ -117,11 +117,40 @@ internal sealed class FakeDevice : IGpuBackendDevice
     /// <summary>Something that happens just when somebody asks how far the GPU is.</summary>
     public Action? WhenAsked { get; set; }
 
+    /// <summary>What has happened if the GPU is lost.</summary>
+    public string? Loss { get; private set; }
+
+    string? IGpuBackendDevice.Loss
+    {
+        get
+        {
+            Watch(!IsDisposed, "It was asked whether the GPU is lost after it had gone back.");
+            return Loss;
+        }
+    }
+
+    /// <summary>Loses the GPU. All that it was to do counts as finished, and so does everything after that.</summary>
+    public void Lose(string message)
+    {
+        Loss = message;
+        Finish(ulong.MaxValue);
+    }
+
     /// <summary>How many other threads are waiting for the GPU right now.</summary>
     public int WaitingThreads { get; private set; }
 
     /// <summary>All other threads that have ever waited for the GPU.</summary>
     public HashSet<Thread> Waiters { get; } = [];
+
+    /// <summary>The number of the last submission that the GPU has finished.</summary>
+    public ulong Finished
+    {
+        get
+        {
+            lock (_progress)
+                return _finished;
+        }
+    }
 
     /// <summary>Lets the GPU finish everything up to a submission.</summary>
     public void Finish(ulong serial)

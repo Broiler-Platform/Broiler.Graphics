@@ -7,11 +7,10 @@ namespace Broiler.Graphics.WebGpu.Tests;
 /// <summary>A kind of object for tests: made from any others, and with anything of the backend behind it.</summary>
 internal sealed class Thing : GpuResource
 {
-    private Thing(GpuDevice device, string label, IDisposable? backend, long bytes, string? problem)
-        : base(device, label, backend, bytes) => Problem = problem;
-
-    /// <summary>Why it could not be made.</summary>
-    public string? Problem { get; }
+    private Thing(GpuDevice device, string label, IDisposable? backend, long bytes)
+        : base(device, label, backend, bytes)
+    {
+    }
 
     private protected override string Kind => "thing";
 
@@ -24,10 +23,8 @@ internal sealed class Thing : GpuResource
         GpuDevice device, string label, TPlan plan, Func<IGpuBackendDevice, TPlan, string, Created<T>> create, long bytes = 0, params GpuObject[] parts)
         where T : class, IDisposable
     {
-        string? problem = parts.Select(part => part.FindProblem(device)).FirstOrDefault(static problem => problem is not null)
-            ?? device.FindProblem(device);
-        Created<T> created = problem is null ? device.Resources!.Create(plan, label, create) : default;
-        return new Thing(device, label, created.Thing, bytes, problem ?? created.Failure?.Message);
+        string? problem = parts.Select(part => part.FindProblem(device)).FirstOrDefault(static problem => problem is not null);
+        return new Thing(device, label, device.Create("thing", label, problem, plan, create), bytes);
     }
 
     public void Destroy() => DestroyResource();

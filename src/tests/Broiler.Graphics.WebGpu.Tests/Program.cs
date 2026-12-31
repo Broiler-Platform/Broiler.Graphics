@@ -15,6 +15,8 @@ internal static class Program
         CommandStreamTests.Register(tests);
         BackendContractTests.Register(tests);
         ResultTests.Register(tests);
+        ErrorTests.Register(tests);
+        LifetimeTests.Register(tests);
 
         int failures = 0;
         string current = "";

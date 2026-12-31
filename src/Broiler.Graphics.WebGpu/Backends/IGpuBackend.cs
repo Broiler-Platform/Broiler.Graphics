@@ -66,6 +66,15 @@ public interface IGpuBackendDevice : IDisposable
     /// <remarks>Once the GPU is lost, all of them count as finished.</remarks>
     ulong FinishedSerial { get; }
 
+    /// <summary>What has happened if the GPU is lost. Null as long as it is not.</summary>
+    /// <remarks>
+    /// <para>The page gets to read this, so it must not tell which graphics card or driver there is.</para>
+    /// <para>A driver may tell of a loss in any call, also in one of the thread that waits. The backend remembers it until the core asks for
+    /// it here. That is after each submission, when something could not be created, and when the core looks what the GPU has finished. Until
+    /// then the core may still create and submit things. That does nothing any more, and it does not matter what is answered.</para>
+    /// </remarks>
+    string? Loss { get; }
+
     /// <summary>Waits until the GPU has finished a submission.</summary>
     /// <returns>Whether it has. If not, the time was up.</returns>
     bool WaitFor(ulong serial, TimeSpan timeout);

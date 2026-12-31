@@ -108,6 +108,21 @@ public enum GpuCullMode
     Back, // back
 }
 
+/// <summary>Why a device was lost.</summary>
+public enum GpuDeviceLostReason
+{
+    Unknown, // unknown
+    Destroyed, // destroyed
+}
+
+/// <summary>The kinds of errors, and which of them an error scope takes.</summary>
+public enum GpuErrorFilter
+{
+    Validation, // validation
+    OutOfMemory, // out-of-memory
+    Internal, // internal
+}
+
 /// <summary>How a sampler gets from texels to a value.</summary>
 public enum GpuFilterMode
 {
