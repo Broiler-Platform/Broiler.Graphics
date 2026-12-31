@@ -77,7 +77,7 @@ public sealed class WebGLDevice : IDisposable
         device = null;
         if (options.ShaderTrust != WebGLShaderTrust.HostAuthored)
         {
-            diagnostic = "WebGL is not ready for untrusted content: a page could still use up all memory or keep the graphics card busy forever, " +
+            diagnostic = "WebGL is not ready for untrusted content: a page could still keep the graphics card busy forever, " +
                 "and nobody has reviewed the layer yet. If the host itself wrote every script and every shader, it can say so with WebGLShaderTrust.HostAuthored.";
             return false;
         }

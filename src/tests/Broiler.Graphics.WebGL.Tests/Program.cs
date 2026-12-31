@@ -22,6 +22,7 @@ internal static class Program
         OperationTests.Register(tests);
         DrawingTests.Register(tests);
         TextureTests.Register(tests);
+        MemoryTests.Register(tests);
         ObjectTests.Register(tests);
         BudgetTests.Register(tests);
         SurfaceTests.Register(tests);

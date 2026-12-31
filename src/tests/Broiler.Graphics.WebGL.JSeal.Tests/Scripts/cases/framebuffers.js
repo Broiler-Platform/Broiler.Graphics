@@ -54,6 +54,64 @@ Object.assign(cases, {
     return [pixel(gl, 0, 0).join(), pixel(gl, 7, 7).join(), show(gl.getParameter(gl.COLOR_WRITEMASK)), gl.getParameter(gl.DEPTH_WRITEMASK), gl.getParameter(gl.STENCIL_WRITEMASK), gl.isEnabled(gl.SCISSOR_TEST), show(gl.getParameter(gl.COLOR_CLEAR_VALUE)), error(gl)];
   },
 
+  // And it must be the same for the driver afterwards.
+  "renderbufferStorage: masks and boxes still work": function (gl) {
+    var at = gl.getUniformLocation(ready(gl), "colour"), own = texture(gl, 8, 8), result = [];
+    var store = function () { renderbuffer(gl, gl.RGBA4); renderbuffer(gl, gl.DEPTH_STENCIL); };
+    var draw = function (red, depth) { gl.uniform4f(at, red, 0, 0, 1); gl.depthRange(depth, depth); gl.drawArrays(gl.TRIANGLES, 0, 3); };
+    gl.colorMask(false, true, true, true);
+    store();
+    draw(1, 0);
+    result.push("without red " + pixel(gl, 3, 3).join());
+    gl.colorMask(true, true, true, true);
+
+    // The first draw does not write its depth, so the second one is not behind it.
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    store();
+    draw(0.2, 0.3);
+    draw(0.4, 0.6);
+    result.push("without depth " + pixel(gl, 3, 3).join());
+    gl.disable(gl.DEPTH_TEST);
+
+    // The front may write the lower bits only. Without that, 0x33 would be 0xFF.
+    gl.enable(gl.STENCIL_TEST);
+    gl.stencilMask(0x33);
+    store();
+    gl.stencilFunc(gl.ALWAYS, 0xFF, 0xFF);
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+    draw(0.6, 0);
+    gl.stencilFunc(gl.EQUAL, 0x33, 0xFF);
+    draw(0.8, 0);
+    result.push("with some of the stencil " + pixel(gl, 3, 3).join());
+    gl.frontFace(gl.CW);
+    gl.clear(gl.STENCIL_BUFFER_BIT);
+    store();
+    gl.stencilFunc(gl.ALWAYS, 0xFF, 0xFF);
+    draw(0.2, 0);
+    gl.stencilFunc(gl.EQUAL, 0x33, 0xFF);
+    draw(1, 0);
+    result.push("on the back " + pixel(gl, 3, 3).join());
+    gl.disable(gl.STENCIL_TEST);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(0, 0, 2, 2);
+    store();
+    draw(0, 0);
+    return result.concat("in a box " + pixel(gl, 1, 1).join() + " " + pixel(gl, 3, 3).join(), error(gl));
+  },
+  "deleteRenderbuffer: from every place": function (gl) {
+    var frame = framebuffer(gl), read = function () {
+      return [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT, gl.STENCIL_ATTACHMENT, gl.DEPTH_STENCIL_ATTACHMENT].map(function (place) { return gl.getFramebufferAttachmentParameter(gl.FRAMEBUFFER, place, gl.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE); }).join() + " " + status(gl);
+    };
+    return [["COLOR_ATTACHMENT0", "RGBA4"], ["DEPTH_ATTACHMENT", "DEPTH_COMPONENT16"], ["STENCIL_ATTACHMENT", "STENCIL_INDEX8"], ["DEPTH_STENCIL_ATTACHMENT", "DEPTH_STENCIL"]].map(function (it) {
+      var own = renderbuffer(gl, gl[it[1]]), before;
+      attach(gl, gl[it[0]], own);
+      before = read();
+      gl.deleteRenderbuffer(own);
+      return it[0] + " " + before + ", then " + read();
+    }).concat(gl.getParameter(gl.FRAMEBUFFER_BINDING) === frame, error(gl));
+  },
+
   // ---- attachments -------------------------------------------------------------------------------------------
 
   "framebufferTexture2D: what is wrong": function (gl) {

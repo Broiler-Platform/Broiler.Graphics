@@ -33,8 +33,8 @@
     <EmbeddedResource Include="Scripts\cases\*" LogicalName="cases/%(Filename)%(Extension)" />
     <EmbeddedResource Include="Scripts\random.js" LogicalName="random.js" />
     <EmbeddedResource Include="Scripts\interface.json" LogicalName="interface.json" />
-    <EmbeddedResource Include="Scripts\triangle.png" LogicalName="triangle.png" />
-    <EmbeddedResource Include="..\..\demos\Broiler.Graphics.WebGL.Demo\triangle.js" LogicalName="triangle.js" />
+    <EmbeddedResource Include="Scripts\*.png" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\..\demos\Broiler.Graphics.WebGL.Demo\*.js" LogicalName="%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\..\..\docs\webgl\operations.md" LogicalName="operations.md" />
   </ItemGroup>
 

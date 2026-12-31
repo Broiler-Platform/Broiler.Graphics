@@ -57,6 +57,7 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
         _budget = budget;
         Attributes = attributes with { Antialias = attributes.Antialias && device.Limits.Samples > 0 };
         _surface = new WebGLSurface(this);
+        LastUse = WebGLDevice.NextUse();
     }
 
     /// <summary>
@@ -186,6 +187,7 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
 
         lock (_ownership)
         {
+            WaitForBorrower();
             if (_currentThread != 0 && _currentThread != Environment.CurrentManagedThreadId)
                 throw InUseElsewhere();
 
@@ -196,24 +198,43 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
         _device.Remove(this);
     }
 
-    /// <summary>Shows the picture to somebody who paints it, the top row first.</summary>
-    internal bool TryPresent(Span<byte> rgba, int stride)
+    /// <summary>
+    /// Shows the picture to somebody who paints it, the top row first. That can be another thread than the one
+    /// that runs the script.
+    /// </summary>
+    internal bool TryPresent(int width, int height, Span<byte> rgba, int stride)
     {
-        // The one who paints may be another thread than the one that runs the script.
-        if (IsContextLost || (_currentThread != 0 && _currentThread != Environment.CurrentManagedThreadId))
+        ArgumentOutOfRangeException.ThrowIfNegative(width);
+        ArgumentOutOfRangeException.ThrowIfNegative(height);
+        long rowLength = (long)width * BytesPerPixel;
+        if (stride < rowLength || stride % BytesPerPixel != 0 || ((height - 1L) * stride) + rowLength > rgba.Length)
+            throw new ArgumentException($"{height} rows of {width} pixels do not fit.", nameof(rgba));
+        if (!TryBorrow(out bool wasCurrent))
             return false;
 
-        using WebGLTurn turn = WebGLTurn.Enter();
-        if (!Begin())
-            return false;
+        try
+        {
+            using WebGLTurn turn = WebGLTurn.Enter();
+            if (!Begin())
+                return false;
 
-        long rowLength = (long)_drawingBuffer.Width * BytesPerPixel;
-        if (stride < rowLength || stride % BytesPerPixel != 0 || ((_drawingBuffer.Height - 1L) * stride) + rowLength > rgba.Length)
-            throw new ArgumentException($"A picture of {_drawingBuffer.Width}x{_drawingBuffer.Height} pixels does not fit.", nameof(rgba));
+            bool isRightSize = (width, height) == (_drawingBuffer.Width, _drawingBuffer.Height);
+            if (isRightSize)
+            {
+                ReadDrawingBuffer(rgba, stride);
+                _wasPresented = true;
+                _surface.Taken();
+            }
 
-        ReadDrawingBuffer(rgba, stride);
-        _wasPresented = true;
-        return true;
+            // The turn may go on, and a script on another thread may need the context now.
+            if (!wasCurrent)
+                Release();
+            return isRightSize;
+        }
+        finally
+        {
+            EndBorrowing();
+        }
     }
 
     /// <summary>What a context needs before a page can use it, at first and after it was restored.</summary>

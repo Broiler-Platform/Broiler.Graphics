@@ -116,6 +116,14 @@
    null,
    "ok"
   ],
+  "deleteBuffer: only the one that it was asked for": [
+   "true true true",
+   "true false true",
+   null,
+   "false true false",
+   null,
+   "ok"
+  ],
   "deleteBuffer: one that a vertex attribute reads from": [
    null,
    true,
@@ -147,6 +155,20 @@
    false,
    true,
    true,
+   "ok"
+  ],
+  "deleteTexture: one that is attached to the framebuffer that is bound": [
+   "complete 5890,5890",
+   "complete 5890,0",
+   "missing 0,0",
+   "complete 5890,0",
+   "missing 0,0",
+   "ok"
+  ],
+  "deleteTexture: only the one that it was asked for": [
+   "true true, true true",
+   "false true, true true",
+   "false true, true false",
    "ok"
   ],
   "deleteTexture: one that is bound to several units": [

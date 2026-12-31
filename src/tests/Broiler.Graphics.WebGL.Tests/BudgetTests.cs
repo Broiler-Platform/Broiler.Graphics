@@ -17,6 +17,7 @@ internal static class BudgetTests
     public static void Register(List<(string Name, Action Body)> tests)
     {
         WebGLDevices.Add(tests, "budget: counts what the page has asked for", Counts);
+        WebGLDevices.Add(tests, "budget: exactly enough is enough", ExactlyEnough);
         WebGLDevices.Add(tests, "budget: too much is an error, and nothing changes", TooMuch);
         WebGLDevices.Add(tests, "budget: a framebuffer keeps the memory of what is deleted", Held);
         WebGLDevices.Add(tests, "budget: what is forgotten makes room", MakesRoom);
@@ -55,6 +56,8 @@ internal static class BudgetTests
         Expect(Pixels * 4, "a texture");
         gl.GenerateMipmap(GL_TEXTURE_2D);
         Expect(((Pixels * 4) - 1) / 3 * 4, "with its smaller versions");
+        gl.GenerateMipmap(GL_TEXTURE_2D);
+        Expect(((Pixels * 4) - 1) / 3 * 4, "with new smaller versions");
         gl.TexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, Side, Side, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE);
         Expect(Pixels + ((Pixels - 1) / 3 * 4), "with less on the first level");
         gl.CopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 0, 0, 10, 10, 0);
@@ -83,6 +86,29 @@ internal static class BudgetTests
         Check.Errors(gl);
 
         void Expect(long bytes, string what) => Check.Equal(before + bytes, gl.BytesInUse, $"memory for {what}");
+    }
+
+    private static void ExactlyEnough(WebGLDevice real)
+    {
+        // A drawing buffer of 512 bytes, and a buffer
+        StandInDriver.Before(real, out WebGLDevice device, new WebGLDeviceOptions { ShaderTrust = WebGLShaderTrust.HostAuthored, MaxBytesPerContext = 1000 });
+        using (device)
+        using (WebGLContext gl = device.CreateContext())
+            Expect(gl, 488);
+        var budget = new WebGLBudget(maxBytes: 2000, maxContexts: 1);
+        Check.That(real.TryCreateContext(new WebGLContextAttributes { Antialias = false }, 8, 8, out WebGLContext? own, out string diagnostic, budget), diagnostic);
+        using (own)
+            Expect(own!, 1488);
+
+        static void Expect(WebGLContext gl, int left)
+        {
+            using WebGLTurn turn = WebGLTurn.Enter();
+            gl.BindBuffer(GL_ARRAY_BUFFER, gl.CreateBuffer());
+            gl.BufferData(GL_ARRAY_BUFFER, left + 1, GL_STATIC_DRAW);
+            Check.Errors(gl, GL_OUT_OF_MEMORY);
+            gl.BufferData(GL_ARRAY_BUFFER, left, GL_STATIC_DRAW);
+            Check.Errors(gl);
+        }
     }
 
     private static void TooMuch(WebGLDevice real)
@@ -270,6 +296,7 @@ internal static class BudgetTests
     {
         var budget = new WebGLBudget(maxBytes: long.MaxValue, maxContexts: 2);
         var lost = new List<string>();
+        var messages = new List<string>();
         WebGLContext first = Create("first"), second = Create("second");
         try
         {
@@ -279,6 +306,7 @@ internal static class BudgetTests
             try
             {
                 Check.Equal("second", string.Join(", ", lost), "contexts that are lost");
+                Check.Equal("CONTEXT_LOST_WEBGL: WebGL: There are too many contexts, and this one was not used for the longest time.", string.Join(" | ", messages), "messages");
                 Check.That(second.IsContextLost && !first.IsContextLost && !third.IsContextLost, "only the one that was not used for the longest time");
                 using (WebGLTurn.Enter())
                     Check.Errors(second, 0x9242);
@@ -302,6 +330,7 @@ internal static class BudgetTests
         {
             Check.That(device.TryCreateContext(new WebGLContextAttributes(), 8, 8, out WebGLContext? gl, out string diagnostic, budget), diagnostic);
             gl!.Lost += () => lost.Add(name);
+            gl.ErrorRecorded += messages.Add;
             return gl;
         }
     }
@@ -340,6 +369,11 @@ internal static class BudgetTests
         {
             Check.That(failure is null, $"no failure, and not {failure}");
             Check.That(isCreated && !first!.IsContextLost && !second!.IsContextLost, "two contexts for a while");
+
+            // The next one takes the place of both.
+            Check.That(device.TryCreateContext(new WebGLContextAttributes(), 8, 8, out WebGLContext? third, out diagnostic, budget), diagnostic);
+            using (third)
+                Check.Equal((true, true, false), (first!.IsContextLost, second!.IsContextLost, third!.IsContextLost), "contexts that are lost");
         }
     }
 }

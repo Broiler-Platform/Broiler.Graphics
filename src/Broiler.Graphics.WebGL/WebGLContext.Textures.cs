@@ -232,6 +232,12 @@ public sealed partial class WebGLContext
         const string Operation = "texImage2D";
         if (!Begin() || !TryGetSide(target, Operation, out WebGLTexture? texture, out int side) || !IsLevel(target, level, Operation))
             return;
+        if (TextureFormat.Find(internalFormat, type: 0, _extensions) is not null)
+        {
+            Fail(GL_INVALID_OPERATION, Operation, "Compressed images need compressedTexImage2D.");
+            return;
+        }
+
         if (!TextureFormat.IsFormat(internalFormat, _extensions))
         {
             Fail(GL_INVALID_VALUE, Operation, "There is no such internal format.");
@@ -296,12 +302,12 @@ public sealed partial class WebGLContext
         const string Operation = "compressedTexImage2D";
         if (!Begin() || !TryGetSide(target, Operation, out WebGLTexture? texture, out int side) || !IsCompressedFormat(internalFormat, Operation, out TextureFormat? format) ||
             !IsLevel(target, level, Operation) || !IsImage(target, level, width, height, border, Operation) || !IsSquare(target, width, height, Operation) ||
-            !HasLevels(level, width, height, Operation))
+            (width > 0 && height > 0 && !HasLevels(level, width, height, Operation)))
         {
             return;
         }
 
-        // The first level consists of whole blocks. Smaller ones can be one or two texels wide or high.
+        // The first level consists of whole blocks. Smaller ones can also have no texels, one or two in a row.
         if (!IsWhole(width) || !IsWhole(height))
         {
             Fail(GL_INVALID_OPERATION, Operation, "The width or the height is no multiple of 4.");
@@ -533,7 +539,13 @@ public sealed partial class WebGLContext
         try
         {
             if (block is not null)
-                MemoryMarshal.Cast<byte, uint>(block.AsSpan(0, step * rowLength / 4 * 4)).Fill(format.Bits.Stencil > 0 ? 0xFFFFFF00 : uint.MaxValue);
+            {
+                Span<byte> depths = block.AsSpan(0, step * rowLength);
+                depths.Fill(byte.MaxValue);
+                if (format.Bits.Stencil > 0)
+                    MemoryMarshal.Cast<byte, uint>(depths).Fill(0xFFFFFF00);
+            }
+
             for (int row = 0; row < height; row += step)
             {
                 int count = Math.Min(step, height - row);

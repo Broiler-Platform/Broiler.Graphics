@@ -13,6 +13,11 @@ internal sealed record WebGLLimits
     /// </summary>
     private const int MostVertexAttributes = 32;
 
+    /// <summary>
+    /// The core reserves memory for some rows of an image at a time. No driver is known to have longer ones.
+    /// </summary>
+    private const int LongestSide = 1 << 15;
+
     /// <summary>More than this many samples cost a lot and show little. Browsers use four, too.</summary>
     private const int MostSamples = 4;
 
@@ -82,9 +87,9 @@ internal sealed record WebGLLimits
         return new WebGLLimits
         {
             VertexAttributes = vertexAttributes,
-            TextureSide = Ask(GL_MAX_TEXTURE_SIZE),
-            CubeMapSide = Ask(GL_MAX_CUBE_MAP_TEXTURE_SIZE),
-            RenderbufferSide = Ask(GL_MAX_RENDERBUFFER_SIZE),
+            TextureSide = Math.Min(Ask(GL_MAX_TEXTURE_SIZE), LongestSide),
+            CubeMapSide = Math.Min(Ask(GL_MAX_CUBE_MAP_TEXTURE_SIZE), LongestSide),
+            RenderbufferSide = Math.Min(Ask(GL_MAX_RENDERBUFFER_SIZE), LongestSide),
             Viewport = viewport,
             Samples = Math.Min(Ask(GL_MAX_SAMPLES), MostSamples),
             LineWidths = lineWidths,

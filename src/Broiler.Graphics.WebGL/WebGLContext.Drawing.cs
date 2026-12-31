@@ -152,7 +152,7 @@ public sealed partial class WebGLContext
         if (!HasCompleteFramebuffer(operation))
             return false;
         if (_state.Has(Capability.StencilTest) && HasStencil && !IsStencilAlike())
-            Fail(GL_INVALID_OPERATION, operation, "The front and the back need the same reference value and masks for the stencil test (6.14).");
+            Fail(GL_INVALID_OPERATION, operation, "The front and the back need the same reference value and masks for the stencil test (6.12).");
         else if (program.HasSamplerConflict())
             Fail(GL_INVALID_OPERATION, operation, "Samplers of different types read from the same texture unit.");
         else if (DrawsIntoOwnTexture(program))

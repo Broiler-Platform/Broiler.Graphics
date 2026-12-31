@@ -1,6 +1,17 @@
 {
  "chromium": "159.0.8154.112",
  "answers": {
+  "drawElements: a texture that is not complete, and others that are": [
+   "no textures 0,0,0,255 ok",
+   "repeated 0,255,255,255 ok",
+   "another texture has changed 0,255,255,255 ok",
+   "complete now 255,255,255,255 ok",
+   true,
+   null,
+   "the other one 51,255,255,255 ok",
+   "one less 51,0,255,255 ok",
+   true
+  ],
   "activeTexture: chooses a unit": [
    33991,
    true,

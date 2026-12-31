@@ -1,6 +1,47 @@
 // Textures (M3-6).
 
 Object.assign(cases, {
+  // While it draws, the layer puts a black texture where one is not complete. Nothing may be left of that.
+  "drawElements: a texture that is not complete, and others that are": function (gl) {
+    var it = program(gl, null, "precision mediump float; uniform sampler2D first, second; uniform samplerCube sides; void main() { gl_FragColor = vec4(texture2D(first, vec2(0.5)).r, texture2D(second, vec2(0.5)).g, textureCube(sides, vec3(1.0, 0.0, 0.0)).b, 1.0); }");
+    var white = function (count) { var list = new Uint8Array(count * 4); for (var i = 0; i < list.length; i++) list[i] = 255; return list; }, result = [];
+    gl.useProgram(it);
+    ["first", "second", "sides"].forEach(function (name, i) { gl.uniform1i(gl.getUniformLocation(it, name), i + 1); });
+    triangle(gl, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint8Array([0, 1, 2]), gl.STATIC_DRAW);
+    var draw = function (label) { gl.clear(gl.COLOR_BUFFER_BIT); gl.drawElements(gl.TRIANGLES, 3, gl.UNSIGNED_BYTE, 0); result.push(label + " " + pixel(gl, 3, 3).join() + " " + error(gl)); };
+    draw("no textures");
+
+    // Three texels wide, repeated: complete in OpenGL ES 3.0, and not in WebGL 1.
+    gl.activeTexture(gl.TEXTURE1);
+    var own = texture(gl, 3, 1, gl.RGBA, gl.UNSIGNED_BYTE, white(3));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.activeTexture(gl.TEXTURE2);
+    var other = texture(gl, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, white(1));
+    gl.activeTexture(gl.TEXTURE3);
+    cube(gl, 1);
+    gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, white(1));
+    gl.activeTexture(gl.TEXTURE0);
+    var free = texture(gl, 1, 1);
+    draw("repeated");
+
+    // The active unit is still the first one, for the page and for the driver.
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([51, 102, 153, 255]));
+    draw("another texture has changed");
+    gl.activeTexture(gl.TEXTURE1);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    draw("complete now");
+    result.push(gl.getParameter(gl.TEXTURE_BINDING_2D) === own, gl.getParameter(gl.TEXTURE_BINDING_CUBE_MAP));
+    gl.bindTexture(gl.TEXTURE_2D, free);
+    draw("the other one");
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    draw("one less");
+    return result.concat(other !== own);
+  },
   "activeTexture: chooses a unit": function (gl) {
     var first = texture(gl), second;
     gl.activeTexture(gl.TEXTURE0 + 7);

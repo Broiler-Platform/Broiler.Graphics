@@ -23,7 +23,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Update="triangle.js" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="*.js" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

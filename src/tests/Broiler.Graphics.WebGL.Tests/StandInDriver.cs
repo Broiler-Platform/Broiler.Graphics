@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
+using Broiler.Native.OpenGLES;
+using static Broiler.Native.OpenGLES.GlesConstants;
 
 namespace Broiler.Graphics.WebGL.Tests;
 
@@ -19,6 +21,9 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
     /// <summary>The functions that stand in for those of the driver. Nobody else keeps them alive.</summary>
     private readonly List<Delegate> _functions = [];
 
+    /// <summary>The real commands, for work of its own.</summary>
+    private GlesFunctions? _commands;
+
     private int _created;
     private uint _error;
 
@@ -27,6 +32,9 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void RenderbufferStorage(uint target, uint format, int width, int height);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void RenderbufferStorageMultisample(uint target, int samples, uint format, int width, int height);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void TexImage2D(uint target, int level, int internalFormat, int width, int height, int border, uint format, uint type, nint pixels);
@@ -39,6 +47,9 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void ColorMask(byte red, byte green, byte blue, byte alpha);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void DrawElements(uint mode, int count, uint type, nint indices);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void DrawArrays(uint mode, int first, int count);
@@ -61,6 +72,12 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
     /// <summary>Whether there is no memory left for buffers, renderbuffers and textures.</summary>
     public bool IsOutOfMemory { get; set; }
 
+    /// <summary>
+    /// Whether new memory holds something, as if another program had used it before. Most drivers clear it, or it
+    /// is empty by chance.
+    /// </summary>
+    public bool LeavesDirt { get; set; }
+
     /// <summary>How many pixels a renderbuffer can have. One with more is too much for the memory.</summary>
     public long MostPixels { get; set; } = long.MaxValue;
 
@@ -72,6 +89,9 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
 
     /// <summary>Whether it leaves out every pixel, as after a reset of the graphics card.</summary>
     public bool ReadsNothing { get; set; }
+
+    /// <summary>What happens while somebody reads pixels, before the driver has them.</summary>
+    public Action? WhileReading { get; set; }
 
     /// <summary>The highest viewport that it admits to, or 0 for the real one.</summary>
     public int ViewportHeight { get; init; }
@@ -165,14 +185,33 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
             "glRenderbufferStorage" => Replace<RenderbufferStorage>(address, command => (target, format, width, height) =>
             {
                 if (IsOutOfMemory || (long)width * height > MostPixels)
+                {
                     _error = OutOfMemory;
-                else
-                    command(target, format, width, height);
+                    return;
+                }
+
+                command(target, format, width, height);
+                if (LeavesDirt)
+                    SoilRenderbuffer(format);
+            }),
+            "glRenderbufferStorageMultisample" => Replace<RenderbufferStorageMultisample>(address, command => (target, samples, format, width, height) =>
+            {
+                if (IsOutOfMemory || (long)width * height > MostPixels)
+                {
+                    _error = OutOfMemory;
+                    return;
+                }
+
+                command(target, samples, format, width, height);
+                if (LeavesDirt)
+                    SoilRenderbuffer(format);
             }),
             "glTexImage2D" => Replace<TexImage2D>(address, command => (target, level, internalFormat, width, height, border, format, type, pixels) =>
             {
                 if (IsOutOfMemory)
                     _error = OutOfMemory;
+                else if (LeavesDirt && pixels == 0)
+                    Soil(16L * (width + 1) * height, dirt => command(target, level, internalFormat, width, height, border, format, type, dirt));
                 else
                     command(target, level, internalFormat, width, height, border, format, type, pixels);
             }),
@@ -180,6 +219,8 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
             {
                 if (IsOutOfMemory)
                     _error = OutOfMemory;
+                else if (LeavesDirt && data == 0)
+                    Soil(size, dirt => command(target, size, dirt, usage));
                 else
                     command(target, size, data, usage);
             }),
@@ -192,6 +233,11 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
             {
                 Commands.Add($"mask {red}{green}{blue}{alpha}");
                 command(red, green, blue, alpha);
+            }),
+            "glDrawElements" => Replace<DrawElements>(address, command => (mode, count, type, indices) =>
+            {
+                Commands.Add($"draw {count} indices");
+                command(mode, count, type, indices);
             }),
             "glDrawArrays" => Replace<DrawArrays>(address, command => (mode, first, count) =>
             {
@@ -206,16 +252,54 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
             }),
             "glReadPixels" => Replace<ReadPixels>(address, command => (x, y, width, height, format, type, pixels) =>
             {
+                WhileReading?.Invoke();
                 if (!ReadsNothing)
                     command(x, y, width, height, format, type, pixels);
             }),
             "glReadnPixels" => Replace<ReadnPixels>(address, command => (x, y, width, height, format, type, length, pixels) =>
             {
+                WhileReading?.Invoke();
                 if (!ReadsNothing)
                     command(x, y, width, height, format, type, length, pixels);
             }),
             _ => address,
         };
+    }
+
+    /// <summary>Hands out memory that is full of something.</summary>
+    private static void Soil(long size, Action<nint> use)
+    {
+        nint dirt = Marshal.AllocHGlobal((nint)Math.Max(size, 1));
+        try
+        {
+            for (int i = 0; i < size; i++)
+                Marshal.WriteByte(dirt, i, 0xAB);
+            use(dirt);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(dirt);
+        }
+    }
+
+    /// <summary>Puts something into the renderbuffer that is bound.</summary>
+    private void SoilRenderbuffer(uint format)
+    {
+        GlesFunctions gl = _commands ??= GlesFunctions.LoadCurrentContext(real!.GetProcAddress);
+        Span<int> renderbuffer = [0], bound = [0];
+        gl.GetIntegerv(GL_RENDERBUFFER_BINDING, renderbuffer);
+        gl.GetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, bound);
+        Span<uint> framebuffer = [0];
+        gl.GenFramebuffers(framebuffer);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, framebuffer[0]);
+        bool isDepth = format is GL_DEPTH_COMPONENT16 or GL_DEPTH_COMPONENT24 or GL_DEPTH24_STENCIL8;
+        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, !isDepth ? GL_COLOR_ATTACHMENT0 : format == GL_DEPTH24_STENCIL8 ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, (uint)renderbuffer[0]);
+        if (isDepth)
+            gl.ClearBufferfi(GL_DEPTH_STENCIL, 0, 0.1f, 0xAB);
+        else
+            gl.ClearBufferfv(GL_COLOR, 0, [0.7f, 0.7f, 0.7f, 0.7f]);
+        gl.DeleteFramebuffers(framebuffer);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, (uint)bound[0]);
     }
 
     private nint Replace<T>(nint address, Func<T, T> replace) where T : Delegate

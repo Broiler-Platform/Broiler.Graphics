@@ -17,14 +17,23 @@ public sealed partial class WebGLContext
 
     /// <summary>
     /// Held while the context goes to a thread or leaves it, so that nobody takes it away in between. The
-    /// operations themselves need no lock.
+    /// operations themselves need no lock. No event may be raised while it is held.
     /// </summary>
-    private readonly Lock _ownership = new();
+    private readonly object _ownership = new();
 
     private NativeContext _native;
 
     /// <summary>The thread on which the context is current, or 0.</summary>
     private int _currentThread;
+
+    /// <summary>
+    /// The thread that has the context only for a moment, or 0. It copies the picture, or it restores the context.
+    /// A script on another thread can wait for that.
+    /// </summary>
+    private int _borrower;
+
+    /// <summary>Why the context was lost while somebody had borrowed it. The host hears of it afterwards.</summary>
+    private string? _unsaidLoss;
 
     private int _life = 1;
 
@@ -125,17 +134,32 @@ public sealed partial class WebGLContext
         if (!_device.Driver.TryCreateContext(_device.IsRobust, out NativeContext native, out diagnostic))
             return false;
 
-        _native = native;
-        _life++;
-        _errors.Clear();
-        IsContextLost = false;
-        _budget.Add(this);
-        if (TryInitialize(_canvasSize.Width, _canvasSize.Height, out diagnostic))
-            return true;
-
         lock (_ownership)
-            GiveUp(isByPage: false);
-        return false;
+        {
+            _native = native;
+            _life++;
+            _errors.Clear();
+            LastUse = WebGLDevice.NextUse();
+            IsContextLost = false;
+
+            // Nobody else can have it before it is ready, such as somebody who paints.
+            _borrower = Environment.CurrentManagedThreadId;
+        }
+
+        try
+        {
+            _budget.Add(this);
+            if (TryInitialize(_canvasSize.Width, _canvasSize.Height, out diagnostic))
+                return true;
+
+            lock (_ownership)
+                GiveUp(isByPage: false);
+            return false;
+        }
+        finally
+        {
+            EndBorrowing();
+        }
     }
 
     /// <summary>Loses the context to make room for others, unless a script is using it on another thread.</summary>
@@ -151,8 +175,7 @@ public sealed partial class WebGLContext
             GiveUp(isByPage: false);
         }
 
-        Say(ContextLostWebGL, "WebGL", "There are too many contexts, and this one was not used for the longest time.");
-        Lost?.Invoke();
+        SayLost("There are too many contexts, and this one was not used for the longest time.");
         return true;
     }
 
@@ -179,6 +202,7 @@ public sealed partial class WebGLContext
         string diagnostic;
         lock (_ownership)
         {
+            WaitForBorrower();
             if (_currentThread != 0)
                 throw InUseElsewhere();
             if (!WebGLTurn.IsOpen)
@@ -225,6 +249,45 @@ public sealed partial class WebGLContext
     }
 
     /// <summary>
+    /// Takes the context for a moment. A script that has it on another thread goes first, and then the answer is
+    /// false. One that wants it after this waits until <see cref="EndBorrowing"/>.
+    /// </summary>
+    private bool TryBorrow(out bool wasCurrent)
+    {
+        lock (_ownership)
+        {
+            int thread = Environment.CurrentManagedThreadId;
+            wasCurrent = _currentThread == thread;
+            if (IsContextLost || _borrower != 0 || (_currentThread != 0 && !wasCurrent))
+                return false;
+
+            _borrower = thread;
+            return true;
+        }
+    }
+
+    private void EndBorrowing()
+    {
+        string? loss = _unsaidLoss;
+        _unsaidLoss = null;
+        lock (_ownership)
+        {
+            _borrower = 0;
+            Monitor.PulseAll(_ownership);
+        }
+
+        if (loss is not null)
+            SayLost(loss);
+    }
+
+    /// <summary>Waits until nobody on another thread has borrowed the context. The lock is held, except for that time.</summary>
+    private void WaitForBorrower()
+    {
+        while (_borrower != 0 && _borrower != Environment.CurrentManagedThreadId)
+            Monitor.Wait(_ownership);
+    }
+
+    /// <summary>
     /// Somebody else on this thread, such as a presenter, has made another context current, or this one was
     /// released. The next operation notices.
     /// </summary>
@@ -239,6 +302,17 @@ public sealed partial class WebGLContext
     {
         lock (_ownership)
             GiveUp(isByPage);
+
+        // Whoever hears of this may do something with the context. Others may do so at the same time, and they
+        // would wait forever if it were still borrowed.
+        if (_borrower == Environment.CurrentManagedThreadId)
+            _unsaidLoss = diagnostic;
+        else
+            SayLost(diagnostic);
+    }
+
+    private void SayLost(string diagnostic)
+    {
         Say(ContextLostWebGL, "WebGL", diagnostic);
         Lost?.Invoke();
     }

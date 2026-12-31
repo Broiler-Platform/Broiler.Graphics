@@ -1,5 +1,5 @@
-// Draws a triangle with a colour for each corner, two bars and a dotted line. It uses each of the 25
-// operations that the layer has so far. Whoever runs it supplies the context as "gl".
+// Draws a triangle with a colour for each corner, two bars and a dotted line. It uses 25 operations of WebGL.
+// Whoever runs it supplies the context as "gl".
 
 var vertexSource = [
   "attribute vec2 position;",

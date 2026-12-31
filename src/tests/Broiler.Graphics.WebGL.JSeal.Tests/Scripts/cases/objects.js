@@ -107,6 +107,21 @@ Object.assign(cases, {
     gl.deleteBuffer(indices);
     return [gl.getParameter(gl.ARRAY_BUFFER_BINDING), gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING), error(gl)];
   },
+  "deleteBuffer: only the one that it was asked for": function (gl) {
+    var vertices = gl.createBuffer(), indices = gl.createBuffer(), other = gl.createBuffer();
+    var read = function () { return (gl.getParameter(gl.ARRAY_BUFFER_BINDING) === vertices) + " " + (gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING) === indices) + " " + (gl.getVertexAttrib(0, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING) === vertices); };
+    gl.bindBuffer(gl.ARRAY_BUFFER, vertices);
+    gl.vertexAttribPointer(0, 1, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indices);
+    gl.deleteBuffer(other);
+    var result = [read()];
+    gl.deleteBuffer(indices);
+    result.push(read(), gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING));
+    indices = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indices);
+    gl.deleteBuffer(vertices);
+    return result.concat(read(), gl.getParameter(gl.ARRAY_BUFFER_BINDING), error(gl));
+  },
   "deleteBuffer: one that a vertex attribute reads from": function (gl) {
     var it = ready(gl);
     gl.vertexAttribPointer(0, 1, gl.FLOAT, false, 4, 8);
@@ -147,6 +162,36 @@ Object.assign(cases, {
     return [status(gl), pixel(gl, 1, 1).join(), gl.isTexture(colours), gl.isRenderbuffer(depth),
       gl.getFramebufferAttachmentParameter(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.FRAMEBUFFER_ATTACHMENT_OBJECT_NAME) === colours,
       gl.getFramebufferAttachmentParameter(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.FRAMEBUFFER_ATTACHMENT_OBJECT_NAME) === depth, error(gl)];
+  },
+  "deleteTexture: one that is attached to the framebuffer that is bound": function (gl) {
+    gl.getExtension("WEBGL_depth_texture");
+    var colours = texture(gl, 8, 8), depth = texture(gl, 8, 8, gl.DEPTH_COMPONENT, gl.UNSIGNED_SHORT), side = cube(gl, 8), result = [];
+    framebuffer(gl, colours);
+    attach(gl, gl.DEPTH_ATTACHMENT, depth);
+    var read = function () { result.push(status(gl) + " " + [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT].map(function (place) { return gl.getFramebufferAttachmentParameter(gl.FRAMEBUFFER, place, gl.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE); }).join()); };
+    read();
+    gl.deleteTexture(depth);
+    read();
+    gl.deleteTexture(colours);
+    read();
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_NEGATIVE_Y, side, 0);
+    read();
+    gl.deleteTexture(side);
+    read();
+    return result.concat(error(gl));
+  },
+  "deleteTexture: only the one that it was asked for": function (gl) {
+    var list = [texture(gl, 1, 1), texture(gl, 1, 1)], sides = [cube(gl, 1), cube(gl, 1)], result = [];
+    [0, 1].forEach(function (i) { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, list[i]); gl.bindTexture(gl.TEXTURE_CUBE_MAP, sides[i]); });
+    var read = function () {
+      result.push([0, 1].map(function (i) { gl.activeTexture(gl.TEXTURE0 + i); return (gl.getParameter(gl.TEXTURE_BINDING_2D) === list[i]) + " " + (gl.getParameter(gl.TEXTURE_BINDING_CUBE_MAP) === sides[i]); }).join(", "));
+    };
+    read();
+    gl.deleteTexture(list[0]);
+    read();
+    gl.deleteTexture(sides[1]);
+    read();
+    return result.concat(error(gl));
   },
   "deleteTexture: one that is bound to several units": function (gl) {
     var it = texture(gl, 1, 1), sides = cube(gl, 1), result = [];

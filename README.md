@@ -190,8 +190,8 @@ using (WebGLTurn.Enter())
 using BBitmap picture = gl.CopyDrawingBuffer();
 ```
 
-This is an early preview: 25 operations of WebGL 1, enough to compile shaders and draw triangles. The
-[roadmap](docs/webgl/roadmap.md) says what comes next.
+This is an early preview. It has all operations of WebGL 1 and 17 extensions, but images cannot become
+textures yet, only typed arrays. The [roadmap](docs/webgl/roadmap.md) says what comes next.
 
 ## Packages
 
@@ -204,7 +204,7 @@ This is an early preview: 25 operations of WebGL 1, enough to compile shaders an
 | `Broiler.Graphics.Linux.Vulkan` | `net10.0` | Vulkan 1.2 loader/device path. Presentation is still CPU-present. |
 | `Broiler.Graphics.Android` | `net10.0` | EGL / OpenGL ES presentation. Reaches Android through P/Invoke, so it needs no `Mono.Android` reference and no android workload. |
 | `Broiler.Graphics.WebAssembly` | `net10.0` | Browser Canvas backend: a platform-neutral frame planner plus `JSImport`/`JSExport` interop gated with `[SupportedOSPlatform("browser")]`. |
-| `Broiler.Graphics.WebGL` | `net10.0` | WebGL in managed code over the system's OpenGL ES or OpenGL driver. It checks every call itself. Early preview: 25 operations, for trusted scripts only. |
+| `Broiler.Graphics.WebGL` | `net10.0` | WebGL in managed code over the system's OpenGL ES or OpenGL driver. It checks every call itself. Early preview: WebGL 1, for trusted scripts only. |
 | `Broiler.Graphics.WebGL.Glsl` | `net10.0` | Shader front end for WebGL 1: checks shaders and writes new ones for the driver. No dependencies. |
 | `Broiler.Graphics.WebGL.JSeal` | `net10.0` | `WebGLRenderingContext` for scripts, for any JavaScript engine behind `Broiler.JSeal`. |
 
@@ -308,7 +308,7 @@ and `--artifact-dir=<path>` writes diagnostics artifacts to a specified path.
 Run a script that draws with WebGL, and save its picture as a PNG file. Without a script it draws a triangle:
 
 ```bash
-dotnet run --project src/demos/Broiler.Graphics.WebGL.Demo -c Debug -- myscript.js picture.png --engine broiler-vm
+dotnet run --project src/demos/Broiler.Graphics.WebGL.Demo -c Debug -- src/demos/Broiler.Graphics.WebGL.Demo/cubes.js cubes.png --engine broiler-vm
 ```
 
 ## Packaging and Releases

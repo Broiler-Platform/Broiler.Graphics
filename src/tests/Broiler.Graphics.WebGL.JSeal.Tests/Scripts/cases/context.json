@@ -35,8 +35,12 @@
    "{\"depth\":false,\"stencil\":true} 255,0,0,255 0,0,0,0 false 8 ok"
   ],
   "drawing buffer: smooth edges": [
-   "true true 0 true 255 0 ok",
-   "false false 0 true 255 0 ok"
+   "true true true 1 0 true 255 0 ok",
+   "false false false 0 0 true 255 0 ok"
+  ],
+  "drawing buffer: smooth edges and a scissor box": [
+   "true 11111111 00000000 00111000 true 11111111 ok",
+   "false 11111111 00000000 00111000 true 11111111 ok"
   ],
   "drawing buffer: another size": [
    "5x3 5 3 Int32Array(0,0,5,3) Int32Array(0,0,5,3)",

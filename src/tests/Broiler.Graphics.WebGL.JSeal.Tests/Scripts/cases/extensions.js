@@ -201,7 +201,7 @@ Object.assign(cases, {
     var result = each(gl, "compressedTexImage2D", { "no texture": [T, 0, X, 4, 4, 0, some(8)] });
     own = texture(gl);
     result = result.concat(each(gl, "compressedTexImage2D", { good: [T, 0, X, 4, 4, 0, some(8)], "not square": [T, 0, X, 12, 8, 0, some(48)], "too few": [T, 0, X, 4, 4, 0, some(7)], "too many": [T, 0, X, 4, 4, 0, some(9)], "half a block": [T, 0, X, 5, 4, 0, some(16)], "two texels": [T, 0, X, 2, 2, 0, some(8)], "two texels on level 1": [T, 1, X, 2, 2, 0, some(8)],
-      "one on level 2": [T, 2, X, 1, 1, 0, some(8)], "no power of two on level 1": [T, 1, X, 12, 4, 0, some(24)], "three on level 1": [T, 1, X, 3, 3, 0, some(8)], nothing: [T, 0, X, 0, 0, 0, some(0)], target: [0, 0, X, 4, 4, 0, some(8)], format: [T, 0, gl.RGBA, 4, 4, 0, some(8)], border: [T, 0, X, 4, 4, 1, some(8)], level: [T, -1, X, 4, 4, 0, some(8)],
+      "one on level 2": [T, 2, X, 1, 1, 0, some(8)], "no power of two on level 1": [T, 1, X, 12, 4, 0, some(24)], "three on level 1": [T, 1, X, 3, 3, 0, some(8)], nothing: [T, 0, X, 0, 0, 0, some(0)], "nothing on level 1": [T, 1, X, 0, 0, 0, some(0)], "no height on level 1": [T, 1, X, 12, 0, 0, some(0)], "no height, but three": [T, 1, X, 3, 0, 0, some(0)], "no width on level 2": [T, 2, X, 0, 1, 0, some(0)], target: [0, 0, X, 4, 4, 0, some(8)], format: [T, 0, gl.RGBA, 4, 4, 0, some(8)], border: [T, 0, X, 4, 4, 1, some(8)], level: [T, -1, X, 4, 4, 0, some(8)],
       width: [T, 0, X, -4, 4, 0, some(8)], "too large": [T, 0, X, 1 << 20, 4, 0, some(8)], "any kind of array": [T, 0, X, 4, 4, 0, new Float32Array(2)], "half a block, too few": [T, 0, X, 5, 4, 0, some(8)] }), each(gl, "compressedTexSubImage2D", { "level without an image": [T, 1, 0, 0, 4, 4, Y, some(16)] }));
     gl.compressedTexImage2D(T, 0, Y, 8, 8, 0, some(64));
     result = result.concat(error(gl), each(gl, "compressedTexSubImage2D", { good: [T, 0, 4, 4, 4, 4, Y, some(16)], "another format": [T, 0, 0, 0, 4, 4, X, some(8)], format: [T, 0, 0, 0, 4, 4, 0, some(8)], x: [T, 0, 2, 4, 4, 4, Y, some(16)], negative: [T, 0, -4, 0, 4, 4, Y, some(16)], width: [T, 0, 0, 0, -4, 4, Y, some(16)], "half a block": [T, 0, 4, 4, 2, 4, Y, some(16)],
@@ -292,6 +292,27 @@ Object.assign(cases, {
     gl.colorMask(false, false, false, false);
     draw("masked", one, [C, C + 1]);
     return result;
+  },
+  "WEBGL_draw_buffers: the drawing buffer can be left out": function (gl) {
+    var ext = gl.getExtension("WEBGL_draw_buffers"), at = gl.getUniformLocation(ready(gl), "colour"), most = gl.getParameter(ext.MAX_DRAW_BUFFERS_WEBGL), result = [], list = [];
+    var draw = function (label, red) { gl.uniform4f(at, red, 0, 0, 1); gl.drawArrays(gl.TRIANGLES, 0, 3); result.push(label + " " + pixel(gl, 3, 3).join() + " " + error(gl)); };
+    draw("at first", 0.2);
+    ext.drawBuffersWEBGL([gl.NONE]);
+    draw("none", 0.4);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    result.push("clear " + pixel(gl, 3, 3).join());
+    ext.drawBuffersWEBGL([gl.BACK]);
+    draw("again", 0.6);
+    ext.drawBuffersWEBGL([gl.NONE]);
+    framebuffer(gl, texture(gl, 8, 8));
+    draw("a framebuffer has its own", 0.8);
+
+    // As many as there are, and one more.
+    for (var i = 0; i < most; i++) list.push(gl.COLOR_ATTACHMENT0 + i);
+    ext.drawBuffersWEBGL(list);
+    result.push(error(gl), gl.getParameter(ext.DRAW_BUFFER0_WEBGL + most - 1) === list[most - 1], error(gl), gl.getParameter(ext.DRAW_BUFFER0_WEBGL + most), error(gl));
+    ext.drawBuffersWEBGL(list.concat(gl.NONE));
+    return result.concat(error(gl));
   },
   "WEBGL_draw_buffers: what is wrong": function (gl) {
     var ext = gl.getExtension("WEBGL_draw_buffers"), C = gl.COLOR_ATTACHMENT0, many = [];

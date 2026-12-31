@@ -239,7 +239,7 @@ Object.assign(cases, {
 
   // ---- conditions ----------------------------------------------------------------------------------------------
 
-  // The front and the back of a triangle share the reference value and the masks (6.14).
+  // The front and the back of a triangle share the reference value and the masks (6.12).
   "drawArrays: stencil values that differ between front and back": function (gl) {
     ready(gl);
     var draw = function (label, change) { change(); gl.drawArrays(gl.TRIANGLES, 0, 3); return label + " " + error(gl); };

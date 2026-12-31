@@ -306,10 +306,22 @@ internal static class TextureTests
             Check.Equal(0, gl.GetRenderbufferParameter(GL_RENDERBUFFER, GL_RENDERBUFFER_WIDTH).AsNumber, "width without memory");
             driver.IsOutOfMemory = false;
             Check.Equal(before - 4, gl.BytesInUse, "memory");
+            gl.BindRenderbuffer(GL_RENDERBUFFER, gl.CreateRenderbuffer());
+            gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_STENCIL, 2, 2);
+            gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_STENCIL, 3, 3);
+            Check.Equal(before - 4 + 36, gl.BytesInUse, "memory with a renderbuffer");
+            gl.DeleteRenderbuffer((WebGLRenderbuffer)gl.GetParameter(GL_RENDERBUFFER_BINDING).AsObject);
             gl.DrawArrays(GL_TRIANGLES, 0, 3);
             Check.Equal("0,0,0,255", Pixel(gl, 1, 1), "pixel with a texture that has no image");
             gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, new byte[4]);
             Check.Errors(gl, GL_INVALID_OPERATION);
+
+            // When there is memory again, everything is as before.
+            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, [255, 255, 255, 255]);
+            gl.DrawArrays(GL_TRIANGLES, 0, 3);
+            Check.Equal("255,255,255,255", Pixel(gl, 1, 1), "pixel with a texture again");
+            Check.Equal(before, gl.BytesInUse, "memory in the end");
+            Check.Errors(gl);
         }
     }
 

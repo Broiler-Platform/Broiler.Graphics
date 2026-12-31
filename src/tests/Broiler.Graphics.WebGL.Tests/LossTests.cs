@@ -1,6 +1,7 @@
 using Broiler.Graphics.Tests.Shared;
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using static Broiler.Graphics.WebGL.Tests.Drawing;
 using static Broiler.Native.OpenGLES.GlesConstants;
 
@@ -18,6 +19,7 @@ internal static class LossTests
     public static void Register(List<(string Name, Action Body)> tests)
     {
         WebGLDevices.Add(tests, "loss: the graphics card was reset", Reset);
+        WebGLDevices.Add(tests, "loss: noticed by the one who paints", WhilePainting);
         WebGLDevices.Add(tests, "loss: a page gives its context up and wants it back", ByPage);
         WebGLDevices.Add(tests, "loss: a context that is restored starts from the beginning", FromTheBeginning);
         WebGLDevices.Add(tests, "loss: another size in between", AnotherSize);
@@ -73,6 +75,45 @@ internal static class LossTests
         }
     }
 
+    /// <summary>
+    /// The host may do something with the context as soon as it hears of the loss, and wait for another thread that
+    /// does so too.
+    /// </summary>
+    private static void WhilePainting(WebGLDevice real)
+    {
+        StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device);
+        using (device)
+        using (WebGLContext gl = device.CreateContext())
+        {
+            if (!device.IsRobust)
+                return;
+
+            var events = new List<string>();
+            gl.Lost += () =>
+            {
+                var other = new Thread(() =>
+                {
+                    using WebGLTurn turn = WebGLTurn.Enter();
+                    gl.Clear(GL_COLOR_BUFFER_BIT);
+                    events.Add($"lost {gl.IsContextLost}");
+                });
+                other.Start();
+                events.Add(other.Join(TimeSpan.FromSeconds(10)) ? "in time" : "too late");
+            };
+            driver.WhileReading = () => driver.ResetStatus = GuiltyContextReset;
+            var picture = new byte[256];
+            Check.That(gl.Surface.TryCopyFrame(8, 8, picture, 32), "a last picture");
+            Check.Equal("lost True, in time", string.Join(", ", events), "events");
+            Check.That(!gl.Surface.TryCopyFrame(8, 8, picture, 32), "no picture any more");
+            Check.Equal((0, 0), (gl.Surface.PixelWidth, gl.Surface.PixelHeight), "size without a picture");
+
+            driver.ResetStatus = 0;
+            driver.WhileReading = null;
+            Check.That(gl.TryRestore(out string diagnostic), diagnostic);
+            Check.That(gl.Surface.TryCopyFrame(8, 8, picture, 32), "a picture again");
+        }
+    }
+
     private static void ByPage(WebGLDevice device)
     {
         using WebGLContext gl = device.CreateContext();
@@ -111,6 +152,15 @@ internal static class LossTests
 
         gl.RestoreContext();
         Check.Errors(gl, ContextLost, GL_INVALID_OPERATION);
+
+        // What the page has said about one loss does not count for the next one.
+        gl.AllowRestoring();
+        Check.That(gl.TryRestore(out diagnostic), diagnostic);
+        using (WebGLTurn.Enter())
+            gl.LoseContext();
+        gl.RestoreContext();
+        Check.Errors(gl, ContextLost, GL_INVALID_OPERATION);
+        Check.Equal("lost wanted lost lost", string.Join(' ', events), "events");
     }
 
     private static void FromTheBeginning(WebGLDevice device)
@@ -119,8 +169,10 @@ internal static class LossTests
         WebGLExtension lose, floats;
         WebGLProgram program;
         WebGLBuffer before, between;
+        long memory = gl.BytesInUse;
         using (WebGLTurn.Enter())
         {
+            UseOwnObjects(gl);
             lose = gl.GetExtension("WEBGL_lose_context")!;
             floats = gl.GetExtension("OES_texture_float")!;
             program = Prepare(gl);
@@ -137,6 +189,7 @@ internal static class LossTests
         }
 
         Check.That(gl.TryRestore(out string diagnostic), diagnostic);
+        Check.Equal(memory, gl.BytesInUse, "memory in the new life");
         using WebGLTurn turn = WebGLTurn.Enter();
         Check.Errors(gl);
         Check.That(!gl.IsEnabled(GL_BLEND), "blending is off");
@@ -161,12 +214,41 @@ internal static class LossTests
         gl.UseProgram(program);
         Check.Errors(gl, GL_INVALID_OPERATION);
 
-        // Rows are aligned as in a new context, also for the driver.
-        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 1, 2, 0, GL_RGB, GL_UNSIGNED_BYTE, [1, 2, 3, 99, 4, 5, 6]);
+        // The driver starts with rows of 4 bytes, whatever the page had set in the life before.
+        gl.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 1, 2, 0, GL_RGB, GL_UNSIGNED_BYTE, [1, 2, 3, 4, 5, 6]);
         gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
         gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, (WebGLTexture)gl.GetParameter(GL_TEXTURE_BINDING_2D).AsObject, 0);
         Check.Equal("4,5,6,255", Pixel(gl, 0, 1), "texel in the second row");
+        gl.PixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 1, 2, 0, GL_RGB, GL_UNSIGNED_BYTE, [1, 2, 3, 99, 7, 8, 9]);
+        Check.Equal("7,8,9,255", Pixel(gl, 0, 1), "texel in the second row, after a gap");
+        gl.BindFramebuffer(GL_FRAMEBUFFER, null);
+        UseOwnObjects(gl);
         Check.Errors(gl);
+    }
+
+    /// <summary>
+    /// The layer has a framebuffer and black textures for work of its own. In a new life, it needs new ones. Mesa
+    /// gives all of them the same numbers again, so the driver is asked whether it knows them.
+    /// </summary>
+    private static void UseOwnObjects(WebGLContext gl)
+    {
+        WebGLContext.AsksDriverAlways = true;
+        try
+        {
+            gl.BindRenderbuffer(GL_RENDERBUFFER, gl.CreateRenderbuffer());
+            gl.RenderbufferStorage(GL_RENDERBUFFER, GL_RGBA4, 4, 4);
+            Prepare(gl, Vertex, "precision mediump float; uniform sampler2D image; uniform samplerCube sides; void main() { gl_FragColor = texture2D(image, vec2(0.5)) + textureCube(sides, vec3(1.0)); }");
+            gl.Uniform1i(gl.GetUniformLocation((WebGLProgram)gl.GetParameter(GL_CURRENT_PROGRAM).AsObject, "sides"), 1);
+            gl.DrawArrays(GL_TRIANGLES, 0, 3);
+            Check.Equal("0,0,0,255", Pixel(gl, 4, 4), "pixel with textures that are not there");
+            Check.Errors(gl);
+        }
+        finally
+        {
+            WebGLContext.AsksDriverAlways = false;
+        }
     }
 
     private static void AnotherSize(WebGLDevice device)

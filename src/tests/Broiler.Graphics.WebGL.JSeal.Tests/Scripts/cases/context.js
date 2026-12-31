@@ -51,7 +51,7 @@ Object.assign(cases, {
       gl.enable(gl.SCISSOR_TEST);
       gl.scissor(0, 0, 8, 7);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-      var all = new Uint8Array(256), copied = new Uint8Array(256), between = 0;
+      var all = new Uint8Array(256), copied = new Uint8Array(256), between = 0, samples = [gl.getParameter(gl.SAMPLES) > 1, gl.getParameter(gl.SAMPLE_BUFFERS)].join(" ");
       gl.readPixels(0, 0, 8, 8, gl.RGBA, gl.UNSIGNED_BYTE, all);
       for (var i = 0; i < 256; i += 4) if (all[i] > 0 && all[i] < 255) between++;
       // A copy has the same pixels as reading, and the scissor box changes neither.
@@ -59,7 +59,28 @@ Object.assign(cases, {
       gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 0, 0, 8, 8, 0);
       framebuffer(gl, own);
       gl.readPixels(0, 0, 8, 8, gl.RGBA, gl.UNSIGNED_BYTE, copied);
-      return [isSmooth, between > 3, gl.getParameter(gl.SAMPLES), Array.prototype.join.call(all) === Array.prototype.join.call(copied), pixel(gl, 0, 0)[0], pixel(gl, 0, 7)[0], error(gl)].join(" ");
+      return [isSmooth, between > 3, samples, gl.getParameter(gl.SAMPLES), Array.prototype.join.call(all) === Array.prototype.join.call(copied), pixel(gl, 0, 0)[0], pixel(gl, 0, 7)[0], error(gl)].join(" ");
+    });
+  },
+  // To read from it, all samples of a pixel become one. The scissor box of the page must not get in the way.
+  "drawing buffer: smooth edges and a scissor box": function (gl) {
+    return [true, false].map(function (isSmooth) {
+      gl = newContext({ antialias: isSmooth });
+      var all = function () { var list = new Uint8Array(256), text = ""; gl.readPixels(0, 0, 8, 8, gl.RGBA, gl.UNSIGNED_BYTE, list); for (var i = 0; i < 256; i += 36) text += list[i] ? 1 : 0; return text; };
+      gl.clearColor(1, 1, 1, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      var result = [isSmooth, all()];
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(2, 2, 3, 3);
+      result.push(all());
+      gl.clearColor(1, 1, 1, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      result.push(all(), gl.isEnabled(gl.SCISSOR_TEST));
+      gl.disable(gl.SCISSOR_TEST);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      return result.concat(all(), error(gl)).join(" ");
     });
   },
   "drawing buffer: another size": function (gl) {

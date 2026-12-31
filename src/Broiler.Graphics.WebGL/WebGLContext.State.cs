@@ -129,7 +129,7 @@ public sealed partial class WebGLContext
         _gl.DepthMask(flag);
     }
 
-    /// <summary><c>depthRange</c>. The near plane cannot lie behind the far one (WebGL 1.0, 6.12).</summary>
+    /// <summary><c>depthRange</c>. The near plane cannot lie behind the far one (WebGL 1.0, 6.14).</summary>
     public void DepthRange(float near, float far)
     {
         if (!Begin())
@@ -201,8 +201,11 @@ public sealed partial class WebGLContext
             return;
         }
 
+        // OpenGL ES draws with the closest width that there is. Some desktop drivers have only one, and call
+        // everything else an error.
         _state.LineWidth = width;
-        _gl.LineWidth(width);
+        float[] range = _device.Limits.LineWidths;
+        _gl.LineWidth(Math.Max(Math.Min(width, range[1]), range[0]));
     }
 
     /// <summary><c>pixelStorei</c>. Only the layer needs these values, for it lays out all pixels itself.</summary>

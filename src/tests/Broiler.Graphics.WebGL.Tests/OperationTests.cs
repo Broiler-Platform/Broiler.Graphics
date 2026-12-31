@@ -11,8 +11,8 @@ namespace Broiler.Graphics.WebGL.Tests;
 
 /// <summary>
 /// What a script cannot see of the operations: that wrong calls do not reach the driver, what they say, how
-/// memory is copied, and what C# callers get. Every operation with every error is in the script
-/// operations.js of Broiler.Graphics.WebGL.JSeal.Tests, together with Chromium's answers (roadmap M2-5).
+/// memory is copied, and what C# callers get. Every operation with every error is in the scripts of
+/// Broiler.Graphics.WebGL.JSeal.Tests, together with Chromium's answers (roadmap M2-5 and M3-15).
 /// </summary>
 internal static class OperationTests
 {
@@ -406,6 +406,20 @@ internal static class OperationTests
             gl.DrawArrays(GL_TRIANGLES, 0, 3);
             Check.Equal("255,0,0,255", Pixel(gl, 4, 4), "pixel under a shader without a colour");
             Check.Equal("mask 0000, draw 3, mask 1111", string.Join(", ", driver.Commands), "commands for a shader without a colour");
+            driver.Commands.Clear();
+
+            // The mask of the page comes back, also after a draw with indices.
+            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, gl.CreateBuffer());
+            gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, [0, 1, 2], GL_STATIC_DRAW);
+            for (int i = 0; i < 4; i++)
+            {
+                gl.ColorMask(i == 0, i == 1, i == 2, i == 3);
+                gl.DrawElements(GL_TRIANGLES, 3, GL_UNSIGNED_BYTE, 0);
+            }
+
+            Check.Equal("mask 1000, mask 0000, draw 3 indices, mask 1000, mask 0100, mask 0000, draw 3 indices, mask 0100, " +
+                "mask 0010, mask 0000, draw 3 indices, mask 0010, mask 0001, mask 0000, draw 3 indices, mask 0001", string.Join(", ", driver.Commands), "commands with indices");
+            gl.ColorMask(true, true, true, true);
             driver.Commands.Clear();
 
             // The next one draws again.

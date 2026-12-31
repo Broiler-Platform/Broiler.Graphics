@@ -1,6 +1,41 @@
 // What a page sets in a context, and what it reads back (M3-2, M3-9).
 
 Object.assign(cases, {
+  "stencilMask: only some of the bits are written": function (gl) {
+    ready(gl);
+    gl.enable(gl.STENCIL_TEST);
+    // Which value the stencil buffer has now.
+    var find = function () {
+      for (var i = 0; i < 256; i++) {
+        gl.stencilFunc(gl.EQUAL, i, 0xFF);
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        if (pixel(gl, 3, 3)[3]) return i.toString(16);
+      }
+    };
+    var write = function (value) { gl.stencilFunc(gl.ALWAYS, value, 0xFF); gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE); gl.drawArrays(gl.TRIANGLES, 0, 3); };
+    var result = [find()];
+    gl.stencilMask(0x0F);
+    write(0x55);
+    result.push("lower half " + find());
+    gl.stencilMaskSeparate(gl.FRONT, 0xF0);
+    gl.stencilMaskSeparate(gl.BACK, 0xF0);
+    write(0xAA);
+    result.push("upper half " + find());
+
+    // Clearing keeps to the mask of the front.
+    gl.disable(gl.STENCIL_TEST);
+    gl.stencilMaskSeparate(gl.FRONT, 0x42);
+    gl.clearStencil(0xFF);
+    gl.clear(gl.STENCIL_BUFFER_BIT);
+    gl.stencilMask(0xFF);
+    gl.enable(gl.STENCIL_TEST);
+    result.push("two bits " + find());
+    gl.stencilMaskSeparate(gl.FRONT_AND_BACK, 0);
+    write(0);
+    return result.concat("none " + find(), error(gl));
+  },
   "getParameter: everything at the beginning": function (gl) {
     // Limits and names differ from one implementation to the next.
     var own = ["ALIASED_LINE_WIDTH_RANGE", "ALIASED_POINT_SIZE_RANGE", "MAX_COMBINED_TEXTURE_IMAGE_UNITS", "MAX_CUBE_MAP_TEXTURE_SIZE", "MAX_FRAGMENT_UNIFORM_VECTORS", "MAX_RENDERBUFFER_SIZE",
@@ -126,7 +161,7 @@ Object.assign(cases, {
     return ["NEVER", "LESS", "EQUAL", "LEQUAL", "GREATER", "NOTEQUAL", "GEQUAL", "ALWAYS"].map(function (name) { gl.depthFunc(gl[name]); return gl.getParameter(gl.DEPTH_FUNC) === gl[name]; })
       .concat(each(gl, "depthFunc", { before: [0x01FF], after: [0x0208] }));
   },
-  // The near plane must not lie behind the far one (6.12).
+  // The near plane must not lie behind the far one (6.14).
   "depthRange: near and far": function (gl) {
     var result = [[0.25, 0.75], [-1, 2], [0.5, 0.5], [NaN, 0.5]].map(function (range) { gl.depthRange(range[0], range[1]); return error(gl) + " " + show(gl.getParameter(gl.DEPTH_RANGE)); });
     return result.concat(each(gl, "depthRange", { behind: [0.5, 0.25], "behind and too large": [3, 2] }), show(gl.getParameter(gl.DEPTH_RANGE)));

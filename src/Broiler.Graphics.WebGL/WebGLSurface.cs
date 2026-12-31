@@ -8,6 +8,8 @@ namespace Broiler.Graphics.WebGL;
 internal sealed class WebGLSurface(WebGLContext context) : ILiveSurface
 {
     private long _version = 1;
+
+    /// <summary>Whether somebody has the picture of this version. Only who has the context may touch this.</summary>
     private bool _wasTaken;
 
     public ulong Id { get; } = ILiveSurface.NewId();
@@ -22,14 +24,10 @@ internal sealed class WebGLSurface(WebGLContext context) : ILiveSurface
         : context.Attributes.PremultipliedAlpha ? BSurfaceAlpha.Premultiplied
         : BSurfaceAlpha.Straight;
 
-    public bool TryCopyFrame(Span<byte> rgba, int stride)
-    {
-        if (!context.TryPresent(rgba, stride))
-            return false;
+    public bool TryCopyFrame(int width, int height, Span<byte> rgba, int stride) => context.TryPresent(width, height, rgba, stride);
 
-        _wasTaken = true;
-        return true;
-    }
+    /// <summary>Somebody has copied the picture.</summary>
+    public void Taken() => _wasTaken = true;
 
     /// <summary>
     /// The page has drawn. The version moves only once for each picture that somebody takes, however many

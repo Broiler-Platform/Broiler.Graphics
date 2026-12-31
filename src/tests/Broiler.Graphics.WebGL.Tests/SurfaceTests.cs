@@ -21,6 +21,7 @@ internal static class SurfaceTests
         WebGLDevices.Add(tests, "surface: whatever the page has bound and set", WhateverIsBound);
         WebGLDevices.Add(tests, "surface: smooth edges", SmoothEdges);
         WebGLDevices.Add(tests, "surface: on another thread", AnotherThread);
+        WebGLDevices.Add(tests, "surface: a script waits for the painter", ScriptWaits);
         WebGLDevices.Add(tests, "surface: what alpha means", Alpha);
         WebGLDevices.Add(tests, "surface: a drawing buffer that is too large", TooLarge);
         WebGLDevices.Add(tests, "surface: another size, asked for by the page", ByPage);
@@ -36,16 +37,22 @@ internal static class SurfaceTests
         ILiveSurface surface = gl.Surface;
         Check.Equal((3, 2), (surface.PixelWidth, surface.PixelHeight), "size");
         var picture = new byte[24];
-        Check.That(surface.TryCopyFrame(picture, 12), "a picture");
+        Check.That(surface.TryCopyFrame(3, 2, picture, 12), "a picture");
         Check.Equal("0 0 0 0 0 0 0 0 0 0 0 0 255 0 0 255 0 0 0 0 0 0 0 0", string.Join(' ', picture), "picture");
 
         // The rows of the painter can be longer. What lies behind them stays as it is.
         picture = [.. Enumerable.Repeat((byte)9, 28)];
-        Check.That(surface.TryCopyFrame(picture, 16), "a picture with gaps");
+        Check.That(surface.TryCopyFrame(3, 2, picture, 16), "a picture with gaps");
         Check.Equal("0 0 0 0 0 0 0 0 0 0 0 0 9 9 9 9 255 0 0 255 0 0 0 0 0 0 0 0", string.Join(' ', picture), "picture with gaps");
-        Check.Throws<ArgumentException>(() => surface.TryCopyFrame(new byte[24], 8));
-        Check.Throws<ArgumentException>(() => surface.TryCopyFrame(new byte[24], 13));
-        Check.Throws<ArgumentException>(() => surface.TryCopyFrame(new byte[27], 16));
+        Check.Throws<ArgumentException>(() => surface.TryCopyFrame(3, 2, new byte[24], 8));
+        Check.Throws<ArgumentException>(() => surface.TryCopyFrame(3, 2, new byte[24], 13));
+        Check.Throws<ArgumentException>(() => surface.TryCopyFrame(3, 2, new byte[27], 16));
+        Check.Throws<ArgumentOutOfRangeException>(() => surface.TryCopyFrame(-1, 2, new byte[24], 12));
+        Check.Throws<ArgumentOutOfRangeException>(() => surface.TryCopyFrame(3, -1, new byte[24], 12));
+
+        // The size can change after the painter has asked for it.
+        foreach ((int width, int height) in new[] { (2, 2), (3, 1), (4, 2), (0, 0) })
+            Check.That(!surface.TryCopyFrame(width, height, new byte[256], 32), $"no picture of {width}x{height} pixels");
         Check.That(!WebGLTurn.IsOpen, "no turn that is left open");
     }
 
@@ -65,7 +72,7 @@ internal static class SurfaceTests
         ILiveSurface surface = gl.Surface;
         var picture = new byte[256];
         Check.That(surface == gl.Surface, "one surface");
-        Check.That(surface.TryCopyFrame(picture, 32), "the first picture");
+        Check.That(surface.TryCopyFrame(8, 8, picture, 32), "the first picture");
         long version = surface.ContentVersion;
         using (WebGLTurn.Enter())
         {
@@ -85,16 +92,37 @@ internal static class SurfaceTests
             Check.Equal(version + 1, surface.ContentVersion, "version before anybody has seen it");
         }
 
-        surface.TryCopyFrame(picture, 32);
-        surface.TryCopyFrame(picture, 32);
+        surface.TryCopyFrame(8, 8, picture, 32);
+        surface.TryCopyFrame(8, 8, picture, 32);
         Check.Equal(version + 1, surface.ContentVersion, "version after it was shown");
+        using (WebGLTurn.Enter())
+        {
+            gl.GetExtension("ANGLE_instanced_arrays");
+            Prepare(gl);
+            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, gl.CreateBuffer());
+            gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, [0, 1, 2], GL_STATIC_DRAW);
+        }
+
+        foreach (Action draw in new Action[]
+        {
+            () => gl.DrawArrays(GL_TRIANGLES, 0, 3), () => gl.DrawElements(GL_TRIANGLES, 3, GL_UNSIGNED_BYTE, 0),
+            () => gl.DrawArraysInstanced(GL_TRIANGLES, 0, 3, 1), () => gl.DrawElementsInstanced(GL_TRIANGLES, 3, GL_UNSIGNED_BYTE, 0, 1),
+        })
+        {
+            version = surface.ContentVersion;
+            using (WebGLTurn.Enter())
+                draw();
+            Check.Equal(version + 1, surface.ContentVersion, "version after a draw");
+            surface.TryCopyFrame(8, 8, picture, 32);
+        }
+
         gl.Resize(4, 4);
         Check.Equal(version + 2, surface.ContentVersion, "version after a new size");
         Check.Equal((4, 4), (surface.PixelWidth, surface.PixelHeight), "size");
-        surface.TryCopyFrame(picture, 16);
+        surface.TryCopyFrame(4, 4, picture, 16);
         gl.Dispose();
         Check.Equal((version + 3, 0, 0), (surface.ContentVersion, surface.PixelWidth, surface.PixelHeight), "version and size without a context");
-        Check.That(!surface.TryCopyFrame(picture, 32), "no picture without a context");
+        Check.That(!surface.TryCopyFrame(8, 8, picture, 32), "no picture without a context");
     }
 
     private static void EmptyAfterwards(WebGLDevice device)
@@ -107,7 +135,7 @@ internal static class SurfaceTests
         // It can be painted again as long as the page does not draw.
         for (int i = 0; i < 2; i++)
         {
-            Check.That(gl.Surface.TryCopyFrame(picture, 32), "a picture");
+            Check.That(gl.Surface.TryCopyFrame(8, 8, picture, 32), "a picture");
             Check.Equal("255,0,0,255", $"{picture[0]},{picture[1]},{picture[2]},{picture[3]}", "first pixel");
         }
 
@@ -141,7 +169,7 @@ internal static class SurfaceTests
         using WebGLContext gl = device.CreateContext(8, 8, new WebGLContextAttributes { Antialias = false, PreserveDrawingBuffer = true });
         using WebGLTurn turn = WebGLTurn.Enter();
         Draw(gl);
-        Check.That(gl.Surface.TryCopyFrame(new byte[256], 32), "a picture");
+        Check.That(gl.Surface.TryCopyFrame(8, 8, new byte[256], 32), "a picture");
         gl.DrawArrays(GL_TRIANGLES, 0, 0);
         Check.Equal("255,0,0,255", Pixel(gl, 1, 1), "pixel after the picture was shown");
     }
@@ -167,7 +195,7 @@ internal static class SurfaceTests
             gl.PixelStorei(GL_PACK_ALIGNMENT, 8);
         }
 
-        Check.That(gl.Surface.TryCopyFrame(picture, 32), "a picture");
+        Check.That(gl.Surface.TryCopyFrame(8, 8, picture, 32), "a picture");
         Check.That(!picture.AsSpan(0, 256).ContainsAnyExcept((byte)255, (byte)0) && picture[252] == 255 && picture[253] == 0, "red everywhere");
         using WebGLTurn turn = WebGLTurn.Enter();
         Check.Equal("0,0,0,0", Pixel(gl, 0, 0), "pixel of the page's framebuffer");
@@ -192,12 +220,12 @@ internal static class SurfaceTests
             gl.DrawArrays(GL_TRIANGLES, 0, 3);
         }
 
-        Check.That(gl.Surface.TryCopyFrame(picture, 32), "a picture");
+        Check.That(gl.Surface.TryCopyFrame(8, 8, picture, 32), "a picture");
         Check.Equal(255, picture[28 * 8], "pixel at the bottom left");
         Check.That(Enumerable.Range(0, 64).Count(i => picture[i * 4] is > 0 and < 255) >= 7, "seven pixels or more that are covered in part");
         gl.CopyDrawingBuffer();
         gl.Resize(5, 7);
-        Check.That(gl.Surface.TryCopyFrame(picture, 32) && !picture.AsSpan(0, 20).ContainsAnyExcept((byte)0), "an empty picture of another size");
+        Check.That(gl.Surface.TryCopyFrame(5, 7, picture, 32) && !picture.AsSpan(0, 20).ContainsAnyExcept((byte)0), "an empty picture of another size");
     }
 
     private static void AnotherThread(WebGLDevice device)
@@ -216,11 +244,61 @@ internal static class SurfaceTests
         script.Start();
         hasDrawn.Wait();
         var picture = new byte[256];
-        bool isReady = gl.Surface.TryCopyFrame(picture, 32);
+        bool isReady = gl.Surface.TryCopyFrame(8, 8, picture, 32);
         canEnd.Set();
         script.Join();
         Check.That(!isReady && picture[0] == 0, "no picture while the script is still drawing");
-        Check.That(gl.Surface.TryCopyFrame(picture, 32) && picture[0] == 255, "a picture afterwards");
+        Check.That(gl.Surface.TryCopyFrame(8, 8, picture, 32) && picture[0] == 255, "a picture afterwards");
+    }
+
+    /// <summary>A script must not notice that somebody copies its picture just now. It waits for the moment that takes.</summary>
+    private static void ScriptWaits(WebGLDevice real)
+    {
+        StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device);
+        using (device)
+        using (WebGLContext gl = device.CreateContext())
+        {
+            using var isReading = new ManualResetEventSlim();
+            using var canEnd = new ManualResetEventSlim();
+            var picture = new byte[256];
+            bool isCopied = false;
+            long version = gl.Surface.ContentVersion;
+            using (WebGLTurn.Enter())
+            {
+                gl.ClearColor(1, 1, 1, 1);
+                gl.Clear(GL_COLOR_BUFFER_BIT);
+            }
+
+            driver.WhileReading = () =>
+            {
+                driver.WhileReading = null;
+                isReading.Set();
+
+                // Long enough for the other thread to come here, and to fail if it does not wait.
+                Thread.Sleep(100);
+            };
+            var painter = new Thread(() =>
+            {
+                // The painter may have a turn of its own that goes on.
+                using WebGLTurn turn = WebGLTurn.Enter();
+                isCopied = gl.Surface.TryCopyFrame(8, 8, picture, 32);
+                canEnd.Wait();
+            });
+            painter.Start();
+            isReading.Wait();
+            using (WebGLTurn.Enter())
+            {
+                gl.ClearColor(0, 0, 1, 1);
+                gl.Clear(GL_COLOR_BUFFER_BIT);
+                Check.Equal("0,0,255,255", Pixel(gl, 1, 1), "pixel of the next picture");
+                Check.Errors(gl);
+            }
+
+            canEnd.Set();
+            painter.Join();
+            Check.That(isCopied && picture[0] == 255, "the picture before");
+            Check.Equal(version + 1, gl.Surface.ContentVersion, "version, because there is a new picture");
+        }
     }
 
     private static void Alpha(WebGLDevice device)
@@ -241,7 +319,7 @@ internal static class SurfaceTests
             }
 
             var picture = new byte[4];
-            gl.Surface.TryCopyFrame(picture, 4);
+            gl.Surface.TryCopyFrame(1, 1, picture, 4);
             Check.Equal((expected, pixel), (gl.Surface.Alpha, string.Join(' ', picture)), $"alpha for {attributes}");
         }
     }

@@ -12,9 +12,10 @@ public sealed partial class WebGLContext
     private const int LongestCopy = 64 << 20;
 
     /// <summary>
-    /// The driver would have to say no to more than this, and Mesa's software driver might try instead.
+    /// The driver would have to say no to more than this, and Mesa's software driver might try instead. A copy of
+    /// the indices has to fit into an array, too.
     /// </summary>
-    private const long LargestBuffer = int.MaxValue;
+    private static readonly long s_largestBuffer = Array.MaxLength;
 
     private static readonly byte[] s_zeros = new byte[1 << 20];
 
@@ -215,7 +216,7 @@ public sealed partial class WebGLContext
     private bool Reserve(uint target, WebGLBuffer buffer, long size, uint usage)
     {
         const string Operation = "bufferData";
-        if (size > LargestBuffer)
+        if (size > s_largestBuffer)
         {
             Fail(GL_OUT_OF_MEMORY, Operation, "No buffer can be that large.");
             return false;

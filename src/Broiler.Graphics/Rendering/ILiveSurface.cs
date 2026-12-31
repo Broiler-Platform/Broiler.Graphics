@@ -12,7 +12,9 @@ public interface ILiveSurface
     /// <summary>A number that no other surface in this process has. <see cref="NewId"/> gives one.</summary>
     ulong Id { get; }
 
-    /// <summary>The width of the picture. It can change with each new picture.</summary>
+    /// <summary>
+    /// The width of the picture. It can change with each new picture, and it is 0 if there is nothing to show.
+    /// </summary>
     int PixelWidth { get; }
 
     /// <summary>The height of the picture.</summary>
@@ -20,7 +22,7 @@ public interface ILiveSurface
 
     /// <summary>
     /// Moves when there is a new picture to show. As long as it stays the same, what was copied last is still
-    /// right.
+    /// right. To be read before the copy: if yet another picture comes in between, it has moved again.
     /// </summary>
     long ContentVersion { get; }
 
@@ -28,13 +30,17 @@ public interface ILiveSurface
     BSurfaceAlpha Alpha { get; }
 
     /// <summary>Copies the picture, the top row first, with red, green, blue and alpha as one byte each.</summary>
+    /// <param name="width">The width that the painter has room for: <see cref="PixelWidth"/> a moment ago.</param>
+    /// <param name="height">The same for the height.</param>
+    /// <param name="rgba">Where the pixels go.</param>
     /// <param name="stride">How many bytes lie between the beginnings of two rows. A multiple of 4.</param>
     /// <returns>
-    /// False if there is no picture now, for example because a script is still drawing it on another thread.
-    /// What the painter already has then stays right, and it can ask again later.
+    /// False if there is no picture of this size now. The size may have changed since the painter has asked for it,
+    /// or a script is still drawing on another thread. What the painter already has then stays right, and it can
+    /// ask again later.
     /// </returns>
-    /// <exception cref="ArgumentException">The rows do not fit.</exception>
-    bool TryCopyFrame(Span<byte> rgba, int stride);
+    /// <exception cref="ArgumentException">Rows of this size do not fit.</exception>
+    bool TryCopyFrame(int width, int height, Span<byte> rgba, int stride);
 
     /// <summary>A number for a new surface.</summary>
     static ulong NewId() => Interlocked.Increment(ref s_lastId);

@@ -70,8 +70,9 @@ Broiler.Graphics has no Skia package to remove.
 ## WebGL
 
 A WebGL layer for JavaScript and WebAssembly guests is being built. It has its own
-[architecture](webgl/architecture.md) and [roadmap](webgl/roadmap.md). A script that the host wrote itself
-can draw triangles on Linux, on both JavaScript engines. Pages from the web cannot use it yet.
+[architecture](webgl/architecture.md) and [roadmap](webgl/roadmap.md). Scripts that the host wrote itself
+can use all of WebGL 1 on Linux, on both JavaScript engines, except for images. Pages from the web cannot
+use it yet.
 
 ## Release hardening
 

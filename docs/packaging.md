@@ -105,6 +105,17 @@ The CI workflow runs on pushes to `main` and on pull requests:
 4. On `windows-latest`, runs `eng/pack.ps1` to produce and validate all 10 packages.
 5. Uploads the packages as the `nuget-packages` workflow artifact.
 
+### Nightly runs (`nightly.yml`)
+
+Every night, and whenever somebody starts it by hand, this workflow compares the WebGL layer with Chromium:
+1. It asks Chromium again for the answers that the tests have on record.
+2. It makes thousands of new sequences of random calls on both sides, with both JavaScript engines and both
+   kinds of OpenGL context.
+3. If something differs that no rule explains, it fails and uploads the shortened sequences as the
+   `webgl-differences-*` workflow artifacts. The
+   [README of the scripts](../src/tests/Broiler.Graphics.WebGL.JSeal.Tests/Scripts/README.md) says how to
+   repeat one of them.
+
 ### Publishing (`publish.yml`)
 
 Releases are published exclusively to **NuGet.org**.

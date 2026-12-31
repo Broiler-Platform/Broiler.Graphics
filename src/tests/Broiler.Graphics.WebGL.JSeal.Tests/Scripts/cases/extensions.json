@@ -243,6 +243,10 @@
    "no power of two on level 1: VALUE",
    "three on level 1: VALUE",
    "nothing: ok",
+   "nothing on level 1: ok",
+   "no height on level 1: ok",
+   "no height, but three: OPERATION",
+   "no width on level 2: ok",
    "target: ENUM",
    "format: ENUM",
    "border: VALUE",
@@ -323,6 +327,19 @@
    "one colour for two OPERATION 0,0,0,0 0,0,0,0",
    "one colour for all ok 102,102,102,102 102,102,102,102",
    "masked ok 102,102,102,102 102,102,102,102"
+  ],
+  "WEBGL_draw_buffers: the drawing buffer can be left out": [
+   "at first 51,0,0,255 ok",
+   "none 51,0,0,255 ok",
+   "clear 51,0,0,255",
+   "again 153,0,0,255 ok",
+   "a framebuffer has its own 204,0,0,255 ok",
+   "ok",
+   true,
+   "ok",
+   null,
+   "ENUM",
+   "VALUE"
   ],
   "WEBGL_draw_buffers: what is wrong": [
    1029,

@@ -1,7 +1,7 @@
 # WebGL layer: architecture
 
-**Status: proposal, with a first version in the code.** The shader front end for WebGL 1 is complete.
-The core and the JavaScript binding have the 25 operations that a triangle needs. D-1, D-3 and D-4 are
+**Status: proposal, with WebGL 1 in the code.** The shader front end and the core are complete for
+WebGL 1, and scripts reach all of it except for images. D-1, D-3 and D-4 are
 decided. The other decisions below are recommendations until the owner takes them. The
 [roadmap](roadmap.md) plans the work. Statements about other repositories were read on 2026-12-30 at
 the revisions in [Sources](#sources), and the numbers in [Measurements](#measurements) were taken that
@@ -86,16 +86,17 @@ A desktop context differs in six places:
 | Difference | Seen in the probe | Remedy |
 | --- | --- | --- |
 | Points ignore the size that the shader sets | 1 pixel, not 64 | Switch on `GL_PROGRAM_POINT_SIZE` |
-| Colours are not converted when drawing into sRGB | 128, not 187 | Switch on `GL_FRAMEBUFFER_SRGB` |
+| Colours are not converted when drawing into sRGB | 128, not 187 | Switch on `GL_FRAMEBUFFER_SRGB`, as soon as there are such formats (M8) |
 | Cube maps are not filtered across their edges | Off by default | Switch on `GL_TEXTURE_CUBE_MAP_SEAMLESS` |
 | Luminance and alpha textures do not exist | `INVALID_VALUE` | Red or red-green textures with a swizzle |
 | A float texture with an unsized format loses its range | 64, not 159 | Always ask for a sized format |
 | A few queries fail, such as `GL_RED_BITS` | `INVALID_ENUM` | The core knows the answer itself |
 
-The remedies for points, sRGB, luminance, alpha and float textures were tried and gave the right
-pixels. Mesa offers both kinds of context, so CI on Linux can test both. Only WGL itself needs a
-Windows PC. Its bindings have run under Wine, with Mesa as the driver, and a Windows build machine has
-shown how a PC without a graphics driver is reported. A PC with one has not been tried yet.
+The core has all of these remedies except for the one that waits for sRGB. Luminance and alpha work
+the same way on OpenGL ES, so there is only one path. Mesa offers both kinds of context, and every
+test runs on both. Only WGL itself needs a Windows PC. Its bindings have run under Wine, with Mesa as
+the driver, and a Windows build machine has shown how a PC without a graphics driver is reported. A PC
+with one has not been tried yet.
 
 Windows by itself brings only OpenGL 1.1. On a PC without a proper graphics driver, such as many
 virtual machines, there is no WebGL, and `getContext` answers `null`. An application that needs more
@@ -137,8 +138,14 @@ So the core validates everywhere, and hands on only names from its own lists.
 The second opinion in tests comes from Chromium, which other Broiler test suites already use as their
 reference. The same calls go to the managed core and to a page in Chromium, and the errors and pixels
 must agree, except where WebGL allows more than one answer. Vertices outside a buffer are such a case:
-an implementation may refuse the draw or read zeros. Chromium answered about 11,000 random calls a
-second, each with an error query, which is enough for a nightly run.
+an implementation may refuse the draw or read zeros. Two tests do this. Recorded cases show each error
+of each operation ([operations.md](operations.md)), and a nightly run compares random calls. Where
+Chromium does not keep to the specification, the specification decides, and the run has a list of
+these cases.
+
+Two rules need the driver's part of the answer. Whether a framebuffer works at all is up to the
+driver, so it has the last word after WebGL's own checks. And if it has robust buffer access, it keeps
+to the buffers while it reads vertices through indices. Otherwise the core looks at every index.
 
 *Not taken:* leaving the checks to ANGLE. That would tie every platform to a third-party native
 library, and no packaged build was found for Android. Checks in the JavaScript binding were not
@@ -156,10 +163,10 @@ reason. On Mesa's ES 3 context the driver extension `GL_EXT_shader_texture_lod` 
 same function is part of GLSL ES 3.00. With 1.00 output, WebGL's `EXT_shader_texture_lod` could not be
 offered there.
 
-For WebGL 1 the front end exists. Until the core has everything that protects against a page, such as
-limits on memory and time, there is a device only for hosts that declare their shaders their own
-(`WebGLShaderTrust.HostAuthored`). The same goes for WebGL 2 until the front end can read GLSL ES 3.00.
-No page may reach such a context.
+For WebGL 1 the front end exists, and the core has limits on memory. It has none on time yet, and the
+nightly runs of both have not begun. Until then, there is a device only for hosts that declare their
+shaders their own (`WebGLShaderTrust.HostAuthored`). The same goes for WebGL 2 until the front end can
+read GLSL ES 3.00. No page may reach such a context.
 
 ### D-5. JavaScript binds at JSeal, not at the VM's host surface
 
@@ -204,6 +211,9 @@ WebGL deletes an object when the page drops it. The JavaScript wrapper's identit
 its own thread, where no context is current, so it only queues the object. The next turn deletes it.
 What the context still uses, such as a bound texture, it holds strongly.
 
+The garbage collector does not know that a small object stands for a large texture. If a page runs out
+of memory, the core therefore lets it collect garbage before it says no.
+
 ### D-10. A frame reaches the page as a live surface, not as document content
 
 Today's route costs 483 ms for one 1280x720 frame in PNG encoding and decoding alone, before the
@@ -214,6 +224,9 @@ pixels, and a new frame repaints the canvas without touching the document.
 Nothing in this is special to WebGL. The 2D canvas can use the same route, and the WebRTC roadmap in
 the Broiler repository asks for the same thing for live video (RTC-5). The contract therefore does not
 name a canvas.
+
+The contract exists (`ILiveSurface`), and a WebGL context has such a surface. Nobody paints it yet
+(M6).
 
 ### D-11. Off, then a setting, then on by default
 
@@ -302,7 +315,7 @@ size, such as `glReadnPixels`, the binding uses them, and the driver checks once
 
 ### Core
 
-This part exists, with 25 of the 137 operations of WebGL 1:
+This part exists for WebGL 1:
 
 ```csharp
 namespace Broiler.Graphics.WebGL;
@@ -310,8 +323,15 @@ namespace Broiler.Graphics.WebGL;
 public sealed class WebGLDevice : IDisposable      // the graphics driver, once per application
 {
     public static bool TryCreate(WebGLDeviceOptions options, out WebGLDevice? device, out string diagnostic);
-    public bool TryCreateContext(WebGLContextAttributes attributes, int width, int height, out WebGLContext? context, out string diagnostic);
+    public bool TryCreateContext(WebGLContextAttributes attributes, int width, int height,
+        out WebGLContext? context, out string diagnostic, WebGLBudget? budget = null);
     public bool IsRobust { get; }
+}
+
+public sealed class WebGLBudget                    // what the contexts of one page share
+{
+    public WebGLBudget(long maxBytes, int maxContexts);
+    public long BytesInUse { get; }
 }
 
 public readonly ref struct WebGLTurn : IDisposable // for the thread, and for all contexts on it
@@ -332,8 +352,15 @@ public sealed class WebGLContext : IDisposable
     public void DrawArrays(uint mode, int first, int count);
     // … one method per WebGL operation. An invalid call records a GL error and changes nothing else.
 
-    public void Resize(int width, int height);     // for the host, when the canvas changes
+    // For the host:
+    public ILiveSurface Surface { get; }           // the picture, for whoever paints the page
+    public void Resize(int width, int height);     // when the canvas changes
     public BBitmap CopyDrawingBuffer();            // top row first, straight alpha
+
+    public event Action? Lost;                     // webglcontextlost
+    public void AllowRestoring();                  // the page has prevented the default
+    public event Action? RestoringRequested;       // the page has called restoreContext
+    public bool TryRestore(out string diagnostic); // then webglcontextrestored
 }
 
 public interface IWebGLClientMemory                // a typed array, for example
@@ -351,7 +378,22 @@ access, which makes reads outside a buffer harmless, and a driver that can repor
 asks for both today and says in `IsRobust` whether it got them.
 
 The core does not take a span where a copy is expensive, but `IWebGLClientMemory`. It copies only after
-everything else is checked, and only the part that it needs.
+everything else is checked, and only the part that it needs. What is larger than 64 MiB goes in several
+parts.
+
+Everything a page can set is kept in the core. So `getParameter` never asks the driver, and a context
+can be restored without looking at what the old one had. Extensions are flags. Whatever needs one
+looks at the flag, and until the page has asked for the extension, its constants are like any other
+wrong number.
+
+A budget counts what the page has asked for: buffers, textures, renderbuffers and the drawing buffer.
+A driver needs more than that for itself, and the budget does not know how much. Going over gives the
+page `OUT_OF_MEMORY`, before the driver hears of it. With one context too many, the one that was not
+used for the longest time is lost, as in browsers.
+
+A context has *lives*. Losing it destroys everything in the driver at once. Restoring starts a new
+life with a new drawing buffer, and objects of an earlier life are refused, because their numbers mean
+something else by then.
 
 ### Shader front end
 
@@ -489,6 +531,8 @@ public ref struct WasmHostCall                     // proposed for the profile, 
 
 ### Live surface
 
+This contract exists. Only WebGL contexts have such a surface so far:
+
 ```csharp
 namespace Broiler.Graphics.Rendering;
 
@@ -499,7 +543,7 @@ public interface ILiveSurface
     int PixelHeight { get; }
     long ContentVersion { get; }                   // moves when there is a new frame to show
     BSurfaceAlpha Alpha { get; }                   // Opaque, Premultiplied or Straight
-    bool TryCopyFrame(Span<byte> rgba, int stride);
+    bool TryCopyFrame(int width, int height, Span<byte> rgba, int stride);
 }
 ```
 
@@ -507,6 +551,14 @@ public interface ILiveSurface
 and GL counts rows from the bottom. The surface says which alpha it has, and `TryCopyFrame` always
 answers top row first. A GPU version without the copy is part of
 [milestone M10](roadmap.md#m10-gpu-presentation-and-platforms).
+
+The painter may run on another thread than the script. While the script has the context,
+`TryCopyFrame` answers `false`, and the painter keeps what it has. It says which size it expects,
+because that can have changed since it asked. The other way round, a script waits for a painter, which
+needs the context only for a moment.
+
+Copying a frame counts as showing it. Unless the page wants to keep the drawing buffer, it is empty
+when the page draws the next time.
 
 ## One call, from both guests
 
@@ -571,13 +623,14 @@ a test that shows it.
 
 | Threat | Stopped by | Shown by |
 | --- | --- | --- |
-| Sizes that make the driver read or write past managed memory | 64-bit checked arithmetic in the core; spans and size-taking variants in Native | Unit tests at the limits, fuzzing |
+| Sizes that make the driver read or write past managed memory | 64-bit arithmetic in the core, after a comparison with the driver's limits; spans and size-taking variants in Native | Unit tests at the limits, random calls |
 | Reading what another program left in GPU memory | Buffers are zeroed; textures and renderbuffers are cleared before first use | Reads of never-written objects, after filling memory with a pattern |
-| Vertices or array elements outside their bounds | The core checks index buffers; a robust context covers vertices; the front end clamps array indices | Conformance suite, `attribs` and `rendering` |
+| Vertices or array elements outside their bounds | The core checks every range that a draw names; a robust context covers vertices behind indices, and without one the core looks at the indices; the front end clamps array indices | Unit tests with and without a robust context; conformance suite, `attribs` and `rendering` |
+| Using up all memory | A budget for each page and a limit for each context | Unit tests that go over, for every kind of object |
 | Shaders that attack the driver's compiler | Only checked and rewritten source reaches it; limits on size, nesting and count | Shader corpus, mutation fuzzing |
 | Objects of another context | The object table knows each object's context | Unit tests per object type |
 | Pixels of another origin | The host says whether an image is origin-clean; otherwise `SecurityError` | Browser tests with a second origin |
-| Draws that never end | Limits per context, a watch on GPU time, reset notification | Hang tests on a software driver |
+| Draws that never end | Reset notification, which exists; a watch on GPU time, which does not (M11-2) | Hang tests on a software driver |
 | A planted `opengl32.dll` or `libEGL.dll` | Windows' library comes from the system folder only, any other from an absolute folder that the application names | A test that puts decoys on the search path |
 | Recognising users by their GPU | Renderer strings are masked unless the host allows them | Unit test of the default |
 
@@ -679,7 +732,8 @@ right result.
 - [WebGL 1.0](https://registry.khronos.org/webgl/specs/latest/1.0/) and
   [WebGL 2.0](https://registry.khronos.org/webgl/specs/latest/2.0/). Section numbers in the roadmap
   refer to these drafts.
-- [Rules for claiming conformance](https://github.com/KhronosGroup/WebGL/blob/main/sdk/tests/CONFORMANCE_RULES.txt)
+- [Rules for claiming
+  conformance](https://github.com/KhronosGroup/WebGL/blob/main/sdk/tests/CONFORMANCE_RULES.txt)
 - Which WebGL version a library asks for was read in its npm package: `three` 0.188.0 (only `webgl2`
   since r163), `maplibre-gl` 6.23.1, `playcanvas` 2.25.0, `@luma.gl/webgl` 9.4.2, `@babylonjs/core`
   9.40.0 and `pixi.js` 8.24.0.

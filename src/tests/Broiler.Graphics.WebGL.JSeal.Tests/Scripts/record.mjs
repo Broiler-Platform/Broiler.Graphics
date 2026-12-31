@@ -1,9 +1,10 @@
 // Asks Chromium for its answers to the cases in cases/, for the constants and the methods of its WebGL 1 interface,
-// and for its picture of the demo's triangle.js. Run it with a Node.js that finds Playwright:
+// and for its pictures of the demo's scripts. Run it with a Node.js that finds Playwright:
 //
 //   node record.mjs [topic]
 //
-// It writes cases/<topic>.json for each topic, interface.json and triangle.png. With a topic, it only asks about that.
+// It writes cases/<topic>.json for each topic, interface.json, triangle.png and cubes.png. With a topic, it only asks
+// about that.
 
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -67,14 +68,17 @@ if (!only) {
     };
   });
   write('interface.json', { chromium: version, ...shape });
-  const picture = await page.evaluate(source => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 160;
-    canvas.height = 120;
-    new Function('gl', source)(canvas.getContext('webgl', { antialias: false }));
-    return canvas.toDataURL('image/png');
-  }, read('../../../demos/Broiler.Graphics.WebGL.Demo/triangle.js'));
-  writeFileSync(new URL('triangle.png', here), Buffer.from(picture.split(',')[1], 'base64'));
+  for (const [name, width, height, antialias] of [['triangle', 160, 120, false], ['cubes', 320, 240, true]]) {
+    const picture = await page.evaluate(([source, width, height, antialias]) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      new Function('gl', source)(canvas.getContext('webgl', { antialias }));
+      return canvas.toDataURL('image/png');
+    }, [read(`../../../demos/Broiler.Graphics.WebGL.Demo/${name}.js`), width, height, antialias]);
+    writeFileSync(new URL(`${name}.png`, here), Buffer.from(picture.split(',')[1], 'base64'));
+  }
+
   console.log(`${Object.keys(shape.constants).length} constants, ${Object.keys(shape.methods).length} methods.`);
 }
 

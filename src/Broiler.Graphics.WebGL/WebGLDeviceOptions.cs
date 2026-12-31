@@ -35,8 +35,8 @@ public sealed record WebGLDeviceOptions
 public enum WebGLShaderTrust
 {
     /// <summary>
-    /// A stranger, such as the author of a web page. There is no device for them yet: limits on memory and
-    /// time are missing, and so is a review (docs/webgl/roadmap.md, M3 and M11).
+    /// A stranger, such as the author of a web page. There is no device for them yet: a limit on time is
+    /// missing, and so is a review (docs/webgl/roadmap.md, M11).
     /// </summary>
     Untrusted,
 

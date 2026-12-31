@@ -11,7 +11,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>Broiler.Graphics.WebGL.JSeal</RootNamespace>
     <AssemblyName>Broiler.Graphics.WebGL.JSeal</AssemblyName>
-    <Description>WebGLRenderingContext for the scripts of any JavaScript engine behind Broiler.JSeal. Early preview: 25 operations of WebGL 1.</Description>
+    <Description>WebGLRenderingContext for the scripts of any JavaScript engine behind Broiler.JSeal. Early preview: WebGL 1, without images.</Description>
     <PackageTags>broiler;graphics;webgl;javascript;jseal</PackageTags>
   </PropertyGroup>
 

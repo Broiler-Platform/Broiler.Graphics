@@ -7,8 +7,8 @@
 | `cases/helpers.js` | What the cases share |
 | `random.js` | Random calls. The same seed always gives the same sequence |
 | `interface.json` | The constants and the methods of Chromium's `WebGLRenderingContext`, with the number of parameters |
-| `triangle.png` | Chromium's picture of the demo's [triangle.js](../../../demos/Broiler.Graphics.WebGL.Demo/triangle.js), 160x120 pixels |
-| `record.mjs` | Asks Chromium and writes its answers, `interface.json` and `triangle.png` anew |
+| `triangle.png`, `cubes.png` | Chromium's pictures of the scripts of the [demo](../../../demos/Broiler.Graphics.WebGL.Demo) |
+| `record.mjs` | Asks Chromium and writes its answers, `interface.json` and the pictures anew |
 | `compare.mjs` | Makes the same random calls in Chromium and here, and shortens every sequence that differs |
 
 Both `.mjs` files need a Node.js that finds Playwright, and it has to be the version that

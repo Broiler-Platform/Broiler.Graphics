@@ -87,9 +87,33 @@ Object.assign(cases, {
     gl.linkProgram(it);
     return result.concat(gl.getAttribLocation(it, "position"), error(gl));
   },
+  // A matrix takes a place for each column, and the values of a column come from its own attribute.
+  "bindAttribLocation: matrices of two and four columns": function (gl) {
+    var source = "attribute vec4 position; attribute mat2 two; attribute mat4 four; varying vec4 v; void main() { gl_Position = position; v = vec4(two[0].x, two[1].y, four[2].z, four[3].w); }";
+    var link = function (places) {
+      var it = gl.createProgram();
+      gl.attachShader(it, shader(gl, gl.VERTEX_SHADER, source));
+      gl.attachShader(it, shader(gl, gl.FRAGMENT_SHADER, "precision mediump float; varying vec4 v; void main() { gl_FragColor = v; }"));
+      ["position", "two", "four"].forEach(function (name, i) { gl.bindAttribLocation(it, places[i], name); });
+      gl.linkProgram(it);
+      return it;
+    };
+    var last = gl.getParameter(gl.MAX_VERTEX_ATTRIBS) - 1;
+    var result = [[0, 1, 3], [6, 0, 2], [0, 2, 1], [0, 4, 1], [2, 1, 3], [6, 0, 3], [1, 2, last - 3], [1, 2, last - 2], [1, last - 1, 2], [1, last, 2]].map(function (places) {
+      var it = link(places);
+      return places.map(function (place) { return place > 9 ? "last" + (place - last || "") : place; }).join() + " " + gl.getProgramParameter(it, gl.LINK_STATUS) + " " + ["position", "two", "four"].map(function (name, i) { return gl.getAttribLocation(it, name) === places[i]; }).join() + " " + error(gl);
+    });
+    gl.useProgram(link([0, 1, 3]));
+    triangle(gl, 0);
+    gl.vertexAttrib2f(1, 0.2, 0.9);
+    gl.vertexAttrib2f(2, 0.9, 0.4);
+    gl.vertexAttrib4f(5, 0.9, 0.9, 0.6, 0.9);
+    gl.vertexAttrib4f(6, 0.9, 0.9, 0.9, 0.8);
+    return result.concat(drawn(gl));
+  },
   "bindAttribLocation: what is wrong": function (gl) {
     var it = gl.createProgram(), many = gl.getParameter(gl.MAX_VERTEX_ATTRIBS);
-    return each(gl, "bindAttribLocation", { good: [it, 0, "a"], index: [it, many, "a"], gl_: [it, 0, "gl_a"], webgl_: [it, 0, "webgl_a"], _webgl_: [it, 0, "_webgl_a"], "index and gl_": [it, many, "gl_a"], character: [it, 0, "\u00fc"], "index and character": [it, many, "\u00fc"],
+    return each(gl, "bindAttribLocation", { good: [it, 0, "a"], index: [it, many, "a"], gl_: [it, 0, "gl_a"], webgl_: [it, 0, "webgl_a"], _webgl_: [it, 0, "_webgl_a"], "index and gl_": [it, many, "gl_a"], character: [it, 0, "\u00fc"], tab: [it, 0, "a\tb"], "end of a line": [it, 0, "a\r\n"], bell: [it, 0, "a\u0007"], quote: [it, 0, "a'"], "index and character": [it, many, "\u00fc"],
       long: [it, 0, repeat("a", 257)], "long enough": [it, 0, repeat("a", 256)], empty: [it, 0, ""], "of another context": [newContext().createProgram(), 0, "a"] });
   },
   "getActiveAttrib: every attribute": function (gl) {

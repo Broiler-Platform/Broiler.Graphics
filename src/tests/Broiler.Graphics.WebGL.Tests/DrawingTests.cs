@@ -20,6 +20,7 @@ internal static class DrawingTests
         WebGLDevices.Add(tests, "draw: without robust access, the core looks at every index", LooksAtIndices);
         WebGLDevices.Add(tests, "draw: with robust access, the driver keeps to its buffers", LeavesIndicesToDriver);
         WebGLDevices.Add(tests, "draw: instances outside of their buffer", Instances);
+        WebGLDevices.Add(tests, "draw: lines are as wide as the driver can draw them", WideLines);
         WebGLDevices.Add(tests, "draw: calls with numbers allocate nothing", AllocatesNothing);
         WebGLDevices.Add(tests, "draw: a driver that refuses something is noticed", NoticesTheDriver);
         tests.Add(("draw: the greatest index of any range", GreatestIndex));
@@ -120,6 +121,29 @@ internal static class DrawingTests
         gl.VertexAttribDivisor(shift, uint.MaxValue);
         gl.DrawArraysInstanced(GL_TRIANGLES, 0, 3, 100);
         Check.Errors(gl);
+    }
+
+    private static void WideLines(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext(16, 16);
+        using WebGLTurn turn = WebGLTurn.Enter();
+        SetColor(gl, Prepare(gl), 1, 1, 1);
+
+        // Through the middle of a row of pixels
+        Supply(gl, 0, [-2, 0.0625f, 2, 0.0625f]);
+        ReadOnlySpan<float> range = gl.GetParameter(GL_ALIASED_LINE_WIDTH_RANGE).AsFloats;
+        foreach (float width in new[] { 1, 5, 3, 1e9f, float.PositiveInfinity, 1e-9f })
+        {
+            gl.LineWidth(width);
+            Check.Equal(width, gl.GetParameter(GL_LINE_WIDTH).AsNumber, "width that the page asked for");
+            gl.Clear(GL_COLOR_BUFFER_BIT);
+            gl.DrawArrays(GL_LINES, 0, 2);
+            var pixels = new byte[16 * 4];
+            gl.ReadPixels(8, 0, 1, 16, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+            int expected = Math.Min((int)Math.Max(Math.Min(width, range[1]), 1), 16);
+            Check.Equal(expected, Enumerable.Range(0, 16).Count(row => pixels[row * 4] == 255), $"rows of a line with width {width}, if {range[1]} is the most");
+            Check.Errors(gl);
+        }
     }
 
     /// <summary>

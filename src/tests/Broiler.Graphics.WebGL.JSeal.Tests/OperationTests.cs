@@ -18,7 +18,8 @@ internal static class OperationTests
     {
         foreach (string topic in Topics)
         {
-            foreach (string engine in Engines.Names)
+            // Which names an operation takes is up to the core. These 100,000 calls need no second engine.
+            foreach (string engine in Engines.Names.Take(topic == "names" ? 1 : 2))
                 WebGLDevices.Add(tests, $"operations: {engine} answers like Chromium about {topic}", device => AnswersLikeChromium(topic, engine, device));
         }
     }

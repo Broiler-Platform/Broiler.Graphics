@@ -327,7 +327,7 @@ public sealed partial class WebGLContext
         return false;
     }
 
-    /// <summary>These names belong to the language and to WebGL (6.18). A page cannot have declared them.</summary>
+    /// <summary>These names belong to the language and to WebGL (6.17). A page cannot have declared them.</summary>
     private static bool IsReserved(string name) =>
         name.StartsWith("gl_", StringComparison.Ordinal) || name.StartsWith("webgl_", StringComparison.Ordinal) || name.StartsWith("_webgl_", StringComparison.Ordinal);
 
