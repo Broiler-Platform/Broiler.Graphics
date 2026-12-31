@@ -46,6 +46,12 @@ internal static class Program
             surface => ((AndroidOpenGlEsSurface)surface).ReadToBitmap(),
             (surface, bitmap) => ((AndroidOpenGlEsSurface)surface).Present(bitmap, vsync: true));
 
+        // Mesa has everything that the presenter needs, so this runs on Linux as well.
+        Broiler.Graphics.Tests.Shared.WebGLPresenterTests.Register(tests, "Android pbuffer",
+            () => new AndroidOpenGlEsRenderer(),
+            surface => ((AndroidOpenGlEsSurface)surface).ReadToBitmap(),
+            surface => ((AndroidOpenGlEsSurface)surface).IsGpuBacked);
+
         int failures = 0;
         foreach ((string name, Action body) in tests)
         {

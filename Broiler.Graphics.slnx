@@ -22,7 +22,9 @@
     <!-- The browser interop is platform-gated, so the library builds without a
          browser-wasm RID under every configuration. -->
     <Project Path="src/Broiler.Graphics.WebAssembly/Broiler.Graphics.WebAssembly.csproj" />
-    <!-- Shader front end of the planned WebGL layer (docs/webgl). Builds everywhere, is not packed yet. -->
+    <!-- WebGL (docs/webgl): the core and its shader front end. They look for the graphics driver at run
+         time, so they build everywhere. -->
+    <Project Path="src/Broiler.Graphics.WebGL/Broiler.Graphics.WebGL.csproj" />
     <Project Path="src/Broiler.Graphics.WebGL.Glsl/Broiler.Graphics.WebGL.Glsl.csproj" />
   </Folder>
   <Folder Name="/tests/">
@@ -37,6 +39,7 @@
     </Project>
     <Project Path="src/tests/Broiler.Graphics.Android.Tests/Broiler.Graphics.Android.Tests.csproj" />
     <Project Path="src/tests/Broiler.Graphics.WebAssembly.Tests/Broiler.Graphics.WebAssembly.Tests.csproj" />
+    <Project Path="src/tests/Broiler.Graphics.WebGL.Tests/Broiler.Graphics.WebGL.Tests.csproj" />
     <Project Path="src/tests/Broiler.Graphics.WebGL.Glsl.Tests/Broiler.Graphics.WebGL.Glsl.Tests.csproj" />
   </Folder>
   <Folder Name="/demos/">

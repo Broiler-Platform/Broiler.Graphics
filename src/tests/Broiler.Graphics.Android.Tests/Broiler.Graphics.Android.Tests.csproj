@@ -14,9 +14,13 @@
   <ItemGroup>
     <ProjectReference Include="..\..\Broiler.Graphics\Broiler.Graphics.csproj" />
     <ProjectReference Include="..\..\Broiler.Graphics.Android\Broiler.Graphics.Android.csproj" />
+    <!-- For the test that WebGL and a presenter share a thread. -->
+    <ProjectReference Include="..\..\Broiler.Graphics.WebGL\Broiler.Graphics.WebGL.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <Compile Include="../Shared/CpuPresentationTests.cs" Link="CpuPresentationTests.cs" />
+    <Compile Include="../Shared/WebGLDevices.cs" Link="WebGLDevices.cs" />
+    <Compile Include="../Shared/WebGLPresenterTests.cs" Link="WebGLPresenterTests.cs" />
   </ItemGroup>
 </Project>

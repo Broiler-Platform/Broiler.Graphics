@@ -1,0 +1,212 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
+
+namespace Broiler.Graphics.WebGL.Tests;
+
+/// <summary>
+/// A driver that fails when a test tells it to, and counts what it has given out. Without a real driver
+/// behind it, it has contexts but no commands.
+/// </summary>
+internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
+{
+    private const uint OutOfMemory = 0x0505;
+    private const uint MaxViewportDims = 0x0D3A;
+
+    private readonly HashSet<NativeContext> _contexts = [];
+
+    /// <summary>The functions that stand in for those of the driver. Nobody else keeps them alive.</summary>
+    private readonly List<Delegate> _functions = [];
+
+    private int _created;
+    private uint _error;
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate uint GetError();
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void RenderbufferStorage(uint target, uint format, int width, int height);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void BufferData(uint target, nint size, nint data, uint usage);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void LinkProgram(uint program);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void ColorMask(byte red, byte green, byte blue, byte alpha);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void DrawArrays(uint mode, int first, int count);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void GetIntegerv(uint name, nint values);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void ReadPixels(int x, int y, int width, int height, uint format, uint type, nint pixels);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void ReadnPixels(int x, int y, int width, int height, uint format, uint type, int length, nint pixels);
+
+    public bool RefusesContexts { get; set; }
+
+    public bool RefusesRobustContexts { get; init; }
+
+    public bool RefusesThread { get; set; }
+
+    /// <summary>Whether there is no memory left for buffers.</summary>
+    public bool IsOutOfMemory { get; set; }
+
+    /// <summary>Whether it finds fault with every program.</summary>
+    public bool RefusesPrograms { get; set; }
+
+    /// <summary>Whether it leaves out every pixel, as after a reset of the graphics card.</summary>
+    public bool ReadsNothing { get; set; }
+
+    /// <summary>The highest viewport that it admits to, or 0 for the real one.</summary>
+    public int ViewportHeight { get; init; }
+
+    /// <summary>The masks and draws that it was asked for.</summary>
+    public List<string> Commands { get; } = [];
+
+    /// <summary>How often it was asked to make a context current.</summary>
+    public int Switches { get; private set; }
+
+    /// <summary>The kinds of contexts that it was asked for.</summary>
+    public List<string> Asked { get; } = [];
+
+    /// <summary>How many contexts there are.</summary>
+    public int Contexts => _contexts.Count;
+
+    public bool IsCurrent { get; private set; }
+
+    public bool IsClosed { get; private set; }
+
+    public override bool HasRobustContexts => real?.HasRobustContexts ?? true;
+
+    /// <summary>Opens a device that uses this driver, with a real one behind it.</summary>
+    public static StandInDriver Before(WebGLDevice real, out WebGLDevice device)
+    {
+        var driver = new StandInDriver(real.Driver);
+        var options = new WebGLDeviceOptions { ShaderTrust = WebGLShaderTrust.HostAuthored };
+        Check.That(WebGLDevice.TryCreate(options, driver.Open, out WebGLDevice? opened, out string diagnostic), $"a device, and not: {diagnostic}");
+        device = opened!;
+        return driver;
+    }
+
+    /// <summary>What a device calls to get its driver.</summary>
+    public bool Open(WebGLDeviceOptions options, [NotNullWhen(true)] out NativeDriver? driver, out string diagnostic)
+    {
+        (driver, diagnostic) = (this, "");
+        return true;
+    }
+
+    public override bool TryCreateContext(bool isRobust, out NativeContext context, out string diagnostic)
+    {
+        Asked.Add(isRobust ? "robust" : "plain");
+        context = default;
+        diagnostic = "No context.";
+        if (RefusesContexts || (RefusesRobustContexts && isRobust))
+            return false;
+
+        if (real is null)
+            context = new NativeContext(++_created, 0);
+        else if (!real.TryCreateContext(isRobust, out context, out diagnostic))
+            return false;
+
+        _contexts.Add(context);
+        diagnostic = "";
+        return true;
+    }
+
+    public override bool TryMakeCurrent(NativeContext context, out string diagnostic)
+    {
+        Switches++;
+        diagnostic = "Not current.";
+        IsCurrent = !RefusesThread && (real is null || real.TryMakeCurrent(context, out diagnostic));
+        return IsCurrent;
+    }
+
+    public override void ReleaseCurrent()
+    {
+        IsCurrent = false;
+        real?.ReleaseCurrent();
+    }
+
+    public override void DestroyContext(NativeContext context)
+    {
+        Check.That(_contexts.Remove(context), "that a context is destroyed once");
+        real?.DestroyContext(context);
+    }
+
+    public override nint GetProcAddress(string name)
+    {
+        nint address = real?.GetProcAddress(name) ?? 0;
+        return address == 0 ? 0 : name switch
+        {
+            "glGetError" => Replace<GetError>(address, command => () =>
+            {
+                uint error = _error == 0 ? command() : _error;
+                _error = 0;
+                return error;
+            }),
+            "glRenderbufferStorage" => Replace<RenderbufferStorage>(address, command => (target, format, width, height) =>
+            {
+                if (IsOutOfMemory)
+                    _error = OutOfMemory;
+                else
+                    command(target, format, width, height);
+            }),
+            "glBufferData" => Replace<BufferData>(address, command => (target, size, data, usage) =>
+            {
+                if (IsOutOfMemory)
+                    _error = OutOfMemory;
+                else
+                    command(target, size, data, usage);
+            }),
+            "glLinkProgram" => Replace<LinkProgram>(address, command => program =>
+            {
+                if (!RefusesPrograms)
+                    command(program);
+            }),
+            "glColorMask" => Replace<ColorMask>(address, command => (red, green, blue, alpha) =>
+            {
+                Commands.Add($"mask {red}{green}{blue}{alpha}");
+                command(red, green, blue, alpha);
+            }),
+            "glDrawArrays" => Replace<DrawArrays>(address, command => (mode, first, count) =>
+            {
+                Commands.Add($"draw {count}");
+                command(mode, first, count);
+            }),
+            "glGetIntegerv" => Replace<GetIntegerv>(address, command => (query, values) =>
+            {
+                command(query, values);
+                if (query == MaxViewportDims && ViewportHeight != 0)
+                    Marshal.WriteInt32(values, sizeof(int), ViewportHeight);
+            }),
+            "glReadPixels" => Replace<ReadPixels>(address, command => (x, y, width, height, format, type, pixels) =>
+            {
+                if (!ReadsNothing)
+                    command(x, y, width, height, format, type, pixels);
+            }),
+            "glReadnPixels" => Replace<ReadnPixels>(address, command => (x, y, width, height, format, type, length, pixels) =>
+            {
+                if (!ReadsNothing)
+                    command(x, y, width, height, format, type, length, pixels);
+            }),
+            _ => address,
+        };
+    }
+
+    private nint Replace<T>(nint address, Func<T, T> replace) where T : Delegate
+    {
+        T replacement = replace(Marshal.GetDelegateForFunctionPointer<T>(address));
+        _functions.Add(replacement);
+        return Marshal.GetFunctionPointerForDelegate(replacement);
+    }
+
+    /// <summary>The real driver stays open, because other tests use it.</summary>
+    public override void Dispose() => IsClosed = true;
+}

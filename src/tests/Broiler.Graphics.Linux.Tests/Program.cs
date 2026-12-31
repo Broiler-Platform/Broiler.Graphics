@@ -72,6 +72,13 @@ internal static class Program
                 (surface, bitmap) => ((LinuxOpenGlSurface)surface).Present(bitmap, vsync: true));
         }
 
+        Broiler.Graphics.Tests.Shared.WebGLPresenterTests.Register(tests, "OpenGL",
+            () => new LinuxOpenGlRenderer(),
+            surface => ((LinuxOpenGlSurface)surface).ReadToBitmap(),
+            surface => ((LinuxOpenGlSurface)surface).IsGpuBacked,
+            // It has a context of its own for this, which comes and goes.
+            renderer => renderer.RenderToImage(new BRenderList(), BSurfaceDescriptor.Default(new BSize(8, 8)), new BFrameContext(BColor.White)).Dispose());
+
         foreach ((string name, bool device) in new[] { ("Vulkan CPU fallback", false), ("Vulkan", true) })
         {
             Broiler.Graphics.Tests.Shared.CpuPresentationTests.Register(tests, name,

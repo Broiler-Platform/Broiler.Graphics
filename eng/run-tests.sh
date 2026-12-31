@@ -40,7 +40,8 @@ for suite in \
   Broiler.Graphics.Tests \
   Broiler.Graphics.WebAssembly.Tests \
   Broiler.Graphics.Android.Tests \
-  Broiler.Graphics.WebGL.Glsl.Tests; do
+  Broiler.Graphics.WebGL.Glsl.Tests \
+  Broiler.Graphics.WebGL.Tests; do
   run_suite "$suite"
 done
 

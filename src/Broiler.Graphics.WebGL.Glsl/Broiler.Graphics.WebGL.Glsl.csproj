@@ -14,9 +14,6 @@
     <AssemblyName>Broiler.Graphics.WebGL.Glsl</AssemblyName>
     <Description>GLSL ES front end for the Broiler WebGL layer: checks the shaders of a page in managed code and writes new ones for the graphics driver.</Description>
     <PackageTags>broiler;graphics;webgl;glsl;shader</PackageTags>
-    <!-- Not published yet. The WebGL layer that needs it does not exist so far, and until then the few
-         public types can still change (docs/webgl/roadmap.md, M2 to M4). -->
-    <IsPackable>false</IsPackable>
   </PropertyGroup>
 
   <ItemGroup>
