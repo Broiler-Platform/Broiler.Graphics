@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <IsTrimmable>true</IsTrimmable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>Broiler.Graphics.WebGL.JSeal</RootNamespace>
+    <AssemblyName>Broiler.Graphics.WebGL.JSeal</AssemblyName>
+    <Description>WebGLRenderingContext for the scripts of any JavaScript engine behind Broiler.JSeal. Early preview: 25 operations of WebGL 1.</Description>
+    <PackageTags>broiler;graphics;webgl;javascript;jseal</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Broiler.Graphics.WebGL.JSeal.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The contracts only. Which engine runs the scripts is the application's choice. -->
+    <PackageReference Include="Broiler.JSeal" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Broiler.Graphics.WebGL\Broiler.Graphics.WebGL.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Broiler.Graphics.WebGL.JSeal.Tests</RootNamespace>
+    <AssemblyName>Broiler.Graphics.WebGL.JSeal.Tests</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Both engines run the same scripts. The binding itself knows neither of them. -->
+    <PackageReference Include="Broiler.JSeal.BroilerJs" />
+    <PackageReference Include="Broiler.JSeal.Vm" />
+    <PackageReference Include="Broiler.Media.Image.Managed" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Broiler.Graphics.WebGL.JSeal\Broiler.Graphics.WebGL.JSeal.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../Shared/WebGLDevices.cs" Link="WebGLDevices.cs" />
+    <Compile Include="../Broiler.Graphics.WebGL.Tests/Check.cs" Link="Check.cs" />
+    <Compile Include="../Broiler.Graphics.WebGL.Tests/StandInDriver.cs" Link="StandInDriver.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Scripts, and what Chromium answers to them; see Scripts/README.md. -->
+    <EmbeddedResource Include="Scripts\operations.js" LogicalName="operations.js" />
+    <EmbeddedResource Include="Scripts\operations.json" LogicalName="operations.json" />
+    <EmbeddedResource Include="Scripts\interface.json" LogicalName="interface.json" />
+    <EmbeddedResource Include="Scripts\triangle.png" LogicalName="triangle.png" />
+    <EmbeddedResource Include="..\..\demos\Broiler.Graphics.WebGL.Demo\triangle.js" LogicalName="triangle.js" />
+  </ItemGroup>
+
+</Project>

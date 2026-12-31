@@ -22,10 +22,11 @@
     <!-- The browser interop is platform-gated, so the library builds without a
          browser-wasm RID under every configuration. -->
     <Project Path="src/Broiler.Graphics.WebAssembly/Broiler.Graphics.WebAssembly.csproj" />
-    <!-- WebGL (docs/webgl): the core and its shader front end. They look for the graphics driver at run
-         time, so they build everywhere. -->
+    <!-- WebGL (docs/webgl): the core, its shader front end and the JavaScript binding. They look for the
+         graphics driver at run time, so they build everywhere. -->
     <Project Path="src/Broiler.Graphics.WebGL/Broiler.Graphics.WebGL.csproj" />
     <Project Path="src/Broiler.Graphics.WebGL.Glsl/Broiler.Graphics.WebGL.Glsl.csproj" />
+    <Project Path="src/Broiler.Graphics.WebGL.JSeal/Broiler.Graphics.WebGL.JSeal.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="src/tests/Broiler.Graphics.Tests/Broiler.Graphics.Tests.csproj" />
@@ -41,6 +42,7 @@
     <Project Path="src/tests/Broiler.Graphics.WebAssembly.Tests/Broiler.Graphics.WebAssembly.Tests.csproj" />
     <Project Path="src/tests/Broiler.Graphics.WebGL.Tests/Broiler.Graphics.WebGL.Tests.csproj" />
     <Project Path="src/tests/Broiler.Graphics.WebGL.Glsl.Tests/Broiler.Graphics.WebGL.Glsl.Tests.csproj" />
+    <Project Path="src/tests/Broiler.Graphics.WebGL.JSeal.Tests/Broiler.Graphics.WebGL.JSeal.Tests.csproj" />
   </Folder>
   <Folder Name="/demos/">
     <!-- Windows-only: builds under the *-Windows configurations exclusively. -->
@@ -54,5 +56,7 @@
     <Project Path="src/demos/Broiler.Graphics.Linux.Demo/Broiler.Graphics.Linux.Demo.csproj">
       <Build Project="false" />
     </Project>
+    <!-- Runs a script that draws with WebGL and saves the picture. Needs no window, so it builds everywhere. -->
+    <Project Path="src/demos/Broiler.Graphics.WebGL.Demo/Broiler.Graphics.WebGL.Demo.csproj" />
   </Folder>
 </Solution>
