@@ -63,8 +63,11 @@ var play = (function () {
     "OES_standard_derivatives", "OES_texture_float", "OES_texture_float_linear", "OES_texture_half_float", "OES_texture_half_float_linear", "OES_vertex_array_object",
     "WEBGL_compressed_texture_s3tc", "WEBGL_depth_texture", "WEBGL_draw_buffers"];
 
-  // Corners that keep edges away from the middle of a pixel, at least the ones that are straight up or level.
-  var CORNERS = [-1.72, -1.32, -0.97, -0.67, -0.25, 0.07, 0.24, 0.68, 0.97, 1.33, 1.73];
+  // Corners that keep edges away from the middle of a pixel, at least the ones that are straight up or level. The
+  // numbers for up are other ones than those for across, because an exact diagonal would run through the middle of
+  // many pixels.
+  var ACROSS = [-1.72, -1.32, -0.97, -0.67, -0.25, 0.07, 0.24, 0.68, 0.97, 1.33, 1.73];
+  var UP = [-1.84, -1.42, -1.06, -0.75, -0.31, 0.02, 0.2, 0.66, 0.96, 1.33, 1.75];
 
   // Values that every implementation has, but not the same ones.
   var LIMITS = ["ALIASED_LINE_WIDTH_RANGE", "ALIASED_POINT_SIZE_RANGE", "MAX_COMBINED_TEXTURE_IMAGE_UNITS", "MAX_CUBE_MAP_TEXTURE_SIZE", "MAX_FRAGMENT_UNIFORM_VECTORS",
@@ -259,7 +262,7 @@ var play = (function () {
 
   function makeVertices(chance) {
     var gl = this.gl, slot = chance.below(SLOTS.buffers), size = chance.pick([2, 2, 3, 4]), count = chance.pick([3, 4, 6, 9]), list = [], i;
-    for (i = 0; i < count * size; i++) list.push(i % size < 2 ? chance.pick(CORNERS) : i % size === 2 ? chance.pick([0, 0.5, -0.5]) : 1);
+    for (i = 0; i < count * size; i++) list.push(i % size < 2 ? chance.pick(i % size ? UP : ACROSS) : i % size === 2 ? chance.pick([0, 0.5, -0.5]) : 1);
     this.buffers[slot] = this.gl_("createBuffer");
     this.gl_("bindBuffer", gl.ARRAY_BUFFER, this.buffers[slot]);
     this.gl_("bufferData", gl.ARRAY_BUFFER, new Float32Array(list), this.name(["STATIC_DRAW"]));
@@ -392,7 +395,7 @@ var play = (function () {
     // Buffers and vertices
     [6, function (chance) { this.buffers[chance.below(SLOTS.buffers)] = this.gl_("createBuffer"); }], [16, function () { this.gl_("bindBuffer", this.name(["ARRAY_BUFFER", "ARRAY_BUFFER", "ELEMENT_ARRAY_BUFFER"]), this.object("buffers")); }],
     [8, function (chance) { this.gl_("bufferData", this.name(["ARRAY_BUFFER", "ELEMENT_ARRAY_BUFFER"]), chance.pick([null, 0, 24, 96, 256, -1, new Uint8Array(chance.below(200)), new Uint16Array([0, 1, 2, 1]), new ArrayBuffer(48)]), this.name(["STATIC_DRAW", "DYNAMIC_DRAW", "STREAM_DRAW"])); }],
-    [10, function (chance) { this.gl_("bufferSubData", this.name(["ARRAY_BUFFER", "ELEMENT_ARRAY_BUFFER"]), chance.pick([0, 0, 4, 8, 23, -1, 1000]), chance.once(2) ? new Float32Array([chance.pick(CORNERS), chance.pick(CORNERS)]) : new Uint16Array([chance.below(3), chance.below(3)])); }],
+    [10, function (chance) { this.gl_("bufferSubData", this.name(["ARRAY_BUFFER", "ELEMENT_ARRAY_BUFFER"]), chance.pick([0, 0, 4, 8, 23, -1, 1000]), chance.once(2) ? new Float32Array([chance.pick(ACROSS), chance.pick(UP)]) : new Uint16Array([chance.below(3), chance.below(3)])); }],
     [4, function () { this.gl_("getBufferParameter", this.name(["ARRAY_BUFFER", "ELEMENT_ARRAY_BUFFER"]), this.name(["BUFFER_SIZE", "BUFFER_USAGE"])); }], [5, function () { this.gl_("deleteBuffer", this.object("buffers")); }], [3, function () { this.gl_("isBuffer", this.object("buffers")); }],
     [8, function (chance) { this.gl_("enableVertexAttribArray", chance.pick([0, 0, 1, 2, 99])); }], [6, function (chance) { this.gl_("disableVertexAttribArray", chance.pick([0, 1, 1, 2, 99])); }],
     [16, function (chance) {

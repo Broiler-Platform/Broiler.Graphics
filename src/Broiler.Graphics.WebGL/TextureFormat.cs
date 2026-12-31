@@ -13,7 +13,9 @@ internal readonly record struct PixelBits(int Red, int Green, int Blue, int Alph
 /// <summary>
 /// A kind of texel, and what the driver gets for it. The driver is always told how many bits it has to keep,
 /// because left to itself it may drop some. Luminance and alpha are gone from desktop OpenGL, so they become
-/// red and green, and the texture hands them out in the right places (architecture, D-1).
+/// red and green, and the texture hands them out in the right places (architecture, D-1). OpenGL ES makes smaller
+/// versions only of texels that it could also draw. Three floating-point numbers are not among them, so the driver
+/// gets a fourth one that no shader sees.
 /// </summary>
 /// <param name="Format">What a page calls it, for example <c>LUMINANCE</c>.</param>
 /// <param name="Type">The type of the numbers, or 0 if the texels are compressed.</param>
@@ -45,12 +47,12 @@ internal sealed record TextureFormat(uint Format, uint Type, int ByteLength, uin
         new(GL_ALPHA, GL_FLOAT, 4, GL_R32F, GL_RED, default, WebGLExtensions.TextureFloat),
         new(GL_LUMINANCE, GL_FLOAT, 4, GL_R32F, GL_RED, default, WebGLExtensions.TextureFloat),
         new(GL_LUMINANCE_ALPHA, GL_FLOAT, 8, GL_RG32F, GL_RG, default, WebGLExtensions.TextureFloat),
-        new(GL_RGB, GL_FLOAT, 12, GL_RGB32F, GL_RGB, default, WebGLExtensions.TextureFloat),
+        new(GL_RGB, GL_FLOAT, 12, GL_RGBA32F, GL_RGBA, default, WebGLExtensions.TextureFloat),
         new(GL_RGBA, GL_FLOAT, 16, GL_RGBA32F, GL_RGBA, default, WebGLExtensions.TextureFloat),
         new(GL_ALPHA, HalfFloatOes, 2, GL_R16F, GL_RED, default, WebGLExtensions.TextureHalfFloat),
         new(GL_LUMINANCE, HalfFloatOes, 2, GL_R16F, GL_RED, default, WebGLExtensions.TextureHalfFloat),
         new(GL_LUMINANCE_ALPHA, HalfFloatOes, 4, GL_RG16F, GL_RG, default, WebGLExtensions.TextureHalfFloat),
-        new(GL_RGB, HalfFloatOes, 6, GL_RGB16F, GL_RGB, default, WebGLExtensions.TextureHalfFloat),
+        new(GL_RGB, HalfFloatOes, 6, GL_RGBA16F, GL_RGBA, default, WebGLExtensions.TextureHalfFloat),
         new(GL_RGBA, HalfFloatOes, 8, GL_RGBA16F, GL_RGBA, default, WebGLExtensions.TextureHalfFloat),
 
         new(GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, 2, GL_DEPTH_COMPONENT16, GL_DEPTH_COMPONENT, new PixelBits(0, 0, 0, 0, 16), WebGLExtensions.DepthTexture),
@@ -68,6 +70,12 @@ internal sealed record TextureFormat(uint Format, uint Type, int ByteLength, uin
     /// <summary>Whether it holds depths, and maybe stencil values. These have rules of their own.</summary>
     public bool IsDepth => Bits.Depth > 0;
 
+    /// <summary>Whether the driver has four numbers for each texel, and the page three.</summary>
+    public bool IsWidened => Format == GL_RGB && Layout == GL_RGBA;
+
+    /// <summary>The size of a texel in the memory that the driver gets.</summary>
+    public int DriverByteLength => IsWidened ? ByteLength / 3 * 4 : ByteLength;
+
     /// <summary>What the driver calls the type of the numbers.</summary>
     public uint DriverType => Type == HalfFloatOes ? GL_HALF_FLOAT : Type;
 
@@ -82,6 +90,7 @@ internal sealed record TextureFormat(uint Format, uint Type, int ByteLength, uin
         GL_ALPHA => (GL_ZERO, GL_ZERO, GL_ZERO, GL_RED),
         GL_LUMINANCE or GL_DEPTH_COMPONENT or GL_DEPTH_STENCIL => (GL_RED, GL_RED, GL_RED, GL_ONE),
         GL_LUMINANCE_ALPHA => (GL_RED, GL_RED, GL_RED, GL_GREEN),
+        GL_RGB when IsWidened => (GL_RED, GL_GREEN, GL_BLUE, GL_ONE),
         _ => (GL_RED, GL_GREEN, GL_BLUE, GL_ALPHA),
     };
 

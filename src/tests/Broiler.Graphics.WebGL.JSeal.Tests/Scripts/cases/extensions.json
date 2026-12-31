@@ -341,6 +341,18 @@
    "test OPERATION",
    "test without writing OPERATION"
   ],
+  "OES_texture_float: smaller versions, and halves, too": [
+   "RGBA, floats: ok, one texel ok 32,64,96,64, all ok 64,128,191,128, a part ok 128,191,128,64, nothing ok 0,0,0,0",
+   "RGB, floats: ok, one texel ok 32,64,96,255, all ok 64,128,191,255, a part ok 128,191,128,255, nothing ok 0,0,0,255",
+   "ALPHA, floats: ok, one texel ok 0,0,0,32, all ok 0,0,0,64, a part ok 0,0,0,128, nothing ok 0,0,0,0",
+   "LUMINANCE, floats: ok, one texel ok 32,32,32,255, all ok 64,64,64,255, a part ok 128,128,128,255, nothing ok 0,0,0,255",
+   "LUMINANCE_ALPHA, floats: ok, one texel ok 32,32,32,64, all ok 64,64,64,128, a part ok 128,128,128,191, nothing ok 0,0,0,0",
+   "RGBA, halves: ok, one texel ok 32,64,96,64, all ok 64,128,191,128, a part ok 128,191,128,64, nothing ok 0,0,0,0",
+   "RGB, halves: ok, one texel ok 32,64,96,255, all ok 64,128,191,255, a part ok 128,191,128,255, nothing ok 0,0,0,255",
+   "ALPHA, halves: ok, one texel ok 0,0,0,32, all ok 0,0,0,64, a part ok 0,0,0,128, nothing ok 0,0,0,0",
+   "LUMINANCE, halves: ok, one texel ok 32,32,32,255, all ok 64,64,64,255, a part ok 128,128,128,255, nothing ok 0,0,0,255",
+   "LUMINANCE_ALPHA, halves: ok, one texel ok 32,32,32,64, all ok 64,64,64,128, a part ok 128,128,128,191, nothing ok 0,0,0,0"
+  ],
   "WEBGL_draw_buffers: several colours at once": [
    "complete",
    true,

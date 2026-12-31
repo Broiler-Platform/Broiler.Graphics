@@ -173,11 +173,12 @@ const isNear = (first, second, i, j) => [0, 1, 2, 3].every(c => Math.abs(first[i
 // pixel all along, there is a line of them.
 function hasMovedEdges(first, second) {
   if (first?.length !== 257 || second?.length !== 257) return false;
-  const tips = [];
+  const others = [], tips = [];
   const at = (x, y) => 1 + ((y * 8) + x) * 4;
   for (let y = 0; y < 8; y++) {
     for (let x = 0; x < 8; x++) {
       if (isNear(first, second, at(x, y), at(x, y))) continue;
+      others.push([x, y]);
       let hasOurs = false, hasTheirs = false;
       for (let v = Math.max(y - 1, 0); v <= Math.min(y + 1, 7); v++) {
         for (let u = Math.max(x - 1, 0); u <= Math.min(x + 1, 7); u++) {
@@ -189,8 +190,8 @@ function hasMovedEdges(first, second) {
     }
   }
 
-  const neighbours = ([x, y]) => tips.filter(([u, v]) => Math.max(Math.abs(u - x), Math.abs(v - y)) === 1).length;
-  return tips.length <= 3 || tips.every(tip => neighbours(tip) >= 1 && neighbours(tip) <= 2);
+  const neighbours = ([x, y]) => others.filter(([u, v]) => Math.max(Math.abs(u - x), Math.abs(v - y)) === 1).length;
+  return tips.length <= 3 || tips.every(tip => neighbours(tip) >= 1 && neighbours(tip) <= 3);
 }
 
 function isClose(first, second) {

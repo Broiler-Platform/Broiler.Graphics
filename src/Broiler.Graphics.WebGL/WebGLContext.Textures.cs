@@ -531,8 +531,32 @@ public sealed partial class WebGLContext
                 if (_state.UnpackFlipY)
                     Texels.Flip(texels, part);
                 int row = _state.UnpackFlipY ? rows.Count - first - part.Count : first;
-                _gl.TexSubImage2D(target, level, x, y + row, width, part.Count, format.Layout, format.DriverType, texels);
+                Send(target, level, x, y + row, width, format, part, texels);
             }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(block);
+        }
+    }
+
+    /// <summary>Hands texels to the driver, which has to know the alignment of their rows.</summary>
+    private void Send(uint target, int level, int x, int y, int width, TextureFormat format, TexelRows rows, ReadOnlySpan<byte> texels)
+    {
+        if (!format.IsWidened)
+        {
+            _gl.TexSubImage2D(target, level, x, y, width, rows.Count, format.Layout, format.DriverType, texels);
+            return;
+        }
+
+        // Four numbers take a multiple of 8 bytes. So no alignment leaves a gap between two rows.
+        int length = width * format.DriverByteLength * rows.Count;
+        byte[] block = ArrayPool<byte>.Shared.Rent(length);
+        try
+        {
+            Span<byte> wide = block.AsSpan(0, length);
+            Texels.Widen(texels, rows, format.ByteLength, wide);
+            _gl.TexSubImage2D(target, level, x, y, width, rows.Count, format.Layout, format.DriverType, wide);
         }
         finally
         {
@@ -550,7 +574,7 @@ public sealed partial class WebGLContext
             return;
 
         SetUnpackAlignment(1);
-        int rowLength = width * format.ByteLength;
+        int rowLength = width * format.DriverByteLength;
         int step = Math.Clamp(s_zeros.Length / rowLength, 1, height);
         byte[]? block = format.IsDepth ? ArrayPool<byte>.Shared.Rent(step * rowLength) : null;
         try
@@ -612,7 +636,7 @@ public sealed partial class WebGLContext
                 Span<byte> to = texels.AsSpan(0, count * columns * format.ByteLength);
                 ReadRgba(left, bottom + row, columns, count, columns * BytesPerPixel, from);
                 Texels.Convert(from, format, to);
-                _gl.TexSubImage2D(target, level, x, y + row, columns, count, format.Layout, format.DriverType, to);
+                Send(target, level, x, y + row, columns, format, TexelRows.Of(columns, count, format.ByteLength, alignment: 1), to);
             }
         }
         finally

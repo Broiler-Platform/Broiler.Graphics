@@ -102,6 +102,23 @@ internal static class Texels
         }
     }
 
+    /// <summary>Puts a zero behind each three numbers, and leaves out the gaps between the rows.</summary>
+    /// <param name="bytesPerTexel">How many bytes the three numbers take.</param>
+    public static void Widen(ReadOnlySpan<byte> texels, TexelRows rows, int bytesPerTexel, Span<byte> wide)
+    {
+        int next = 0;
+        for (int y = 0; y < rows.Count; y++)
+        {
+            ReadOnlySpan<byte> row = texels.Slice((int)(y * rows.Stride), (int)rows.RowLength);
+            for (int i = 0; i < row.Length; i += bytesPerTexel)
+            {
+                row.Slice(i, bytesPerTexel).CopyTo(wide[next..]);
+                wide.Slice(next + bytesPerTexel, bytesPerTexel / 3).Clear();
+                next += bytesPerTexel / 3 * 4;
+            }
+        }
+    }
+
     /// <summary>
     /// Packs red, green, blue and alpha into two bytes. A framebuffer that keeps its pixels like that hands
     /// them out as whole bytes, and this gets back what it had.

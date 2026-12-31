@@ -314,6 +314,39 @@ Object.assign(cases, {
     gl.depthMask(false);
     return result.concat(draw("test without writing"));
   },
+  // OpenGL ES 3.0 would refuse some of them.
+  "OES_texture_float: smaller versions, and halves, too": function (gl) {
+    var half = gl.getExtension("OES_texture_half_float"), result = [], T = gl.TEXTURE_2D;
+    ["OES_texture_float", "OES_texture_float_linear", "OES_texture_half_float_linear"].forEach(function (name) { gl.getExtension(name); });
+    painter(gl);
+    var see = function (side) { gl.viewport(0, 0, side, side); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLES, 0, 3); return error(gl) + " " + pixel(gl, 0, 0).join(); };
+    [["floats", gl.FLOAT, Float32Array, [0.25, 0.5, 0.75, 0.5]], ["halves", half.HALF_FLOAT_OES, Uint16Array, [0x3400, 0x3800, 0x3A00, 0x3800]]].forEach(function (kind) {
+      ["RGBA", "RGB", "ALPHA", "LUMINANCE", "LUMINANCE_ALPHA"].forEach(function (name) {
+        // Every second texel is 0. So the smallest version has half of the numbers.
+        var channels = { RGBA: 4, RGB: 3, ALPHA: 1, LUMINANCE: 1, LUMINANCE_ALPHA: 2 }[name], list = new kind[2](16 * channels);
+        for (var i = 0; i < list.length; i++) list[i] = Math.floor(i / channels) % 2 ? 0 : kind[3][i % channels];
+        texture(gl, 4, 4, gl[name], kind[1], list);
+        gl.texParameteri(T, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_NEAREST);
+        gl.texParameteri(T, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.generateMipmap(T);
+        var line = [name + ", " + kind[0] + ": " + error(gl), "one texel " + see(1), "all " + see(4)];
+        // The rows of a part have gaps, and the last one comes first.
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 8);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+        var bytes = channels * (kind[1] === gl.FLOAT ? 4 : 2), stride = Math.ceil(bytes / 8) * 8, part = new kind[2]((stride + bytes) / kind[2].BYTES_PER_ELEMENT);
+        for (i = 0; i < channels; i++) part[stride / kind[2].BYTES_PER_ELEMENT + i] = kind[3][(i + 1) % 4];
+        gl.texSubImage2D(T, 0, 0, 0, 1, 2, gl[name], kind[1], part);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        line.push("a part " + see(4));
+        // Without texels it is black, and only alpha tells that from nothing.
+        gl.texImage2D(T, 0, gl[name], 2, 2, 0, gl[name], kind[1], null);
+        gl.texParameteri(T, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        result.push(line.concat("nothing " + see(2)).join(", "));
+      });
+    });
+    return result;
+  },
   "WEBGL_draw_buffers: several colours at once": function (gl) {
     var ext = gl.getExtension("WEBGL_draw_buffers"), C = gl.COLOR_ATTACHMENT0, first = texture(gl, 8, 8), second = texture(gl, 8, 8), result = [];
     var two = program(gl, null, "#extension GL_EXT_draw_buffers : require\nprecision mediump float; void main() { gl_FragData[0] = vec4(1.0, 0.0, 0.0, 1.0); gl_FragData[1] = vec4(0.0, 1.0, 0.0, 1.0); }");

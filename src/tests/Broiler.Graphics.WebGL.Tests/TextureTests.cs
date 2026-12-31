@@ -18,6 +18,7 @@ internal static class TextureTests
         tests.Add(("texture: colours that are multiplied with alpha", Premultiplying));
         tests.Add(("texture: rows that are turned", Flipping));
         tests.Add(("texture: pixels become texels of every format", Converting));
+        tests.Add(("texture: a fourth number behind each three", Widening));
         WebGLDevices.Add(tests, "texture: the driver has every format", EveryFormat);
         WebGLDevices.Add(tests, "texture: a large image is copied in parts", LargeUpload);
         WebGLDevices.Add(tests, "texture: the largest images are refused or fit", LargestImages);
@@ -156,6 +157,19 @@ internal static class TextureTests
         byte[] straight = [1, 2, 3];
         Texels.Premultiply(straight, TexelRows.Of(1, 1, 3, 1), TextureFormat.Find(GL_RGB, GL_UNSIGNED_BYTE, default)!);
         Check.Equal("1 2 3", string.Join(' ', straight), "colours without alpha");
+    }
+
+    private static void Widening()
+    {
+        // Two rows of two texels, with a gap in between. What was in the memory before is overwritten.
+        byte[] texels = [1, 2, 3, 4, 5, 6, 99, 99, 7, 8, 9, 10, 11, 12];
+        byte[] wide = [.. Enumerable.Repeat((byte)77, 17)];
+        Texels.Widen(texels, TexelRows.Of(2, 2, 3, 8), 3, wide);
+        Check.Equal("1 2 3 0 4 5 6 0 7 8 9 0 10 11 12 0 77", string.Join(' ', wide), "numbers of one byte");
+        wide = [.. Enumerable.Repeat((byte)77, 9)];
+        Texels.Widen([1, 2, 3, 4, 5, 6], TexelRows.Of(1, 1, 6, 1), 6, wide);
+        Check.Equal("1 2 3 4 5 6 0 0 77", string.Join(' ', wide), "numbers of two bytes");
+        Texels.Widen([], TexelRows.Of(0, 0, 12, 1), 12, []);
     }
 
     private static void Flipping()
