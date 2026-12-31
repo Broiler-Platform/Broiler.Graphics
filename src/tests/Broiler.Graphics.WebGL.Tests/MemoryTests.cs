@@ -21,10 +21,12 @@ internal static class MemoryTests
         WebGLDevices.Add(tests, "memory: a new drawing buffer is empty", device => WithDirt(device, NewDrawingBuffer));
         WebGLDevices.Add(tests, "memory: a new buffer is full of zeros", device => WithDirt(device, NewBuffer));
         WebGLDevices.Add(tests, "memory: a new texture is empty, whatever its format", device => WithDirt(device, NewTexture));
+        WebGLDevices.Add(tests, "memory: a large texture is empty everywhere", device => WithDirt(device, LargeTexture));
         WebGLDevices.Add(tests, "memory: a large depth texture starts with the greatest depth everywhere", device => WithDirt(device, LargeDepthTexture));
         WebGLDevices.Add(tests, "memory: a new renderbuffer is empty", device => WithDirt(device, NewRenderbuffer));
         WebGLDevices.Add(tests, "memory: what a copy leaves out is empty", device => WithDirt(device, CopyFromOutside));
         WebGLDevices.Add(tests, "memory: part of a buffer, in several steps", PartInSteps);
+        WebGLDevices.Add(tests, "memory: indices of a large buffer, in several steps", IndicesInSteps);
         WebGLDevices.Add(tests, "memory: shaders do not stay in the driver", NoShadersLeft);
     }
 
@@ -116,6 +118,26 @@ internal static class MemoryTests
         }
     }
 
+    /// <summary>The layer has 1 MiB of zeros, so it needs several steps for these.</summary>
+    private static void LargeTexture(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+        foreach ((int width, int height) in new[] { (1024, 1024), (1023, 700), (1, 3000), (4000, 1), (2048, 129) })
+        {
+            WebGLTexture texture = gl.CreateTexture();
+            gl.BindTexture(GL_TEXTURE_2D, texture);
+            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+            gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+            var pixels = new byte[width * height * 4];
+            pixels.AsSpan().Fill(1);
+            gl.ReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+            Check.That(!pixels.AsSpan().ContainsAnyExcept((byte)0), $"{width}x{height} empty texels");
+            Check.Errors(gl);
+        }
+    }
+
     private static void LargeDepthTexture(WebGLDevice device)
     {
         using WebGLContext gl = device.CreateContext(1, 1024);
@@ -138,6 +160,26 @@ internal static class MemoryTests
             gl.ReadPixels(0, 0, 1, 1024, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
             Check.That(!pixels.AsSpan().ContainsAnyExcept((byte)255), $"depth 1 in every row with type 0x{type:X}");
             Check.Errors(gl);
+            if (format == GL_DEPTH_STENCIL)
+                CheckStencil(gl, texture);
+        }
+
+        // It is 0 everywhere, so nothing is drawn where it is 1 or more.
+        static void CheckStencil(WebGLContext gl, WebGLTexture texture)
+        {
+            WebGLTexture colors = gl.CreateTexture();
+            gl.BindTexture(GL_TEXTURE_2D, colors);
+            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1023, 1024, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+            gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+            gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colors, 0);
+            gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, texture, 0);
+            SetColor(gl, Prepare(gl), 1, 1, 1);
+            gl.Enable(GL_STENCIL_TEST);
+            gl.StencilFunc(GL_EQUAL, 0, 0xFF);
+            gl.Viewport(0, 0, 1023, 1024);
+            gl.DrawArrays(GL_TRIANGLES, 0, 3);
+            Check.Equal("255,255,255,255 255,255,255,255", $"{Pixel(gl, 0, 0)} {Pixel(gl, 1022, 1023)}", "what is drawn at stencil 0");
+            Check.Errors(gl);
         }
     }
 
@@ -146,13 +188,27 @@ internal static class MemoryTests
         using WebGLContext gl = device.CreateContext();
         using WebGLTurn turn = WebGLTurn.Enter();
         WebGLProgram program = Prepare(gl);
-        foreach (uint format in new[] { GL_RGBA4, GL_RGB565, GL_RGB5_A1, GL_DEPTH_COMPONENT16, GL_STENCIL_INDEX8, GL_DEPTH_STENCIL })
+        gl.Scissor(0, 0, 1, 1);
+        foreach ((uint format, bool isMasked) in new[] { GL_RGBA4, GL_RGB565, GL_RGB5_A1, GL_DEPTH_COMPONENT16, GL_STENCIL_INDEX8, GL_DEPTH_STENCIL }.SelectMany(format => new[] { (format, false), (format, true) }))
         {
+            // What the page has set is for its own draws, and not for this.
+            if (isMasked)
+            {
+                gl.ColorMask(false, false, false, false);
+                gl.DepthMask(false);
+                gl.StencilMask(0);
+                gl.Enable(GL_SCISSOR_TEST);
+            }
+
             uint place = format switch { GL_DEPTH_COMPONENT16 => GL_DEPTH_ATTACHMENT, GL_STENCIL_INDEX8 => GL_STENCIL_ATTACHMENT, GL_DEPTH_STENCIL => GL_DEPTH_STENCIL_ATTACHMENT, _ => GL_COLOR_ATTACHMENT0 };
             gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
             if (place != GL_COLOR_ATTACHMENT0)
                 Attach(GL_RGBA4, GL_COLOR_ATTACHMENT0);
             Attach(format, place);
+            gl.ColorMask(true, true, true, true);
+            gl.DepthMask(true);
+            gl.StencilMask(uint.MaxValue);
+            gl.Disable(GL_SCISSOR_TEST);
             Check.Equal(GL_FRAMEBUFFER_COMPLETE, gl.CheckFramebufferStatus(GL_FRAMEBUFFER), $"status with format 0x{format:X}");
             Check.Equal(format == GL_RGB565 ? "0,0,0,255" : "0,0,0,0", Pixel(gl, 3, 3), $"colour with format 0x{format:X}");
             gl.Enable(GL_DEPTH_TEST);
@@ -220,6 +276,36 @@ internal static class MemoryTests
         Check.Equal("0,0,0,0", Pixel(gl, 0, 7), "pixel without a triangle");
         Check.Throws<ArgumentNullException>(() => gl.BufferSubData(GL_ARRAY_BUFFER, 0, (IWebGLClientMemory)null!));
         Check.Errors(gl);
+    }
+
+    /// <summary>
+    /// Without robust access, the core looks for the greatest index in its own copy. If that were not the same as
+    /// what the driver has, it would let draws through that it has to refuse.
+    /// </summary>
+    private static void IndicesInSteps(WebGLDevice real)
+    {
+        const int Step = 64 << 20;
+        const int Start = 1 << 20;
+        var driver = new StandInDriver(real.Driver) { RefusesRobustContexts = true };
+        Check.That(WebGLDevice.TryCreate(s_options, driver.Open, out WebGLDevice? device, out string diagnostic), diagnostic);
+        using (device)
+        using (WebGLContext gl = device!.CreateContext())
+        {
+            using WebGLTurn turn = WebGLTurn.Enter();
+            Prepare(gl);
+            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, gl.CreateBuffer());
+            gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, Start + Step + 100L, GL_STATIC_DRAW);
+            var bytes = new byte[Step + 100];
+            bytes[0] = bytes[Step - 1] = bytes[Step] = bytes[^1] = 3;
+            gl.BufferSubData(GL_ELEMENT_ARRAY_BUFFER, Start, new Memory(bytes));
+
+            // There are three vertices, so the index 3 is one too many.
+            foreach ((int offset, bool isGood) in new[] { (0, true), (Start - 1, true), (Start, false), (Start + 1, true), (Start + Step - 2, true), (Start + Step - 1, false), (Start + Step, false), (Start + Step + 1, true), (Start + Step + 99, false) })
+            {
+                gl.DrawElements(GL_POINTS, 1, GL_UNSIGNED_BYTE, offset);
+                Check.Equal(isGood ? 0 : GL_INVALID_OPERATION, gl.GetError(), $"error with the index at {offset}");
+            }
+        }
     }
 
     /// <summary>

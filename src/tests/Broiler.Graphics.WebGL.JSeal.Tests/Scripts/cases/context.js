@@ -95,16 +95,31 @@ Object.assign(cases, {
     var frame = framebuffer(gl, texture(gl, 1, 1)), it = renderbuffer(gl, gl.RGBA4);
     gl.drawingBufferStorage(0x8058, 4, 5);
     var result = [error(gl), gl.drawingBufferWidth, gl.drawingBufferHeight, gl.drawingBufferFormat, show(gl.getParameter(gl.VIEWPORT)), gl.getParameter(gl.FRAMEBUFFER_BINDING) === frame, gl.getParameter(gl.RENDERBUFFER_BINDING) === it, status(gl)];
+
+    // This goes into the page's own framebuffer, and not into the new drawing buffer.
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    result.push(pixel(gl, 0, 0).join());
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     result.push(pixel(gl, 1, 1).join());
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.drawingBufferStorage(0x8058, 4, 5);
-    return result.concat(pixel(gl, 1, 1).join(), error(gl));
+    result.push(pixel(gl, 1, 1).join(), error(gl));
+
+    // What was bound is still there, for the driver as well.
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA4, 2, 2);
+    framebuffer(gl, it);
+    gl.clearColor(0.2, 0.4, 0.6, 0.8);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    result.push(status(gl), pixel(gl, 1, 1).join(), gl.getRenderbufferParameter(gl.RENDERBUFFER, gl.RENDERBUFFER_WIDTH));
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+    return result.concat(pixel(gl, 3, 4).join(), error(gl));
   },
   "drawingBufferStorage: what is wrong": function (gl) {
     var large = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
     var list = { format: [0, 4, 4], RGB8: [0x8051, 4, 4], RGBA: [gl.RGBA, 4, 4], width: [0x8058, large + 1, 4], height: [0x8058, 4, large + 1], negative: [0x8058, -1, 4], nothing: [0x8058, 0, 4], "format and width": [0, large + 1, 4], sRGB: [0x8C43, 4, 4], float: [0x881A, 4, 4] };
-    var result = each(gl, "drawingBufferStorage", list).concat(gl.drawingBufferWidth, gl.drawingBufferHeight);
+    var result = each(gl, "drawingBufferStorage", list).concat(gl.drawingBufferWidth, gl.drawingBufferHeight, each(gl, "drawingBufferStorage", { "as wide as possible": [0x8058, large, 1] }), gl.drawingBufferWidth === large,
+      each(gl, "drawingBufferStorage", { "as high as possible": [0x8058, 1, large] }), gl.drawingBufferHeight === large);
     gl = newContext({ alpha: false });
     return result.concat("without alpha", each(gl, "drawingBufferStorage", { good: [0x8058, 4, 4], format: [0, 4, 4], width: [0x8058, large + 1, 4] }));
   },

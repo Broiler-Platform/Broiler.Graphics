@@ -52,21 +52,21 @@ Object.assign(cases, {
   "texSubImage2D: two mistakes": function (gl) {
     var own = colours(gl);
     return combine(gl, "texSubImage2D", [gl.TEXTURE_2D, 0, 0, 0, 4, 4, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(64)], {
-      target: { 0: 1 }, "level -1": { 1: -1 }, "level 99": { 1: 99 }, "level 1": { 1: 1 }, "x -1": { 2: -1 }, "x 2": { 2: 2 }, "y -1": { 3: -1 }, "width -1": { 4: -1 }, "wide": { 4: 1 << 20 }, "width 5": { 4: 5 }, "height -1": { 5: -1 }, format: { 6: 1 }, "format RGB": { 6: "RGB" }, type: { 7: 1 },
+      target: { 0: 1 }, "level -1": { 1: -1 }, "level 99": { 1: 99 }, "level 1": { 1: 1 }, "x -1": { 2: -1 }, "x 2": { 2: 2 }, "x far": { 2: 0x7FFFFFFF }, "y -1": { 3: -1 }, "y far": { 3: 0x7FFFFFFF }, "width -1": { 4: -1 }, "wide": { 4: 1 << 20 }, "width 5": { 4: 5 }, "height -1": { 5: -1 }, format: { 6: 1 }, "format RGB": { 6: "RGB" }, type: { 7: 1 },
       "type 565": { 7: "UNSIGNED_SHORT_5_6_5" }, "type 4444": { 7: "UNSIGNED_SHORT_4_4_4_4" }, "type float": { 7: "FLOAT" }, "few bytes": { 8: new Uint8Array(5) }, shorts: { 8: new Uint16Array(64) }, "no texels": { 8: null }, "no texture": unbind(gl, "bindTexture", "TEXTURE_2D", own)
     });
   },
   "copyTexImage2D: two mistakes": function (gl) {
     var own = colours(gl);
     return combine(gl, "copyTexImage2D", [gl.TEXTURE_2D, 0, gl.RGBA, 0, 0, 4, 4, 0], {
-      target: { 0: 1 }, "level -1": { 1: -1 }, "level 99": { 1: 99 }, "level 1": { 1: 1 }, internal: { 2: 1 }, "internal depth": { 2: "DEPTH_COMPONENT" }, "x far": { 3: 0x7FFFFFFF }, "width -1": { 5: -1 }, "wide": { 5: 1 << 20 }, "width 3": { 5: 3 }, "height -1": { 6: -1 }, "high": { 6: 1 << 20 }, border: { 7: 1 },
+      target: { 0: 1 }, "level -1": { 1: -1 }, "level 99": { 1: 99 }, "level 1": { 1: 1 }, internal: { 2: 1 }, "internal depth": { 2: "DEPTH_COMPONENT" }, "x far": { 3: 0x7FFFFFFF }, "y far": { 4: 0x7FFFFFFF }, "width -1": { 5: -1 }, "wide": { 5: 1 << 20 }, "width 3": { 5: 3 }, "height -1": { 6: -1 }, "high": { 6: 1 << 20 }, border: { 7: 1 },
       "no texture": unbind(gl, "bindTexture", "TEXTURE_2D", own), "not complete": drawInto(gl), "without alpha": drawInto(gl, other(gl, own, gl.RGB)), "the texture itself": drawInto(gl, function () { return own; })
     });
   },
   "copyTexSubImage2D: two mistakes": function (gl) {
     var own = colours(gl);
     return combine(gl, "copyTexSubImage2D", [gl.TEXTURE_2D, 0, 0, 0, 0, 0, 4, 4], {
-      target: { 0: 1 }, "level -1": { 1: -1 }, "level 99": { 1: 99 }, "level 1": { 1: 1 }, "x -1": { 2: -1 }, "x 2": { 2: 2 }, "y -1": { 3: -1 }, "from far": { 4: 0x7FFFFFFF }, "width -1": { 6: -1 }, "wide": { 6: 1 << 20 }, "height -1": { 7: -1 }, "height 5": { 7: 5 },
+      target: { 0: 1 }, "level -1": { 1: -1 }, "level 99": { 1: 99 }, "level 1": { 1: 1 }, "x -1": { 2: -1 }, "x 2": { 2: 2 }, "x far": { 2: 0x7FFFFFFF }, "y -1": { 3: -1 }, "y far": { 3: 0x7FFFFFFF }, "from far": { 4: 0x7FFFFFFF }, "from far above": { 5: 0x7FFFFFFF }, "width -1": { 6: -1 }, "wide": { 6: 1 << 20 }, "height -1": { 7: -1 }, "height 5": { 7: 5 },
       "no texture": unbind(gl, "bindTexture", "TEXTURE_2D", own), "not complete": drawInto(gl), "without alpha": drawInto(gl, other(gl, own, gl.RGB)), "the texture itself": drawInto(gl, function () { return own; })
     });
   },
@@ -123,7 +123,7 @@ Object.assign(cases, {
   // Without OES_texture_float, because Chromium allows FLOAT here as soon as a page asks for it.
   "readPixels: two mistakes": function (gl) {
     return combine(gl, "readPixels", [0, 0, 4, 4, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(64)], {
-      "x far": { 0: 0x7FFFFFFF }, "width -1": { 2: -1 }, "height -1": { 3: -1 }, format: { 4: 1 }, "format RGB": { 4: "RGB" }, "format depth": { 4: "DEPTH_COMPONENT" }, type: { 5: 1 }, "type 565": { 5: "UNSIGNED_SHORT_5_6_5" }, "type float": { 5: "FLOAT" }, "few bytes": { 6: new Uint8Array(5) }, shorts: { 6: new Uint16Array(64) },
+      "x far": { 0: 0x7FFFFFFF }, "y far": { 1: 0x7FFFFFFF }, "width -1": { 2: -1 }, "height -1": { 3: -1 }, format: { 4: 1 }, "format RGB": { 4: "RGB" }, "format depth": { 4: "DEPTH_COMPONENT" }, type: { 5: 1 }, "type 565": { 5: "UNSIGNED_SHORT_5_6_5" }, "type float": { 5: "FLOAT" }, "few bytes": { 6: new Uint8Array(5) }, shorts: { 6: new Uint16Array(64) },
       "no array": { 6: null }, "not complete": drawInto(gl)
     });
   }

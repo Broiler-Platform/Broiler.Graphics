@@ -164,10 +164,35 @@ Object.assign(cases, {
     result.push(read());
     gl.uniform2fv(it.at("va"), new Float32Array([1, 2, 3, 4]));
     result.push(it.value("va[0]"), it.value("va[1]"));
+    gl.uniform2f(it.at("va[1]"), 5, 6);
+    result.push(it.value("va[0]"), it.value("va[1]"));
+    gl.uniform2fv(it.at("va[1]"), [7, 8, 9, 10]);
+    result.push(it.value("va[0]"), it.value("va[1]"));
     gl.uniform1iv(it.at("sa"), [3, 2, 1]);
     result.push(it.value("sa[0]"), it.value("sa[1]"));
+    gl.uniform1iv(it.at("sa[1]"), [4, 5]);
+    result.push(it.value("sa[0]"), it.value("sa[1]"));
+    gl.uniform1i(it.at("ba[1]"), 1);
+    result.push(it.value("ba[0]"), it.value("ba[1]"));
     gl.uniformMatrix2fv(it.at("ma[0]"), false, [1, 2, 3, 4, 5, 6, 7, 8]);
+    result.push(it.value("ma[0]"), it.value("ma[1]"));
+    gl.uniformMatrix2fv(it.at("ma[1]"), false, [9, 10, 11, 12, 13, 14, 15, 16]);
     return result.concat(it.value("ma[0]"), it.value("ma[1]"), error(gl));
+  },
+  "uniform: vectors of whole numbers in arrays": function (gl) {
+    var it = program(gl, null, "precision mediump float; uniform ivec2 two[3]; uniform bvec3 three[2]; void main() { gl_FragColor = vec4(two[0] + two[1] * 2 + two[2] * 3, vec2(three[0]) + vec2(three[1])) * 0.05; }"), result = [];
+    var at = function (name) { return gl.getUniformLocation(it, name); }, read = function () { result.push(["two[0]", "two[1]", "two[2]", "three[0]", "three[1]"].map(function (name) { return show(gl.getUniform(it, at(name))); }).join(" ") + " " + error(gl)); };
+    gl.useProgram(it);
+    triangle(gl, 0);
+    gl.uniform2iv(at("two"), [1, 2, 3, 4, 5, 6, 7, 8]);
+    read();
+    gl.uniform2iv(at("two[1]"), [9, 10, 11, 12, 13, 14]);
+    read();
+    gl.uniform2i(at("two[2]"), 0, 1);
+    gl.uniform3iv(at("three[1]"), [0, 7, 0, 1, 1, 1]);
+    gl.uniform3fv(at("three"), [0.5, 0, 0]);
+    read();
+    return result.concat(drawn(gl));
   },
   "uniform: true and false": function (gl) {
     var it = everything(gl);

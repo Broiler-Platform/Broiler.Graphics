@@ -43,6 +43,9 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
     private delegate void BufferData(uint target, nint size, nint data, uint usage);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate uint CheckFramebufferStatus(uint target);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void LinkProgram(uint program);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
@@ -83,6 +86,9 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
 
     /// <summary>What it says about the graphics card. 0 means that nothing has happened.</summary>
     public uint ResetStatus { get; set; }
+
+    /// <summary>Whether it cannot draw into any framebuffer, although nothing is wrong with them.</summary>
+    public bool RefusesFramebuffers { get; set; }
 
     /// <summary>Whether it finds fault with every program.</summary>
     public bool RefusesPrograms { get; set; }
@@ -224,6 +230,7 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
                 else
                     command(target, size, data, usage);
             }),
+            "glCheckFramebufferStatus" => Replace<CheckFramebufferStatus>(address, command => target => RefusesFramebuffers ? GL_FRAMEBUFFER_UNSUPPORTED : command(target)),
             "glLinkProgram" => Replace<LinkProgram>(address, command => program =>
             {
                 if (!RefusesPrograms)
@@ -286,9 +293,19 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
     private void SoilRenderbuffer(uint format)
     {
         GlesFunctions gl = _commands ??= GlesFunctions.LoadCurrentContext(real!.GetProcAddress);
-        Span<int> renderbuffer = [0], bound = [0];
+        Span<int> renderbuffer = [0], bound = [0], depthMask = [0], stencilMask = [0], colorMask = [0, 0, 0, 0];
         gl.GetIntegerv(GL_RENDERBUFFER_BINDING, renderbuffer);
         gl.GetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, bound);
+
+        // Another program would not have had the masks of this one.
+        gl.GetIntegerv(GL_COLOR_WRITEMASK, colorMask);
+        gl.GetIntegerv(GL_DEPTH_WRITEMASK, depthMask);
+        gl.GetIntegerv(GL_STENCIL_WRITEMASK, stencilMask);
+        bool isInBox = gl.IsEnabled(GL_SCISSOR_TEST);
+        gl.ColorMask(true, true, true, true);
+        gl.DepthMask(true);
+        gl.StencilMask(uint.MaxValue);
+        gl.Disable(GL_SCISSOR_TEST);
         Span<uint> framebuffer = [0];
         gl.GenFramebuffers(framebuffer);
         gl.BindFramebuffer(GL_FRAMEBUFFER, framebuffer[0]);
@@ -300,6 +317,11 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
             gl.ClearBufferfv(GL_COLOR, 0, [0.7f, 0.7f, 0.7f, 0.7f]);
         gl.DeleteFramebuffers(framebuffer);
         gl.BindFramebuffer(GL_FRAMEBUFFER, (uint)bound[0]);
+        gl.ColorMask(colorMask[0] != 0, colorMask[1] != 0, colorMask[2] != 0, colorMask[3] != 0);
+        gl.DepthMask(depthMask[0] != 0);
+        gl.StencilMask((uint)stencilMask[0]);
+        if (isInBox)
+            gl.Enable(GL_SCISSOR_TEST);
     }
 
     private nint Replace<T>(nint address, Func<T, T> replace) where T : Delegate

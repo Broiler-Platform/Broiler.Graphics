@@ -36,6 +36,12 @@ Object.assign(cases, {
     write(0);
     return result.concat("none " + find(), error(gl));
   },
+  "scissor: everything at the beginning": function (gl) {
+    gl.enable(gl.SCISSOR_TEST);
+    gl.clearColor(1, 1, 1, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    return [pixel(gl, 0, 0).join(), pixel(gl, 7, 7).join(), show(gl.getParameter(gl.SCISSOR_BOX)), error(gl)];
+  },
   "getParameter: everything at the beginning": function (gl) {
     // Limits and names differ from one implementation to the next.
     var own = ["ALIASED_LINE_WIDTH_RANGE", "ALIASED_POINT_SIZE_RANGE", "MAX_COMBINED_TEXTURE_IMAGE_UNITS", "MAX_CUBE_MAP_TEXTURE_SIZE", "MAX_FRAGMENT_UNIFORM_VECTORS", "MAX_RENDERBUFFER_SIZE",

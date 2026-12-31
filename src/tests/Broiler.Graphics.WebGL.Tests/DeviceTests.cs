@@ -42,6 +42,15 @@ internal static class DeviceTests
         tests.Add(("device: Mesa with an old OpenGL ES", () => Refused(WebGLNativeApi.OpenGLES, "MESA_GLES_VERSION_OVERRIDE=2.0", "has no OpenGL ES 3")));
         tests.Add(("device: Mesa with an old OpenGL", () => Refused(WebGLNativeApi.DesktopOpenGL, "MESA_GL_VERSION_OVERRIDE=3.3", "eglCreateContext for OpenGL 4.3 failed")));
         tests.Add(("device: Mesa without robust contexts", () => Says(WebGLNativeApi.OpenGLES, "MESA_EXTENSION_OVERRIDE=-GL_KHR_robustness", 0, "without robust buffer access")));
+        foreach (WebGLNativeApi kind in WebGLDevices.Kinds)
+        {
+            // Desktop OpenGL can always mix texels of floating-point numbers.
+            string floats = kind == WebGLNativeApi.OpenGLES ? "OES_texture_float_linear " : "";
+            tests.Add(($"device: Mesa with fewer extensions ({kind})", () => Says(kind, "MESA_EXTENSION_OVERRIDE=-GL_EXT_texture_filter_anisotropic -GL_ARB_texture_filter_anisotropic " +
+                "-GL_OES_texture_float_linear -GL_EXT_texture_compression_s3tc -GL_EXT_texture_compression_dxt1", 0, $"without EXT_texture_filter_anisotropic {floats}WEBGL_compressed_texture_s3tc.")));
+        }
+
+        WebGLDevices.Add(tests, "device: extensions that need more than a name", FewDrawBuffers);
         WebGLDevices.Add(tests, "device: the thread keeps its choice of an interface", KeepsApi);
         WebGLDevices.Add(tests, "device: a driver that insists on a surface", WithSurface);
         WebGLDevices.Add(tests, "device: robust if the driver can be, and plain if it only says so", BrokenPromise);
@@ -53,8 +62,23 @@ internal static class DeviceTests
     {
         bool isThere = WebGLDevice.TryCreate(WebGLDevices.Options(Enum.Parse<WebGLNativeApi>(kind)), out WebGLDevice? device, out string diagnostic);
         Console.WriteLine(diagnostic);
+        if (device is not null)
+            Console.WriteLine($"It is without {string.Join(' ', WebGLExtension.NamesOf(~device.Limits.Extensions))}.");
         device?.Dispose();
         return isThere ? 0 : 1;
+    }
+
+    /// <summary>A page can count on four buffers. A driver with fewer does not get the extension.</summary>
+    private static void FewDrawBuffers(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        gl.Finish();
+        foreach ((int count, string missing) in new[] { (4, ""), (3, "WEBGL_draw_buffers") })
+        {
+            WebGLExtensions found = WebGLExtension.FindSupported(device.Functions, device.Limits.Shaders with { DrawBuffers = count });
+            Check.Equal(missing, string.Join(' ', WebGLExtension.NamesOf(device.Limits.Extensions & ~found)), $"extensions that are missing with {count} draw buffers");
+        }
     }
 
     private static void UntrustedContentIsRefused()
@@ -180,7 +204,7 @@ internal static class DeviceTests
             return;
         }
 
-        string[] parts = setting.Split('=');
+        string[] parts = setting.Split('=', 2);
         var start = new ProcessStartInfo(Environment.ProcessPath!, [TryDeviceArgument, kind.ToString()]) { RedirectStandardOutput = true, RedirectStandardError = true };
         start.Environment[parts[0]] = parts[1];
         using Process process = Process.Start(start)!;

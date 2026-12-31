@@ -19,6 +19,7 @@ internal static class OperationTests
     public static void Register(List<(string Name, Action Body)> tests)
     {
         WebGLDevices.Add(tests, "operation: wrong calls stay away from the driver and say what is wrong", WrongCalls);
+        WebGLDevices.Add(tests, "operation: questions about the state never go to the driver", KnowsItsState);
         WebGLDevices.Add(tests, "operation: an error of the driver reaches the page", DriverErrors);
         WebGLDevices.Add(tests, "operation: null is a mistake of the caller and not of the page", NullArguments);
         WebGLDevices.Add(tests, "operation: memory is copied last, and only if all is well", CopiesLast);
@@ -120,6 +121,107 @@ internal static class OperationTests
         }
     }
 
+    /// <summary>
+    /// Asking a driver takes much longer, and it may know names that WebGL does not have, or crash with them. So the
+    /// test changes everything in the driver behind the context's back, and no answer may change.
+    /// </summary>
+    private static void KnowsItsState(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext(attributes: new WebGLContextAttributes { Stencil = true });
+        using WebGLTurn turn = WebGLTurn.Enter();
+        foreach (string name in gl.GetSupportedExtensions()!)
+            gl.GetExtension(name);
+        WebGLProgram program = Prepare(gl);
+        SetColor(gl, program, 0.1f, 0.2f, 0.3f);
+        gl.BindTexture(GL_TEXTURE_2D, gl.CreateTexture());
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+        gl.BindRenderbuffer(GL_RENDERBUFFER, gl.CreateRenderbuffer());
+        gl.RenderbufferStorage(GL_RENDERBUFFER, GL_RGBA4, 5, 6);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, (WebGLTexture)gl.GetParameter(GL_TEXTURE_BINDING_2D).AsObject, 0);
+        string[] before = [.. Ask()];
+        Check.That(before.Length > 120, $"many answers, and not {before.Length}");
+
+        var driver = device.Functions;
+        foreach (uint capability in new[] { GL_BLEND, GL_CULL_FACE, GL_DEPTH_TEST, GL_POLYGON_OFFSET_FILL, GL_SAMPLE_ALPHA_TO_COVERAGE, GL_SAMPLE_COVERAGE, GL_SCISSOR_TEST, GL_STENCIL_TEST })
+            driver.Enable(capability);
+        driver.Disable(GL_DITHER);
+        driver.BlendColor(0.5f, 0.5f, 0.5f, 0.5f);
+        driver.BlendEquation(GL_FUNC_SUBTRACT);
+        driver.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        driver.ClearColor(0.5f, 0.5f, 0.5f, 0.5f);
+        driver.ClearDepthf(0.5f);
+        driver.ClearStencil(5);
+        driver.ColorMask(false, true, false, true);
+        driver.CullFace(GL_FRONT);
+        driver.DepthFunc(GL_ALWAYS);
+        driver.DepthMask(false);
+        driver.DepthRangef(0.2f, 0.3f);
+        driver.FrontFace(GL_CW);
+        driver.PixelStorei(GL_PACK_ALIGNMENT, 2);
+        driver.PixelStorei(GL_UNPACK_ALIGNMENT, 2);
+        driver.PolygonOffset(1, 2);
+        driver.SampleCoverage(0.5f, true);
+        driver.Scissor(1, 2, 3, 4);
+        driver.Viewport(1, 2, 3, 4);
+        driver.StencilFunc(GL_LESS, 3, 4);
+        driver.StencilMask(5);
+        driver.StencilOp(GL_INCR, GL_DECR, GL_INVERT);
+        driver.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, (int)GL_NEAREST);
+        driver.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, (int)GL_CLAMP_TO_EDGE);
+        driver.BufferData(GL_ARRAY_BUFFER, 77, GL_STREAM_DRAW);
+        driver.RenderbufferStorage(GL_RENDERBUFFER, GL_RGBA4, 7, 8);
+        driver.VertexAttribPointer(0, 1, GL_SHORT, true, 6, 8);
+        driver.VertexAttrib4f(1, 5, 6, 7, 8);
+        driver.EnableVertexAttribArray(1);
+        driver.Uniform4fv(program.Linked!.Uniforms[0].LocationOf(0), [9, 9, 9, 9]);
+        driver.BindBuffer(GL_ARRAY_BUFFER, 0);
+        driver.BindFramebuffer(GL_FRAMEBUFFER, 0);
+        driver.BindRenderbuffer(GL_RENDERBUFFER, 0);
+        driver.BindTexture(GL_TEXTURE_2D, 0);
+        driver.ActiveTexture(GL_TEXTURE0 + 3);
+        driver.UseProgram(0);
+        Check.Equal(0u, driver.GetError(), "error of the driver");
+        string[] after = [.. Ask()];
+        Check.Equal("", string.Join(", ", before.Zip(after).Where(pair => pair.First != pair.Second).Select(pair => $"{pair.Second} and not {pair.First}")), "answers that have changed");
+
+        // Every number that could be a name. The others are errors, and the core gives those too.
+        IEnumerable<string> Ask()
+        {
+            WebGLUniformLocation colour = gl.GetUniformLocation(program, "colour")!;
+            yield return $"uniform {Text(gl.GetUniform(program, colour))}";
+            yield return $"status {gl.CheckFramebufferStatus(GL_FRAMEBUFFER)}";
+            for (uint name = 0; name < 0x9400; name++)
+            {
+                foreach ((string question, Func<uint, WebGLValue> ask) in new (string, Func<uint, WebGLValue>)[]
+                {
+                    ("getParameter", gl.GetParameter), ("getTexParameter", name => gl.GetTexParameter(GL_TEXTURE_2D, name)), ("getVertexAttrib 0", name => gl.GetVertexAttrib(0, name)),
+                    ("getVertexAttrib 1", name => gl.GetVertexAttrib(1, name)), ("getBufferParameter", name => gl.GetBufferParameter(GL_ARRAY_BUFFER, name)),
+                    ("getRenderbufferParameter", name => gl.GetRenderbufferParameter(GL_RENDERBUFFER, name)), ("getProgramParameter", name => gl.GetProgramParameter(program, name)),
+                    ("getFramebufferAttachmentParameter", name => gl.GetFramebufferAttachmentParameter(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, name)),
+                })
+                {
+                    WebGLValue answer = ask(name);
+                    if (gl.GetError() == 0)
+                        yield return $"{question} 0x{name:X} {Text(answer)}";
+                }
+            }
+        }
+
+        static string Text(WebGLValue value) => value.Kind switch
+        {
+            WebGLValueKind.Integers => string.Join(' ', value.AsIntegers),
+            WebGLValueKind.UnsignedIntegers => string.Join(' ', value.AsUnsignedIntegers),
+            WebGLValueKind.Floats => string.Join(' ', value.AsFloats),
+            WebGLValueKind.Booleans => string.Join(' ', value.AsBooleans),
+            WebGLValueKind.Number => value.AsNumber.ToString(),
+            WebGLValueKind.Boolean => value.AsBoolean.ToString(),
+            WebGLValueKind.String => value.AsString,
+            WebGLValueKind.Object => value.AsObject.GetType().Name + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(value.AsObject),
+            _ => "null",
+        };
+    }
+
     private static void DriverErrors(WebGLDevice device)
     {
         using WebGLContext gl = device.CreateContext();
@@ -133,6 +235,14 @@ internal static class OperationTests
         gl.BindBuffer(GL_ARRAY_BUFFER, gl.CreateBuffer());
         device.Functions.Enable(0xFFFF);
         gl.BufferData(GL_ARRAY_BUFFER, 4, GL_STATIC_DRAW);
+        device.Functions.Enable(0xFFFF);
+        gl.BufferData(GL_ARRAY_BUFFER, [1, 2, 3], GL_STATIC_DRAW);
+        Check.Equal(3, gl.GetBufferParameter(GL_ARRAY_BUFFER, GL_BUFFER_SIZE).AsNumber, "size of the buffer");
+        gl.BindTexture(GL_TEXTURE_2D, gl.CreateTexture());
+        device.Functions.Enable(0xFFFF);
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+        device.Functions.Enable(0xFFFF);
+        gl.GenerateMipmap(GL_TEXTURE_2D);
         device.Functions.Enable(0xFFFF);
         gl.Resize(3, 3);
         Check.That(!gl.IsContextLost, "a context that is still there");
@@ -330,10 +440,12 @@ internal static class OperationTests
                 Prepare(gl);
                 gl.DrawArrays(GL_TRIANGLES, 0, 3);
                 Check.Errors(gl);
+                long memory = gl.BytesInUse;
                 driver.IsOutOfMemory = true;
                 store();
                 driver.IsOutOfMemory = false;
                 Check.Errors(gl, GL_OUT_OF_MEMORY);
+                Check.Equal(memory - 24, gl.BytesInUse, "memory without that of the triangle");
                 gl.DrawArrays(GL_TRIANGLES, 0, 3);
                 Check.Errors(gl, GL_INVALID_OPERATION);
             }

@@ -1,10 +1,12 @@
 // Extensions, and what changes when a page asks for one (M3-12).
 
+var EXTENSION_NAMES = ["ANGLE_instanced_arrays", "EXT_blend_minmax", "EXT_frag_depth", "EXT_shader_texture_lod", "EXT_texture_filter_anisotropic", "OES_element_index_uint", "OES_standard_derivatives", "OES_texture_float", "OES_texture_float_linear",
+  "OES_texture_half_float", "OES_texture_half_float_linear", "OES_vertex_array_object", "WEBGL_compressed_texture_s3tc", "WEBGL_debug_shaders", "WEBGL_depth_texture", "WEBGL_draw_buffers", "WEBGL_lose_context"];
+
 Object.assign(cases, {
   "getSupportedExtensions: the ones of this layer": function (gl) {
-    var all = gl.getSupportedExtensions(), own = ["ANGLE_instanced_arrays", "EXT_blend_minmax", "EXT_frag_depth", "EXT_shader_texture_lod", "EXT_texture_filter_anisotropic", "OES_element_index_uint", "OES_standard_derivatives", "OES_texture_float", "OES_texture_float_linear",
-      "OES_texture_half_float", "OES_texture_half_float_linear", "OES_vertex_array_object", "WEBGL_compressed_texture_s3tc", "WEBGL_debug_shaders", "WEBGL_depth_texture", "WEBGL_draw_buffers", "WEBGL_lose_context"];
-    return [Array.isArray(all), own.filter(function (name) { return all.indexOf(name) < 0; }).join(), all.every(function (name) { return gl.getExtension(name) !== null; }), all !== gl.getSupportedExtensions(), error(gl)];
+    var all = gl.getSupportedExtensions();
+    return [Array.isArray(all), EXTENSION_NAMES.filter(function (name) { return all.indexOf(name) < 0; }).join(), all.every(function (name) { return gl.getExtension(name) !== null; }), all !== gl.getSupportedExtensions(), error(gl)];
   },
   "getExtension: the same object each time": function (gl) {
     var it = gl.getExtension("OES_texture_float");
@@ -13,14 +15,18 @@ Object.assign(cases, {
   },
   // The interfaces have no name on the global object. What they are called differs from browser to browser.
   "getExtension: constants and methods": function (gl) {
-    return ["ANGLE_instanced_arrays", "EXT_blend_minmax", "EXT_frag_depth", "EXT_shader_texture_lod", "EXT_texture_filter_anisotropic", "OES_element_index_uint", "OES_standard_derivatives", "OES_texture_float", "OES_texture_float_linear", "OES_texture_half_float", "OES_texture_half_float_linear",
-      "OES_vertex_array_object", "WEBGL_compressed_texture_s3tc", "WEBGL_debug_shaders", "WEBGL_depth_texture", "WEBGL_draw_buffers", "WEBGL_lose_context"].map(function (name) {
+    return EXTENSION_NAMES.map(function (name) {
       var prototype = Object.getPrototypeOf(gl.getExtension(name));
       return name + ": " + Object.getOwnPropertyNames(prototype).sort().map(function (member) {
         var it = Object.getOwnPropertyDescriptor(prototype, member);
         return member + (typeof it.value === "function" ? "()" : " " + it.value) + " " + [it.writable, it.enumerable, it.configurable].map(Number).join("");
       }).join(", ") + (Object.getPrototypeOf(prototype) === Object.prototype) + typeof globalThis[name];
     });
+  },
+  // A page can add something to a prototype, and then every context has it.
+  "getExtension: one prototype for all contexts": function (gl) {
+    var other = newContext();
+    return EXTENSION_NAMES.filter(function (name) { return Object.getPrototypeOf(gl.getExtension(name)) !== Object.getPrototypeOf(other.getExtension(name)) || gl.getExtension(name) === other.getExtension(name); });
   },
   "getExtension: methods want their own object": function (gl) {
     var arrays = gl.getExtension("OES_vertex_array_object"), instanced = gl.getExtension("ANGLE_instanced_arrays");
@@ -195,6 +201,39 @@ Object.assign(cases, {
       return it[0] + " " + drawn(gl);
     }));
   },
+  "WEBGL_compressed_texture_s3tc: part of an image": function (gl) {
+    var ext = gl.getExtension("WEBGL_compressed_texture_s3tc"), F = ext.COMPRESSED_RGB_S3TC_DXT1_EXT, T = gl.TEXTURE_2D;
+    // A block of one colour: 5 bits of red, 6 of green and 5 of blue
+    var blocks = function (list) { var bytes = []; list.forEach(function (c) { bytes.push(c & 255, c >> 8, c & 255, c >> 8, 0, 0, 0, 0); }); return new Uint8Array(bytes); };
+    var RED = 0xF800, GREEN = 0x07E0, BLUE = 0x001F, WHITE = 0xFFFF;
+    gl.useProgram(program(gl, null, "precision mediump float; uniform sampler2D image; void main() { gl_FragColor = texture2D(image, gl_FragCoord.xy / 8.0); }"));
+    triangle(gl, 0);
+    texture(gl, 1, 1);
+    sharp(gl);
+    var see = function (label) { gl.drawArrays(gl.TRIANGLES, 0, 3); return label + " " + [[1, 1], [5, 1], [1, 5], [5, 5]].map(function (it) { return pixel(gl, it[0], it[1]).slice(0, 3).join(); }).join(" ") + " " + error(gl); };
+    gl.compressedTexImage2D(T, 0, F, 8, 8, 0, blocks([RED, RED, RED, RED]));
+    var result = [see("all")];
+    gl.compressedTexSubImage2D(T, 0, 4, 0, 4, 4, F, blocks([GREEN]));
+    result.push(see("right"));
+    gl.compressedTexSubImage2D(T, 0, 0, 4, 8, 4, F, blocks([BLUE, WHITE]));
+    result.push(see("upper row"));
+    gl.compressedTexSubImage2D(T, 0, 8, 8, 0, 0, F, blocks([]));
+    gl.compressedTexSubImage2D(T, 0, 0, 0, 0, 4, F, blocks([]));
+    result.push(see("nothing"));
+
+    // The smallest levels have less than a block, and then the part is all of it.
+    gl.compressedTexImage2D(T, 1, F, 4, 4, 0, blocks([RED]));
+    gl.compressedTexImage2D(T, 2, F, 2, 2, 0, blocks([RED]));
+    gl.compressedTexImage2D(T, 3, F, 1, 1, 0, blocks([RED]));
+    result.push(error(gl));
+    [[2, 0, 0, 2, 2], [2, 0, 0, 1, 2], [2, 0, 0, 2, 1], [3, 0, 0, 1, 1], [1, 0, 0, 2, 4], [1, 0, 0, 4, 2]].forEach(function (it) {
+      gl.compressedTexSubImage2D(T, it[0], it[1], it[2], it[3], it[4], F, blocks([GREEN]));
+      result.push(it.join() + " " + error(gl));
+    });
+    gl.texParameteri(T, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_NEAREST);
+    gl.useProgram(program(gl, null, "precision mediump float; uniform sampler2D image; void main() { gl_FragColor = texture2D(image, gl_FragCoord.xy / 8.0, 10.0); }"));
+    return result.concat(see("the smallest"));
+  },
   "WEBGL_compressed_texture_s3tc: what is wrong": function (gl) {
     gl.getExtension("WEBGL_compressed_texture_s3tc");
     var T = gl.TEXTURE_2D, X = 0x83F0, Y = 0x83F3, all = new Uint8Array(4096), some = function (count) { return all.subarray(0, count); }, own;
@@ -236,7 +275,8 @@ Object.assign(cases, {
     cube(gl, 1);
     own = texture(gl);
     var result = each(gl, "texImage2D", { short: [T, 0, D, 4, 4, 0, D, U, null], int: [T, 0, D, 5, 3, 0, D, I, null], both: [T, 0, S, 4, 4, 0, S, X, null], byte: [T, 0, D, 4, 4, 0, D, gl.UNSIGNED_BYTE, null], "depth with stencil type": [T, 0, D, 4, 4, 0, D, X, null], "stencil with int": [T, 0, S, 4, 4, 0, S, I, null], "RGBA with int": [T, 0, gl.RGBA, 4, 4, 0, gl.RGBA, I, null],
-      "RGBA with short": [T, 0, gl.RGBA, 4, 4, 0, gl.RGBA, U, null], pixels: [T, 0, D, 4, 4, 0, D, U, new Uint16Array(16)], "level 1": [T, 1, D, 2, 2, 0, D, U, null], side: [gl.TEXTURE_CUBE_MAP_POSITIVE_X, 0, D, 1, 1, 0, D, U, null] });
+      "RGBA with short": [T, 0, gl.RGBA, 4, 4, 0, gl.RGBA, U, null], pixels: [T, 0, D, 4, 4, 0, D, U, new Uint16Array(16)], "pixels for both": [T, 0, S, 4, 4, 0, S, X, new Uint32Array(16)], "level 1": [T, 1, D, 2, 2, 0, D, U, null], side: [gl.TEXTURE_CUBE_MAP_POSITIVE_X, 0, D, 1, 1, 0, D, U, null],
+      "both on level 1": [T, 1, S, 2, 2, 0, S, X, null], "both on a side": [gl.TEXTURE_CUBE_MAP_POSITIVE_X, 0, S, 1, 1, 0, S, X, null] });
     gl.texImage2D(T, 0, D, 4, 4, 0, D, U, null);
     result = result.concat(error(gl), each(gl, "texSubImage2D", { part: [T, 0, 0, 0, 1, 1, D, U, new Uint16Array(1)], "no pixels": [T, 0, 0, 0, 1, 1, D, U, null], "x and no pixels": [T, 0, -1, 0, 1, 1, D, U, null], width: [T, 0, 0, 0, -1, 1, D, U, new Uint16Array(1)] }), each(gl, "copyTexImage2D", { copy: [T, 0, D, 0, 0, 1, 1, 0] }), each(gl, "copyTexSubImage2D", { "copy a part": [T, 0, 0, 0, 0, 0, 1, 1] }),
       each(gl, "generateMipmap", { smaller: [T] }));

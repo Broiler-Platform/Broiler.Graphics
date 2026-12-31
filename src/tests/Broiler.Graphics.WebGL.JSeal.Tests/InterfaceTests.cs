@@ -18,6 +18,7 @@ internal static class InterfaceTests
             tests.Add(($"interface: {engine} has the constants and methods of Chromium", () => LikeChromium(engine)));
             WebGLDevices.Add(tests, $"interface: {engine} sees one object for each context", device => OneObject(engine, device));
             WebGLDevices.Add(tests, $"interface: {engine} converts arguments first, whatever that does", device => ConvertsFirst(engine, device));
+            WebGLDevices.Add(tests, $"interface: {engine} says which argument is wrong", device => NamesArguments(engine, device));
             WebGLDevices.Add(tests, $"interface: {engine} says that shared memory is not supported yet", device => RefusesSharedMemory(engine, device));
             WebGLDevices.Add(tests, $"interface: {engine} leaves no context current", device => LeavesNothingCurrent(engine, device));
         }
@@ -135,6 +136,32 @@ internal static class InterfaceTests
             })()
             """, "converts.js").AsString!;
         Check.Equal("0,255,0,255 | RangeError mine | 0 | 0,255,0,255 | 0", answer, "answer");
+    }
+
+    /// <summary>The words are for people who look for their mistake, so they are not those of Chromium.</summary>
+    private static void NamesArguments(string engine, WebGLDevice device)
+    {
+        using IJsRealm realm = Engines.CreateRealm(engine);
+        using WebGLContext gl = device.CreateContext();
+        realm.DefineValue(realm.Global, "gl", WebGLBinding.Install(realm).Wrap(gl));
+        string answer = realm.EvaluateHostScript("""
+            [
+              function () { gl.bindBuffer(gl.ARRAY_BUFFER, gl.createTexture()); },
+              function () { gl.attachShader({}, null); },
+              function () { gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new ArrayBuffer(4)); },
+              function () { gl.clear(); },
+              function () { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, {}); },
+              function () { gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, {}); }
+            ].map(function (call) { try { call(); return "nothing"; } catch (error) { return error.name + ": " + error.message; } }).join("\n")
+            """, "arguments.js").AsString!;
+        Check.Equal("""
+            TypeError: Failed to execute 'bindBuffer' on 'WebGLRenderingContext': parameter 2 is not of type 'WebGLBuffer'.
+            TypeError: Failed to execute 'attachShader' on 'WebGLRenderingContext': parameter 1 is not of type 'WebGLProgram'.
+            TypeError: Failed to execute 'readPixels' on 'WebGLRenderingContext': parameter 7 is not of type 'ArrayBufferView'.
+            TypeError: Failed to execute 'clear' on 'WebGLRenderingContext': 1 argument required, but only 0 present.
+            TypeError: Failed to execute 'texImage2D' on 'WebGLRenderingContext': Images, videos and canvases cannot become textures yet.
+            TypeError: Failed to execute 'texSubImage2D' on 'WebGLRenderingContext': Images, videos and canvases cannot become textures yet.
+            """.ReplaceLineEndings("\n"), answer, "messages");
     }
 
     /// <summary>

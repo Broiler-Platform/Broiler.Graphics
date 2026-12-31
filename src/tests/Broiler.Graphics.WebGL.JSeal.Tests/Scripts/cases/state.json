@@ -9,6 +9,12 @@
    "none e7",
    "ok"
   ],
+  "scissor: everything at the beginning": [
+   "255,255,255,255",
+   "255,255,255,255",
+   "Int32Array(0,0,8,8)",
+   "ok"
+  ],
   "getParameter: everything at the beginning": [
    "ACTIVE_TEXTURE 33984",
    "ALIASED_LINE_WIDTH_RANGE object Float32Array",

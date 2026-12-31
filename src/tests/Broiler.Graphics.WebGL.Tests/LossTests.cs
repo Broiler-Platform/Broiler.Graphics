@@ -111,6 +111,7 @@ internal static class LossTests
             driver.WhileReading = null;
             Check.That(gl.TryRestore(out string diagnostic), diagnostic);
             Check.That(gl.Surface.TryCopyFrame(8, 8, picture, 32), "a picture again");
+            Check.Equal("lost True, in time", string.Join(", ", events), "events, and no others");
         }
     }
 

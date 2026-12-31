@@ -17,6 +17,7 @@ internal static class BudgetTests
     public static void Register(List<(string Name, Action Body)> tests)
     {
         WebGLDevices.Add(tests, "budget: counts what the page has asked for", Counts);
+        WebGLDevices.Add(tests, "budget: counts every buffer behind a drawing buffer", CountsDrawingBuffers);
         WebGLDevices.Add(tests, "budget: exactly enough is enough", ExactlyEnough);
         WebGLDevices.Add(tests, "budget: too much is an error, and nothing changes", TooMuch);
         WebGLDevices.Add(tests, "budget: a framebuffer keeps the memory of what is deleted", Held);
@@ -86,6 +87,22 @@ internal static class BudgetTests
         Check.Errors(gl);
 
         void Expect(long bytes, string what) => Check.Equal(before + bytes, gl.BytesInUse, $"memory for {what}");
+    }
+
+    private static void CountsDrawingBuffers(WebGLDevice device)
+    {
+        // Four bytes for the colours, and four for depth and stencil together. Drivers keep the other combinations in as
+        // many. With smooth edges, each sample has all of that, and there is one more buffer for the finished picture.
+        int samples = device.Limits.Samples;
+        foreach ((bool depth, bool stencil, bool isSmooth, int bytes) in new[]
+        {
+            (false, false, false, 4), (true, false, false, 8), (false, true, false, 8), (true, true, false, 8),
+            (false, false, true, (4 * samples) + 4), (true, true, true, (8 * samples) + 4),
+        })
+        {
+            using WebGLContext gl = device.CreateContext(10, 3, new WebGLContextAttributes { Depth = depth, Stencil = stencil, Antialias = isSmooth, Alpha = false });
+            Check.Equal(10 * 3 * (long)bytes, gl.BytesInUse, $"memory with depth {depth}, stencil {stencil} and smooth edges {isSmooth}");
+        }
     }
 
     private static void ExactlyEnough(WebGLDevice real)

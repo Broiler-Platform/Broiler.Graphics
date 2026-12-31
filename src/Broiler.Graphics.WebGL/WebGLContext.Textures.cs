@@ -273,8 +273,15 @@ public sealed partial class WebGLContext
         const string Operation = "texSubImage2D";
         if (!Begin() || !TryGetSide(target, Operation, out WebGLTexture? texture, out int side) || !IsLevel(target, level, Operation) ||
             !IsFormatAndType(format, type, Operation) || !IsPlaceFor(format, target, level, Operation) || !IsImage(target, level, width, height, border: 0, Operation) ||
-            !CanUpload(format, Operation) || !IsPosition(x, y, width, height, Operation))
+            !CanUpload(format, Operation))
         {
+            return;
+        }
+
+        // Where the part ends comes after everything about the texels.
+        if (x < 0 || y < 0)
+        {
+            Fail(GL_INVALID_VALUE, Operation, "The position is negative.");
             return;
         }
 
@@ -285,7 +292,7 @@ public sealed partial class WebGLContext
         }
 
         TexelRows rows = TexelRows.Of(width, height, TextureFormat.SizeOf(format, type), _state.UnpackAlignment);
-        if (!HasTexels(pixels, type, rows, Operation))
+        if (!HasTexels(pixels, type, rows, Operation) || !IsPosition(x, y, width, height, Operation))
             return;
 
         TextureImage image = texture.GetImage(side, level);

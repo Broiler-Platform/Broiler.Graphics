@@ -21,6 +21,9 @@ internal static class TextureTests
         WebGLDevices.Add(tests, "texture: the driver has every format", EveryFormat);
         WebGLDevices.Add(tests, "texture: a large image is copied in parts", LargeUpload);
         WebGLDevices.Add(tests, "texture: the largest images are refused or fit", LargestImages);
+        WebGLDevices.Add(tests, "texture: every level that a side can have", Levels);
+        WebGLDevices.Add(tests, "texture: depths are never mixed", DepthFilters);
+        WebGLDevices.Add(tests, "texture: a cube map has no seams", NoSeams);
         WebGLDevices.Add(tests, "texture: no memory for one", NoMemory);
         WebGLDevices.Add(tests, "texture: new ones hold nothing of others", NothingOfOthers);
     }
@@ -282,6 +285,83 @@ internal static class TextureTests
         Check.Equal((8 * 8 * 8) + (side * 16L), gl.BytesInUse, "memory");
     }
 
+    private static void Levels(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        foreach ((uint target, uint side, uint limit) in new[] { (GL_TEXTURE_2D, GL_TEXTURE_2D, GL_MAX_TEXTURE_SIZE), (GL_TEXTURE_CUBE_MAP, GL_TEXTURE_CUBE_MAP_NEGATIVE_Z, GL_MAX_CUBE_MAP_TEXTURE_SIZE) })
+        {
+            int last = int.Log2((int)gl.GetParameter(limit).AsNumber);
+            gl.BindTexture(target, gl.CreateTexture());
+
+            // From the smallest level, Mesa concludes how large the first one will be, and may not have that much.
+            gl.TexImage2D(side, last, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+            gl.TexImage2D(side, last - 1, GL_RGBA, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+            Check.That(gl.GetError() is 0 or GL_OUT_OF_MEMORY, "the smallest levels, unless there is no memory for them");
+            foreach ((int level, int length) in new[] { (last + 1, 1), (last, 2), (last - 1, 4), (0, (1 << last) + 1) })
+            {
+                gl.TexImage2D(side, level, GL_RGBA, length, length, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+                Check.Errors(gl, GL_INVALID_VALUE);
+            }
+        }
+    }
+
+    /// <summary>
+    /// OpenGL ES 3.0 gives black for a depth texture whose texels would have to be mixed. Mesa mixes them all the
+    /// same, so the test looks at what the driver has.
+    /// </summary>
+    private static void DepthFilters(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        gl.GetExtension("WEBGL_depth_texture");
+        gl.BindTexture(GL_TEXTURE_2D, gl.CreateTexture());
+        Expect("a new texture", GL_LINEAR, GL_NEAREST_MIPMAP_LINEAR);
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, 4, 4, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT);
+        Expect("depths", GL_NEAREST, GL_NEAREST);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, (int)GL_LINEAR);
+        Expect("depths after a change", GL_NEAREST, GL_NEAREST);
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+        Expect("colours again", GL_LINEAR, GL_LINEAR);
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_STENCIL, 4, 4, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8);
+        Expect("depths and stencil", GL_NEAREST, GL_NEAREST);
+        Check.Equal(GL_LINEAR, (uint)gl.GetTexParameter(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER).AsNumber, "what the page is told");
+        Check.Errors(gl);
+
+        void Expect(string what, uint mag, uint min)
+        {
+            Span<int> filter = [0];
+            device.Functions.GetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+            Check.Equal(mag, (uint)filter[0], $"filter for large texels of {what}");
+            device.Functions.GetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+            Check.Equal(min, (uint)filter[0], $"filter for small texels of {what}");
+        }
+    }
+
+    /// <summary>
+    /// Between two sides, texels of both are mixed. OpenGL ES 3.0 always does that, and desktop OpenGL has a switch
+    /// for it.
+    /// </summary>
+    private static void NoSeams(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        Prepare(gl, Vertex, "precision mediump float; uniform samplerCube sides; void main() { gl_FragColor = textureCube(sides, vec3(1.0, 1.0, 0.01)); }");
+        gl.BindTexture(GL_TEXTURE_CUBE_MAP, gl.CreateTexture());
+        for (uint side = 0; side < 6; side++)
+        {
+            // Red on the right, green above, and blue everywhere else
+            byte[] texel = [(byte)(side == 0 ? 255 : 0), (byte)(side == 2 ? 255 : 0), (byte)(side is 0 or 2 ? 0 : 255), 255];
+            gl.TexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + side, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, texel);
+        }
+
+        gl.TexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, (int)GL_LINEAR);
+        gl.DrawArrays(GL_TRIANGLES, 0, 3);
+        int[] pixel = [.. Pixel(gl, 4, 4).Split(',').Select(int.Parse)];
+        Check.That(pixel[0] is > 100 and < 155 && pixel[1] is > 100 and < 155, $"half red and half green between two sides, and not {string.Join(',', pixel)}");
+        Check.Errors(gl);
+    }
+
     private static void NoMemory(WebGLDevice real)
     {
         StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device);
@@ -320,7 +400,9 @@ internal static class TextureTests
             gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, [255, 255, 255, 255]);
             gl.DrawArrays(GL_TRIANGLES, 0, 3);
             Check.Equal("255,255,255,255", Pixel(gl, 1, 1), "pixel with a texture again");
-            Check.Equal(before, gl.BytesInUse, "memory in the end");
+            Check.Equal(before, gl.BytesInUse, "memory with a texture again");
+            gl.DeleteTexture((WebGLTexture)gl.GetParameter(GL_TEXTURE_BINDING_2D).AsObject);
+            Check.Equal(before - 4, gl.BytesInUse, "memory in the end");
             Check.Errors(gl);
         }
     }

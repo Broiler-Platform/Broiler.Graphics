@@ -1,11 +1,11 @@
 # WebGL layer: architecture
 
 **Status: proposal, with WebGL 1 in the code.** The shader front end and the core are complete for
-WebGL 1, and scripts reach all of it except for images. D-1, D-3 and D-4 are
-decided. The other decisions below are recommendations until the owner takes them. The
-[roadmap](roadmap.md) plans the work. Statements about other repositories were read on 2026-12-30 at
-the revisions in [Sources](#sources), and the numbers in [Measurements](#measurements) were taken that
-day, unless they say otherwise.
+WebGL 1, and scripts reach all of it except for images. D-1, D-3 and D-4 are decided. The other
+decisions below are recommendations until the owner takes them. The [roadmap](roadmap.md) plans the
+work. Statements about other repositories were read on 2026-12-30 at the revisions in
+[Sources](#sources), and the numbers in [Measurements](#measurements) were taken that day, unless they
+say otherwise.
 
 - [What it is](#what-it-is)
 - [What the code says today](#what-the-code-says-today)
@@ -138,10 +138,10 @@ So the core validates everywhere, and hands on only names from its own lists.
 The second opinion in tests comes from Chromium, which other Broiler test suites already use as their
 reference. The same calls go to the managed core and to a page in Chromium, and the errors and pixels
 must agree, except where WebGL allows more than one answer. Vertices outside a buffer are such a case:
-an implementation may refuse the draw or read zeros. Two tests do this. Recorded cases show each error
-of each operation ([operations.md](operations.md)), and a nightly run compares random calls. Where
-Chromium does not keep to the specification, the specification decides, and the run has a list of
-these cases.
+an implementation may refuse the draw or read zeros. There are two such comparisons. Recorded cases
+show each error of each operation ([operations.md](operations.md)), and a nightly run makes random
+calls on both sides. Where Chromium does not keep to the specification, the specification decides, and
+the run has a list of these cases.
 
 Two rules need the driver's part of the answer. Whether a framebuffer works at all is up to the
 driver, so it has the last word after WebGL's own checks. And if it has robust buffer access, it keeps
@@ -732,8 +732,7 @@ right result.
 - [WebGL 1.0](https://registry.khronos.org/webgl/specs/latest/1.0/) and
   [WebGL 2.0](https://registry.khronos.org/webgl/specs/latest/2.0/). Section numbers in the roadmap
   refer to these drafts.
-- [Rules for claiming
-  conformance](https://github.com/KhronosGroup/WebGL/blob/main/sdk/tests/CONFORMANCE_RULES.txt)
+- [Rules for claiming conformance](https://github.com/KhronosGroup/WebGL/blob/main/sdk/tests/CONFORMANCE_RULES.txt)
 - Which WebGL version a library asks for was read in its npm package: `three` 0.188.0 (only `webgl2`
   since r163), `maplibre-gl` 6.23.1, `playcanvas` 2.25.0, `@luma.gl/webgl` 9.4.2, `@babylonjs/core`
   9.40.0 and `pixi.js` 8.24.0.

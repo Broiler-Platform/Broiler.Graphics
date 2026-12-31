@@ -351,7 +351,8 @@ or endorsed by HTML Renderer or Yantra JS.
 
 - [CI, packages, and releases](docs/packaging.md)
 - [Current roadmap](docs/roadmap.md)
-- WebGL layer: [architecture](docs/webgl/architecture.md) and [roadmap](docs/webgl/roadmap.md)
+- WebGL layer: [architecture](docs/webgl/architecture.md), [roadmap](docs/webgl/roadmap.md), and
+  [every operation with its errors](docs/webgl/operations.md)
 - [Human-review record](HUMAN_REVIEW.md)
 
 ## License

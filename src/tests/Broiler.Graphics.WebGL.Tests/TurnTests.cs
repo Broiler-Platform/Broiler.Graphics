@@ -226,8 +226,11 @@ internal static class TurnTests
             driver.RefusesThread = true;
             turn.Dispose();
 
+            // Without a current context, not a single command may reach the driver.
             using WebGLTurn next = WebGLTurn.Enter();
-            gl.Clear(GL_COLOR_BUFFER_BIT);
+            driver.Commands.Clear();
+            gl.ColorMask(false, false, false, false);
+            Check.Equal("", string.Join(", ", driver.Commands), "commands");
             Check.That(gl.IsContextLost, "a lost context");
             Check.Equal("CONTEXT_LOST_WEBGL: WebGL: Not current.", messages[^1], "message");
             Check.Errors(gl, ContextLost);

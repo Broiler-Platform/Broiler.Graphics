@@ -219,11 +219,27 @@
    "1,4,8",
    "Float32Array(1,2)",
    "Float32Array(3,4)",
+   "Float32Array(1,2)",
+   "Float32Array(5,6)",
+   "Float32Array(1,2)",
+   "Float32Array(7,8)",
    "3",
    "2",
+   "3",
+   "4",
+   "false",
+   "true",
    "Float32Array(1,2,3,4)",
    "Float32Array(5,6,7,8)",
+   "Float32Array(1,2,3,4)",
+   "Float32Array(9,10,11,12)",
    "ok"
+  ],
+  "uniform: vectors of whole numbers in arrays": [
+   "Int32Array(1,2) Int32Array(3,4) Int32Array(5,6) Array(false,false,false) Array(false,false,false) ok",
+   "Int32Array(1,2) Int32Array(9,10) Int32Array(11,12) Array(false,false,false) Array(false,false,false) ok",
+   "Int32Array(1,2) Int32Array(9,10) Int32Array(0,1) Array(true,false,false) Array(false,true,false) ok",
+   "ok 242,255,13,13"
   ],
   "uniform: true and false": [
    "false",

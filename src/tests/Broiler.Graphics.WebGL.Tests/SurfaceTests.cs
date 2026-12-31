@@ -22,6 +22,7 @@ internal static class SurfaceTests
         WebGLDevices.Add(tests, "surface: smooth edges", SmoothEdges);
         WebGLDevices.Add(tests, "surface: on another thread", AnotherThread);
         WebGLDevices.Add(tests, "surface: a script waits for the painter", ScriptWaits);
+        WebGLDevices.Add(tests, "surface: whoever disposes of it waits, too", DisposeWaits);
         WebGLDevices.Add(tests, "surface: what alpha means", Alpha);
         WebGLDevices.Add(tests, "surface: a drawing buffer that is too large", TooLarge);
         WebGLDevices.Add(tests, "surface: another size, asked for by the page", ByPage);
@@ -44,9 +45,8 @@ internal static class SurfaceTests
         picture = [.. Enumerable.Repeat((byte)9, 28)];
         Check.That(surface.TryCopyFrame(3, 2, picture, 16), "a picture with gaps");
         Check.Equal("0 0 0 0 0 0 0 0 0 0 0 0 9 9 9 9 255 0 0 255 0 0 0 0 0 0 0 0", string.Join(' ', picture), "picture with gaps");
-        Check.Throws<ArgumentException>(() => surface.TryCopyFrame(3, 2, new byte[24], 8));
-        Check.Throws<ArgumentException>(() => surface.TryCopyFrame(3, 2, new byte[24], 13));
-        Check.Throws<ArgumentException>(() => surface.TryCopyFrame(3, 2, new byte[27], 16));
+        foreach ((int length, int stride) in new[] { (24, 8), (24, 13), (27, 16), (23, 12), (0, 12) })
+            Check.Contains("2 rows of 3 pixels do not fit.", Check.Throws<ArgumentException>(() => surface.TryCopyFrame(3, 2, new byte[length], stride)).Message);
         Check.Throws<ArgumentOutOfRangeException>(() => surface.TryCopyFrame(-1, 2, new byte[24], 12));
         Check.Throws<ArgumentOutOfRangeException>(() => surface.TryCopyFrame(3, -1, new byte[24], 12));
 
@@ -188,6 +188,8 @@ internal static class SurfaceTests
             gl.DrawBuffers([GL_NONE]);
             gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
             gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+            gl.ClearColor(0, 1, 0, 1);
+            gl.Clear(GL_COLOR_BUFFER_BIT);
             gl.Enable(GL_SCISSOR_TEST);
             gl.Scissor(0, 0, 1, 1);
             gl.ColorMask(false, false, false, false);
@@ -198,13 +200,19 @@ internal static class SurfaceTests
         Check.That(gl.Surface.TryCopyFrame(8, 8, picture, 32), "a picture");
         Check.That(!picture.AsSpan(0, 256).ContainsAnyExcept((byte)255, (byte)0) && picture[252] == 255 && picture[253] == 0, "red everywhere");
         using WebGLTurn turn = WebGLTurn.Enter();
-        Check.Equal("0,0,0,0", Pixel(gl, 0, 0), "pixel of the page's framebuffer");
+        Check.Equal("0,255,0,255", Pixel(gl, 1, 1), "pixel of the page's framebuffer");
         gl.BindFramebuffer(GL_FRAMEBUFFER, null);
         gl.DrawArrays(GL_TRIANGLES, 0, 0);
         Check.Equal("0,0,0,0", Pixel(gl, 7, 7), "pixel of the drawing buffer, which is empty in spite of masks and boxes");
         Check.Equal((double)GL_NONE, gl.GetParameter(GL_DRAW_BUFFER0).AsNumber, "the draw buffer of the page");
         gl.DrawArrays(GL_TRIANGLES, 0, 3);
         Check.Equal("0,0,0,0", Pixel(gl, 0, 0), "pixel that the page does not draw");
+        gl.ColorMask(true, true, true, true);
+        gl.DrawArrays(GL_TRIANGLES, 0, 3);
+        Check.Equal("0,0,0,0", Pixel(gl, 0, 0), "pixel without a draw buffer");
+        gl.DrawBuffers([GL_BACK]);
+        gl.DrawArrays(GL_TRIANGLES, 0, 3);
+        Check.Equal("255,0,0,255 0,0,0,0", $"{Pixel(gl, 0, 0)} {Pixel(gl, 1, 0)}", "pixels with a draw buffer, inside and outside of the box");
         Check.Errors(gl);
     }
 
@@ -224,6 +232,25 @@ internal static class SurfaceTests
         Check.Equal(255, picture[28 * 8], "pixel at the bottom left");
         Check.That(Enumerable.Range(0, 64).Count(i => picture[i * 4] is > 0 and < 255) >= 7, "seven pixels or more that are covered in part");
         gl.CopyDrawingBuffer();
+
+        // A page can choose how many of the samples it draws.
+        using (WebGLTurn.Enter())
+        {
+            Prepare(gl);
+            SetColor(gl, (WebGLProgram)gl.GetParameter(GL_CURRENT_PROGRAM).AsObject, 1, 1, 1);
+            gl.Enable(GL_SAMPLE_COVERAGE);
+            foreach ((float value, bool isInverted, int least, int most) in new[] { (1f, false, 255, 255), (0.5f, false, 100, 155), (0.5f, true, 100, 155), (0f, false, 0, 0), (0f, true, 255, 255) })
+            {
+                gl.SampleCoverage(value, isInverted);
+                gl.Clear(GL_COLOR_BUFFER_BIT);
+                gl.DrawArrays(GL_TRIANGLES, 0, 3);
+                int red = int.Parse(Pixel(gl, 4, 4).Split(',')[0]);
+                Check.That(red >= least && red <= most, $"red from {least} to {most} with a coverage of {value}, inverted {isInverted}, and not {red}");
+            }
+
+            Check.Errors(gl);
+        }
+
         gl.Resize(5, 7);
         Check.That(gl.Surface.TryCopyFrame(5, 7, picture, 32) && !picture.AsSpan(0, 20).ContainsAnyExcept((byte)0), "an empty picture of another size");
     }
@@ -299,6 +326,31 @@ internal static class SurfaceTests
             Check.That(isCopied && picture[0] == 255, "the picture before");
             Check.Equal(version + 1, gl.Surface.ContentVersion, "version, because there is a new picture");
         }
+    }
+
+    private static void DisposeWaits(WebGLDevice real)
+    {
+        StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device);
+        using (device)
+        {
+            WebGLContext gl = device.CreateContext();
+            using var isReading = new ManualResetEventSlim();
+            bool isCopied = false;
+            driver.WhileReading = () =>
+            {
+                driver.WhileReading = null;
+                isReading.Set();
+                Thread.Sleep(100);
+            };
+            var painter = new Thread(() => isCopied = gl.Surface.TryCopyFrame(8, 8, new byte[256], 32));
+            painter.Start();
+            isReading.Wait();
+            gl.Dispose();
+            painter.Join();
+            Check.That(isCopied, "a last picture");
+        }
+
+        Check.Equal(0, driver.Contexts, "contexts in the end");
     }
 
     private static void Alpha(WebGLDevice device)

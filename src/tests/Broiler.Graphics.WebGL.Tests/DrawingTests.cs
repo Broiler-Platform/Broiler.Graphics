@@ -20,6 +20,7 @@ internal static class DrawingTests
         WebGLDevices.Add(tests, "draw: without robust access, the core looks at every index", LooksAtIndices);
         WebGLDevices.Add(tests, "draw: with robust access, the driver keeps to its buffers", LeavesIndicesToDriver);
         WebGLDevices.Add(tests, "draw: instances outside of their buffer", Instances);
+        WebGLDevices.Add(tests, "draw: a framebuffer that only the driver finds fault with", DriverRefusesFramebuffer);
         WebGLDevices.Add(tests, "draw: lines are as wide as the driver can draw them", WideLines);
         WebGLDevices.Add(tests, "draw: calls with numbers allocate nothing", AllocatesNothing);
         WebGLDevices.Add(tests, "draw: a driver that refuses something is noticed", NoticesTheDriver);
@@ -121,6 +122,33 @@ internal static class DrawingTests
         gl.VertexAttribDivisor(shift, uint.MaxValue);
         gl.DrawArraysInstanced(GL_TRIANGLES, 0, 3, 100);
         Check.Errors(gl);
+    }
+
+    private static void DriverRefusesFramebuffer(WebGLDevice real)
+    {
+        StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device);
+        using (device)
+        using (WebGLContext gl = device.CreateContext())
+        {
+            using WebGLTurn turn = WebGLTurn.Enter();
+            Prepare(gl);
+            WebGLTexture texture = gl.CreateTexture();
+            gl.BindTexture(GL_TEXTURE_2D, texture);
+            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+            gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+            driver.RefusesFramebuffers = true;
+            gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+            Check.Equal(GL_FRAMEBUFFER_UNSUPPORTED, gl.CheckFramebufferStatus(GL_FRAMEBUFFER), "status");
+            gl.DrawArrays(GL_TRIANGLES, 0, 3);
+            Check.Errors(gl, GL_INVALID_FRAMEBUFFER_OPERATION);
+
+            // With the next image, it may be another matter.
+            driver.RefusesFramebuffers = false;
+            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+            Check.Equal(GL_FRAMEBUFFER_COMPLETE, gl.CheckFramebufferStatus(GL_FRAMEBUFFER), "status with another image");
+            gl.DrawArrays(GL_TRIANGLES, 0, 3);
+            Check.Errors(gl);
+        }
     }
 
     private static void WideLines(WebGLDevice device)
@@ -268,14 +296,20 @@ internal static class DrawingTests
             Check.Equal("", string.Join(" | ", messages), "messages");
             device.Functions.Enable(1);
             gl.Finish();
+            Check.Equal($"INVALID_ENUM: Flush: {WebGLContext.DriverReport}", string.Join(" | ", messages), "messages");
+            Check.Errors(gl, GL_INVALID_ENUM);
+
+            // The last operation of a turn has no other one after it.
+            messages.Clear();
+            gl.ClearStencil(0);
+            device.Functions.Enable(1);
+            turn.Dispose();
+            Check.Equal($"INVALID_ENUM: ClearStencil: {WebGLContext.DriverReport}", string.Join(" | ", messages), "messages at the end of a turn");
         }
         finally
         {
             WebGLContext.AsksDriverAlways = false;
         }
-
-        Check.Equal($"INVALID_ENUM: Flush: {WebGLContext.DriverReport}", string.Join(" | ", messages), "messages");
-        Check.Errors(gl, GL_INVALID_ENUM);
     }
 
     private static void GreatestIndex()
