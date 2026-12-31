@@ -207,19 +207,21 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
             entry = next;
         }
 
-        if (_running.Count > 0 || _inUse.Count > 0)
+        if (_isGone || (!IsClosed && _running.Count == 0 && _inUse.Count == 0))
+            return _isGone;
+
+        // The GPU goes on in the meantime. So there is one question for everything below, or else the device could go before the last things
+        // on it do.
+        ulong finished = backend.FinishedSerial;
+        while (_running.TryPeek(out (CommandStream Stream, ulong Serial) next) && next.Serial <= finished)
+            Streams.Return(_running.Dequeue().Stream);
+        while (_inUse.TryPeek(out Entry? entry, out ulong lastUse) && lastUse <= finished)
         {
-            ulong finished = backend.FinishedSerial;
-            while (_running.TryPeek(out (CommandStream Stream, ulong Serial) next) && next.Serial <= finished)
-                Streams.Return(_running.Dequeue().Stream);
-            while (_inUse.TryPeek(out Entry? entry, out ulong lastUse) && lastUse <= finished)
-            {
-                _inUse.Dequeue();
-                entry.Resource.Dispose();
-            }
+            _inUse.Dequeue();
+            entry.Resource.Dispose();
         }
 
-        if (IsClosed && !_isGone && _waiting.Count == 0 && _lastSubmission <= backend.FinishedSerial)
+        if (IsClosed && _waiting.Count == 0 && _lastSubmission <= finished)
         {
             _isGone = true;
             _timer?.Dispose();

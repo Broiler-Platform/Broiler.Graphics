@@ -34,6 +34,7 @@ internal static class ResultTests
         tests.Add(("the first note of a finalizer has the host call back", FinalizersHaveTheHostCall));
         tests.Add(("a page that stops gives back what its last submission used", IdlePageGivesBack));
         tests.Add(("a device that was destroyed goes back as soon as the GPU has finished", DestroyedDeviceGoesBackByItself));
+        tests.Add(("the GPU may finish at any moment, also between two questions", GpuMayFinishAtAnyMoment));
         tests.Add(("who waits for the GPU of a device that was dropped is told when it has finished", DroppedDeviceIsWaitedFor));
         tests.Add(("the event loop runs what is there, and no more", LoopRunsWhatIsDue));
         tests.Add(("the event loop keeps everything on its thread", LoopKeepsItsThread));
@@ -553,6 +554,36 @@ internal static class ResultTests
         int calls = host.Calls;
         clock.Advance(TimeSpan.FromHours(1));
         Check.Equal(calls, host.Calls, "Calls of the host an hour later");
+    }
+
+    private static void GpuMayFinishAtAnyMoment()
+    {
+        // It finishes right when the core asks how far it is, for the first time, for the second time, and so on.
+        for (int moment = 1; moment <= 12; moment++)
+        {
+            var host = new ManualHost();
+            var fake = new FakeBackend();
+            using GpuInstance instance = Open(host, null, fake);
+            GpuDevice device = RunDevice(host, instance);
+            FakeDevice backend = fake.Devices[0];
+            Thing destroyed = Thing.Make(device, "destroyed"), kept = Thing.Make(device, "kept");
+            Submit(device, destroyed, kept);
+            int questions = 0;
+            backend.WhenAsked = () =>
+            {
+                if (++questions == moment)
+                    backend.Finish(1);
+            };
+            destroyed.Destroy();
+            instance.Sweep();
+            device.Destroy();
+            instance.Sweep();
+            host.Run();
+            instance.Dispose();
+            Check.Equal("", string.Join(' ', backend.Complaints.Distinct()), $"Complaints of the backend when the GPU finishes at question {moment}");
+            AssertClean(backend);
+            GC.KeepAlive(kept);
+        }
     }
 
     private static void DroppedDeviceIsWaitedFor()
