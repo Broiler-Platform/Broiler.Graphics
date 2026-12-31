@@ -24,6 +24,8 @@
     <InternalsVisibleTo Include="Broiler.Graphics.Android" />
     <InternalsVisibleTo Include="Broiler.Graphics.Linux.OpenGL" />
     <InternalsVisibleTo Include="Broiler.Graphics.Linux.Vulkan" />
+    <!-- WebGL shares the current context of a thread with the presenters (BCurrentContext). -->
+    <InternalsVisibleTo Include="Broiler.Graphics.WebGL" />
     <!-- The test runner reaches selected internals for core graphics coverage. -->
     <InternalsVisibleTo Include="Broiler.Graphics.Tests" />
     <!--

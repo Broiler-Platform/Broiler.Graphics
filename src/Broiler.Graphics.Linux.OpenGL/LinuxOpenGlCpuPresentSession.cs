@@ -173,7 +173,7 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
             // Bind the context on the disposing thread so GL object deletion is
             // valid (deleting with no current context is a silent no-op/leak),
             // then release before tearing the context down.
-            LinuxEglNative.MakeCurrent(_display, _surface, _surface, _context);
+            TryMakeCurrent(_display, _surface, _context);
             if (_framebuffer != 0)
             {
                 uint framebuffer = _framebuffer;
@@ -199,7 +199,7 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
     /// </summary>
     private static void Release(IntPtr display, IntPtr surface, IntPtr context, bool ownsDisplay)
     {
-        LinuxEglNative.MakeCurrent(display, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        ReleaseCurrent(display);
         if (surface != IntPtr.Zero)
             LinuxEglNative.DestroySurface(display, surface);
         if (context != IntPtr.Zero)
@@ -247,7 +247,7 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
                 throw EglFailure(isWindow ? "eglCreateWindowSurface" : "eglCreatePbufferSurface");
 
             context = CreateContext(display, config);
-            if (LinuxEglNative.MakeCurrent(display, surface, surface, context) == LinuxEglNative.EGL_FALSE)
+            if (!TryMakeCurrent(display, surface, context))
                 throw EglFailure("eglMakeCurrent");
 
             LinuxOpenGlFunctions gl = LinuxOpenGlFunctions.LoadCurrentContext();
@@ -258,7 +258,7 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
             // arbitrary thread-pool threads; leaving the context bound here makes
             // the next eglMakeCurrent fail with EGL_BAD_ACCESS. Each public
             // operation re-binds and releases around its own GL work.
-            LinuxEglNative.MakeCurrent(display, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            ReleaseCurrent(display);
             return new LinuxOpenGlCpuPresentSession(display, context, surface, gl, driverInfo, isWindow);
         }
         catch
@@ -437,12 +437,30 @@ internal sealed class LinuxOpenGlCpuPresentSession : IDisposable
 
     private void MakeCurrent()
     {
-        if (LinuxEglNative.MakeCurrent(_display, _surface, _surface, _context) == LinuxEglNative.EGL_FALSE)
+        if (!TryMakeCurrent(_display, _surface, _context))
             throw EglFailure("eglMakeCurrent");
     }
 
-    private void ReleaseCurrent() =>
-        LinuxEglNative.MakeCurrent(_display, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+    private void ReleaseCurrent() => ReleaseCurrent(_display);
+
+    /// <summary>
+    /// Makes a context current, and says so to the one that was before. A script may be in the middle of
+    /// drawing with WebGL on this thread.
+    /// </summary>
+    private static bool TryMakeCurrent(IntPtr display, IntPtr surface, IntPtr context)
+    {
+        if (LinuxEglNative.MakeCurrent(display, surface, surface, context) == LinuxEglNative.EGL_FALSE)
+            return false;
+
+        BCurrentContext.Changed(null);
+        return true;
+    }
+
+    private static void ReleaseCurrent(IntPtr display)
+    {
+        if (LinuxEglNative.MakeCurrent(display, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero) != LinuxEglNative.EGL_FALSE)
+            BCurrentContext.Changed(null);
+    }
 
     private static LinuxOpenGlException EglFailure(string operation) =>
         new($"{operation} failed with EGL error 0x{LinuxEglNative.GetError():X}.");

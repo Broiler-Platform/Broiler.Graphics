@@ -161,7 +161,7 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
                 throw EglFailure(createSurfaceName);
 
             context = CreateContext(display, config);
-            if (AndroidEglNative.MakeCurrent(display, surface, surface, context) == AndroidEglNative.EGL_FALSE)
+            if (!TryMakeCurrent(display, surface, context))
                 throw EglFailure("eglMakeCurrent");
 
             AndroidOpenGlEsDriverInfo driverInfo = AndroidGlesNative.GetDriverInfo();
@@ -169,7 +169,7 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
             // Release the context from the creating thread: EGL contexts are thread-affine and the
             // render loop may resume on a different thread, which would make the next
             // eglMakeCurrent fail with EGL_BAD_ACCESS. Every operation re-binds around its own work.
-            AndroidEglNative.MakeCurrent(display, AndroidEglNative.EGL_NO_SURFACE, AndroidEglNative.EGL_NO_SURFACE, AndroidEglNative.EGL_NO_CONTEXT);
+            ReleaseCurrent(display);
             return new AndroidOpenGlEsSession(display, config, context, surface, driverInfo, isWindow: surfaceType == AndroidEglNative.EGL_WINDOW_BIT);
         }
         catch
@@ -262,7 +262,7 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
         if (_disposed || _surface == IntPtr.Zero)
             return;
 
-        AndroidEglNative.MakeCurrent(_display, AndroidEglNative.EGL_NO_SURFACE, AndroidEglNative.EGL_NO_SURFACE, AndroidEglNative.EGL_NO_CONTEXT);
+        ReleaseCurrent();
         AndroidEglNative.DestroySurface(_display, _surface);
         _surface = IntPtr.Zero;
     }
@@ -341,7 +341,7 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
     /// </summary>
     private static void Release(IntPtr display, IntPtr surface, IntPtr context)
     {
-        AndroidEglNative.MakeCurrent(display, AndroidEglNative.EGL_NO_SURFACE, AndroidEglNative.EGL_NO_SURFACE, AndroidEglNative.EGL_NO_CONTEXT);
+        ReleaseCurrent(display);
         if (surface != AndroidEglNative.EGL_NO_SURFACE)
             AndroidEglNative.DestroySurface(display, surface);
         if (context != AndroidEglNative.EGL_NO_CONTEXT)
@@ -448,7 +448,7 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
 
     private void MakeCurrent()
     {
-        if (AndroidEglNative.MakeCurrent(_display, _surface, _surface, _context) == AndroidEglNative.EGL_FALSE)
+        if (!TryMakeCurrent(_display, _surface, _context))
             throw ContextFailure("eglMakeCurrent", AndroidEglNative.GetError());
     }
 
@@ -463,8 +463,26 @@ internal sealed class AndroidOpenGlEsSession : IDisposable
         ? new BDeviceLostException("The OpenGL ES context was lost and must be recreated.", error)
         : new AndroidOpenGlEsException($"{operation} failed with EGL error 0x{error:X}.");
 
-    private void ReleaseCurrent() =>
-        AndroidEglNative.MakeCurrent(_display, AndroidEglNative.EGL_NO_SURFACE, AndroidEglNative.EGL_NO_SURFACE, AndroidEglNative.EGL_NO_CONTEXT);
+    private void ReleaseCurrent() => ReleaseCurrent(_display);
+
+    /// <summary>
+    /// Makes a context current, and says so to the one that was before. A script may be in the middle of
+    /// drawing with WebGL on this thread.
+    /// </summary>
+    private static bool TryMakeCurrent(IntPtr display, IntPtr surface, IntPtr context)
+    {
+        if (AndroidEglNative.MakeCurrent(display, surface, surface, context) == AndroidEglNative.EGL_FALSE)
+            return false;
+
+        BCurrentContext.Changed(null);
+        return true;
+    }
+
+    private static void ReleaseCurrent(IntPtr display)
+    {
+        if (AndroidEglNative.MakeCurrent(display, AndroidEglNative.EGL_NO_SURFACE, AndroidEglNative.EGL_NO_SURFACE, AndroidEglNative.EGL_NO_CONTEXT) != AndroidEglNative.EGL_FALSE)
+            BCurrentContext.Changed(null);
+    }
 
     private static AndroidOpenGlEsException EglFailure(string operation) =>
         new($"{operation} failed with EGL error 0x{AndroidEglNative.GetError():X}.");
