@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using Broiler.Native.Linux.OpenGL;
@@ -8,7 +9,8 @@ namespace Broiler.Graphics.WebGL.Glsl.Tests;
 
 /// <summary>
 /// A real OpenGL driver, to see what it thinks of the shaders that the front end writes. This binds only
-/// the few functions that the tests need, and it never deletes anything, because the process ends soon.
+/// the few functions that the tests need. Shaders stay until <see cref="Forget"/> is called, because some of
+/// them come again and again.
 /// </summary>
 internal sealed class OpenGlDriver
 {
@@ -43,6 +45,7 @@ internal sealed class OpenGlDriver
     private readonly CreateProgramProc _createProgram;
     private readonly PairProc _attachShader;
     private readonly NameProc _linkProgram;
+    private readonly NameProc _deleteShader;
     private readonly NameProc _deleteProgram;
     private readonly AskProc _getProgram;
     private readonly LogProc _getProgramLog;
@@ -65,6 +68,7 @@ internal sealed class OpenGlDriver
         _createProgram = Load<CreateProgramProc>("glCreateProgram");
         _attachShader = Load<PairProc>("glAttachShader");
         _linkProgram = Load<NameProc>("glLinkProgram");
+        _deleteShader = Load<NameProc>("glDeleteShader");
         _deleteProgram = Load<NameProc>("glDeleteProgram");
         _getProgram = Load<AskProc>("glGetProgramiv");
         _getProgramLog = Load<LogProc>("glGetProgramInfoLog");
@@ -73,6 +77,23 @@ internal sealed class OpenGlDriver
         _drawArrays = Load<DrawProc>("glDrawArrays");
         _clear = Load<ClearProc>("glClear");
         PrepareDrawing();
+    }
+
+    /// <summary>Whether there is a driver here. Where one is required, there always is.</summary>
+    public static bool IsAvailable
+    {
+        get
+        {
+            try
+            {
+                Open(isDesktop: false);
+                return true;
+            }
+            catch (InvalidOperationException) when (Environment.GetEnvironmentVariable("BROILER_REQUIRE_OPENGL") != "1")
+            {
+                return false;
+            }
+        }
     }
 
     /// <summary>
@@ -166,19 +187,31 @@ internal sealed class OpenGlDriver
         return problem;
     }
 
+    /// <summary>Deletes all shaders. A long run would otherwise need more and more memory.</summary>
+    public void Forget()
+    {
+        foreach (uint shader in _shaders.Values)
+            _deleteShader(shader);
+        _shaders.Clear();
+    }
+
     private uint MakeShader(GlslStage stage, string source, out string? problem)
     {
         problem = null;
         if (_shaders.TryGetValue((stage, source), out uint shader))
+        {
+            _getShader(shader, CompileStatus, out int wasCompiled);
+            problem = wasCompiled == 0 ? ReadLog(shader, _getShaderLog) : null;
             return shader;
+        }
+
         shader = _createShader(stage == GlslStage.Vertex ? VertexShader : FragmentShader);
         _shaderSource(shader, 1, [source], [source.Length]);
         _compileShader(shader);
         _getShader(shader, CompileStatus, out int isCompiled);
         if (isCompiled == 0)
             problem = ReadLog(shader, _getShaderLog);
-        else
-            _shaders.Add((stage, source), shader);
+        _shaders.Add((stage, source), shader);
         return shader;
     }
 
@@ -264,20 +297,44 @@ internal sealed class OpenGlDriver
     /// <c>0,255,0,255 0,0,255,255</c>.
     /// </summary>
     /// <param name="set">Values for uniforms, by the names that the driver knows. The three textures have the numbers 0 to 2.</param>
-    public string Draw(GlslProgram program, params (string Name, object Value)[] set)
-    {
-        uint name = MakeProgram(program.VertexSource, program.FragmentSource, out string? problem);
-        if (problem is not null)
-            return problem;
+    public string Draw(GlslProgram program, params (string Name, object Value)[] set) => Draw(program.VertexSource, program.FragmentSource, set);
 
-        Load<NameProc>("glUseProgram")(name);
+    /// <summary>The same for two shaders in any version of the language that the driver knows.</summary>
+    /// <param name="sets">For each of these sets of values, there is one drawing.</param>
+    public string Draw(string vertex, string fragment, params IReadOnlyList<(string Name, object Value)[]> sets)
+    {
+        uint program = MakeProgram(vertex, fragment, out string? problem);
+        if (problem is null)
+        {
+            Load<NameProc>("glUseProgram")(program);
+            problem = string.Join(" | ", sets.Select(set => Draw(program, set)));
+            Load<NameProc>("glUseProgram")(0);
+        }
+
+        _deleteProgram(program);
+        return problem;
+    }
+
+    private string Draw(uint program, (string Name, object Value)[] set)
+    {
         foreach ((string uniform, object value) in set)
         {
-            int location = Load<LocationProc>("glGetUniformLocation")(name, uniform);
-            if (value is int number)
-                Load<SetIntProc>("glUniform1i")(location, number);
-            else
-                Load<SetFloatProc>("glUniform1f")(location, (float)value);
+            int location = Load<LocationProc>("glGetUniformLocation")(program, uniform);
+            switch (value)
+            {
+                case int number:
+                    Load<SetIntProc>("glUniform1i")(location, number);
+                    break;
+                case float[] { Length: 2 } numbers:
+                    Load<SetFloatsProc>("glUniform2fv")(location, 1, numbers);
+                    break;
+                case float[] numbers:
+                    Load<SetFloatsProc>("glUniform3fv")(location, 1, numbers);
+                    break;
+                default:
+                    Load<SetFloatProc>("glUniform1f")(location, (float)value);
+                    break;
+            }
         }
 
         _clear(0x4000);
@@ -322,6 +379,8 @@ internal sealed class OpenGlDriver
     private delegate void SetIntProc(int location, int value);
 
     private delegate void SetFloatProc(int location, float value);
+
+    private delegate void SetFloatsProc(int location, int count, float[] values);
 
     private delegate void GenerateProc(int count, [Out] uint[] names);
 

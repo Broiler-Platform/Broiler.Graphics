@@ -274,5 +274,45 @@ Object.assign(cases, {
     gl.linkProgram(second);
     gl.useProgram(second);
     return result.concat(drawn(gl), show(gl.getUniform(second, gl.getUniformLocation(second, "colour"))));
+  },
+  // Mesa reads from an accidental address for the first of these, and divides with the processor, which stops the
+  // process for the second one. Neither may reach it (M4-11).
+  "drawing: coordinates that are no number": function (gl) {
+    var texel = new Uint8Array([10, 20, 30, 255]), result = [];
+    ready(gl);
+    ["texture2D(image, vec2(none / none))", "texture2DProj(image, vec3(none))", "texture2DProj(image, vec4(none), 1.0)", "textureCube(sky, vec3(none / none))"].forEach(function (read) {
+      ["mediump", "highp"].forEach(function (precision) {
+        var it = program(gl, null, "precision " + precision + " float; uniform sampler2D image; uniform samplerCube sky; void main() { float none = 0.0; gl_FragColor = " + read + "; }");
+        gl.useProgram(it);
+        gl.uniform1i(gl.getUniformLocation(it, "sky"), 1);
+        [gl.NEAREST, gl.LINEAR].forEach(function (filter) {
+          [gl.REPEAT, gl.CLAMP_TO_EDGE, gl.MIRRORED_REPEAT].forEach(function (wrap) {
+            [gl.TEXTURE_2D, gl.TEXTURE_CUBE_MAP].forEach(function (target, unit) {
+              gl.activeTexture(gl.TEXTURE0 + unit);
+              if (unit) cube(gl, 1, 6, texel); else texture(gl, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, texel);
+              gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, filter);
+              gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, filter);
+              gl.texParameteri(target, gl.TEXTURE_WRAP_S, wrap);
+              gl.texParameteri(target, gl.TEXTURE_WRAP_T, wrap);
+            });
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.drawArrays(gl.TRIANGLES, 0, 3);
+            result.push(pixel(gl, 1, 1).join());
+          });
+        });
+      });
+    });
+    return result.concat(error(gl), gl.isContextLost());
+  },
+  "drawing: the smallest whole number divided by minus one, and by zero": function (gl) {
+    ready(gl);
+    return ["least / minus", "least / (minus + 1)", "(least = least / minus)", "(least /= minus)", "(ivec2(least) / minus).y", "least * k / (k - 2)"].map(function (divide) {
+      var it = program(gl, null, "precision mediump float; uniform highp int k; void main() { highp int least = -2147483647 - 1, minus = -1, result = " + divide + "; gl_FragColor = vec4(0.0, 1.0, result == 7 ? 1.0 : 0.0, 1.0); }");
+      gl.useProgram(it);
+      gl.uniform1i(gl.getUniformLocation(it, "k"), 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      return divide + ": " + pixel(gl, 1, 1) + " " + error(gl);
+    }).concat(gl.isContextLost());
   }
 });

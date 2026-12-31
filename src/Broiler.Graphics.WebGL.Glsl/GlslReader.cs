@@ -23,6 +23,9 @@ internal sealed record GlslShader(
     /// </summary>
     public int DrawBuffers(GlslResources resources) =>
         Syntax.Extensions[GlslExtensions.DrawBuffers] == GlslExtensionBehavior.Disable ? 1 : resources.DrawBuffers;
+
+    /// <summary>There is a loop with <see cref="GlslForStatement.HidesEnd"/>.</summary>
+    public bool HidesEnds { get; set; }
 }
 
 /// <summary>Reads and checks WebGL 1 shaders. A shader is right if this leaves no error in the messages.</summary>
@@ -31,7 +34,8 @@ internal static class GlslReader
     /// <summary>
     /// Reads a shader and checks everything that can be said about it alone: its text, its directives,
     /// its grammar, the types and names in it, and what WebGL 1 forbids. The messages come in the order
-    /// of the text. If there is no error, the tree also says what is active in it (<see cref="GlslPruner"/>).
+    /// of the text. If there is no error, the tree also says what is active in it (<see cref="GlslPruner"/>),
+    /// and what is left is not too much for a driver (<see cref="GlslEstimator"/>).
     /// </summary>
     /// <param name="available">The extensions that the page has enabled on its context.</param>
     public static GlslShader Check(
@@ -42,6 +46,8 @@ internal static class GlslReader
         diagnostics.Sort();
         if (!diagnostics.HasErrors)
             GlslPruner.Prune(shader, diagnostics);
+        if (!diagnostics.HasErrors)
+            GlslEstimator.Check(shader, resources, limits, diagnostics);
         return shader;
     }
 

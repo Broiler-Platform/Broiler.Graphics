@@ -27,7 +27,9 @@ differences:
 | `(a, b)` where one of the two is an array or a sampler, or a structure with a sampler in it | refuses | accepts | They cannot be part of such an expression (GLSL ES 1.00, 4.1.7 and 5.9) |
 | A structure with a sampler in it as an `out` or `inout` parameter | refuses | accepts | A sampler cannot come out of a function (GLSL ES 1.00, 4.1.7) |
 | A parameter of type `void[2]` without a name | refuses | accepts | `void` is only for empty lists and results (GLSL ES 1.00, 4.1.1) |
-| More than 256 parentheses inside each other | refuses | accepts almost 10,000 | A limit of the front end. None of the 8,443 shaders tried from the suite and from five engines needs half of it |
+| More than 256 parentheses inside each other | refuses | accepts almost 10,000 | A limit of the front end. None of the 8,458 shaders tried from the suite and from five engines needs half of it |
+| More than 4,096 numbers in a variable that is no uniform, or 16,384 in all of them | refuses | accepts 16,383 in one | A limit of the front end. Mesa needs half a minute for an array of that size, inside the application. The largest variable of these shaders has 128 numbers, and no shader has more than 1,311 in all |
+| Too much work for a driver, such as 20 short functions that each call the one before twice | refuses | accepts, and does not answer for minutes | A limit of the front end, for the same reason. The largest shader of the five engines comes to a tenth of it |
 
 When two shaders are linked, there are three more:
 

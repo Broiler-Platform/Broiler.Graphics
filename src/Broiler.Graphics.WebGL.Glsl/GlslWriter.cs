@@ -12,17 +12,21 @@ namespace Broiler.Graphics.WebGL.Glsl;
 /// and those for desktop OpenGL 4.3 take that language alike. The driver never sees what the page wrote,
 /// and nothing that has been pruned.
 /// <para>
-/// The new shader does the same as the old one, with three additions. Nothing outside of an array can be
+/// The new shader does the same as the old one, with five additions. Nothing outside of an array can be
 /// reached, because every index that is not constant is clamped (WebGL 1.0, 4.5). No variable has a value
-/// that nobody gave it, because all of them start at zero (6.32, 6.39). And what the language leaves open
-/// in constant expressions has been decided here, because the check has relied on it.
+/// that nobody gave it, because all of them start at zero (6.32, 6.39). What the language leaves open
+/// in constant expressions has been decided here, because the check has relied on it. A driver cannot see
+/// where a long loop ends, so it does not repeat the body until the shader is too large. And it does not get
+/// the few numbers that end its process.
 /// </para>
 /// </summary>
 internal sealed partial class GlslWriter
 {
     // Up to this many numbers, a variable gets its zeros where it is declared. More would make the shader
-    // long, so loops write them.
+    // long, so loops write them. Arrays with many elements get a loop in any case. Mesa needs thirty times as
+    // long for 64 arrays of 64 numbers if all their zeros stand in the shader.
     private const int LargestConstructor = 64;
+    private const int LongArray = 8;
 
     // Deeper blocks are not indented any further. A thousand lines two hundred levels deep would otherwise
     // be mostly spaces.
@@ -97,6 +101,14 @@ internal sealed partial class GlslWriter
         // Every declaration says its own precision. This is for constants, which have none.
         WriteLine("precision highp float;");
         WriteLine("precision highp int;");
+
+        if (_shader.HidesEnds)
+        {
+            // The product of a number and the next one is always even, but no driver knows that this is zero.
+            WriteLine("highp int zero;");
+            WriteStart($"zero = {(_shader.Stage == GlslStage.Vertex ? "gl_VertexID" : "int(gl_FragCoord.x)")};");
+            WriteStart("zero = (zero * (zero + 1)) & 1;");
+        }
 
         if (_shader.Stage == GlslStage.Vertex)
         {
@@ -208,7 +220,7 @@ internal sealed partial class GlslWriter
                 {
                     WriteLine($"{Declare(variable, name)} = {Written(constant)};");
                 }
-                else if (syntax.Initializer is null && variable.Type.Size <= LargestConstructor)
+                else if (syntax.Initializer is null && LoopsForZeros(variable.Type) == 0 && variable.Type.Size <= LargestConstructor)
                 {
                     WriteLine($"{Declare(variable, name)} = {ZeroOf(variable.Type)};");
                 }
@@ -343,10 +355,22 @@ internal sealed partial class GlslWriter
         return type.IsScalar ? zero : $"{NameOf(type)}({zero})";
     }
 
+    /// <summary>How many loops it takes to set a variable to zero.</summary>
+    public static long LoopsForZeros(GlslType type)
+    {
+        if (type.IsArray)
+        {
+            long inside = LoopsForZeros(type.Element);
+            return inside > 0 || type.ArraySize >= LongArray || type.Size > LargestConstructor ? inside + 1 : 0;
+        }
+
+        return type.IsStructure ? type.Structure!.Fields.Sum(field => LoopsForZeros(field.Type)) : 0;
+    }
+
     /// <summary>Sets a variable to zero, with loops for what is large.</summary>
     private void WriteZero(string target, GlslType type)
     {
-        if (type.Size <= LargestConstructor)
+        if (LoopsForZeros(type) == 0 && type.Size <= LargestConstructor)
         {
             WriteLine($"{target} = {ZeroOf(type)};");
         }

@@ -55,7 +55,8 @@ internal sealed partial class GlslWriter
                 // WebGL 1 has only this kind of loop, and always with all three parts.
                 GlslVariableSyntax index = ((GlslVariableDeclaration)((GlslDeclarationStatement)loop.Initializer).Declaration).Variables[0];
                 string start = $"{Declare(index.Variable!, GlslNames.ForDriver(index.Name))} = {Written(index.Initializer!)}";
-                WriteLine($"for ({start}; {Written(loop.Condition!.Value.Expression!)}; {Written(loop.Step!)}) {{");
+                string end = !loop.HidesEnd ? "" : index.Variable!.Type.Basic == GlslBasicType.Int ? " + zero" : " + float(zero)";
+                WriteLine($"for ({start}; {Written(loop.Condition!.Value.Expression!)}{end}; {Written(loop.Step!)}) {{");
                 WriteBody(loop.Body);
                 WriteLine("}");
                 break;
@@ -91,7 +92,7 @@ internal sealed partial class GlslWriter
         {
             WriteLine($"{declaration} = {Written(syntax.Initializer)};");
         }
-        else if (variable.Type.Size <= LargestConstructor)
+        else if (LoopsForZeros(variable.Type) == 0 && variable.Type.Size <= LargestConstructor)
         {
             WriteLine($"{declaration} = {ZeroOf(variable.Type)};");
         }

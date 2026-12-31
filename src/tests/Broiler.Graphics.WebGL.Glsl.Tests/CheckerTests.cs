@@ -350,17 +350,18 @@ internal static class CheckerTests
 
     private static void LargeValuesAreRefused()
     {
-        AcceptGlobal("float a[16383]; varying vec4 b[4000]; uniform vec4 c[100000];");
-        RefuseShader(Reading.Start + "float a[16384];" + Reading.Main, 2, "'a' : is too large for a variable");
+        AcceptGlobal("float a[4096]; varying vec4 b[1024]; uniform vec4 c[100000];");
+        RefuseShader(Reading.Start + "float a[4097];" + Reading.Main, 2, "'a' : is too large for a variable");
+        RefuseShader(Reading.Start + "void f(mat4 a[257]) { }" + Reading.Main, 2, "'a' : is too large for a parameter");
         RefuseShader(Reading.Start + "struct A { mat4 a[2147483647]; }; struct B { A a[2147483647]; }; struct C { B a[2147483647]; }; uniform C c;" + Reading.Main, 2, "'c' : is too large for a variable");
-        RefuseShader(Reading.Start + Repeat(300, i => $"vec4 a{i}[4000];") + Reading.Main, 2, "'a262' : the variables of this shader are too large together");
+        RefuseShader(Reading.Start + Repeat(300, i => $"vec4 a{i}[1000];") + Reading.Main, 2, "'a4' : the variables of this shader are too large together");
         RefuseShader(Reading.Start + $"void f({string.Join(", ", Enumerable.Range(0, 256).Select(i => $"int a{i}"))}) {{ }}" + Reading.Main, 2, "'f' : function has more than 255 parameters");
 
-        // A structure of a thousand matrices is still allowed, but not to compare or copy it a hundred thousand times.
-        string constant = $"struct A {{ {Repeat(1000, i => $"mat4 a{i};")} }}; const mat4 m = mat4(1.0); const A a = A({string.Join(", ", Enumerable.Repeat("m", 1000))});\n";
+        // A structure of 250 matrices is still allowed, but not to compare or copy it a hundred thousand times.
+        string constant = $"struct A {{ {Repeat(250, i => $"mat4 a{i};")} }}; const mat4 m = mat4(1.0); const A a = A({string.Join(", ", Enumerable.Repeat("m", 250))});\n";
         AcceptShader(Reading.Start + constant + "void main() { a == a; }");
         RefuseShader(Reading.Start + constant + $"void main() {{ {Repeat(50_000, _ => "a == a;")} }}", 3, "constants of this shader are too large");
-        RefuseShader(Reading.Start + constant + $"struct B {{ {Repeat(4000, i => $"A a{i};")} }}; const B b = B({string.Join(", ", Enumerable.Repeat("a", 4000))});" + Reading.Main, 3, "constants of this shader are too large");
+        RefuseShader(Reading.Start + constant + $"struct B {{ {Repeat(8000, i => $"A a{i};")} }}; const B b = B({string.Join(", ", Enumerable.Repeat("a", 8000))});" + Reading.Main, 3, "constants of this shader are too large");
     }
 
     private static void CallsAreLimited()

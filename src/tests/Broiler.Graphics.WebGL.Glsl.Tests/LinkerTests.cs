@@ -231,10 +231,10 @@ internal static class LinkerTests
 
         // Thousands of problems make a short message.
         var many = new StringBuilder("precision mediump float; ");
-        for (int i = 0; i < 20_000; i++)
+        for (int i = 0; i < 4000; i++)
             many.Append($"varying vec4 a{i}; ");
         many.Append("void main() { gl_FragColor = vec4(0.0); ");
-        for (int i = 0; i < 20_000; i++)
+        for (int i = 0; i < 4000; i++)
             many.Append($"gl_FragColor += a{i}; ");
         AssertEx.AreEqual(100, Link(vertex, many.Append('}').ToString()).InfoLog.Split('\n').Length);
     }

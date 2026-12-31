@@ -196,6 +196,12 @@ internal sealed class GlslForStatement(
     public GlslExpression? Step { get; } = step;
 
     public GlslStatement Body { get; } = body;
+
+    /// <summary>
+    /// The driver is not to know how many rounds this takes. It could repeat the body that often, and that
+    /// would be too much (<see cref="GlslEstimator"/>).
+    /// </summary>
+    public bool HidesEnd { get; set; }
 }
 
 internal sealed class GlslWhileStatement(GlslPosition position, GlslCondition condition, GlslStatement body) : GlslStatement(position)

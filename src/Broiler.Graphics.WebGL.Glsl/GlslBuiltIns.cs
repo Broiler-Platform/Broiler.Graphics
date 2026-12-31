@@ -37,6 +37,14 @@ public sealed record GlslResources
     /// <c>WEBGL_draw_buffers</c> enabled. Otherwise there is one.
     /// </summary>
     public int DrawBuffers { get; init; } = 1;
+
+    /// <summary>
+    /// Whether the driver must not get coordinates for a texture that are not a number, such as <c>0.0 / 0.0</c>.
+    /// Mesa's software driver then reads from an accidental address if it knows the coordinates when it
+    /// translates the shader. That ends the process, or shows the page what is there. If this is set, the
+    /// front end writes a <c>clamp</c> around them.
+    /// </summary>
+    public bool ClampsCoordinates { get; init; }
 }
 
 /// <summary>A function of the language, for one combination of arguments.</summary>

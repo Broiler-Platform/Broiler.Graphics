@@ -52,12 +52,22 @@ internal sealed record GlslLimits
 
     /// <summary>
     /// Numbers in one variable that is no uniform. Every running copy of the shader has its own, and
-    /// there can be thousands. As in browsers, this is just below 64 KB.
+    /// there can be thousands. Browsers allow four times as many, but their driver has a process of its
+    /// own. Mesa needs half a minute for an array of that size. Among 8,458 shaders of the conformance
+    /// suite and of five engines, the largest variable has 128.
     /// </summary>
-    public long VariableComponents { get; init; } = (1 << 14) - 1;
+    public long VariableComponents { get; init; } = 1 << 12;
 
-    /// <summary>Numbers in all such variables together, 16 MB as in browsers.</summary>
-    public long PrivateComponents { get; init; } = 1 << 22;
+    /// <summary>Numbers in all such variables together. Among the same shaders, the most is 1,311.</summary>
+    public long PrivateComponents { get; init; } = 1 << 14;
+
+    /// <summary>
+    /// How much work a shader may be for the driver (<see cref="GlslEstimator"/>). Among the same shaders, the
+    /// largest comes to an eighth of this, and heavy demos that march rays through noise to about half. Mesa's
+    /// software driver can need a few minutes for the worst that is still allowed. Without a limit, a page of
+    /// a few lines would keep it busy for years.
+    /// </summary>
+    public long DriverWork { get; init; } = 1 << 20;
 
     /// <summary>Numbers in one uniform. How many of them the driver can take is checked when a program is linked.</summary>
     public long UniformComponents { get; init; } = 1 << 29;

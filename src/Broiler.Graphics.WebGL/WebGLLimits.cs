@@ -79,6 +79,9 @@ internal sealed record WebGLLimits
             TextureImageUnits = Ask(GL_MAX_TEXTURE_IMAGE_UNITS),
             FragmentUniformVectors = Ask(GL_MAX_FRAGMENT_UNIFORM_VECTORS),
             DrawBuffers = Math.Min(Ask(GL_MAX_DRAW_BUFFERS), Ask(GL_MAX_COLOR_ATTACHMENTS)),
+
+            // Mesa's software driver has this name, also when another driver uses it.
+            ClampsCoordinates = gl.GetString(GL_RENDERER)?.Contains("llvmpipe", StringComparison.OrdinalIgnoreCase) ?? false,
         };
         WebGLExtensions extensions = WebGLExtension.FindSupported(gl, shaders);
         var anisotropy = new float[] { 1 };

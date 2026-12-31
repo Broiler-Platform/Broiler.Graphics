@@ -6,12 +6,16 @@ namespace Broiler.Graphics.WebGL.Glsl.Tests;
 /// <summary>
 /// Console test runner for the shader front end. Each test is a named <see cref="Action"/>; it passes if
 /// it returns without throwing. The exit code is the number of failures so the process is usable in CI.
-/// Mirrors the Broiler.Graphics core runner.
+/// Mirrors the Broiler.Graphics core runner. With <c>fuzz</c> as the first argument, there is a long run
+/// with random shaders instead (<see cref="FuzzRun"/>).
 /// </summary>
 internal static class Program
 {
-    private static int Main()
+    private static int Main(string[] args)
     {
+        if (args is ["fuzz", .. string[] options])
+            return FuzzRun.Run(options);
+
         var tests = new List<(string Name, Action Body)>();
         SourceTextTests.Register(tests);
         PreprocessorTests.Register(tests);
@@ -23,6 +27,7 @@ internal static class Program
         WriterTests.Register(tests);
         LinkerTests.Register(tests);
         FuzzTests.Register(tests);
+        LimitTests.Register(tests);
         DriverTests.Register(tests);
 
         int passed = 0;

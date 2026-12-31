@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
-using System.Text;
 
 namespace Broiler.Graphics.WebGL.Glsl.Tests;
 
@@ -25,6 +25,9 @@ internal static class DriverTests
             Add("links every recorded program that the front end accepts", EverythingLinks);
             Add("compiles damaged shaders that are still valid", DamagedShadersCompile);
             Add("draws what the page wants", DrawingsAreRight);
+            Add("survives numbers that would end the process", DangerousNumbersAreHarmless);
+            if (!isDesktop)
+                Add("is soon done with the largest shaders of every kind", LargestShadersAreBearable);
             Add("puts colours into the right buffers", ColorsAreRight);
         }
     }
@@ -88,11 +91,12 @@ internal static class DriverTests
                 continue;
             }
 
-            // The driver may do without some, and without the end of an array. It must not have others.
+            // The driver may do without some, and without the end of an array. It must not have others, except for
+            // the number of the vertex. The front end uses that to hide where a loop ends.
             foreach ((IReadOnlyList<GlslActiveVariable> actual, IReadOnlyList<GlslActiveVariable> known) in new[] { (attributes, linked.Attributes), (uniforms, linked.Uniforms) })
             {
                 Dictionary<string, GlslActiveVariable> byName = known.ToDictionary(variable => variable.DriverName);
-                foreach (GlslActiveVariable variable in actual)
+                foreach (GlslActiveVariable variable in actual.Where(variable => variable.DriverName != "gl_VertexID"))
                 {
                     if (!byName.TryGetValue(variable.DriverName, out GlslActiveVariable? own) || own.Type != variable.Type || own.Size < variable.Size)
                         wrong.Add($"{program.Name}: the driver has {variable}, and the front end {own}");
@@ -118,10 +122,7 @@ internal static class DriverTests
         for (int round = 0; round < rounds; round++)
         {
             (GlslStage stage, string source) = sources[random.Next(sources.Length)];
-            var text = new StringBuilder(source);
-            for (int changes = random.Next(1, 4); changes > 0; changes--)
-                FuzzTests.Damage(text, texts, random);
-            string damaged = text.ToString();
+            string damaged = ShaderChanges.Damage(source, texts, random);
             string? written = GlslFrontEnd.Translate(stage, damaged, GlslExtensions.All, Reading.ChromiumResources).DriverSource;
             if (written is not null && seen.Add(written) && driver.Compile(stage, written) is { } problem)
                 throw new AssertException($"round {round}: {problem}\n{damaged}\n{written}");
@@ -159,6 +160,14 @@ internal static class DriverTests
             ("int n; bool f() { n++; return false; }", "bool a = f() && f(); bool b = one > 2.0 ? f() : true; f() || f();", "n == 3 && !a && b"),
             ("", "int n; for (int i = 0; i < 3; i++) for (int j = 3; j > 0; j--) { if (j == 1) continue; if (i == 2) break; n += i * 10 + j; }", "n == 30"),
 
+            // The front end hides where these end, and they end all the same.
+            ("float f(float x) { float s = 0.0; for (int i = 0; i < 40; i++) s += sin(x) * 0.0 + 1.0; return s; }",
+                "float n; for (int i = 0; i < 90; i++) n += f(one); float m; for (float x = 45.0; x > 0.0; x -= 0.5) m += f(x); int k; for (int i = 99; i != -1; i--) { if (i == 50) break; k += int(f(one)); }",
+                "n == 3600.0 && m == 3600.0 && k == 1960"),
+
+            // Divisions of whole numbers, also where one of them is not known to be harmless.
+            ("", "int a = int(one) * 7, b = int(one) * -2, c = 9; ivec3 d = ivec3(8, -8, a); c /= b; d /= ivec3(b, b - 1, 1);", "a / b == -3 && c == -4 && d == ivec3(-4, 2, 7) && -a / 2 == -3 && (a - 6) / -1 == -1"),
+
             // What is constant has been worked out by the front end.
             ("const float tiny = 1e-7; const float huge = 1.0 / 0.0; const vec3 v = vec3(1.0, 2.0, 3.0) * 2.0;", "highp int least = -2147483647 - 1; int o = 010 + 0x1F;", "tiny > 0.0 && huge > 1e30 && v == vec3(2.0, 4.0, 6.0) && least < 0 && least + 1 < 0 && o == 39"),
 
@@ -185,6 +194,59 @@ internal static class DriverTests
         const string silent = "varying float a, b; void main() { a = 1.0; gl_Position = vec4(0.0, 0.0, 0.0, 1.0); gl_PointSize = 1.0; }";
         const string listener = "precision mediump float; varying float a, b; void main() { gl_FragColor = vec4(0.0, a == 1.0 && b == 0.0, 0.0, 1.0); }";
         AssertEx.AreEqual(Green, driver.Draw(LinkerTests.Link(silent, listener)).Split(' ')[0]);
+    }
+
+    /// <summary>Each of these has ended the process with Mesa, before the front end wrote something else for it.</summary>
+    private static void DangerousNumbersAreHarmless(OpenGlDriver driver)
+    {
+        foreach ((string statements, string isRight) in new[]
+        {
+            // Coordinates that are no number, all known when the shader is translated. The texture is red.
+            ("float none = 0.0; none /= none; vec4 c = texture2D(image, vec2(none));", "c == vec4(1.0, 0.0, 0.0, 1.0)"),
+            ("vec3 none = vec3(0.0); vec4 c = texture2DProj(image, none);", "c == vec4(1.0, 0.0, 0.0, 1.0)"),
+            ("vec4 none = vec4(0.0); vec4 c = texture2DProj(image, none / none, 1.0);", "c == vec4(1.0, 0.0, 0.0, 1.0)"),
+            ("vec2 none = vec2(0.0); vec4 c; for (int i = 0; i < 3; i++) if (!(none.x / none.y > 1.0)) c = texture2D(image, none / none + float(i));", "c == vec4(1.0, 0.0, 0.0, 1.0)"),
+            ("vec3 none = vec3(0.0); vec4 c = textureCube(sky, none / none);", "c.a == 1.0"),
+
+            // The smallest number divided by -1 does not fit.
+            ("highp int least = -2147483647 - 1; highp int minus = -1; least /= minus;", "least > 2147000000"),
+            ("highp ivec4 least = ivec4(-2147483647 - 1), minus = ivec4(-1, 1, 2, 0); least = least / minus;", "least.x > 2147000000 && least.y < -2147000000"),
+            ("highp int least = (-2147483647 - 1) * int(one); highp int minus = -int(one); least = least / minus;", "least > 2147000000"),
+        })
+        {
+            foreach (string precision in new[] { "highp", "mediump" })
+            {
+                string fragment = $"precision {precision} float; uniform highp float one; uniform sampler2D image; uniform samplerCube sky; void main() {{ {statements} gl_FragColor = {isRight} ? vec4(0.0, 1.0, 0.0, 1.0) : vec4(1.0, 0.0, 0.0, 1.0); }}";
+                GlslProgram program = GlslFrontEnd.Link(
+                    GlslFrontEnd.Translate(GlslStage.Vertex, Point, GlslExtensions.None, FuzzCase.Resources),
+                    GlslFrontEnd.Translate(GlslStage.Fragment, fragment, GlslExtensions.None, FuzzCase.Resources), FuzzCase.Resources);
+                AssertEx.IsTrue(program.IsLinked, program.InfoLog);
+                string picture = driver.Draw(program, ("_one", 1f), ("_sky", 3));
+                AssertEx.AreEqual(Green, picture.Split(' ')[0], $"Expected {isRight} after {statements} in {precision}, but drew {picture}.\n{program.FragmentSource}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// With a small limit, all of these take a moment. If one takes longer than the others, the front end
+    /// underestimates it, and at the real limit it would take minutes.
+    /// </summary>
+    private static void LargestShadersAreBearable(OpenGlDriver driver)
+    {
+        const string point = "#version 300 es\nvoid main() { gl_Position = vec4(0.0, 0.0, 0.0, 1.0); gl_PointSize = 1.0; }";
+        GlslLimits limits = GlslLimits.Default with { DriverWork = GlslLimits.Default.DriverWork / 32, VariableComponents = 1024, PrivateComponents = 4096 };
+        foreach ((string name, Func<int, string> make) in LargeShaders.ForDriver)
+        {
+            int size = LargeShaders.LargestAccepted(make, limits);
+            if (Reading.Write(GlslStage.Fragment, make(size), GlslExtensions.None, limits) is not { } written)
+                continue; // Even the smallest one is too large for these limits.
+            long start = Stopwatch.GetTimestamp();
+            string picture = driver.Draw(point, written, [[]]);
+            double seconds = Stopwatch.GetElapsedTime(start).TotalSeconds;
+            driver.Forget();
+            AssertEx.IsTrue(char.IsDigit(picture[0]), $"{name}, {size}: {picture}");
+            AssertEx.IsTrue(seconds < 5, $"{name}, {size}: {seconds:F1} seconds");
+        }
     }
 
     private static void ColorsAreRight(OpenGlDriver driver)

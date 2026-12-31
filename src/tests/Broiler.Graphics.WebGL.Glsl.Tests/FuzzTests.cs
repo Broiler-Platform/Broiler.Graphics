@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
-using System.Text;
 
 namespace Broiler.Graphics.WebGL.Glsl.Tests;
 
@@ -14,21 +14,11 @@ internal static class FuzzTests
 {
     private const int Rounds = 40_000;
 
-    private static readonly string[] Pieces =
-    [
-        "(", ")", "[", "]", "{", "}", ",", ";", ".", "?", ":", "=", "==", "+", "-", "*", "/", "%", "!", "<", "<<", ">", "&", "&&", "|", "||", "^", "^^", "~", "++", "--",
-        "#", "\n", "\r", "\\\n", "\\", "/*", "*/", "//", " ", "\t", "\0", "@", "\"", "é", "\ud800", "0", "1.", "0x", "08", "1e", "1u", ".5f", "4294967296", "-2147483648",
-        "\n#define A A B\n", "\n#define B A A\n", "\n#define F(x) x F(x)\n", "\n#define G(x, y) F(x) y\n", "\n#undef A\n", "\n#if A\n", "\n#if 1\n", "\n#if 0\n", "\n#ifdef A\n",
-        "\n#elif B\n", "\n#else\n", "\n#endif\n", "\n#line 7\n", "\n#line -1 2\n", "\n#error a\n", "\n#pragma STDGL invariant(all)\n", "\n#extension all : warn\n", "\n#version 100\n", " defined ", " __LINE__ ",
-        " A ", " B ", " F(", " G(1, ", " if (", " else ", " for (;;) ", " while (", " do ", " return ", " struct ", " struct S { ", " const ", " uniform ", " varying ", " invariant ", " highp ", " precision ",
-        " void ", " float ", " vec4 ", " vec4(", " mat2 ", " sampler2D ", " true ", " a ", " gl_FragColor ", " switch ", " in ", " out ",
-        " for (int i = 0; i < 3; i++) ", " float a = 1.; ", " const int B = 2; ", " struct S { float a[2]; vec4 b; } s; ", " s ", " S(", ".xyzw", ".a[1]", "[i]", "[2]", " uniform S t; ", " a = a * 2.; ", " float f(float a) { return a; } ", " f(a) ", " vec2(1, 2.) ", " true ? ", " mat3(1.) ",
-    ];
-
     public static void Register(List<(string Name, Action Body)> tests)
     {
         tests.Add(($"fuzz: {Rounds} damaged shaders end in a tree or a message", DamagedShadersAreHarmless));
         tests.Add(("fuzz: shaders put together from pieces end in a tree or a message", PiecesAreHarmless));
+        tests.Add(("fuzz: the first cases of the long run find nothing", ShortRunFindsNothing));
     }
 
     private static void DamagedShadersAreHarmless()
@@ -42,10 +32,7 @@ internal static class FuzzTests
         int accepted = 0;
         for (int round = 0; round < Rounds; round++)
         {
-            var text = new StringBuilder(sources[random.Next(sources.Length)]);
-            for (int changes = random.Next(1, 5); changes > 0; changes--)
-                Damage(text, sources, random);
-            if (Check(text.ToString(), $"round {round}"))
+            if (Check(ShaderChanges.Damage(sources[random.Next(sources.Length)], sources, random), $"round {round}"))
                 accepted++;
         }
 
@@ -57,39 +44,27 @@ internal static class FuzzTests
     {
         var random = new Random(4711);
         for (int round = 0; round < Rounds; round++)
-        {
-            var text = new StringBuilder(random.Next(2) == 0 ? "void main() { " : "");
-            for (int i = random.Next(1, 40); i > 0; i--)
-                text.Append(Pieces[random.Next(Pieces.Length)]);
-            Check(text.ToString(), $"round {round}");
-        }
+            Check(ShaderChanges.Pile(random), $"round {round}");
     }
 
-    public static void Damage(StringBuilder text, string[] sources, Random random)
+    /// <summary>
+    /// What a nightly job does for much longer (<see cref="FuzzRun"/>). It works in processes of its own, so a
+    /// driver that crashes does not end the tests.
+    /// </summary>
+    private static void ShortRunFindsNothing()
     {
-        int at = random.Next(text.Length + 1);
-        int length = Math.Min(random.Next(1, 20), text.Length - at);
-        switch (random.Next(5))
-        {
-            case 0:
-                text.Remove(at, length);
-                break;
-            case 1:
-                text.Insert(at, Pieces[random.Next(Pieces.Length)]);
-                break;
-            case 2:
-                text.Insert(at, text.ToString(at, length), random.Next(1, 4));
-                break;
-            case 3:
-                string other = sources[random.Next(sources.Length)];
-                int from = random.Next(other.Length + 1);
-                text.Insert(at, other.AsSpan(from, Math.Min(random.Next(1, 80), other.Length - from)));
-                break;
-            default:
-                if (length > 0)
-                    text[at] = (char)random.Next(1, random.Next(10) == 0 ? 0x10000 : 128);
-                break;
-        }
+        string folder = Path.Combine(Path.GetTempPath(), $"broiler-fuzz-{Environment.ProcessId}");
+        string[] contexts = OpenGlDriver.IsAvailable ? ["es", "desktop"] : ["none"];
+        var said = new List<string>();
+        int findings = contexts.Select((context, i) => (context, i)).AsParallel().Sum(run => FuzzRun.Run(
+            ["--from", $"{1 + (run.i * 1000)}", "--count", "400", "--minutes", "10", "--context", run.context, "--out", Path.Combine(folder, run.context)],
+            line =>
+            {
+                lock (said)
+                    said.Add(line);
+            }));
+        AssertEx.IsTrue(findings == 0, string.Join('\n', said));
+        Directory.Delete(folder, recursive: true);
     }
 
     /// <summary>

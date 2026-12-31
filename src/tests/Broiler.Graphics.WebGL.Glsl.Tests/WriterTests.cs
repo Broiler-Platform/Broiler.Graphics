@@ -26,7 +26,10 @@ internal static class WriterTests
         tests.Add(("writer: operators, and the parentheses that they need", OperatorsAreWritten));
         tests.Add(("writer: constants as numbers", ConstantsAreWritten));
         tests.Add(("writer: an index that is not constant stays inside", IndexesAreClamped));
+        tests.Add(("writer: a driver cannot see where a long loop ends", LongLoopsHideTheirEnd));
+        tests.Add(("writer: a division of whole numbers cannot overflow", DivisionsAreSafe));
         tests.Add(("writer: functions of the language have their new names", FunctionsAreRenamed));
+        tests.Add(("writer: coordinates for a driver that must only get numbers", CoordinatesAreClamped));
         tests.Add(("writer: statements", StatementsAreWritten));
         tests.Add(("writer: only what can happen is written", OnlyActivePartsAreWritten));
         tests.Add(("writer: variables start with a value", VariablesHaveValues));
@@ -182,6 +185,94 @@ internal static class WriterTests
         AssertContains(vertex, "gl_Position = _a[clamp(_n, 0, 7)] * _s[clamp(_n, 0, 1)]._b[clamp(_n / 2, 0, 2)];");
     }
 
+    private static void LongLoopsHideTheirEnd()
+    {
+        // The driver may repeat the body of a short loop.
+        AssertStatements("for (int k = 0; k < 100; k++) f += u;", "for (mediump int _k = 0; _k < 100; _k++) { _f += _u; }");
+        AssertStatements("for (int k = 0; k > 5; k--) f += u;", "for (mediump int _k = 0; _k > 5; _k--) { _f += _u; }");
+        AssertStatements("for (int k = 5; k == 5; k++) f += u;", "for (mediump int _k = 5; _k == 5; _k++) { _f += _u; }");
+
+        // All rounds together, these are long, or never end.
+        AssertStatements("for (int k = 0; k < 10000; k++) f += u;", "for (mediump int _k = 0; _k < 10000 + zero; _k++) { _f += _u; }");
+        AssertStatements("for (int k = 9999; k >= 0; --k) f += u;", "for (mediump int _k = 9999; _k >= 0 + zero; --_k) { _f += _u; }");
+        AssertStatements("for (float k = 5000.0; k > -1.0; k -= 0.5) f += u;", "for (mediump float _k = 5000.0; _k > (-1.0) + float(zero); _k -= 0.5) { _f += _u; }");
+        AssertStatements("for (int k = 0; k != 1; k += 2147483647) f += u;", "for (mediump int _k = 0; _k != 1; _k += 2147483647) { _f += _u; }");
+        AssertStatements("for (int k = 0; k <= 1; k--) f += u;", "for (mediump int _k = 0; _k <= 1 + zero; _k--) { _f += _u; }");
+        AssertStatements("for (float k = 0.0; k < 1.0; k += 0.0) f += u;", "for (mediump float _k = 0.0; _k < 1.0 + float(zero); _k += 0.0) { _f += _u; }");
+
+        // Of two such loops, only the outer one is too long. A function counts with everything that it does.
+        AssertStatements(
+            "for (int k = 0; k < 100; k++) for (int l = 0; l < 100; l++) f += u;",
+            "for (mediump int _k = 0; _k < 100 + zero; _k++) { for (mediump int _l = 0; _l < 100; _l++) { _f += _u; } }");
+        AssertContains(
+            Write(GlslStage.Fragment, "precision mediump float; uniform float u; void f() { for (int k = 0; k < 100; k++) gl_FragColor += sin(u); } void main() { for (int k = 0; k < 9; k++) f(); }"),
+            "void _main() {\n  for (mediump int _k = 0; _k < 9 + zero; _k++) {\n");
+
+        string shader = WriteBody("for (int k = 0; k < 10000; k++) f += u;");
+        AssertContains(shader, "precision highp int;\nhighp int zero;\n");
+        AssertContains(shader, "void main() {\n  zero = int(gl_FragCoord.x);\n  zero = (zero * (zero + 1)) & 1;\n  _main();\n");
+        AssertContains(Write(GlslStage.Vertex, "uniform float u; void main() { for (int k = 0; k < 10000; k++) gl_Position.x += u; }"), "void main() {\n  zero = gl_VertexID;\n  zero = (zero * (zero + 1)) & 1;\n");
+        AssertEx.IsFalse(WriteBody("for (int k = 0; k < 100; k++) f += u;").Contains("zero", StringComparison.Ordinal));
+    }
+
+    private static void DivisionsAreSafe()
+    {
+        const string least = "highp int call1(highp int a1) {\n  return max(a1, -2147483647);\n}\n";
+        foreach ((string statement, string written, string? helper) in new[]
+        {
+            // One of the two numbers rules it out.
+            ("i = i / 2;", "_i = _i / 2;", null),
+            ("i /= 2;", "_i /= 2;", null),
+            ("i = 7 / i;", "_i = 7 / _i;", null),
+            ("ivec2 c; c = c / ivec2(2, 3);", "_c = _c / ivec2(2, 3);", null),
+            ("f = f / f;", "_f = _f / _f;", null),
+
+            ("i = i / i;", "_i = call1(_i) / _i;", least),
+            ("i = i * (i / (i - 1)) * i;", "_i = _i * (call1(_i) / (_i - 1)) * _i;", least),
+            ("i = i / -1;", "_i = call1(_i) / (-1);", least),
+            ("i = (-2147483647 - 1) / i;", "_i = call1((-2147483647 - 1)) / _i;", least),
+            ("i /= i + 1;", "_i = call1(_i) / (_i + 1);", least),
+            ("f = float(i /= i);", "_f = float(_i = call1(_i) / _i);", least),
+            ("ivec3 c; c.zx /= i;", "_c.zx = call1(_c.zx) / _i;", "highp ivec2 call1(highp ivec2 a1) {\n  return max(a1, -2147483647);\n}\n"),
+            ("ivec2 c; c = i / c;", "_c = call1(_i) / _c;", least),
+            ("ivec2 c; c = c / ivec2(2, 0);", "_c = call1(_c) / ivec2(2, 0);", "highp ivec2 call1(highp ivec2 a1) {\n  return max(a1, -2147483647);\n}\n"),
+        })
+        {
+            AssertEx.AreEqual(written, Body(statement)[^1]);
+            if (helper is not null)
+                AssertContains(WriteBody(statement), helper);
+        }
+    }
+
+    private static void CoordinatesAreClamped()
+    {
+        foreach ((string call, string written, string helper) in new[]
+        {
+            ("texture2D(image, place)", "texture(_image, call1(varying_place))", "highp vec2 call1(highp vec2 a1) {\n  return clamp(a1, -1e30, 1e30);\n}\n"),
+            ("texture2D(image, place, 1.0)", "texture(_image, call1(varying_place), 1.0)", "highp vec2 call1(highp vec2 a1) {\n  return clamp(a1, -1e30, 1e30);\n}\n"),
+            ("textureCubeLodEXT(sky, v, 1.0)", "textureLod(_sky, call1(_v), 1.0)", "highp vec3 call1(highp vec3 a1) {\n  return clamp(a1, -1e30, 1e30);\n}\n"),
+            ("texture2DGradEXT(image, place, place, place)", "textureGrad(_image, call1(varying_place), varying_place, varying_place)", "highp vec2 call1(highp vec2 a1) {\n  return clamp(a1, -1e30, 1e30);\n}\n"),
+
+            // The driver divides these by itself, and what comes out can be no number either.
+            ("texture2DProj(image, color)", "call1(_color)", "highp vec4 call1(highp vec4 a1) {\n  return texture(_image, clamp(a1.xy / a1.w, -1e30, 1e30));\n}\n"),
+            ("texture2DProj(image, v, 1.0)", "call1(_v, 1.0)", "highp vec4 call1(highp vec3 a1, highp float a2) {\n  return texture(_image, clamp(a1.xy / a1.z, -1e30, 1e30), a2);\n}\n"),
+            ("texture2DProjLodEXT(image, v, 1.0)", "call1(_v, 1.0)", "highp vec4 call1(highp vec3 a1, highp float a2) {\n  return textureLod(_image, clamp(a1.xy / a1.z, -1e30, 1e30), a2);\n}\n"),
+            ("texture2DProjGradEXT(image, color, place, place)", "call1(_color, varying_place, varying_place)",
+                "highp vec4 call1(highp vec4 a1, highp vec2 a2, highp vec2 a3) {\n  return textureGrad(_image, clamp(a1.xy / a1.w, -1e30, 1e30), a2, a3);\n}\n"),
+        })
+        {
+            string source = "#extension all : warn\n" + Before + $"vec4 color_; color_ = {call};" + After;
+            string shader = GlslFrontEnd.Translate(GlslStage.Fragment, source, GlslExtensions.All, Reading.ChromiumResources with { ClampsCoordinates = true }).DriverSource!;
+            AssertContains(shader, $"  _color_ = {written};\n");
+            AssertContains(shader, helper);
+        }
+
+        const string loop = "precision mediump float; uniform sampler2D images[2]; void main() { for (int i = 0; i < 2; i++) gl_FragColor += texture2D(images[i], vec2(0.5)); }";
+        AssertContains(
+            GlslFrontEnd.Translate(GlslStage.Fragment, loop, GlslExtensions.None, Reading.ChromiumResources with { ClampsCoordinates = true }).DriverSource!,
+            "return texture(_images[0], clamp(a1, -1e30, 1e30));");
+    }
+
     private static void FunctionsAreRenamed()
     {
         foreach ((string statement, string written) in new[]
@@ -272,8 +363,10 @@ internal static class WriterTests
             "mediump float _a = 0.0; mediump ivec2 _c = ivec2(0); mediump mat2 _d = mat2(0.0); bool _e = false; struct_S _g = struct_S(0.0, vec2(0.0)); "
                 + "mediump float _h[2] = float[2](0.0, 0.0); _f = _a + float(_c.x) + _d[0].x + float(_e) + _g._x + _h[0];");
 
-        // A long list of zeros would be longer than a loop.
+        // A long list of zeros would be longer than a loop, and drivers are quicker with a loop from eight elements on.
         AssertStatements("vec4 a[17]; f = a[0].x;", "mediump vec4 _a[17]; for (int i1 = 0; i1 < 17; i1++) { _a[i1] = vec4(0.0); } _f = _a[0].x;");
+        AssertStatements("bool a[8]; b = a[0];", "bool _a[8]; for (int i1 = 0; i1 < 8; i1++) { _a[i1] = false; } _b = _a[0];");
+        AssertStatements("bool a[7]; b = a[0];", "bool _a[7] = bool[7](false, false, false, false, false, false, false); _b = _a[0];");
 
         // Outside of functions a driver only takes constants, so the rest happens when the shader starts.
         string shader = Write(GlslStage.Fragment, "precision mediump float; uniform float u; float a, b = 2.0, c = u, d = c * b; struct L { vec4 x[20]; bool y; }; L e; void main() { gl_FragColor = vec4(a + b + c + d) + e.x[0]; }");
@@ -401,12 +494,11 @@ internal static class WriterTests
 
     private static void LongResultsAreRefused()
     {
-        // Every one of these variables needs 63 values to start with.
-        string fields = string.Concat(Enumerable.Range(0, 63).Select(i => $"bool a{i}; "));
-        string shader = $"struct S {{ {fields}}}; void main() {{ {string.Concat(Enumerable.Repeat("{ S s; s.a0 = true; } ", 45_000))}}}";
+        // The name stands here only once, but in the result it is in every line.
+        string shader = $"#define A {new string('a', 250)}\nfloat A; void main() {{ {string.Concat(Enumerable.Repeat("A = A; ", 40_000))}}}";
         GlslTranslation translation = GlslFrontEnd.Translate(GlslStage.Vertex, shader, GlslExtensions.None, Reading.ChromiumResources);
         AssertEx.IsTrue(translation.DriverSource is null);
-        AssertEx.AreEqual("ERROR: 0:1: '' : shader becomes too long for a driver\n", translation.InfoLog);
+        AssertEx.AreEqual("ERROR: 0:2: '' : shader becomes too long for a driver\n", translation.InfoLog);
     }
 
     private static void LittleStackIsEnough()

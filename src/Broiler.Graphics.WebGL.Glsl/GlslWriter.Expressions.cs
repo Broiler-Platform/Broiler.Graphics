@@ -12,6 +12,7 @@ internal sealed partial class GlslWriter
     private const int Comma = 1;
     private const int Assigning = 2;
     private const int Choosing = 3;
+    private const int Multiplying = 10;
     private const int Unary = 12;
     private const int Postfix = 13;
 
@@ -71,6 +72,13 @@ internal sealed partial class GlslWriter
                 text.Append(GlslWords.SignOf(unary.Sign));
                 Write(text, unary.Operand, isSignNext ? Postfix : Unary);
                 break;
+            case GlslBinaryExpression binary when CanOverflow(binary):
+                if (strength == Assigning)
+                    text.Append(Written(binary.Left, Unary)).Append(" = ");
+                WriteWithHighp(text, binary.Left, "max(a1, -2147483647)");
+                text.Append(" / ");
+                Write(text, binary.Right, Multiplying + 1);
+                break;
             case GlslBinaryExpression binary:
                 // Assignments go from right to left, everything else from left to right.
                 bool isAssignment = strength == Assigning;
@@ -100,6 +108,31 @@ internal sealed partial class GlslWriter
             text.Append(')');
     }
 
+    /// <summary>
+    /// Whether this divides whole numbers, and the result may not fit. That is so for the smallest one divided
+    /// by -1. A processor ends the process for it. Mesa's drivers calculate constants with the processor, and
+    /// the software driver everything. It takes -1 in place of 0, too, because dividing by 0 does the same.
+    /// </summary>
+    private static bool CanOverflow(GlslBinaryExpression binary)
+    {
+        static bool CanBe(GlslExpression number, params ReadOnlySpan<int> values) => number.Value is not { } value || value.Bits.ContainsAny(values);
+        return binary.Sign is GlslTokenKind.Slash or GlslTokenKind.DivideAssign && binary.Left.Type.Basic == GlslBasicType.Int
+            && CanBe(binary.Left, int.MinValue) && CanBe(binary.Right, 0, -1);
+    }
+
+    /// <summary>
+    /// Changes a value a little. This becomes a function because its parameter is <c>highp</c>. The value can have
+    /// fewer bits, and the numbers in the change would not fit into them.
+    /// </summary>
+    /// <param name="change">What to do with <c>a1</c>.</param>
+    private void WriteWithHighp(StringBuilder text, GlslExpression value, string change)
+    {
+        string type = $"highp {value.Type}";
+        text.Append(HelperFor(type, $"{type} a1", $"return {change};", [])).Append('(');
+        Write(text, value, Assigning);
+        text.Append(')');
+    }
+
     private static int StrengthOf(GlslExpression expression) => expression switch
     {
         GlslSequenceExpression => Comma,
@@ -113,7 +146,7 @@ internal sealed partial class GlslWriter
             GlslTokenKind.EqualTo or GlslTokenKind.NotEqualTo => 7,
             GlslTokenKind.Less or GlslTokenKind.Greater or GlslTokenKind.LessOrEqual or GlslTokenKind.GreaterOrEqual => 8,
             GlslTokenKind.Plus or GlslTokenKind.Minus => 9,
-            GlslTokenKind.Star or GlslTokenKind.Slash => 10,
+            GlslTokenKind.Star or GlslTokenKind.Slash => Multiplying,
             _ => Assigning,
         },
         _ => Postfix,
@@ -198,23 +231,41 @@ internal sealed partial class GlslWriter
     /// function has none.</param>
     private void WriteCall(StringBuilder text, GlslCallExpression call, bool needsValue)
     {
-        if ((call.Type.IsVoid && needsValue) || call.Arguments.Any(argument => argument.Type.ContainsSampler && HasOpenIndex(argument)))
+        if ((call.Type.IsVoid && needsValue) || DividesCoordinates(call) || call.Arguments.Any(argument => argument.Type.ContainsSampler && HasOpenIndex(argument)))
             WriteHelperCall(text, call, needsValue);
         else
-            WriteCall(text, call.IsConstructor ? NameOf(call.Type) : NameOfFunction(call), call.Arguments);
+            WriteCall(text, call.IsConstructor ? NameOf(call.Type) : NameOfFunction(call), call.Arguments, ClampsCoordinates(call));
     }
 
-    private void WriteCall(StringBuilder text, string name, IReadOnlyList<GlslExpression> arguments)
+    /// <param name="clampsSecond">The second argument has the coordinates for a texture, and they need a clamp.</param>
+    private void WriteCall(StringBuilder text, string name, IReadOnlyList<GlslExpression> arguments, bool clampsSecond = false)
     {
         text.Append(name).Append('(');
         for (int i = 0; i < arguments.Count; i++)
         {
             text.Append(i == 0 ? "" : ", ");
-            Write(text, arguments[i], Assigning);
+            if (i == 1 && clampsSecond)
+                WriteWithHighp(text, arguments[i], Clamped("a1"));
+            else
+                Write(text, arguments[i], Assigning);
         }
 
         text.Append(')');
     }
+
+    /// <summary>
+    /// A clamp gives one of its limits for what is not a number. These are so far away that nothing else changes.
+    /// </summary>
+    private static string Clamped(string coordinates) => $"clamp({coordinates}, -1e30, 1e30)";
+
+    /// <summary>Whether this reads a texture, and the driver must not get everything as coordinates.</summary>
+    private bool ClampsCoordinates(GlslCallExpression call) => _resources.ClampsCoordinates && call.Function is null && call.Arguments.Any(argument => argument.Type.IsSampler);
+
+    /// <summary>
+    /// Whether the coordinates are still to be divided by their last number. A driver that must not get everything
+    /// gets the result, because the division can also give something that is not a number.
+    /// </summary>
+    private bool DividesCoordinates(GlslCallExpression call) => ClampsCoordinates(call) && call.Name.StartsWith("texture2DProj", StringComparison.Ordinal);
 
     /// <summary>GLSL ES 3.00 has fewer names for reading a texture, and they fit every kind of sampler (8.8).</summary>
     private static string NameOfFunction(GlslCallExpression call) => call.Function is not null ? GlslNames.ForDriver(call.Name) : call.Name switch
@@ -236,11 +287,25 @@ internal sealed partial class GlslWriter
         _ => false,
     };
 
+    /// <summary>How many elements an array of samplers can give for an index that is not constant, or 1 without one.</summary>
+    public static long BranchesFor(GlslExpression sampler, GlslResources resources) => sampler switch
+    {
+        GlslIndexExpression { Index.Value: null } index => ElementsFor(index, resources) * BranchesFor(index.Operand, resources),
+        GlslIndexExpression index => BranchesFor(index.Operand, resources),
+        GlslFieldExpression field => BranchesFor(field.Operand, resources),
+        _ => 1,
+    };
+
+    /// <summary>Elements beyond what a program can use at all are not worth a branch.</summary>
+    private static int ElementsFor(GlslIndexExpression index, GlslResources resources) =>
+        Math.Min(index.Operand.Type.IndexCount, Math.Max(resources.CombinedTextureImageUnits, 1));
+
     /// <summary>
-    /// Writes a call that cannot be written as it is, and a function that makes it instead. There are two
+    /// Writes a call that cannot be written as it is, and a function that makes it instead. There are three
     /// reasons for this. An array of samplers needs a constant index (GLSL ES 3.00, 4.1.7.1), while WebGL 1
-    /// also allows the counter of a loop. The function then has one call for each element. And a function
-    /// without a value cannot be part of an expression everywhere (5.9), so the new one gives <c>true</c>.
+    /// also allows the counter of a loop. The function then has one call for each element. A function
+    /// without a value cannot be part of an expression everywhere (5.9), so the new one gives <c>true</c>. And
+    /// for some drivers, coordinates have to be divided first, which needs them twice.
     /// </summary>
     private void WriteHelperCall(StringBuilder text, GlslCallExpression call, bool needsValue)
     {
@@ -261,10 +326,13 @@ internal sealed partial class GlslWriter
             string precision = argument.Type.Basic is GlslBasicType.Float or GlslBasicType.Int ? "highp " : "";
             parameters.Add(Invariant($"{DirectionOf(direction)}{precision}{NameOf(argument.Type)} a{i}{SizeOf(argument.Type)}"));
             passed.Add(argument);
-            arguments.Add(Invariant($"a{i}"));
+            bool isCoordinate = i == 1 && ClampsCoordinates(call);
+            string divided = DividesCoordinates(call) ? argument.Type.Rows == 3 ? ".xy / a1.z" : ".xy / a1.w" : "";
+            arguments.Add(isCoordinate ? Clamped("a1" + divided) : Invariant($"a{i}"));
         }
 
-        string made = $"{NameOfFunction(call)}({string.Join(", ", arguments)})";
+        string name = DividesCoordinates(call) ? NameOfFunction(call).Replace("Proj", "", StringComparison.Ordinal) : NameOfFunction(call);
+        string made = $"{name}({string.Join(", ", arguments)})";
         string type = !call.Type.IsVoid ? (call.Type.Basic is GlslBasicType.Float or GlslBasicType.Int ? "highp " : "") + NameOf(call.Type) : needsValue ? "bool" : "void";
         string perform = !call.Type.IsVoid ? $"return {made};" : needsValue ? $"{made}; return true;" : $"{made}; return;";
         WriteCall(text, HelperFor(type, string.Join(", ", parameters), perform, counts), passed);
@@ -286,9 +354,7 @@ internal sealed partial class GlslWriter
                 string path = PathTo(index.Operand, parameters, passed, counts);
                 parameters.Add(Invariant($"highp int i{counts.Count}"));
                 passed.Add(index.Index);
-
-                // Elements beyond what a program can use at all are not worth a branch.
-                counts.Add(Math.Min(index.Operand.Type.IndexCount, Math.Max(_resources.CombinedTextureImageUnits, 1)));
+                counts.Add(ElementsFor(index, _resources));
                 return Invariant($"{path}[{{{counts.Count - 1}}}]");
             default:
                 GlslVariable variable = ((GlslNameExpression)sampler).Variable!;

@@ -41,6 +41,13 @@ internal static class Reading
         return (GlslReader.Check(stage, source, extensions, ChromiumResources, limits, diagnostics), diagnostics);
     }
 
+    /// <summary>Checks a shader and writes it for the driver, with other limits than usual. Answers null if it has an error.</summary>
+    public static string? Write(GlslStage stage, string source, GlslExtensions extensions, GlslLimits limits, GlslResources? resources = null)
+    {
+        (GlslShader shader, GlslDiagnostics diagnostics) = Check(stage, source, extensions, limits);
+        return diagnostics.HasErrors ? null : GlslWriter.Write(shader, resources ?? ChromiumResources, limits, diagnostics);
+    }
+
     /// <summary>Checks only the text and the grammar.</summary>
     public static (GlslShaderSyntax Shader, GlslDiagnostics Diagnostics) Read(
         string source, GlslExtensions extensions = GlslExtensions.None, GlslLimits? limits = null)
