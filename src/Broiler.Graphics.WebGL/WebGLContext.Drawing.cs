@@ -149,10 +149,10 @@ public sealed partial class WebGLContext
     /// <summary>What has to be right for everything that draws, no matter how much.</summary>
     private bool CanDraw(LinkedProgram program, uint mode, int? instances, string operation)
     {
-        if (!HasCompleteFramebuffer(operation))
-            return false;
         if (_state.Has(Capability.StencilTest) && HasStencil && !IsStencilAlike())
             Fail(GL_INVALID_OPERATION, operation, "The front and the back need the same reference value and masks for the stencil test (6.12).");
+        else if (!HasCompleteFramebuffer(operation))
+            return false;
         else if (program.HasSamplerConflict())
             Fail(GL_INVALID_OPERATION, operation, "Samplers of different types read from the same texture unit.");
         else if (DrawsIntoOwnTexture(program))
@@ -168,7 +168,7 @@ public sealed partial class WebGLContext
         return false;
     }
 
-    private bool HasStencil => _state.Framebuffer is { } framebuffer ? !framebuffer.Stencil.IsEmpty || !framebuffer.DepthStencil.IsEmpty : _drawingBuffer.Bits.Stencil > 0;
+    private bool HasStencil => (_state.Framebuffer is { } framebuffer ? framebuffer.Bits : _drawingBuffer.Bits).Stencil > 0;
 
     /// <summary>Some interfaces below OpenGL have only one of each. The buffer has 8 bits, and the rest does not count.</summary>
     private bool IsStencilAlike()

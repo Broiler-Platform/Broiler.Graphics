@@ -258,6 +258,22 @@ Object.assign(cases, {
     ask("with stencil");
     attach(gl, gl.COLOR_ATTACHMENT0, null);
     ask("only stencil");
+    attach(gl, gl.STENCIL_ATTACHMENT, null);
+    attach(gl, gl.DEPTH_STENCIL_ATTACHMENT, renderbuffer(gl, gl.DEPTH_STENCIL));
+    ask("both");
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.STENCIL_INDEX8, 8, 8);
+    ask("stencil in the place of both");
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_STENCIL, 8, 0);
+    ask("both, without pixels");
+    attach(gl, gl.COLOR_ATTACHMENT0, renderbuffer(gl, gl.RGBA4));
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA4, 0, 4);
+    ask("RGBA4, without pixels");
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, 8, 8);
+    ask("depth in the place of colours");
+    attach(gl, gl.COLOR_ATTACHMENT0, texture(gl, 0, 0));
+    ask("texture without pixels");
+    attach(gl, gl.COLOR_ATTACHMENT0, texture(gl));
+    ask("texture without an image");
     return result;
   },
 

@@ -71,6 +71,19 @@ Object.assign(cases, {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     return result.concat(see());
   },
+  "ANGLE_instanced_arrays: one attribute changes with each vertex, and any one will do": function (gl) {
+    var ext = gl.getExtension("ANGLE_instanced_arrays"), it = gl.createProgram();
+    gl.attachShader(it, shader(gl, gl.VERTEX_SHADER, "attribute float a, b, c; void main() { gl_Position = vec4(a + b + c); }"));
+    gl.attachShader(it, shader(gl, gl.FRAGMENT_SHADER, FRAGMENT));
+    ["a", "b", "c"].forEach(function (name, index) { gl.bindAttribLocation(it, index + 1, name); triangle(gl, index + 1); });
+    gl.linkProgram(it);
+    gl.useProgram(it);
+    return [0, 1, 2, 3, 4, 5, 6, 7].map(function (mask) {
+      for (var i = 0; i < 3; i++) ext.vertexAttribDivisorANGLE(i + 1, mask >> i & 1);
+      ext.drawArraysInstancedANGLE(gl.TRIANGLES, 0, 3, 2);
+      return mask + ": " + error(gl);
+    });
+  },
   "ANGLE_instanced_arrays: what is wrong": function (gl) {
     var ext = gl.getExtension("ANGLE_instanced_arrays"), T = gl.TRIANGLES, B = gl.UNSIGNED_BYTE;
     var ask = function (name, list) { return Object.keys(list).map(function (label) { ext[name].apply(ext, list[label]); return label + ": " + error(gl); }); };

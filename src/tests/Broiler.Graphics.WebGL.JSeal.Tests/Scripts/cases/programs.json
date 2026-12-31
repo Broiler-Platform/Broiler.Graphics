@@ -329,6 +329,21 @@
    "vec4 u[3] ok 51,102,153,204",
    "vec4 u[3] ok 51,102,153,204"
   ],
+  "uniform: a call that is refused changes nothing": [
+   "Float32Array(1,2,3,4) Float32Array(1,2,3,4) Float32Array(5,6,7,8) 5 Float32Array(1,2,3,4) 3",
+   "two values for one: OPERATION",
+   "one and a half: VALUE",
+   "too short a vector: OPERATION",
+   "a number for a vector: OPERATION",
+   "a real number for a whole one: OPERATION",
+   "two whole numbers for one: OPERATION",
+   "a vector for a matrix: OPERATION",
+   "two matrices for one: OPERATION",
+   "a transposed matrix: VALUE",
+   "a texture unit that is not there: VALUE",
+   "two texture units for one: OPERATION",
+   "a real number for a texture unit: OPERATION"
+  ],
   "uniform: values stay with their program": [
    "ok 0,255,0,255",
    "ok 255,0,0,255",

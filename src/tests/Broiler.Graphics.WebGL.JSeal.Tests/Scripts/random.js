@@ -360,7 +360,12 @@ var play = (function () {
 
     // State
     [30, function () { this.gl_("enable", this.name(CAPABILITIES)); }], [20, function () { this.gl_("disable", this.name(CAPABILITIES)); }], [4, function () { this.gl_("isEnabled", this.name(CAPABILITIES)); }],
-    [40, function (chance) { var name = chance.once(30) ? chance.pick(ANY) : chance.pick(PARAMETERS); if (LIMITS.indexOf(name) < 0) this.gl_("getParameter", this.gl[name]); }],
+    [40, function (chance) {
+      var name = chance.once(30) ? chance.pick(ANY) : chance.pick(PARAMETERS), gl = this.gl;
+      // With too many attachments for depth and stencil, Chromium answers for the ones that were there before.
+      if ((name === "DEPTH_BITS" || name === "STENCIL_BITS") && gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_UNSUPPORTED) return;
+      if (LIMITS.indexOf(name) < 0) this.gl_("getParameter", gl[name]);
+    }],
     [8, function (chance) { var name = chance.pick([0x84FF, 0x8B8B, 0x85B5, 0x8825]); if (name === 0x84FF || (name === 0x8825 && this.gl.getParameter(this.gl.FRAMEBUFFER_BINDING))) return; this.gl_("getParameter", name); }],
     [8, function () { this.gl_("blendColor", this.part(), this.part(), this.part(), this.part()); }], [6, function () { this.gl_("blendEquation", this.name(["FUNC_ADD", "FUNC_ADD", "FUNC_SUBTRACT", "FUNC_REVERSE_SUBTRACT", 0x8007, 0x8008])); }],
     [5, function () { this.gl_("blendEquationSeparate", this.name(["FUNC_ADD", "FUNC_SUBTRACT", 0x8007]), this.name(["FUNC_ADD", "FUNC_REVERSE_SUBTRACT", 0x8008])); }],

@@ -99,6 +99,9 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
     /// <summary>What happens while somebody reads pixels, before the driver has them.</summary>
     public Action? WhileReading { get; set; }
 
+    /// <summary>What happens while somebody asks for the memory of a renderbuffer, before it is there.</summary>
+    public Action? WhileStoring { get; set; }
+
     /// <summary>The highest viewport that it admits to, or 0 for the real one.</summary>
     public int ViewportHeight { get; init; }
 
@@ -190,6 +193,7 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
                 Replace<GetError>(address, command => () => ResetStatus == 0 ? command() : ResetStatus),
             "glRenderbufferStorage" => Replace<RenderbufferStorage>(address, command => (target, format, width, height) =>
             {
+                WhileStoring?.Invoke();
                 if (IsOutOfMemory || (long)width * height > MostPixels)
                 {
                     _error = OutOfMemory;

@@ -23,6 +23,7 @@ internal static class SurfaceTests
         WebGLDevices.Add(tests, "surface: on another thread", AnotherThread);
         WebGLDevices.Add(tests, "surface: a script waits for the painter", ScriptWaits);
         WebGLDevices.Add(tests, "surface: whoever disposes of it waits, too", DisposeWaits);
+        WebGLDevices.Add(tests, "surface: a context that comes back is for others when it is ready", ComesBack);
         WebGLDevices.Add(tests, "surface: what alpha means", Alpha);
         WebGLDevices.Add(tests, "surface: a drawing buffer that is too large", TooLarge);
         WebGLDevices.Add(tests, "surface: another size, asked for by the page", ByPage);
@@ -351,6 +352,59 @@ internal static class SurfaceTests
         }
 
         Check.Equal(0, driver.Contexts, "contexts in the end");
+    }
+
+    /// <summary>
+    /// In between, there is a context, but nothing in it that anybody could use. A painter never waits, because a
+    /// window has other things to do.
+    /// </summary>
+    private static void ComesBack(WebGLDevice real)
+    {
+        StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device);
+        using (device)
+        using (WebGLContext gl = device.CreateContext(8, 8, new WebGLContextAttributes { Antialias = false, Alpha = false }))
+        {
+            byte[] picture = [.. Enumerable.Repeat((byte)9, 256)];
+            string script = "nothing";
+            var scripts = new Thread(() =>
+            {
+                try
+                {
+                    using WebGLTurn turn = WebGLTurn.Enter();
+                    gl.ClearColor(1, 1, 1, 1);
+                    gl.Clear(GL_COLOR_BUFFER_BIT);
+                    script = $"error {gl.GetError()}";
+                }
+                catch (InvalidOperationException exception)
+                {
+                    script = exception.Message;
+                }
+            });
+            using (WebGLTurn.Enter())
+            {
+                gl.GetExtension("WEBGL_lose_context");
+                gl.LoseContext();
+            }
+
+            bool isCopied = true;
+            driver.WhileStoring = () =>
+            {
+                driver.WhileStoring = null;
+                var painter = new Thread(() => isCopied = gl.Surface.TryCopyFrame(8, 8, picture, 32));
+                painter.Start();
+                painter.Join();
+
+                // Long enough for the other thread to come to the context, and to fail if it does not wait.
+                scripts.Start();
+                Thread.Sleep(100);
+            };
+            Check.That(gl.TryRestore(out string diagnostic), diagnostic);
+            scripts.Join();
+            Check.That(!isCopied && !picture.AsSpan().ContainsAnyExcept((byte)9), "no picture in between");
+            Check.Equal("error 0", script, "what the script has seen");
+            Check.That(gl.Surface.TryCopyFrame(8, 8, picture, 32), "a picture in the end");
+            Check.Equal("255 255 255 255", string.Join(' ', picture[..4]), "a pixel that the script has drawn");
+        }
     }
 
     private static void Alpha(WebGLDevice device)

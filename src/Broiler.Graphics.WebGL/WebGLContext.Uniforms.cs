@@ -230,12 +230,6 @@ public sealed partial class WebGLContext
             return false;
         }
 
-        if (location.Program.Linked != location.Link)
-        {
-            Fail(GL_INVALID_OPERATION, operation, "The location is from before the last link of the program.");
-            return false;
-        }
-
         uniform = location.Uniform;
         return true;
     }
@@ -256,10 +250,12 @@ public sealed partial class WebGLContext
     {
         if (location is null)
             return false;
-        if (_state.Program == location.Program)
+        if (_state.Program != location.Program)
+            Fail(GL_INVALID_OPERATION, operation, "The location is not one of the program in use.");
+        else if (location.Program.Linked != location.Link)
+            Fail(GL_INVALID_OPERATION, operation, "The location is from before the last link of the program.");
+        else
             return true;
-
-        Fail(GL_INVALID_OPERATION, operation, "The location is not one of the program in use.");
         return false;
     }
 

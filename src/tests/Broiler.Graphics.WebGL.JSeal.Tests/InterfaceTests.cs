@@ -17,6 +17,8 @@ internal static class InterfaceTests
         {
             tests.Add(($"interface: {engine} has the constants and methods of Chromium", () => LikeChromium(engine)));
             WebGLDevices.Add(tests, $"interface: {engine} sees one object for each context", device => OneObject(engine, device));
+            WebGLDevices.Add(tests, $"interface: {engine} names extensions as the specification does", device => NamesExtensions(engine, device));
+            WebGLDevices.Add(tests, $"interface: {engine} says which attributes the context has", device => SaysAttributes(engine, device));
             WebGLDevices.Add(tests, $"interface: {engine} converts arguments first, whatever that does", device => ConvertsFirst(engine, device));
             WebGLDevices.Add(tests, $"interface: {engine} says which argument is wrong", device => NamesArguments(engine, device));
             WebGLDevices.Add(tests, $"interface: {engine} says that shared memory is not supported yet", device => RefusesSharedMemory(engine, device));
@@ -85,6 +87,33 @@ internal static class InterfaceTests
     /// A page can put code into its arguments. When that has run, the memory that the call copies has to be
     /// the one that is there then.
     /// </summary>
+    /// <summary>In Chromium, the objects have the names of its classes, such as WebGLLoseContext.</summary>
+    private static void NamesExtensions(string engine, WebGLDevice device)
+    {
+        using IJsRealm realm = Engines.CreateRealm(engine);
+        using WebGLContext gl = device.CreateContext();
+        realm.DefineValue(realm.Global, "gl", WebGLBinding.Install(realm).Wrap(gl));
+        string[] names = realm.EvaluateHostScript("""
+            gl.getSupportedExtensions().map(function (name) { return name + " " + Object.prototype.toString.call(gl.getExtension(name)); }).join("\n")
+            """, "names.js").AsString!.Split('\n');
+        Check.That(names.Length >= 12, $"at least 12 extensions, and not {names.Length}");
+        foreach (string[] it in names.Select(line => line.Split(' ', 2)))
+            Check.Equal($"[object {it[0]}]", it[1], "name of the object");
+    }
+
+    /// <summary>Scripts ask for these with getContext, which belongs to the browser. So they come from the host here.</summary>
+    private static void SaysAttributes(string engine, WebGLDevice device)
+    {
+        using IJsRealm realm = Engines.CreateRealm(engine);
+        WebGLBinding binding = WebGLBinding.Install(realm);
+        foreach ((WebGLPowerPreference preference, string name) in new[] { (WebGLPowerPreference.Default, "default"), (WebGLPowerPreference.LowPower, "low-power"), (WebGLPowerPreference.HighPerformance, "high-performance") })
+        {
+            using WebGLContext gl = device.CreateContext(8, 8, new WebGLContextAttributes { Antialias = false, PowerPreference = preference });
+            realm.SetProperty(realm.Global, "gl", binding.Wrap(gl));
+            Check.Equal($"{name} true false", realm.EvaluateHostScript("var it = gl.getContextAttributes(); it.powerPreference + ' ' + it.depth + ' ' + it.antialias", "attributes.js").AsString, "attributes");
+        }
+    }
+
     private static void ConvertsFirst(string engine, WebGLDevice device)
     {
         using IJsRealm realm = Engines.CreateRealm(engine);

@@ -217,7 +217,14 @@
    "RGB5_A1: 5,5,5,1,0,0,0,0,6408,32820 ok",
    "with depth: 5,5,5,1,16,0,0,0,6408,32820 ok",
    "with stencil: 5,5,5,1,0,8,0,0,6408,32820 ok",
-   "only stencil: 0,0,0,0,0,8,0,0,, OPERATION"
+   "only stencil: 0,0,0,0,0,8,0,0,, OPERATION",
+   "both: 0,0,0,0,24,8,0,0,, OPERATION",
+   "stencil in the place of both: 0,0,0,0,0,8,0,0,, OPERATION",
+   "both, without pixels: 0,0,0,0,0,0,0,0,, OPERATION",
+   "RGBA4, without pixels: 0,0,0,0,0,0,0,0,, OPERATION",
+   "depth in the place of colours: 0,0,0,0,0,0,0,0,, OPERATION",
+   "texture without pixels: 0,0,0,0,0,0,0,0,, OPERATION",
+   "texture without an image: 0,0,0,0,0,0,0,0,, OPERATION"
   ],
   "drawArrays: without a place for the colours": [
    "ok",

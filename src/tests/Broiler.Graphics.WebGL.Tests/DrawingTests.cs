@@ -131,6 +131,8 @@ internal static class DrawingTests
         using (WebGLContext gl = device.CreateContext())
         {
             using WebGLTurn turn = WebGLTurn.Enter();
+            var messages = new List<string>();
+            gl.ErrorRecorded += messages.Add;
             Prepare(gl);
             WebGLTexture texture = gl.CreateTexture();
             gl.BindTexture(GL_TEXTURE_2D, texture);
@@ -141,6 +143,7 @@ internal static class DrawingTests
             Check.Equal(GL_FRAMEBUFFER_UNSUPPORTED, gl.CheckFramebufferStatus(GL_FRAMEBUFFER), "status");
             gl.DrawArrays(GL_TRIANGLES, 0, 3);
             Check.Errors(gl, GL_INVALID_FRAMEBUFFER_OPERATION);
+            Check.Contains("INVALID_FRAMEBUFFER_OPERATION: ", messages[^1]);
 
             // With the next image, it may be another matter.
             driver.RefusesFramebuffers = false;

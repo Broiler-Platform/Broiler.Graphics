@@ -353,20 +353,7 @@ public sealed partial class WebGLContext
     /// <summary>The bits of the framebuffer that is bound, and its samples.</summary>
     private int GetFramebufferSize(uint name)
     {
-        PixelBits bits = _drawingBuffer.Bits;
-        int samples = _drawingBuffer.Samples;
-        if (_state.Framebuffer is { } framebuffer)
-        {
-            PixelBits color = framebuffer.Colors[0].Bits;
-            PixelBits both = framebuffer.DepthStencil.Bits;
-            bits = color with
-            {
-                Depth = framebuffer.DepthStencil.IsEmpty ? framebuffer.Depth.Bits.Depth : both.Depth,
-                Stencil = framebuffer.DepthStencil.IsEmpty ? framebuffer.Stencil.Bits.Stencil : both.Stencil,
-            };
-            samples = 0;
-        }
-
+        (PixelBits bits, int samples) = _state.Framebuffer is { } framebuffer ? (framebuffer.Bits, 0) : (_drawingBuffer.Bits, _drawingBuffer.Samples);
         return name switch
         {
             GL_RED_BITS => bits.Red,

@@ -283,6 +283,23 @@ Object.assign(cases, {
     return result.concat(each(gl, "copyTexSubImage2D", { "same side": [gl.TEXTURE_CUBE_MAP_NEGATIVE_Y, 0, 0, 0, 0, 0, 1, 1], "another side": [gl.TEXTURE_CUBE_MAP_POSITIVE_Y, 0, 0, 0, 0, 0, 1, 1] }));
   },
 
+  "texImage2D: and all like it change nothing when they are refused": function (gl) {
+    var whole = new Uint8Array(64), some = new Uint8Array(16);
+    for (var i = 0; i < 16; i++) whole.set([10, 20, 30, 40], i * 4);
+    var plain = framebuffer(gl, texture(gl, 4, 4, gl.RGB));
+    gl.clearColor(1, 1, 1, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    var it = texture(gl, 4, 4, gl.RGBA, gl.UNSIGNED_BYTE, whole), reader = framebuffer(gl, it), T = gl.TEXTURE_2D, R = gl.RGBA, B = gl.UNSIGNED_BYTE;
+    var see = function () { gl.bindFramebuffer(gl.FRAMEBUFFER, reader); var all = status(gl) + " " + pixels(gl, 4, 4); gl.bindFramebuffer(gl.FRAMEBUFFER, plain); return all; };
+    var before = see(), ask = function (name, list) {
+      return Object.keys(list).map(function (label) { gl[name].apply(gl, list[label]); return name + ", " + label + ": " + error(gl) + (see() === before ? "" : " " + see()); });
+    };
+    // The framebuffer to copy from has no alpha, and the texture has.
+    return [before.slice(0, 24)].concat(ask("texImage2D", { "few bytes": [T, 0, R, 4, 4, 0, R, B, some], "a border": [T, 0, R, 2, 2, 1, R, B, some], "another internal format": [T, 0, gl.RGB, 2, 2, 0, R, B, some], "another array": [T, 0, R, 2, 2, 0, R, B, new Uint16Array(8)], "too wide": [T, 0, R, 1 << 20, 2, 0, R, B, null] }),
+      ask("texSubImage2D", { "few bytes": [T, 0, 0, 0, 4, 4, R, B, some], "another format": [T, 0, 0, 0, 2, 2, gl.RGB, B, some], "beyond the edge": [T, 0, 3, 3, 2, 2, R, B, some], "another type": [T, 0, 0, 0, 2, 2, R, gl.UNSIGNED_SHORT_4_4_4_4, new Uint16Array(4)] }),
+      ask("copyTexImage2D", { "no alpha": [T, 0, R, 0, 0, 2, 2, 0], "a border": [T, 0, gl.RGB, 0, 0, 2, 2, 1] }), ask("copyTexSubImage2D", { "no alpha": [T, 0, 0, 0, 0, 0, 2, 2], "beyond the edge": [T, 0, 3, 3, 0, 0, 2, 2] }));
+  },
+
   // ---- smaller versions --------------------------------------------------------------------------------------
 
   "generateMipmap: what is wrong": function (gl) {
@@ -309,6 +326,9 @@ Object.assign(cases, {
     gl.texImage2D(gl.TEXTURE_2D, 1, gl.RGBA, 8, 8, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(256));
     result.push(drawn(gl));
     gl.texSubImage2D(gl.TEXTURE_2D, 4, 0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    result.push(error(gl));
+    // One texel is the smallest, and nothing comes after it.
+    gl.texSubImage2D(gl.TEXTURE_2D, 5, 0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
     return result.concat(error(gl));
   },
   // Without all it needs, a texture is black (OpenGL ES 2.0, 3.8.2). Drivers for later versions have other rules.

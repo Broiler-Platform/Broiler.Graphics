@@ -20,6 +20,7 @@ internal static class BudgetTests
         WebGLDevices.Add(tests, "budget: counts every buffer behind a drawing buffer", CountsDrawingBuffers);
         WebGLDevices.Add(tests, "budget: exactly enough is enough", ExactlyEnough);
         WebGLDevices.Add(tests, "budget: too much is an error, and nothing changes", TooMuch);
+        WebGLDevices.Add(tests, "budget: what is refused takes nothing", Refused);
         WebGLDevices.Add(tests, "budget: a framebuffer keeps the memory of what is deleted", Held);
         WebGLDevices.Add(tests, "budget: what is forgotten makes room", MakesRoom);
         WebGLDevices.Add(tests, "budget: contexts share it", Shared);
@@ -169,6 +170,46 @@ internal static class BudgetTests
             Check.Errors(gl, GL_OUT_OF_MEMORY);
             Check.Equal((5d, (double)GL_RGBA4), (gl.GetRenderbufferParameter(GL_RENDERBUFFER, GL_RENDERBUFFER_WIDTH).AsNumber, gl.GetRenderbufferParameter(GL_RENDERBUFFER, GL_RENDERBUFFER_INTERNAL_FORMAT).AsNumber), "the old renderbuffer");
         }
+    }
+
+    private static void Refused(WebGLDevice device)
+    {
+        // Without alpha, so that nothing with alpha can be copied from it
+        using WebGLContext gl = device.CreateContext(8, 8, new WebGLContextAttributes { Antialias = false, Alpha = false });
+        using WebGLTurn turn = WebGLTurn.Enter();
+        foreach (string name in gl.GetSupportedExtensions()!)
+            gl.GetExtension(name);
+        const uint Dxt1 = 0x83F0, Side = GL_TEXTURE_CUBE_MAP_POSITIVE_X, Bytes = GL_UNSIGNED_BYTE, Shorts = GL_UNSIGNED_SHORT, Depth = GL_DEPTH_COMPONENT;
+        gl.BindBuffer(GL_ARRAY_BUFFER, gl.CreateBuffer());
+        gl.BindTexture(GL_TEXTURE_2D, gl.CreateTexture());
+        gl.BindTexture(GL_TEXTURE_CUBE_MAP, gl.CreateTexture());
+        gl.BindRenderbuffer(GL_RENDERBUFFER, gl.CreateRenderbuffer());
+        long before = gl.BytesInUse;
+        foreach ((string what, uint error, Action call) in new (string, uint, Action)[]
+        {
+            ("a buffer with a usage that does not exist", GL_INVALID_ENUM, () => gl.BufferData(GL_ARRAY_BUFFER, 100, 1)),
+            ("a texture with a border", GL_INVALID_VALUE, () => gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 4, 4, 1, GL_RGBA, Bytes)),
+            ("a texture with too few texels", GL_INVALID_OPERATION, () => gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 4, 4, 0, GL_RGBA, Bytes, [1, 2, 3])),
+            ("a side of a cube that is no square", GL_INVALID_VALUE, () => gl.TexImage2D(Side, 0, GL_RGBA, 4, 2, 0, GL_RGBA, Bytes)),
+            ("depths on a side of a cube", GL_INVALID_OPERATION, () => gl.TexImage2D(Side, 0, Depth, 4, 4, 0, Depth, Shorts)),
+            ("depths on the second level", GL_INVALID_OPERATION, () => gl.TexImage2D(GL_TEXTURE_2D, 1, Depth, 4, 4, 0, Depth, Shorts)),
+            ("a compressed image where a plain one belongs", GL_INVALID_OPERATION, () => gl.TexImage2D(GL_TEXTURE_2D, 0, Dxt1, 4, 4, 0, GL_RGB, Bytes)),
+            ("a compressed image with too few bytes", GL_INVALID_VALUE, () => gl.CompressedTexImage2D(GL_TEXTURE_2D, 0, Dxt1, 4, 4, 0, [1, 2, 3])),
+            ("a compressed image that ends within a block", GL_INVALID_OPERATION, () => gl.CompressedTexImage2D(GL_TEXTURE_2D, 0, Dxt1, 3, 3, 0, new byte[8])),
+            ("a copy with alpha, which is not there", GL_INVALID_OPERATION, () => gl.CopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 0, 0, 4, 4, 0)),
+            ("a renderbuffer in the format of a texture", GL_INVALID_ENUM, () => gl.RenderbufferStorage(GL_RENDERBUFFER, GL_RGBA, 4, 4)),
+        })
+        {
+            call();
+            Check.Errors(gl, error);
+            Check.Equal(before, gl.BytesInUse, $"memory after {what}");
+        }
+
+        // It is not only the errors: each of them would work, if it were right.
+        gl.TexImage2D(GL_TEXTURE_2D, 0, Depth, 4, 4, 0, Depth, Shorts);
+        gl.TexImage2D(Side, 0, GL_RGBA, 4, 4, 0, GL_RGBA, Bytes);
+        Check.Errors(gl);
+        Check.That(gl.BytesInUse > before, "memory for what is right");
     }
 
     private static void Held(WebGLDevice device)

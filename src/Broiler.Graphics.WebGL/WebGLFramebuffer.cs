@@ -35,7 +35,8 @@ internal readonly record struct Attachment(WebGLObject? Object, int Side = 0)
 {
     public bool IsEmpty => Object is null;
 
-    public PixelBits Bits => Object switch
+    /// <summary>The bits of a pixel. Without pixels, there are none.</summary>
+    public PixelBits Bits => !HasPixels ? default : Object switch
     {
         WebGLRenderbuffer renderbuffer => renderbuffer.Bits,
         WebGLTexture texture => texture.GetImage(Side, 0).Format?.Bits ?? default,
@@ -49,8 +50,10 @@ internal readonly record struct Attachment(WebGLObject? Object, int Side = 0)
         _ => default,
     };
 
-    /// <summary>Whether there are pixels to draw into.</summary>
-    public bool HasImage => Size is { Width: > 0, Height: > 0 } && (Object is not WebGLTexture texture || texture.HasAllSides());
+    /// <summary>Whether there is something to draw into.</summary>
+    public bool HasImage => HasPixels && (Object is not WebGLTexture texture || texture.HasAllSides());
+
+    private bool HasPixels => Size is { Width: > 0, Height: > 0 };
 }
 
 /// <summary>Images to draw into instead of the drawing buffer.</summary>
@@ -88,6 +91,16 @@ public sealed class WebGLFramebuffer : WebGLObject
     internal bool HasConflict => (Depth.IsEmpty ? 0 : 1) + (Stencil.IsEmpty ? 0 : 1) + (DepthStencil.IsEmpty ? 0 : 1) > 1;
 
     internal (int Width, int Height) Size => FindFirst().Size;
+
+    /// <summary>
+    /// The bits of a pixel, of all images together. If there are too many for depth and stencil, nobody can say which
+    /// ones count.
+    /// </summary>
+    internal PixelBits Bits => Colors[0].Bits with
+    {
+        Depth = HasConflict ? 0 : Depth.Bits.Depth + DepthStencil.Bits.Depth,
+        Stencil = HasConflict ? 0 : Stencil.Bits.Stencil + DepthStencil.Bits.Stencil,
+    };
 
     /// <summary>Everything that is attached, with empty places in between.</summary>
     internal IEnumerable<Attachment> All => [.. Colors, Depth, Stencil, DepthStencil];

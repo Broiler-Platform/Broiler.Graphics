@@ -76,6 +76,31 @@ Object.assign(cases, {
       target: { 0: 1 }, "level -1": { 1: -1 }, "level 99": { 1: 99 }, "level 1": { 1: 1 }, internal: { 2: 1 }, "width -1": { 3: -1 }, "wide": { 3: 1 << 20 }, "width 3": { 3: 3 }, "height -1": { 4: -1 }, border: { 5: 1 }, "few bytes": { 6: new Uint8Array(5) }, "no texture": unbind(gl, "bindTexture", "TEXTURE_2D", own)
     });
   },
+  "compressedTexSubImage2D: two mistakes": function (gl) {
+    var plain = colours(gl), own = texture(gl, 4, 4);
+    gl.compressedTexImage2D(gl.TEXTURE_2D, 0, 0x83F1, 8, 8, 0, new Uint8Array(32));
+    return combine(gl, "compressedTexSubImage2D", [gl.TEXTURE_2D, 0, 4, 4, 4, 4, 0x83F1, new Uint8Array(8)], {
+      target: { 0: 1 }, "level -1": { 1: -1 }, "level 99": { 1: 99 }, "level 1": { 1: 1 }, "x -4": { 2: -4 }, "x 2": { 2: 2 }, "x 8": { 2: 8 }, "y far": { 3: 0x7FFFFFFC }, "width -4": { 4: -4 }, "width 2": { 4: 2 }, "width 8": { 4: 8 }, "height -4": { 5: -4 }, format: { 6: 1 }, "another format": { 6: 0x83F3 },
+      "few bytes": { 7: new Uint8Array(5) }, "no texture": unbind(gl, "bindTexture", "TEXTURE_2D", own), "not compressed": function () { gl.bindTexture(gl.TEXTURE_2D, plain); return function () { gl.bindTexture(gl.TEXTURE_2D, own); }; }
+    });
+  },
+  "generateMipmap: two mistakes": function (gl) {
+    var own = colours(gl), change = function (w, h, format, type) { return function () { gl.texImage2D(gl.TEXTURE_2D, 0, gl[format], w, h, 0, gl[format], gl[type], null); return function () { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 4, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); }; }; };
+    return combine(gl, "generateMipmap", [gl.TEXTURE_2D], { target: { 0: 1 }, "a side": { 0: "TEXTURE_CUBE_MAP_POSITIVE_X" }, "no cube": { 0: "TEXTURE_CUBE_MAP" }, "three texels": change(3, 4, "RGBA", "UNSIGNED_BYTE"), nothing: change(0, 0, "RGBA", "UNSIGNED_BYTE"), depths: change(4, 4, "DEPTH_COMPONENT", "UNSIGNED_SHORT"), "no texture": unbind(gl, "bindTexture", "TEXTURE_2D", own) });
+  },
+  "texParameteri: two mistakes": function (gl) {
+    gl.getExtension("EXT_texture_filter_anisotropic");
+    return combine(gl, "texParameteri", [gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT], { target: { 0: 1 }, "no cube": { 0: "TEXTURE_CUBE_MAP" }, name: { 1: 1 }, filter: { 1: "TEXTURE_MAG_FILTER" }, anisotropy: { 1: 0x84FE }, value: { 2: 1 }, "value 0": { 2: 0 }, "no texture": unbind(gl, "bindTexture", "TEXTURE_2D", texture(gl)) });
+  },
+  "getFramebufferAttachmentParameter: two mistakes": function (gl) {
+    var frame = framebuffer(gl, texture(gl, 4, 4));
+    return combine(gl, "getFramebufferAttachmentParameter", [gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE], { target: { 0: 1 }, attachment: { 1: 1 }, "attachment 1": { 1: 0x8CE1 }, "nothing there": { 1: "DEPTH_ATTACHMENT" }, name: { 2: 1 }, "level": { 2: "FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL" }, "no framebuffer": unbind(gl, "bindFramebuffer", "FRAMEBUFFER", frame) });
+  },
+  "bindAttribLocation: two mistakes": function (gl) {
+    var gone = gl.createProgram();
+    gl.deleteProgram(gone);
+    return combine(gl, "bindAttribLocation", [gl.createProgram(), 0, "a"], { "a deleted program": { 0: gone }, "of another context": { 0: newContext().createProgram() }, "far index": { 1: 1000 }, reserved: { 2: "gl_a" } }).concat(combine(gl, "bindAttribLocation", [gl.createProgram(), 1000, "a\u0007"], { "a deleted program": { 0: gone } }));
+  },
   "renderbufferStorage: two mistakes": function (gl) {
     var own = renderbuffer(gl);
     return combine(gl, "renderbufferStorage", [gl.RENDERBUFFER, gl.RGBA4, 4, 4], { target: { 0: 1 }, format: { 1: 1 }, "width -1": { 2: -1 }, "wide": { 2: 1 << 20 }, "height -1": { 3: -1 }, "high": { 3: 1 << 20 }, "no renderbuffer": unbind(gl, "bindRenderbuffer", "RENDERBUFFER", own) });
@@ -118,6 +143,58 @@ Object.assign(cases, {
       mode: { 0: 99 }, "count -1": { 1: -1 }, "count 0": { 1: 0 }, "count 9": { 1: 9 }, type: { 2: 1 }, "type int": { 2: "UNSIGNED_INT" }, "offset -1": { 3: -1 }, "offset 1": { 3: 1 }, "offset far": { 3: 1e12 }, "not complete": drawInto(gl), "no indices": unbind(gl, "bindBuffer", "ELEMENT_ARRAY_BUFFER", own),
       "no program": function () { gl.useProgram(null); return function () { gl.useProgram(it); }; },
       "two stencil masks": function () { gl.stencilMaskSeparate(gl.FRONT, 1); gl.enable(gl.STENCIL_TEST); return function () { gl.stencilMask(-1); gl.disable(gl.STENCIL_TEST); }; }
+    });
+  },
+  // Everything around a draw that can be wrong, except for vertices that do not exist, for which Chromium makes
+  // something up. What it draws into has a stencil buffer, so its settings count.
+  "drawArrays: two mistakes": function (gl) {
+    var reading = program(gl, null, "precision mediump float; uniform sampler2D image; uniform samplerCube sides; void main() { gl_FragColor = texture2D(image, vec2(0.5)) + textureCube(sides, vec3(1.0)); }"), it = ready(gl), own = texture(gl, 8, 8), depth = renderbuffer(gl, gl.DEPTH_STENCIL), frame = framebuffer(gl, own);
+    sharp(gl);
+    attach(gl, gl.DEPTH_STENCIL_ATTACHMENT, depth);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.useProgram(reading);
+    gl.uniform1i(gl.getUniformLocation(reading, "sides"), 1);
+    var same = gl.getUniformLocation(reading, "sides");
+    gl.useProgram(it);
+    return combine(gl, "drawArrays", [gl.TRIANGLES, 0, 3], {
+      mode: { 0: 99 }, "first -1": { 1: -1 }, "count -1": { 2: -1 }, "count 0": { 2: 0 },
+      "two stencil masks": function () { gl.stencilMaskSeparate(gl.FRONT, 1); gl.enable(gl.STENCIL_TEST); return function () { gl.stencilMask(-1); gl.disable(gl.STENCIL_TEST); }; },
+      "another size": function () { gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_STENCIL, 4, 4); return function () { gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_STENCIL, 8, 8); }; },
+      "another format": function () { gl.renderbufferStorage(gl.RENDERBUFFER, gl.STENCIL_INDEX8, 8, 8); return function () { gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_STENCIL, 8, 8); }; },
+      "without stencil": function () { gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, 8, 8); return function () { gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_STENCIL, 8, 8); }; },
+      "no colours": function () { attach(gl, gl.COLOR_ATTACHMENT0, null); return function () { attach(gl, gl.COLOR_ATTACHMENT0, own); }; },
+      "two places for depth": function () { attach(gl, gl.DEPTH_ATTACHMENT, depth); return function () { attach(gl, gl.DEPTH_ATTACHMENT, null); }; },
+      "two samplers, one unit": function () { gl.useProgram(reading); gl.uniform1i(same, 0); return function () { gl.uniform1i(same, 1); gl.useProgram(it); }; },
+      "its own texture": function () { gl.useProgram(reading); gl.bindTexture(gl.TEXTURE_2D, own); return function () { gl.bindTexture(gl.TEXTURE_2D, null); gl.useProgram(it); }; },
+      "no buffer": function () { gl.enableVertexAttribArray(3); return function () { gl.disableVertexAttribArray(3); }; },
+      "no program": function () { var before = gl.getParameter(gl.CURRENT_PROGRAM); gl.useProgram(null); return function () { gl.useProgram(before); }; }
+    }).concat(gl.getParameter(gl.FRAMEBUFFER_BINDING) === frame);
+  },
+  "uniform4fv: two mistakes": function (gl) {
+    var it = program(gl, null, "precision mediump float; uniform vec4 one, many[2]; uniform vec3 other; void main() { gl_FragColor = one + many[0] + many[1] + other.xyzx; }"), stranger = ready(gl), old = gl.getUniformLocation(it, "one");
+    gl.linkProgram(it);
+    gl.useProgram(it);
+    return combine(gl, "uniform4fv", [gl.getUniformLocation(it, "one"), [1, 2, 3, 4]], {
+      "no location": { 0: null }, "of another program": { 0: gl.getUniformLocation(stranger, "colour") }, "from before": { 0: old }, "another type": { 0: gl.getUniformLocation(it, "other") }, "an array": { 0: gl.getUniformLocation(it, "many") }, "no numbers": { 1: [] }, "three numbers": { 1: [1, 2, 3] }, "five numbers": { 1: [1, 2, 3, 4, 5] },
+      "eight numbers": { 1: [1, 2, 3, 4, 5, 6, 7, 8] }, "an array of floats": { 1: new Float32Array(5) }, "no program": function () { gl.useProgram(null); return function () { gl.useProgram(it); }; }
+    });
+  },
+  "uniform1iv: two mistakes": function (gl) {
+    var it = program(gl, null, "precision mediump float; uniform sampler2D one, many[2]; uniform float other; void main() { gl_FragColor = texture2D(one, vec2(other)) + texture2D(many[0], vec2(0.5)) + texture2D(many[1], vec2(0.5)); }"), old = gl.getUniformLocation(it, "one");
+    gl.linkProgram(it);
+    gl.useProgram(it);
+    return combine(gl, "uniform1iv", [gl.getUniformLocation(it, "one"), [1]], {
+      "no location": { 0: null }, "from before": { 0: old }, "another type": { 0: gl.getUniformLocation(it, "other") }, "an array": { 0: gl.getUniformLocation(it, "many") }, "no numbers": { 1: [] }, "no unit": { 1: [-1] }, "no second unit": { 1: [1, 999] }, "two units": { 1: [1, 2] },
+      "no program": function () { gl.useProgram(null); return function () { gl.useProgram(it); }; }
+    });
+  },
+  "uniformMatrix2fv: two mistakes": function (gl) {
+    var it = program(gl, null, "precision mediump float; uniform mat2 one, many[2]; uniform vec4 other; void main() { gl_FragColor = vec4(one[0], many[0][0] + many[1][1]) + other; }"), stranger = ready(gl), old = gl.getUniformLocation(it, "one");
+    gl.linkProgram(it);
+    gl.useProgram(it);
+    return combine(gl, "uniformMatrix2fv", [gl.getUniformLocation(it, "one"), false, [1, 2, 3, 4]], {
+      "no location": { 0: null }, "of another program": { 0: gl.getUniformLocation(stranger, "colour") }, "from before": { 0: old }, "another type": { 0: gl.getUniformLocation(it, "other") }, "an array": { 0: gl.getUniformLocation(it, "many") }, transposed: { 1: true }, "no numbers": { 2: [] }, "three numbers": { 2: [1, 2, 3] },
+      "eight numbers": { 2: [1, 2, 3, 4, 5, 6, 7, 8] }, "no program": function () { gl.useProgram(null); return function () { gl.useProgram(it); }; }
     });
   },
   // Without OES_texture_float, because Chromium allows FLOAT here as soon as a page asks for it.

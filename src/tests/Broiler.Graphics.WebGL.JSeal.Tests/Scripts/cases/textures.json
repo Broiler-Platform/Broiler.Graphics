@@ -338,6 +338,22 @@
    "same side: OPERATION",
    "another side: ok"
   ],
+  "texImage2D: and all like it change nothing when they are refused": [
+   "complete 10,20,30,40,10,",
+   "texImage2D, few bytes: OPERATION",
+   "texImage2D, a border: VALUE",
+   "texImage2D, another internal format: OPERATION",
+   "texImage2D, another array: OPERATION",
+   "texImage2D, too wide: VALUE",
+   "texSubImage2D, few bytes: OPERATION",
+   "texSubImage2D, another format: OPERATION",
+   "texSubImage2D, beyond the edge: VALUE",
+   "texSubImage2D, another type: OPERATION",
+   "copyTexImage2D, no alpha: OPERATION",
+   "copyTexImage2D, a border: VALUE",
+   "copyTexSubImage2D, no alpha: OPERATION",
+   "copyTexSubImage2D, beyond the edge: VALUE"
+  ],
   "generateMipmap: what is wrong": [
    "no texture: OPERATION",
    "target: ENUM",
@@ -380,7 +396,8 @@
    "ok 0,0,0,255",
    "ok 153,153,153,153",
    "ok 0,0,0,0",
-   "ok"
+   "ok",
+   "OPERATION"
   ],
   "drawArrays: a texture that is not complete is black": [
    "no texture ok 0,0,0,255",

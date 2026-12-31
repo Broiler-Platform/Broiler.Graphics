@@ -238,6 +238,32 @@ Object.assign(cases, {
     ];
   },
   // Each program keeps its values when another one is in use.
+  "uniform: a call that is refused changes nothing": function (gl) {
+    var it = program(gl, null, "precision mediump float; uniform vec4 one, many[2]; uniform int whole; uniform mat2 turn; uniform sampler2D image; void main() { gl_FragColor = one + many[0] + many[1] + vec4(turn[0], turn[1]) * float(whole) + texture2D(image, one.xy); }"), nine = [9, 9, 9, 9, 9, 9, 9, 9];
+    var at = function (name) { return gl.getUniformLocation(it, name); };
+    var see = function () { return ["one", "many[0]", "many[1]", "whole", "turn", "image"].map(function (name) { return show(gl.getUniform(it, at(name))); }).join(" "); };
+    gl.useProgram(it);
+    gl.uniform4f(at("one"), 1, 2, 3, 4);
+    gl.uniform4fv(at("many"), [1, 2, 3, 4, 5, 6, 7, 8]);
+    gl.uniform1i(at("whole"), 5);
+    gl.uniformMatrix2fv(at("turn"), false, [1, 2, 3, 4]);
+    gl.uniform1i(at("image"), 3);
+    var before = see(), calls = {
+      "two values for one": function () { gl.uniform4fv(at("one"), nine); },
+      "one and a half": function () { gl.uniform4fv(at("many"), nine.slice(2)); },
+      "too short a vector": function () { gl.uniform3f(at("one"), 9, 9, 9); },
+      "a number for a vector": function () { gl.uniform1f(at("one"), 9); },
+      "a real number for a whole one": function () { gl.uniform1f(at("whole"), 9); },
+      "two whole numbers for one": function () { gl.uniform1iv(at("whole"), [9, 9]); },
+      "a vector for a matrix": function () { gl.uniform4f(at("turn"), 9, 9, 9, 9); },
+      "two matrices for one": function () { gl.uniformMatrix2fv(at("turn"), false, nine); },
+      "a transposed matrix": function () { gl.uniformMatrix2fv(at("turn"), true, [9, 9, 9, 9]); },
+      "a texture unit that is not there": function () { gl.uniform1i(at("image"), 1000); },
+      "two texture units for one": function () { gl.uniform1iv(at("image"), [2, 2]); },
+      "a real number for a texture unit": function () { gl.uniform1f(at("image"), 2); }
+    };
+    return [before].concat(Object.keys(calls).map(function (label) { calls[label](); return label + ": " + error(gl) + (see() === before ? "" : " " + see()); }));
+  },
   "uniform: values stay with their program": function (gl) {
     var first = ready(gl), second = program(gl), at = gl.getUniformLocation(second, "colour");
     gl.useProgram(second);

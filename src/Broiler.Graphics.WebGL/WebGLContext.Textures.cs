@@ -353,6 +353,8 @@ public sealed partial class WebGLContext
         TextureImage image = texture.GetImage(side, level);
         if (texture.GetImage(side, 0).Format is not { IsCompressed: true })
             Fail(GL_INVALID_OPERATION, Operation, "The texture is not compressed.");
+        else if (image.Format is null)
+            Fail(GL_INVALID_OPERATION, Operation, "The texture has no image there.");
         else if (!IsPosition(x, y, width, height, Operation) || !IsInside(image, x, y, width, height, Operation))
             return;
         else if (image.Format != blocks)
