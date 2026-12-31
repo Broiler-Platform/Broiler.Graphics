@@ -20,7 +20,17 @@ internal static class Program
         TurnTests.Register(tests);
         DrawingBufferTests.Register(tests);
         OperationTests.Register(tests);
+        DrawingTests.Register(tests);
+        TextureTests.Register(tests);
+        ObjectTests.Register(tests);
+        BudgetTests.Register(tests);
+        SurfaceTests.Register(tests);
+        LossTests.Register(tests);
         LeakTests.Register(tests);
+
+        // Tests whose names have one of these words, if there are any. Parts can then run at the same time.
+        if (arguments.Length > 0)
+            tests.RemoveAll(test => !Array.Exists(arguments, word => test.Name.Contains(word, StringComparison.Ordinal)));
 
         int passed = 0;
         var failures = new List<string>();

@@ -144,8 +144,9 @@ public sealed partial class WebGLContext
             return;
         }
 
-        if (!HasNoConflict(Operation) || !IsLevel(target, level, Operation) || !IsImage(target, level, width, height, border, Operation) || !HasLevels(level, width, height, Operation) || !IsSource(x, y, width, height, Operation) ||
-            !HasCompleteFramebuffer(Operation) || !TryGetSource(Operation, out PixelBits bits) || !IsSquare(target, width, height, Operation) ||
+        if (!HasNoConflict(Operation) || !IsLevel(target, level, Operation) || !IsBox(width, height, Operation) || !HasNoBorder(border, Operation) ||
+            !HasLevels(level, width, height, Operation) || !IsSource(x, y, width, height, Operation) || !HasCompleteFramebuffer(Operation) ||
+            !TryGetSource(Operation, out PixelBits bits) || !IsSmallEnough(target, level, width, height, Operation) || !IsSquare(target, width, height, Operation) ||
             !CanCopy(texture, side, level, format, bits, Operation) || !TryDefine(texture, target, side, level, format, width, height, Operation))
         {
             return;
@@ -694,16 +695,24 @@ public sealed partial class WebGLContext
     }
 
     /// <summary>Whether a texture can have an image of this size on this level.</summary>
-    private bool IsImage(uint target, int level, int width, int height, int border, string operation)
+    private bool IsImage(uint target, int level, int width, int height, int border, string operation) =>
+        IsBox(width, height, operation) && HasNoBorder(border, operation) && IsSmallEnough(target, level, width, height, operation);
+
+    private bool HasNoBorder(int border, string operation)
     {
-        if (!IsBox(width, height, operation))
-            return false;
-        if (Math.Max(width, height) > LongestSide(target) >> level)
-            Fail(GL_INVALID_VALUE, operation, "The width or the height is greater than the driver allows.");
-        else if (border != 0)
-            Fail(GL_INVALID_VALUE, operation, "The border is not 0.");
-        else
+        if (border == 0)
             return true;
+
+        Fail(GL_INVALID_VALUE, operation, "The border is not 0.");
+        return false;
+    }
+
+    private bool IsSmallEnough(uint target, int level, int width, int height, string operation)
+    {
+        if (Math.Max(width, height) <= LongestSide(target) >> level)
+            return true;
+
+        Fail(GL_INVALID_VALUE, operation, "The width or the height is greater than the driver allows.");
         return false;
     }
 

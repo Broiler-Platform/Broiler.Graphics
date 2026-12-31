@@ -90,6 +90,11 @@ const ALLOWED = [
     when: step => step.hasRefusedPointer && step.reasons.some(it => it.includes('A vertex attribute is enabled but has no buffer')),
   },
   {
+    why: 'Several arguments are wrong, and WebGL does not say which one counts. Chromium does not look at an internal format of 0.',
+    when: step => /^gl\.texImage2D\(\d+, -?\d+, 0,/.test(step.chromium[0]) && step.ours[1] === ' INVALID_VALUE' && step.chromium[1].includes('INVALID_'),
+    goesOn: true,
+  },
+  {
     why: 'After an error, questions for a parameter are answered with null. Two of Chromium\'s answers are 0.',
     when: step => /^gl\.get(Buffer|FramebufferAttachment)Parameter/.test(step.chromium[0]) && step.chromium[1].replace(/^0 /, 'null ') === step.ours[1],
     goesOn: true,

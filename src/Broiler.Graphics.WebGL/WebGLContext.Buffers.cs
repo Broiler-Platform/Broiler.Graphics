@@ -196,12 +196,15 @@ public sealed partial class WebGLContext
     /// <summary>Gives a buffer new memory with this content.</summary>
     private void Store(uint target, WebGLBuffer buffer, ReadOnlySpan<byte> data, uint usage)
     {
+        if (!TryCharge(buffer, data.Length, "bufferData"))
+            return;
+
         KeepDriverErrors();
         _gl.BufferData(target, data, usage);
-        bool hasMemory = HasMemory("bufferData");
-        buffer.ByteLength = hasMemory ? data.Length : 0;
-        if (hasMemory)
-            Describe(target, buffer, data.Length, usage);
+        if (!IsStored(target, buffer, data.Length, usage))
+            return;
+
+        buffer.ByteLength = data.Length;
         buffer.Indices?.Write(0, data);
     }
 
@@ -218,24 +221,32 @@ public sealed partial class WebGLContext
             return false;
         }
 
-        KeepDriverErrors();
-        buffer.ByteLength = 0;
-        _gl.BufferData(target, (nint)size, usage);
-        if (!HasMemory(Operation))
+        if (!TryCharge(buffer, size, Operation))
             return false;
 
-        Describe(target, buffer, size, usage);
-        return true;
+        KeepDriverErrors();
+        _gl.BufferData(target, (nint)size, usage);
+        return IsStored(target, buffer, size, usage);
     }
 
-    private void Describe(uint target, WebGLBuffer buffer, long size, uint usage)
+    /// <summary>Notes what a buffer has now. Without memory, it has nothing at all.</summary>
+    private bool IsStored(uint target, WebGLBuffer buffer, long size, uint usage)
     {
-        buffer.Usage = usage;
-        if (_device.IsRobust || target != GL_ELEMENT_ARRAY_BUFFER)
-            return;
+        buffer.ByteLength = 0;
+        if (!HasMemory("bufferData"))
+        {
+            Refund(buffer);
+            return false;
+        }
 
-        buffer.Indices ??= new IndexData();
-        buffer.Indices.Reset(size);
+        buffer.Usage = usage;
+        if (!_device.IsRobust && target == GL_ELEMENT_ARRAY_BUFFER)
+        {
+            buffer.Indices ??= new IndexData();
+            buffer.Indices.Reset(size);
+        }
+
+        return true;
     }
 
     private void CopyToBuffer(uint target, WebGLBuffer buffer, long offset, IWebGLClientMemory data)

@@ -25,7 +25,8 @@ internal sealed class ScriptHost : IDisposable
         {
             int width = call.Length > 1 ? (int)call[1].AsNumber : 8;
             int height = call.Length > 2 ? (int)call[2].AsNumber : 8;
-            WebGLContext gl = device.CreateContext(width, height, Attributes(call[0]));
+            if (!device.TryCreateContext(Attributes(call[0]), width, height, out WebGLContext? gl, out string diagnostic, Budget))
+                throw new InvalidOperationException(diagnostic);
             _contexts.Add(gl);
             gl.ErrorRecorded += message => ErrorRecorded?.Invoke(message);
             return Binding.Wrap(gl);
@@ -38,6 +39,9 @@ internal sealed class ScriptHost : IDisposable
 
     /// <summary>What the core says about wrong calls, and about surprises of the driver.</summary>
     public event Action<string>? ErrorRecorded;
+
+    /// <summary>What the contexts of the script may use, or null for the budget of the device.</summary>
+    public WebGLBudget? Budget { get; set; }
 
     public IJsRealm Realm { get; }
 

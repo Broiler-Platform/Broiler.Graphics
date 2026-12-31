@@ -89,12 +89,8 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
 
     /// <summary>
     /// Follows the canvas to a new size. The drawing buffer is empty afterwards, and everything else stays
-    /// as it is, the viewport too. If the size is the same, nothing happens.
+    /// as it is, the viewport too. If the canvas already has this size, nothing happens.
     /// </summary>
-    /// <remarks>
-    /// Setting the width or the height of a canvas empties it even if the size is the same. A host that wants
-    /// that calls <see cref="DrawingBufferStorage"/>.
-    /// </remarks>
     public void Resize(int width, int height)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(width);
@@ -123,10 +119,18 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
             Fail(GL_INVALID_OPERATION, Operation, "The drawing buffer has no alpha.");
         else if (sizedFormat != GL_RGBA8)
             Fail(GL_INVALID_ENUM, Operation, "The drawing buffer cannot have this format.");
+        else if (TryStoreDrawingBuffer((int)width, (int)height, cleansUp: true, out string diagnostic))
+            StartDrawingBuffer();
         else
         {
-            _canvasSize = ((int)width, (int)height);
-            if (!TryResizeDrawingBuffer(out string diagnostic))
+            Fail(GL_OUT_OF_MEMORY, Operation, diagnostic);
+
+            // If it was the driver that had no memory, the old drawing buffer is gone too.
+            if (_drawingBufferCharge > 0)
+                return;
+            if (TryStoreDrawingBuffer(_drawingBuffer.Width, _drawingBuffer.Height, cleansUp: false, out diagnostic))
+                StartDrawingBuffer();
+            else
                 Lose(isByPage: false, diagnostic);
         }
     }
@@ -259,43 +263,60 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
         int longest = _device.Limits.DrawingBufferSide;
         int width = Math.Clamp(_canvasSize.Width, 1, longest);
         int height = Math.Clamp(_canvasSize.Height, 1, longest);
-        KeepDriverErrors();
-        Return(_drawingBufferCharge);
-        _drawingBufferCharge = 0;
-        diagnostic = "";
-        while (true)
+
+        // If even one pixel is too much, the size that was wanted says more about the reason.
+        bool isStored = TryStoreDrawingBuffer(width, height, cleansUp: true, out diagnostic);
+        while (!isStored && (width > 1 || height > 1))
         {
-            long bytes = _drawingBuffer.SizeOf(width, height);
-            string reason = $"The budget does not allow a drawing buffer of {width}x{height} pixels.";
-            if (TryTake(bytes))
-            {
-                if (_drawingBuffer.TryResize(width, height, out reason))
-                {
-                    _drawingBufferCharge = bytes;
-                    break;
-                }
-
-                Return(bytes);
-            }
-
-            // If even one pixel is too much, the size that was wanted says more about the reason.
-            if (diagnostic.Length == 0)
-                diagnostic = reason;
-            if (width == 1 && height == 1)
-                return false;
-
             width = Math.Max(width / 2, 1);
             height = Math.Max(height / 2, 1);
+            isStored = TryStoreDrawingBuffer(width, height, cleansUp: false, out _);
         }
 
-        // New memory holds whatever another program left in it, which is none of the page's business.
+        if (isStored)
+            StartDrawingBuffer();
+        return isStored;
+    }
+
+    /// <summary>
+    /// Gives the drawing buffer new memory for exactly this size. If the budget does not allow it, everything
+    /// stays as it is. If the driver has no memory, the old one is gone too, and the charge is 0.
+    /// </summary>
+    /// <param name="width">In pixels, at least 1.</param>
+    /// <param name="height">In pixels, at least 1.</param>
+    /// <param name="cleansUp">Whether to look for memory that the page has forgotten. That takes a while.</param>
+    /// <param name="diagnostic">Why it did not work.</param>
+    private bool TryStoreDrawingBuffer(int width, int height, bool cleansUp, out string diagnostic)
+    {
+        long bytes = _drawingBuffer.SizeOf(width, height);
+        long more = bytes - _drawingBufferCharge;
+        if (!(cleansUp ? TryTakeOrCleanUp(more) : TryTake(more)))
+        {
+            diagnostic = $"The budget does not allow a drawing buffer of {width}x{height} pixels.";
+            return false;
+        }
+
+        _drawingBufferCharge = bytes;
+        KeepDriverErrors();
+        if (_drawingBuffer.TryResize(width, height, out diagnostic))
+            return true;
+
+        Return(bytes);
+        _drawingBufferCharge = 0;
+        return false;
+    }
+
+    /// <summary>
+    /// Empties a drawing buffer with new memory. That holds whatever another program has left in it, which is
+    /// none of the page's business.
+    /// </summary>
+    private void StartDrawingBuffer()
+    {
         ClearDrawingBuffer();
         _wasPresented = false;
         _gl.BindRenderbuffer(GL_RENDERBUFFER, _state.Renderbuffer?.Name ?? 0);
         BindCurrentFramebuffer();
         _surface.Changed();
-        diagnostic = "";
-        return true;
     }
 
     /// <summary>Empties the drawing buffer if it was shown and the page has not asked to keep it.</summary>

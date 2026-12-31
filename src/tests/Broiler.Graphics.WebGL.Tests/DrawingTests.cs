@@ -1,0 +1,298 @@
+using Broiler.Graphics.Tests.Shared;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.InteropServices;
+using static Broiler.Graphics.WebGL.Tests.Drawing;
+using static Broiler.Native.OpenGLES.GlesConstants;
+
+namespace Broiler.Graphics.WebGL.Tests;
+
+/// <summary>
+/// Drawing on drivers that do not keep to their buffers, and what calls cost (roadmap M3-5 and exit gate).
+/// </summary>
+internal static class DrawingTests
+{
+    private static readonly WebGLDeviceOptions s_options = new() { ShaderTrust = WebGLShaderTrust.HostAuthored };
+
+    public static void Register(List<(string Name, Action Body)> tests)
+    {
+        WebGLDevices.Add(tests, "draw: without robust access, the core looks at every index", LooksAtIndices);
+        WebGLDevices.Add(tests, "draw: with robust access, the driver keeps to its buffers", LeavesIndicesToDriver);
+        WebGLDevices.Add(tests, "draw: instances outside of their buffer", Instances);
+        WebGLDevices.Add(tests, "draw: calls with numbers allocate nothing", AllocatesNothing);
+        WebGLDevices.Add(tests, "draw: a driver that refuses something is noticed", NoticesTheDriver);
+        tests.Add(("draw: the greatest index of any range", GreatestIndex));
+    }
+
+    private static void LooksAtIndices(WebGLDevice real)
+    {
+        var driver = new StandInDriver(real.Driver) { RefusesRobustContexts = true };
+        Check.That(WebGLDevice.TryCreate(s_options, driver.Open, out WebGLDevice? device, out string diagnostic), diagnostic);
+        using (device)
+        using (WebGLContext gl = device!.CreateContext())
+        {
+            Check.That(!device!.IsRobust, "a device without robust access");
+            using WebGLTurn turn = WebGLTurn.Enter();
+            var messages = new List<string>();
+            gl.ErrorRecorded += messages.Add;
+            gl.GetExtension("OES_element_index_uint");
+            SetColor(gl, Prepare(gl), 1, 0, 0);
+            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, gl.CreateBuffer());
+
+            // The triangle has three vertices.
+            gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, [0, 1, 2, 3, 0, 1, 2, 0], GL_STATIC_DRAW);
+            gl.DrawElements(GL_TRIANGLES, 3, GL_UNSIGNED_BYTE, 0);
+            Check.Errors(gl);
+            Check.Equal("255,0,0,255", Pixel(gl, 4, 4), "pixel");
+            gl.DrawElements(GL_POINTS, 4, GL_UNSIGNED_BYTE, 0);
+            Check.Errors(gl, GL_INVALID_OPERATION);
+            Check.Equal("INVALID_OPERATION: drawElements: A buffer does not have that many vertices.", messages[^1], "message");
+            gl.DrawElements(GL_POINTS, 4, GL_UNSIGNED_BYTE, 4);
+            Check.Errors(gl);
+
+            // Two bytes together are a much larger index.
+            gl.DrawElements(GL_POINTS, 1, GL_UNSIGNED_SHORT, 0);
+            Check.Errors(gl, GL_INVALID_OPERATION);
+            gl.DrawElements(GL_POINTS, 1, GL_UNSIGNED_INT, 4);
+            Check.Errors(gl, GL_INVALID_OPERATION);
+
+            // What was found out before must not outlive a change of the buffer, by whatever operation.
+            gl.BufferSubData(GL_ELEMENT_ARRAY_BUFFER, 3, [2]);
+            gl.DrawElements(GL_POINTS, 4, GL_UNSIGNED_BYTE, 0);
+            Check.Errors(gl);
+            gl.BufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, new Memory([9]));
+            gl.DrawElements(GL_POINTS, 4, GL_UNSIGNED_BYTE, 0);
+            Check.Errors(gl, GL_INVALID_OPERATION);
+            gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, 8, GL_STATIC_DRAW);
+            gl.DrawElements(GL_POINTS, 4, GL_UNSIGNED_BYTE, 0);
+            Check.Errors(gl);
+            gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, new Memory([0, 1, 2, 3]), GL_STATIC_DRAW);
+            gl.DrawElements(GL_POINTS, 4, GL_UNSIGNED_BYTE, 0);
+            Check.Errors(gl, GL_INVALID_OPERATION);
+
+            // An attribute that is off has the same value for every vertex.
+            gl.DisableVertexAttribArray(0);
+            gl.DrawElements(GL_POINTS, 4, GL_UNSIGNED_BYTE, 0);
+            Check.Errors(gl);
+        }
+    }
+
+    private static void LeavesIndicesToDriver(WebGLDevice device)
+    {
+        if (!device.IsRobust)
+            return;
+
+        using WebGLContext gl = device.CreateContext();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        Prepare(gl);
+        WebGLBuffer indices = gl.CreateBuffer();
+        gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices);
+        gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, [255, 255, 255, 255, 0, 0], GL_STATIC_DRAW);
+        Check.That(indices.Indices is null, "no copy of the indices");
+        gl.DrawElements(GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, 0);
+        gl.DrawElements(GL_POINTS, 4, GL_UNSIGNED_SHORT, 0);
+        Check.Errors(gl, GL_INVALID_OPERATION);
+    }
+
+    private static void Instances(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        gl.GetExtension("ANGLE_instanced_arrays");
+        WebGLProgram program = Prepare(gl, "attribute vec4 position; attribute float shift; void main() { gl_Position = position + vec4(shift); }");
+        uint shift = (uint)gl.GetAttribLocation(program, "shift");
+        Supply(gl, shift, [0, 0.1f, 0.2f], 1);
+        gl.VertexAttribDivisor(shift, 1);
+        gl.DrawArraysInstanced(GL_TRIANGLES, 0, 3, 3);
+        Check.Errors(gl);
+        gl.DrawArraysInstanced(GL_TRIANGLES, 0, 3, 4);
+        Check.Errors(gl, GL_INVALID_OPERATION);
+
+        // Each value is for four instances now.
+        gl.VertexAttribDivisor(shift, 4);
+        gl.DrawArraysInstanced(GL_TRIANGLES, 0, 3, 12);
+        Check.Errors(gl);
+        gl.DrawArraysInstanced(GL_TRIANGLES, 0, 3, 13);
+        Check.Errors(gl, GL_INVALID_OPERATION);
+        gl.DrawArraysInstanced(GL_TRIANGLES, 0, 4, 1);
+        Check.Errors(gl, GL_INVALID_OPERATION);
+        gl.VertexAttribDivisor(shift, uint.MaxValue);
+        gl.DrawArraysInstanced(GL_TRIANGLES, 0, 3, 100);
+        Check.Errors(gl);
+    }
+
+    /// <summary>
+    /// Pages make thousands of calls for every picture. Garbage from them would stop the page now and then.
+    /// </summary>
+    private static void AllocatesNothing(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        gl.GetExtension("ANGLE_instanced_arrays");
+        gl.GetExtension("OES_vertex_array_object");
+        WebGLProgram program = Prepare(gl, Vertex,
+            "precision mediump float; uniform vec4 colour; uniform mat4 turn; uniform sampler2D image; uniform int many[3]; void main() { gl_FragColor = turn * colour + texture2D(image, vec2(0.5)) + vec4(many[0] + many[1] + many[2]); }");
+        WebGLUniformLocation colour = gl.GetUniformLocation(program, "colour")!, turned = gl.GetUniformLocation(program, "turn")!, image = gl.GetUniformLocation(program, "image")!, many = gl.GetUniformLocation(program, "many[1]")!;
+        WebGLBuffer vertices = (WebGLBuffer)gl.GetParameter(GL_ARRAY_BUFFER_BINDING).AsObject, indices = gl.CreateBuffer();
+        gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices);
+        gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, [0, 1, 2], GL_STATIC_DRAW);
+        WebGLTexture texture = gl.CreateTexture(), target = gl.CreateTexture();
+        gl.BindTexture(GL_TEXTURE_2D, target);
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+        gl.BindTexture(GL_TEXTURE_2D, texture);
+        WebGLFramebuffer framebuffer = gl.CreateFramebuffer();
+        gl.BindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target, 0);
+        float[] matrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+        var texel = new byte[4];
+        (string Name, Action Call)[] calls =
+        [
+            ("state", () =>
+            {
+                gl.Enable(GL_BLEND);
+                gl.IsEnabled(GL_BLEND);
+                gl.Disable(GL_BLEND);
+                gl.BlendFunc(GL_ONE, GL_ZERO);
+                gl.BlendFuncSeparate(GL_ONE, GL_ZERO, GL_ONE, GL_ZERO);
+                gl.BlendEquation(GL_FUNC_ADD);
+                gl.BlendColor(0, 0, 0, 0);
+                gl.ClearColor(0, 0, 0, 0);
+                gl.ColorMask(true, true, true, true);
+                gl.DepthFunc(GL_LESS);
+                gl.DepthRange(0, 1);
+                gl.Scissor(0, 0, 8, 8);
+                gl.StencilFunc(GL_ALWAYS, 0, 0);
+                gl.StencilMaskSeparate(GL_FRONT, 0);
+                gl.StencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+                gl.Viewport(0, 0, 8, 8);
+                gl.PixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            }),
+            ("binding", () =>
+            {
+                gl.BindBuffer(GL_ARRAY_BUFFER, vertices);
+                gl.ActiveTexture(GL_TEXTURE0);
+                gl.BindTexture(GL_TEXTURE_2D, texture);
+                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, (int)GL_NEAREST);
+                gl.BindRenderbuffer(GL_RENDERBUFFER, null);
+                gl.UseProgram(program);
+                gl.EnableVertexAttribArray(0);
+                gl.VertexAttribPointer(0, 2, GL_FLOAT, false, 0, 0);
+                gl.VertexAttrib4f(1, 1, 2, 3, 4);
+                gl.BindVertexArray(null);
+            }),
+            ("uniforms", () =>
+            {
+                gl.Uniform4f(colour, 1, 0, 0, 1);
+                gl.Uniform1i(image, 0);
+                gl.Uniform1i(many, 0);
+                gl.UniformMatrix4fv(turned, false, matrix);
+            }),
+            ("drawing", () =>
+            {
+                gl.BindFramebuffer(GL_FRAMEBUFFER, null);
+                gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+                gl.DrawArrays(GL_TRIANGLES, 0, 3);
+                gl.DrawElements(GL_TRIANGLES, 3, GL_UNSIGNED_BYTE, 0);
+                gl.DrawArraysInstanced(GL_TRIANGLES, 0, 3, 2);
+                gl.BindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+                gl.CheckFramebufferStatus(GL_FRAMEBUFFER);
+                gl.Clear(GL_COLOR_BUFFER_BIT);
+                gl.DrawArrays(GL_TRIANGLES, 0, 3);
+            }),
+            ("texels", () =>
+            {
+                gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, texel);
+                gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, texel);
+                gl.CopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, 1, 1);
+                gl.ReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, texel);
+            }),
+            ("wrong calls", () =>
+            {
+                gl.Enable(0);
+                gl.DrawArrays(99, 0, 3);
+                gl.GetError();
+            }),
+        ];
+        foreach ((string name, Action call) in calls)
+        {
+            for (int i = 0; i < 50; i++)
+                call();
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 100; i++)
+                call();
+            Check.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before, $"bytes for {name}");
+        }
+
+        Check.Errors(gl);
+    }
+
+    /// <summary>
+    /// The driver never has to refuse a call of a page. Tests and debug builds make sure of that after every one.
+    /// </summary>
+    private static void NoticesTheDriver(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        var messages = new List<string>();
+        gl.ErrorRecorded += messages.Add;
+        WebGLContext.AsksDriverAlways = true;
+        try
+        {
+            gl.Finish();
+            gl.Flush();
+            Check.Equal("", string.Join(" | ", messages), "messages");
+            device.Functions.Enable(1);
+            gl.Finish();
+        }
+        finally
+        {
+            WebGLContext.AsksDriverAlways = false;
+        }
+
+        Check.Equal($"INVALID_ENUM: Flush: {WebGLContext.DriverReport}", string.Join(" | ", messages), "messages");
+        Check.Errors(gl, GL_INVALID_ENUM);
+    }
+
+    private static void GreatestIndex()
+    {
+        var random = new Random(1);
+        var bytes = new byte[1024];
+        random.NextBytes(bytes);
+        var data = new IndexData();
+        data.Reset(bytes.Length);
+        Check.Equal(0u, data.GreatestIn(GL_UNSIGNED_SHORT, 0, 512), "greatest index of new memory");
+        data.Write(0, bytes);
+        for (int i = 0; i < 2000; i++)
+        {
+            (uint type, int size) = random.Next(3) switch { 0 => (GL_UNSIGNED_BYTE, 1), 1 => (GL_UNSIGNED_SHORT, 2), _ => (GL_UNSIGNED_INT, 4) };
+            int count = random.Next(1, (1024 / size) + 1);
+            int offset = random.Next((1024 - (count * size)) / size + 1) * size;
+            ReadOnlySpan<byte> part = bytes.AsSpan(offset, count * size);
+            uint expected = 0;
+            for (int k = 0; k < count; k++)
+                expected = Math.Max(expected, size switch { 1 => part[k], 2 => MemoryMarshal.Cast<byte, ushort>(part)[k], _ => MemoryMarshal.Cast<byte, uint>(part)[k] });
+            Check.Equal(expected, data.GreatestIn(type, offset, count), $"greatest of {count} indices of {size} bytes at {offset}");
+            if (i % 100 != 99)
+                continue;
+
+            var change = new byte[random.Next(1, 50)];
+            random.NextBytes(change);
+            int at = random.Next(1024 - change.Length);
+            change.CopyTo(bytes, at);
+            data.Write(at, change);
+        }
+    }
+}
+
+/// <summary>Memory of a script that is only an array.</summary>
+internal sealed class Memory(byte[] bytes, WebGLElementType type = WebGLElementType.Uint8) : IWebGLClientMemory
+{
+    public WebGLElementType ElementType => type;
+
+    public long ByteLength => bytes.Length;
+
+    public void CopyTo(long offset, Span<byte> destination) => bytes.AsSpan((int)offset, destination.Length).CopyTo(destination);
+
+    public void CopyFrom(long offset, ReadOnlySpan<byte> source) => source.CopyTo(bytes.AsSpan((int)offset));
+}

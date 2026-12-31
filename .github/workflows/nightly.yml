@@ -1,0 +1,99 @@
+name: Nightly
+
+# What needs Chromium, or takes too long for every pull request (docs/webgl/roadmap.md, test lanes).
+
+on:
+  schedule:
+    # On the hour, everybody else starts too.
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+    inputs:
+      count:
+        description: How many random sequences each job compares
+        type: string
+        default: '2400'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # This version has given the answers in Scripts/cases. A newer one may bring another Chromium. Then run
+  # record.mjs again, and look at what has changed.
+  PLAYWRIGHT_VERSION: 1.63.0
+
+jobs:
+  webgl:
+    name: WebGL and Chromium / ${{ matrix.engine }}, ${{ matrix.kind }}
+    # Forks do not need this every night.
+    if: github.event_name != 'schedule' || github.repository == 'Broiler-Platform/Broiler.Graphics'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { engine: broiler-js, kind: OpenGLES, part: 0 }
+          - { engine: broiler-js, kind: DesktopOpenGL, part: 1 }
+          - { engine: broiler-vm, kind: OpenGLES, part: 2 }
+          - { engine: broiler-vm, kind: DesktopOpenGL, part: 3 }
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Set up Chromium
+        run: |
+          npm install --no-save --no-package-lock "playwright@$PLAYWRIGHT_VERSION"
+          npx playwright install --with-deps chromium
+
+      - name: Set up a software OpenGL driver
+        run: sudo apt-get install --yes --no-install-recommends libegl1
+
+      - name: Build
+        run: dotnet build src/tests/Broiler.Graphics.WebGL.JSeal.Tests -c Release --nologo
+
+      # The recorded answers have to be those of Chromium, and not what somebody would like them to be.
+      - name: Ask Chromium again for the recorded answers
+        if: matrix.part == 0
+        working-directory: src/tests/Broiler.Graphics.WebGL.JSeal.Tests/Scripts
+        run: |
+          node record.mjs
+          git diff --exit-code -- interface.json cases
+
+      # Every night has sequences of its own, and so has every job. The same seed gives the same sequence, so
+      # anybody can repeat what the job has found.
+      - name: Compare random calls
+        working-directory: src/tests/Broiler.Graphics.WebGL.JSeal.Tests/Scripts
+        run: |
+          from=$(( $(date -u +%s) / 86400 * 10000 + PART * 2500 ))
+          node compare.mjs --from "$from" --count "$COUNT" --engine "$ENGINE" --kind "$KIND" --out "$RUNNER_TEMP/differences"
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          PART: ${{ matrix.part }}
+          ENGINE: ${{ matrix.engine }}
+          KIND: ${{ matrix.kind }}
+          COUNT: ${{ inputs.count || '2400' }}
+
+      - name: Keep the differences
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: webgl-differences-${{ matrix.engine }}-${{ matrix.kind }}
+          path: ${{ runner.temp }}/differences
+          if-no-files-found: ignore

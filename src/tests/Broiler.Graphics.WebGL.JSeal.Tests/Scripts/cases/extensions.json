@@ -123,6 +123,21 @@
    "good: OPERATION",
    "ok"
   ],
+  "ANGLE_instanced_arrays: a framebuffer that is not complete": [
+   "good: FRAMEBUFFER",
+   "nothing: FRAMEBUFFER",
+   "type: ENUM",
+   "too many: FRAMEBUFFER",
+   "mode: FRAMEBUFFER",
+   "drawArraysInstancedANGLE 4,0,3,1: FRAMEBUFFER",
+   "drawArraysInstancedANGLE 4,0,3,0: ok",
+   "drawArraysInstancedANGLE 4,0,3,-1: VALUE",
+   "drawArraysInstancedANGLE 4,0,4,1: FRAMEBUFFER",
+   "drawElementsInstancedANGLE 4,3,5121,0,1: FRAMEBUFFER",
+   "drawElementsInstancedANGLE 4,3,5121,0,0: FRAMEBUFFER",
+   "drawElementsInstancedANGLE 4,3,5121,0,-1: VALUE",
+   "drawElementsInstancedANGLE 4,4,5121,0,1: FRAMEBUFFER"
+  ],
   "EXT_blend_minmax: the smaller and the greater": [
    "ok 51,102,102,102 true",
    "ok 102,204,102,153 true",

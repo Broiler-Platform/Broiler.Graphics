@@ -49,6 +49,15 @@ Object.assign(cases, {
     gl.linkProgram(it);
     return result.concat(gl.getProgramParameter(it, gl.LINK_STATUS), error(gl), thrown(function () { gl.detachShader(it, null); }));
   },
+  "deleteProgram: and deleteShader, and then every operation": function (gl) {
+    var good = ready(gl), vertex = gl.getAttachedShaders(good)[0], at = gl.getUniformLocation(good, "colour"), result = [];
+    var gone = function () { var it = program(gl); gl.deleteProgram(it); return it; }, goneShader = function () { var it = shader(gl, gl.VERTEX_SHADER, VERTEX); gl.deleteShader(it); return it; };
+    var calls = [["attachShader", gone(), vertex], ["attachShader", good, goneShader()], ["bindAttribLocation", gone(), 0, "a"], ["bindAttribLocation", gone(), 0, "gl_a"], ["compileShader", goneShader()], ["deleteProgram", gone()], ["deleteShader", goneShader()], ["detachShader", gone(), vertex], ["detachShader", good, goneShader()], ["getActiveAttrib", gone(), 0], ["getActiveUniform", gone(), 0],
+      ["getAttachedShaders", gone()], ["getAttribLocation", gone(), "position"], ["getProgramInfoLog", gone()], ["getProgramParameter", gone(), gl.LINK_STATUS], ["getProgramParameter", gone(), 0], ["getShaderInfoLog", goneShader()], ["getShaderParameter", goneShader(), gl.SHADER_TYPE], ["getShaderParameter", goneShader(), 0], ["getShaderSource", goneShader()], ["getUniform", gone(), at],
+      ["getUniformLocation", gone(), "colour"], ["linkProgram", gone()], ["shaderSource", goneShader(), ""], ["useProgram", gone()], ["validateProgram", gone()], ["isProgram", gone()], ["isShader", goneShader()]];
+    calls.forEach(function (call) { var answer = gl[call[0]].apply(gl, call.slice(1)); result.push(call[0] + " " + show(answer) + " " + error(gl)); });
+    return result.concat(drawn(gl));
+  },
   "bindAttribLocation: counts from the next link on": function (gl) {
     var source = "attribute vec4 a; attribute vec4 b; attribute mat3 m; attribute float unused; void main() { gl_Position = a + b + vec4(m[0], 1.0); }", result = [];
     var link = function (label, bindings) {

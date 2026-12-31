@@ -31,6 +31,21 @@ internal static class RandomPlayer
         }
 
         using WebGLDevice owned = device;
+        Console.WriteLine("ready");
+        while (PlaySome(engine, device))
+        {
+        }
+
+        return 0;
+    }
+
+    /// <summary>
+    /// Plays some sequences in one realm. The VM has a limit for everything that a realm ever does (roadmap U-4),
+    /// and a hundred sequences are too much for it.
+    /// </summary>
+    /// <returns>Whether there may be more.</returns>
+    private static bool PlaySome(string engine, WebGLDevice device)
+    {
         using var host = new ScriptHost(engine, device);
         var reasons = new Dictionary<int, List<string>>();
         int step = 0;
@@ -47,9 +62,11 @@ internal static class RandomPlayer
         };
         host.Run("random.js");
         host.Realm.EvaluateHostScript("function answer(request) { var it = JSON.parse(request); return JSON.stringify(play(it.seed, it.count, it.skipped)); }", "answer.js");
-        Console.WriteLine("ready");
-        while (Console.ReadLine() is { Length: > 0 } request)
+        for (int i = 0; i < 20; i++)
         {
+            if (Console.ReadLine() is not { Length: > 0 } request)
+                return false;
+
             reasons.Clear();
             var answer = new JsonObject();
             try
@@ -66,6 +83,6 @@ internal static class RandomPlayer
             Console.WriteLine(answer.ToJsonString());
         }
 
-        return 0;
+        return true;
     }
 }

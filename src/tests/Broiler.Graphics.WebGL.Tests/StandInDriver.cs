@@ -29,6 +29,9 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
     private delegate void RenderbufferStorage(uint target, uint format, int width, int height);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void TexImage2D(uint target, int level, int internalFormat, int width, int height, int border, uint format, uint type, nint pixels);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void BufferData(uint target, nint size, nint data, uint usage);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
@@ -55,8 +58,14 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
 
     public bool RefusesThread { get; set; }
 
-    /// <summary>Whether there is no memory left for buffers.</summary>
+    /// <summary>Whether there is no memory left for buffers, renderbuffers and textures.</summary>
     public bool IsOutOfMemory { get; set; }
+
+    /// <summary>How many pixels a renderbuffer can have. One with more is too much for the memory.</summary>
+    public long MostPixels { get; set; } = long.MaxValue;
+
+    /// <summary>What it says about the graphics card. 0 means that nothing has happened.</summary>
+    public uint ResetStatus { get; set; }
 
     /// <summary>Whether it finds fault with every program.</summary>
     public bool RefusesPrograms { get; set; }
@@ -86,10 +95,10 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
     public override bool HasRobustContexts => real?.HasRobustContexts ?? true;
 
     /// <summary>Opens a device that uses this driver, with a real one behind it.</summary>
-    public static StandInDriver Before(WebGLDevice real, out WebGLDevice device)
+    public static StandInDriver Before(WebGLDevice real, out WebGLDevice device, WebGLDeviceOptions? options = null)
     {
         var driver = new StandInDriver(real.Driver);
-        var options = new WebGLDeviceOptions { ShaderTrust = WebGLShaderTrust.HostAuthored };
+        options ??= new WebGLDeviceOptions { ShaderTrust = WebGLShaderTrust.HostAuthored };
         Check.That(WebGLDevice.TryCreate(options, driver.Open, out WebGLDevice? opened, out string diagnostic), $"a device, and not: {diagnostic}");
         device = opened!;
         return driver;
@@ -151,12 +160,21 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
                 _error = 0;
                 return error;
             }),
+            "glGetGraphicsResetStatus" or "glGetGraphicsResetStatusKHR" or "glGetGraphicsResetStatusEXT" or "glGetGraphicsResetStatusARB" =>
+                Replace<GetError>(address, command => () => ResetStatus == 0 ? command() : ResetStatus),
             "glRenderbufferStorage" => Replace<RenderbufferStorage>(address, command => (target, format, width, height) =>
+            {
+                if (IsOutOfMemory || (long)width * height > MostPixels)
+                    _error = OutOfMemory;
+                else
+                    command(target, format, width, height);
+            }),
+            "glTexImage2D" => Replace<TexImage2D>(address, command => (target, level, internalFormat, width, height, border, format, type, pixels) =>
             {
                 if (IsOutOfMemory)
                     _error = OutOfMemory;
                 else
-                    command(target, format, width, height);
+                    command(target, level, internalFormat, width, height, border, format, type, pixels);
             }),
             "glBufferData" => Replace<BufferData>(address, command => (target, size, data, usage) =>
             {

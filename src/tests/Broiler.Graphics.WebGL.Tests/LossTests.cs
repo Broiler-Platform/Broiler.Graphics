@@ -1,0 +1,240 @@
+using Broiler.Graphics.Tests.Shared;
+using System;
+using System.Collections.Generic;
+using static Broiler.Graphics.WebGL.Tests.Drawing;
+using static Broiler.Native.OpenGLES.GlesConstants;
+
+namespace Broiler.Graphics.WebGL.Tests;
+
+/// <summary>
+/// Losing a context and getting it back (roadmap M3-11). What the operations answer in between is in the scripts
+/// of Broiler.Graphics.WebGL.JSeal.Tests.
+/// </summary>
+internal static class LossTests
+{
+    private const uint ContextLost = 0x9242;
+    private const uint GuiltyContextReset = 0x8253;
+
+    public static void Register(List<(string Name, Action Body)> tests)
+    {
+        WebGLDevices.Add(tests, "loss: the graphics card was reset", Reset);
+        WebGLDevices.Add(tests, "loss: a page gives its context up and wants it back", ByPage);
+        WebGLDevices.Add(tests, "loss: a context that is restored starts from the beginning", FromTheBeginning);
+        WebGLDevices.Add(tests, "loss: another size in between", AnotherSize);
+        WebGLDevices.Add(tests, "loss: the driver has no context to restore", NothingToRestore);
+        WebGLDevices.Add(tests, "loss: the other contexts stay", OthersStay);
+        WebGLDevices.Add(tests, "loss: what the host must not do", WrongCalls);
+    }
+
+    private static void Reset(WebGLDevice real)
+    {
+        StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device);
+        using (device)
+        using (WebGLContext gl = device.CreateContext())
+        {
+            if (!device.IsRobust)
+                return;
+
+            int losses = 0;
+            var messages = new List<string>();
+            gl.Lost += () => losses++;
+            gl.ErrorRecorded += messages.Add;
+            using (WebGLTurn.Enter())
+            {
+                gl.Clear(GL_COLOR_BUFFER_BIT);
+                driver.ResetStatus = GuiltyContextReset;
+                gl.Clear(GL_COLOR_BUFFER_BIT);
+                Check.That(!gl.IsContextLost, "no loss in the middle of a turn");
+            }
+
+            Check.That(gl.IsContextLost, "a lost context at the end of the turn");
+            Check.Equal(1, losses, "events");
+            Check.Equal("CONTEXT_LOST_WEBGL: WebGL: The graphics card was reset.", string.Join(" | ", messages), "messages");
+            Check.Equal((0, 0L), (driver.Contexts, gl.BytesInUse), "contexts and memory");
+            using (WebGLTurn.Enter())
+            {
+                gl.Clear(GL_COLOR_BUFFER_BIT);
+                Check.Errors(gl, ContextLost);
+
+                // The page did not do this, so it cannot undo it either.
+                gl.RestoreContext();
+                Check.Errors(gl, GL_INVALID_OPERATION);
+            }
+
+            Check.Equal(1, losses, "events");
+            driver.ResetStatus = 0;
+            Check.That(gl.TryRestore(out string diagnostic), diagnostic);
+            Check.That(!gl.IsContextLost && driver.Contexts == 1, "a context again");
+            using WebGLTurn turn = WebGLTurn.Enter();
+            SetColor(gl, Prepare(gl), 0, 1, 0);
+            gl.DrawArrays(GL_TRIANGLES, 0, 3);
+            Check.Equal("0,255,0,255", Pixel(gl, 1, 1), "pixel after the loss");
+            Check.Errors(gl);
+        }
+    }
+
+    private static void ByPage(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext();
+        var events = new List<string>();
+        gl.Lost += () => events.Add("lost");
+        gl.RestoringRequested += () => events.Add("wanted");
+        using (WebGLTurn.Enter())
+        {
+            // The core has a method for this, but a page has to ask for the extension.
+            gl.LoseContext();
+            Check.Errors(gl, GL_INVALID_OPERATION);
+            gl.GetExtension("WEBGL_lose_context");
+            gl.AllowRestoring();
+            gl.LoseContext();
+            Check.Equal("lost", string.Join(' ', events), "events");
+            Check.Errors(gl, ContextLost);
+            gl.RestoreContext();
+            Check.Errors(gl, GL_INVALID_OPERATION);
+        }
+
+        // This is what the host does if the page prevents the default of the event.
+        gl.AllowRestoring();
+        gl.RestoreContext();
+        Check.Equal("lost wanted", string.Join(' ', events), "events");
+        Check.That(gl.IsContextLost, "a context that is still lost");
+        gl.RestoreContext();
+        Check.Errors(gl, GL_INVALID_OPERATION);
+        Check.That(gl.TryRestore(out string diagnostic), diagnostic);
+        Check.Equal("lost wanted", string.Join(' ', events), "events");
+        using (WebGLTurn.Enter())
+        {
+            // The extension stays, and it works again.
+            gl.LoseContext();
+            Check.Equal("lost wanted lost", string.Join(' ', events), "events");
+        }
+
+        gl.RestoreContext();
+        Check.Errors(gl, ContextLost, GL_INVALID_OPERATION);
+    }
+
+    private static void FromTheBeginning(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext();
+        WebGLExtension lose, floats;
+        WebGLProgram program;
+        WebGLBuffer before, between;
+        using (WebGLTurn.Enter())
+        {
+            lose = gl.GetExtension("WEBGL_lose_context")!;
+            floats = gl.GetExtension("OES_texture_float")!;
+            program = Prepare(gl);
+            before = (WebGLBuffer)gl.GetParameter(GL_ARRAY_BUFFER_BINDING).AsObject;
+            gl.Enable(GL_BLEND);
+            gl.Viewport(1, 2, 3, 4);
+            gl.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            gl.BindTexture(GL_TEXTURE_2D, gl.CreateTexture());
+            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 3, 2, 0, GL_RGB, GL_UNSIGNED_BYTE, new byte[18]);
+            gl.Enable(0);
+            gl.LoseContext();
+            Check.That(floats.IsLost && !lose.IsLost, "only one extension that is left");
+            between = gl.CreateBuffer();
+        }
+
+        Check.That(gl.TryRestore(out string diagnostic), diagnostic);
+        using WebGLTurn turn = WebGLTurn.Enter();
+        Check.Errors(gl);
+        Check.That(!gl.IsEnabled(GL_BLEND), "blending is off");
+        Check.Equal("0 0 8 8", string.Join(' ', gl.GetParameter(GL_VIEWPORT).AsIntegers), "viewport");
+        Check.Equal((4d, WebGLValue.Null, WebGLValue.Null), (gl.GetParameter(GL_UNPACK_ALIGNMENT).AsNumber, gl.GetParameter(GL_CURRENT_PROGRAM), gl.GetParameter(GL_TEXTURE_BINDING_2D)), "state");
+        Check.That(floats.IsLost && !lose.IsLost && gl.GetExtension("WEBGL_lose_context") == lose, "the one that is left");
+        gl.BindTexture(GL_TEXTURE_2D, gl.CreateTexture());
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_FLOAT);
+        Check.Errors(gl, GL_INVALID_ENUM);
+        Check.That(gl.GetExtension("OES_texture_float") is { IsLost: false } again && again != floats, "a new object for the other one");
+
+        // Nothing from before works, and nothing from the time in between either.
+        foreach (WebGLBuffer buffer in new[] { before, between })
+        {
+            Check.That(!gl.IsBuffer(buffer), "no buffer");
+            gl.BindBuffer(GL_ARRAY_BUFFER, buffer);
+            Check.Errors(gl, GL_INVALID_OPERATION);
+            gl.DeleteBuffer(buffer);
+            Check.Errors(gl, GL_INVALID_OPERATION);
+        }
+
+        gl.UseProgram(program);
+        Check.Errors(gl, GL_INVALID_OPERATION);
+
+        // Rows are aligned as in a new context, also for the driver.
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 1, 2, 0, GL_RGB, GL_UNSIGNED_BYTE, [1, 2, 3, 99, 4, 5, 6]);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, (WebGLTexture)gl.GetParameter(GL_TEXTURE_BINDING_2D).AsObject, 0);
+        Check.Equal("4,5,6,255", Pixel(gl, 0, 1), "texel in the second row");
+        Check.Errors(gl);
+    }
+
+    private static void AnotherSize(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext(5, 6);
+        using (WebGLTurn.Enter())
+        {
+            gl.GetExtension("WEBGL_lose_context");
+            gl.LoseContext();
+        }
+
+        gl.Resize(7, 3);
+        Check.Equal((0, 0), (gl.DrawingBufferWidth, gl.DrawingBufferHeight), "size while it is lost");
+        Check.That(gl.TryRestore(out string diagnostic), diagnostic);
+        Check.Equal((7, 3), (gl.DrawingBufferWidth, gl.DrawingBufferHeight), "size");
+        using WebGLTurn turn = WebGLTurn.Enter();
+        Check.Equal("0 0 7 3", string.Join(' ', gl.GetParameter(GL_VIEWPORT).AsIntegers), "viewport");
+    }
+
+    private static void NothingToRestore(WebGLDevice real)
+    {
+        StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device);
+        using (device)
+        using (WebGLContext gl = device.CreateContext())
+        {
+            using (WebGLTurn.Enter())
+            {
+                gl.GetExtension("WEBGL_lose_context");
+                gl.LoseContext();
+            }
+
+            driver.RefusesContexts = true;
+            Check.That(!gl.TryRestore(out string diagnostic) && diagnostic == "No context.", $"no context, and not: {diagnostic}");
+            driver.RefusesContexts = false;
+            driver.IsOutOfMemory = true;
+            Check.That(!gl.TryRestore(out diagnostic), "no context without memory");
+            Check.Equal("There is not enough memory for a drawing buffer of 8x8 pixels.", diagnostic, "diagnostic");
+            Check.Equal((true, 0, 0L), (gl.IsContextLost, driver.Contexts, gl.BytesInUse), "lost, contexts and memory");
+            driver.IsOutOfMemory = false;
+            Check.That(gl.TryRestore(out diagnostic), diagnostic);
+        }
+
+        Check.Equal(0, driver.Contexts, "contexts in the end");
+    }
+
+    private static void OthersStay(WebGLDevice device)
+    {
+        using WebGLContext first = device.CreateContext();
+        using WebGLContext second = device.CreateContext();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        SetColor(second, Prepare(second), 0, 0, 1);
+        first.GetExtension("WEBGL_lose_context");
+        first.LoseContext();
+        second.DrawArrays(GL_TRIANGLES, 0, 3);
+        Check.Equal("0,0,255,255", Pixel(second, 1, 1), "pixel of the other context");
+        first.Clear(GL_COLOR_BUFFER_BIT);
+        Check.Errors(second);
+        Check.Errors(first, ContextLost);
+    }
+
+    private static void WrongCalls(WebGLDevice device)
+    {
+        WebGLContext gl = device.CreateContext();
+        Check.Throws<InvalidOperationException>(() => gl.TryRestore(out _));
+        gl.Dispose();
+        gl.AllowRestoring();
+        Check.Throws<ObjectDisposedException>(() => gl.TryRestore(out _));
+        gl.Resize(3, 3);
+        gl.Dispose();
+    }
+}

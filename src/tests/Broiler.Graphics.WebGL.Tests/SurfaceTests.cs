@@ -1,0 +1,321 @@
+using Broiler.Graphics.Rendering;
+using Broiler.Graphics.Tests.Shared;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using static Broiler.Graphics.WebGL.Tests.Drawing;
+using static Broiler.Native.OpenGLES.GlesConstants;
+
+namespace Broiler.Graphics.WebGL.Tests;
+
+/// <summary>How a picture gets to whoever paints the page, and what the drawing buffer has then (roadmap M3-10).</summary>
+internal static class SurfaceTests
+{
+    public static void Register(List<(string Name, Action Body)> tests)
+    {
+        WebGLDevices.Add(tests, "surface: a picture, the top row first", TopRowFirst);
+        WebGLDevices.Add(tests, "surface: a new version for each picture", Versions);
+        WebGLDevices.Add(tests, "surface: the drawing buffer is empty after the picture was shown", EmptyAfterwards);
+        WebGLDevices.Add(tests, "surface: or not, if the page wants to keep it", KeptAfterwards);
+        WebGLDevices.Add(tests, "surface: whatever the page has bound and set", WhateverIsBound);
+        WebGLDevices.Add(tests, "surface: smooth edges", SmoothEdges);
+        WebGLDevices.Add(tests, "surface: on another thread", AnotherThread);
+        WebGLDevices.Add(tests, "surface: what alpha means", Alpha);
+        WebGLDevices.Add(tests, "surface: a drawing buffer that is too large", TooLarge);
+        WebGLDevices.Add(tests, "surface: another size, asked for by the page", ByPage);
+        tests.Add(("surface: every one has a number of its own", () => Check.Equal(100, Enumerable.Range(0, 100).Select(_ => ILiveSurface.NewId()).Distinct().Count(), "numbers")));
+    }
+
+    private static void TopRowFirst(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext(3, 2);
+        using (WebGLTurn.Enter())
+            FillCorner(gl);
+
+        ILiveSurface surface = gl.Surface;
+        Check.Equal((3, 2), (surface.PixelWidth, surface.PixelHeight), "size");
+        var picture = new byte[24];
+        Check.That(surface.TryCopyFrame(picture, 12), "a picture");
+        Check.Equal("0 0 0 0 0 0 0 0 0 0 0 0 255 0 0 255 0 0 0 0 0 0 0 0", string.Join(' ', picture), "picture");
+
+        // The rows of the painter can be longer. What lies behind them stays as it is.
+        picture = [.. Enumerable.Repeat((byte)9, 28)];
+        Check.That(surface.TryCopyFrame(picture, 16), "a picture with gaps");
+        Check.Equal("0 0 0 0 0 0 0 0 0 0 0 0 9 9 9 9 255 0 0 255 0 0 0 0 0 0 0 0", string.Join(' ', picture), "picture with gaps");
+        Check.Throws<ArgumentException>(() => surface.TryCopyFrame(new byte[24], 8));
+        Check.Throws<ArgumentException>(() => surface.TryCopyFrame(new byte[24], 13));
+        Check.Throws<ArgumentException>(() => surface.TryCopyFrame(new byte[27], 16));
+        Check.That(!WebGLTurn.IsOpen, "no turn that is left open");
+    }
+
+    /// <summary>One red pixel at the bottom left.</summary>
+    private static void FillCorner(WebGLContext gl)
+    {
+        gl.Enable(GL_SCISSOR_TEST);
+        gl.Scissor(0, 0, 1, 1);
+        gl.ClearColor(1, 0, 0, 1);
+        gl.Clear(GL_COLOR_BUFFER_BIT);
+        gl.Disable(GL_SCISSOR_TEST);
+    }
+
+    private static void Versions(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext();
+        ILiveSurface surface = gl.Surface;
+        var picture = new byte[256];
+        Check.That(surface == gl.Surface, "one surface");
+        Check.That(surface.TryCopyFrame(picture, 32), "the first picture");
+        long version = surface.ContentVersion;
+        using (WebGLTurn.Enter())
+        {
+            gl.ClearColor(0, 1, 0, 1);
+            gl.Finish();
+            gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+            gl.BindTexture(GL_TEXTURE_2D, gl.CreateTexture());
+            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+            gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, (WebGLTexture)gl.GetParameter(GL_TEXTURE_BINDING_2D).AsObject, 0);
+            gl.Clear(GL_COLOR_BUFFER_BIT);
+            gl.Clear(1);
+            Check.Equal(version, surface.ContentVersion, "version without anything to see");
+            gl.BindFramebuffer(GL_FRAMEBUFFER, null);
+            gl.Clear(GL_COLOR_BUFFER_BIT);
+            Check.Equal(version + 1, surface.ContentVersion, "version with a new picture");
+            gl.Clear(GL_COLOR_BUFFER_BIT);
+            Check.Equal(version + 1, surface.ContentVersion, "version before anybody has seen it");
+        }
+
+        surface.TryCopyFrame(picture, 32);
+        surface.TryCopyFrame(picture, 32);
+        Check.Equal(version + 1, surface.ContentVersion, "version after it was shown");
+        gl.Resize(4, 4);
+        Check.Equal(version + 2, surface.ContentVersion, "version after a new size");
+        Check.Equal((4, 4), (surface.PixelWidth, surface.PixelHeight), "size");
+        surface.TryCopyFrame(picture, 16);
+        gl.Dispose();
+        Check.Equal((version + 3, 0, 0), (surface.ContentVersion, surface.PixelWidth, surface.PixelHeight), "version and size without a context");
+        Check.That(!surface.TryCopyFrame(picture, 32), "no picture without a context");
+    }
+
+    private static void EmptyAfterwards(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext(8, 8, new WebGLContextAttributes { Antialias = false, Stencil = true });
+        var picture = new byte[256];
+        using (WebGLTurn.Enter())
+            Draw(gl);
+
+        // It can be painted again as long as the page does not draw.
+        for (int i = 0; i < 2; i++)
+        {
+            Check.That(gl.Surface.TryCopyFrame(picture, 32), "a picture");
+            Check.Equal("255,0,0,255", $"{picture[0]},{picture[1]},{picture[2]},{picture[3]}", "first pixel");
+        }
+
+        using WebGLTurn turn = WebGLTurn.Enter();
+        gl.DrawArrays(GL_TRIANGLES, 0, 0);
+        Check.Equal("0,0,0,0", Pixel(gl, 1, 1), "pixel after the picture was shown");
+
+        // Depth is 1 and stencil 0 again, whatever the page has set.
+        gl.Enable(GL_DEPTH_TEST);
+        gl.Enable(GL_STENCIL_TEST);
+        gl.StencilFunc(GL_EQUAL, 0, 0xFF);
+        gl.DepthRange(0.9f, 0.9f);
+        gl.DrawArrays(GL_TRIANGLES, 0, 3);
+        Check.Equal("255,0,0,255", Pixel(gl, 1, 1), "pixel at depth 0.9 and stencil 0");
+        Check.Errors(gl);
+    }
+
+    /// <summary>Red everywhere, depth 0.5 and stencil 1</summary>
+    private static void Draw(WebGLContext gl)
+    {
+        SetColor(gl, Prepare(gl), 1, 0, 0);
+        gl.ClearDepth(0.5f);
+        gl.ClearStencil(1);
+        gl.Clear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+        gl.DrawArrays(GL_TRIANGLES, 0, 3);
+        gl.ClearColor(0, 0, 1, 1);
+    }
+
+    private static void KeptAfterwards(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext(8, 8, new WebGLContextAttributes { Antialias = false, PreserveDrawingBuffer = true });
+        using WebGLTurn turn = WebGLTurn.Enter();
+        Draw(gl);
+        Check.That(gl.Surface.TryCopyFrame(new byte[256], 32), "a picture");
+        gl.DrawArrays(GL_TRIANGLES, 0, 0);
+        Check.Equal("255,0,0,255", Pixel(gl, 1, 1), "pixel after the picture was shown");
+    }
+
+    private static void WhateverIsBound(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext();
+        var picture = new byte[256];
+        using (WebGLTurn.Enter())
+        {
+            gl.GetExtension("WEBGL_draw_buffers");
+            Draw(gl);
+            WebGLTexture texture = gl.CreateTexture();
+            gl.BindTexture(GL_TEXTURE_2D, texture);
+            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+            gl.DrawBuffers([GL_NONE]);
+            gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+            gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+            gl.Enable(GL_SCISSOR_TEST);
+            gl.Scissor(0, 0, 1, 1);
+            gl.ColorMask(false, false, false, false);
+            gl.DepthMask(false);
+            gl.PixelStorei(GL_PACK_ALIGNMENT, 8);
+        }
+
+        Check.That(gl.Surface.TryCopyFrame(picture, 32), "a picture");
+        Check.That(!picture.AsSpan(0, 256).ContainsAnyExcept((byte)255, (byte)0) && picture[252] == 255 && picture[253] == 0, "red everywhere");
+        using WebGLTurn turn = WebGLTurn.Enter();
+        Check.Equal("0,0,0,0", Pixel(gl, 0, 0), "pixel of the page's framebuffer");
+        gl.BindFramebuffer(GL_FRAMEBUFFER, null);
+        gl.DrawArrays(GL_TRIANGLES, 0, 0);
+        Check.Equal("0,0,0,0", Pixel(gl, 7, 7), "pixel of the drawing buffer, which is empty in spite of masks and boxes");
+        Check.Equal((double)GL_NONE, gl.GetParameter(GL_DRAW_BUFFER0).AsNumber, "the draw buffer of the page");
+        gl.DrawArrays(GL_TRIANGLES, 0, 3);
+        Check.Equal("0,0,0,0", Pixel(gl, 0, 0), "pixel that the page does not draw");
+        Check.Errors(gl);
+    }
+
+    private static void SmoothEdges(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext(8, 8, new WebGLContextAttributes());
+        Check.That(gl.Attributes.Antialias, "smooth edges by default");
+        var picture = new byte[256];
+        using (WebGLTurn.Enter())
+        {
+            SetColor(gl, Prepare(gl), 1, 1, 1);
+            Supply(gl, 0, [-1, -1, 1, -1, -1, 1]);
+            gl.DrawArrays(GL_TRIANGLES, 0, 3);
+        }
+
+        Check.That(gl.Surface.TryCopyFrame(picture, 32), "a picture");
+        Check.Equal(255, picture[28 * 8], "pixel at the bottom left");
+        Check.That(Enumerable.Range(0, 64).Count(i => picture[i * 4] is > 0 and < 255) >= 7, "seven pixels or more that are covered in part");
+        gl.CopyDrawingBuffer();
+        gl.Resize(5, 7);
+        Check.That(gl.Surface.TryCopyFrame(picture, 32) && !picture.AsSpan(0, 20).ContainsAnyExcept((byte)0), "an empty picture of another size");
+    }
+
+    private static void AnotherThread(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext();
+        using var hasDrawn = new ManualResetEventSlim();
+        using var canEnd = new ManualResetEventSlim();
+        var script = new Thread(() =>
+        {
+            using WebGLTurn turn = WebGLTurn.Enter();
+            gl.ClearColor(1, 1, 1, 1);
+            gl.Clear(GL_COLOR_BUFFER_BIT);
+            hasDrawn.Set();
+            canEnd.Wait();
+        });
+        script.Start();
+        hasDrawn.Wait();
+        var picture = new byte[256];
+        bool isReady = gl.Surface.TryCopyFrame(picture, 32);
+        canEnd.Set();
+        script.Join();
+        Check.That(!isReady && picture[0] == 0, "no picture while the script is still drawing");
+        Check.That(gl.Surface.TryCopyFrame(picture, 32) && picture[0] == 255, "a picture afterwards");
+    }
+
+    private static void Alpha(WebGLDevice device)
+    {
+        foreach ((WebGLContextAttributes attributes, BSurfaceAlpha expected, string pixel) in new[]
+        {
+            (new WebGLContextAttributes { Antialias = false }, BSurfaceAlpha.Premultiplied, "102 51 0 102"),
+            (new WebGLContextAttributes { Antialias = false, PremultipliedAlpha = false }, BSurfaceAlpha.Straight, "102 51 0 102"),
+            (new WebGLContextAttributes { Antialias = false, Alpha = false }, BSurfaceAlpha.Opaque, "102 51 0 255"),
+            (new WebGLContextAttributes { Antialias = false, Alpha = false, PremultipliedAlpha = false }, BSurfaceAlpha.Opaque, "102 51 0 255"),
+        })
+        {
+            using WebGLContext gl = device.CreateContext(1, 1, attributes);
+            using (WebGLTurn.Enter())
+            {
+                gl.ClearColor(0.4f, 0.2f, 0, 0.4f);
+                gl.Clear(GL_COLOR_BUFFER_BIT);
+            }
+
+            var picture = new byte[4];
+            gl.Surface.TryCopyFrame(picture, 4);
+            Check.Equal((expected, pixel), (gl.Surface.Alpha, string.Join(' ', picture)), $"alpha for {attributes}");
+        }
+    }
+
+    /// <summary>What a driver cannot give becomes smaller, until it can (WebGL 1.0, 2.2).</summary>
+    private static void TooLarge(WebGLDevice real)
+    {
+        StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device);
+        using (device)
+        {
+            driver.MostPixels = 10_000;
+            using WebGLContext gl = device.CreateContext(300, 200);
+            Check.Equal((75, 50), (gl.DrawingBufferWidth, gl.DrawingBufferHeight), "a quarter of the size");
+            using (WebGLTurn.Enter())
+            {
+                Check.Equal("0 0 75 50", string.Join(' ', gl.GetParameter(GL_VIEWPORT).AsIntegers), "viewport");
+                Draw(gl);
+                Check.Equal("255,0,0,255", Pixel(gl, 74, 49), "last pixel");
+                Check.Errors(gl);
+            }
+
+            gl.Resize(100, 100);
+            Check.Equal((100, 100), (gl.DrawingBufferWidth, gl.DrawingBufferHeight), "a size that fits");
+        }
+    }
+
+    /// <summary>A page that asks with drawingBufferStorage gets an error instead (2.2).</summary>
+    private static void ByPage(WebGLDevice real)
+    {
+        StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device, new WebGLDeviceOptions { ShaderTrust = WebGLShaderTrust.HostAuthored, MaxBytesPerContext = 200_000 });
+        using (device)
+        using (WebGLContext gl = device.CreateContext(20, 10))
+        {
+            using (WebGLTurn.Enter())
+            {
+                Draw(gl);
+                gl.DrawingBufferStorage(GL_RGBA8, 200, 200);
+                Check.Errors(gl, GL_OUT_OF_MEMORY);
+                Check.Equal((20, 10, "255,0,0,255"), (gl.DrawingBufferWidth, gl.DrawingBufferHeight, Pixel(gl, 19, 9)), "size and pixel if the budget is too small");
+
+                // The driver has given up the old memory before it can say that there is no new one.
+                driver.MostPixels = 1000;
+                gl.DrawingBufferStorage(GL_RGBA8, 100, 100);
+                Check.Errors(gl, GL_OUT_OF_MEMORY);
+                Check.Equal((20, 10, "0,0,0,0"), (gl.DrawingBufferWidth, gl.DrawingBufferHeight, Pixel(gl, 19, 9)), "size and pixel if the driver has no memory");
+                Check.Equal(20 * 10 * 8, gl.BytesInUse - 24, "memory, without that of the triangle");
+                driver.MostPixels = long.MaxValue;
+                gl.DrawingBufferStorage(GL_RGBA8, 30, 40);
+                Check.Errors(gl);
+                Check.Equal((30, 40), (gl.DrawingBufferWidth, gl.DrawingBufferHeight), "the size of the page");
+            }
+
+            // The canvas still has its size. Only another one changes the drawing buffer, or a new life.
+            gl.Resize(20, 10);
+            Check.Equal((30, 40), (gl.DrawingBufferWidth, gl.DrawingBufferHeight), "size after the canvas got the size that it has");
+            using (WebGLTurn.Enter())
+            {
+                gl.GetExtension("WEBGL_lose_context");
+                gl.LoseContext();
+            }
+
+            Check.That(gl.TryRestore(out string diagnostic), diagnostic);
+            Check.Equal((20, 10), (gl.DrawingBufferWidth, gl.DrawingBufferHeight), "size after a loss");
+
+            // If there is not even memory for the old size, nothing can go on.
+            driver.MostPixels = 1;
+            using (WebGLTurn.Enter())
+            {
+                gl.DrawingBufferStorage(GL_RGBA8, 2, 2);
+                Check.That(gl.IsContextLost, "a lost context");
+                Check.Errors(gl, 0x9242);
+            }
+        }
+
+        Check.Equal(0, driver.Contexts, "contexts in the end");
+    }
+}

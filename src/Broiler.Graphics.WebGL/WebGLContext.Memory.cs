@@ -19,25 +19,10 @@ public sealed partial class WebGLContext
     /// </summary>
     private bool TryCharge(WebGLObject value, long bytes, string operation)
     {
-        long more = bytes - value.Charge;
-        if (more <= 0)
+        if (!TryTakeOrCleanUp(bytes - value.Charge))
         {
-            Return(-more);
-            value.Charge = bytes;
-            return true;
-        }
-
-        if (!TryTake(more))
-        {
-            // What the page has forgotten keeps its memory until the garbage collector finds it.
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            DeleteAbandoned();
-            if (!TryTake(more))
-            {
-                Fail(Broiler.Native.OpenGLES.GlesConstants.GL_OUT_OF_MEMORY, operation, "The page has used up its memory.");
-                return false;
-            }
+            Fail(Broiler.Native.OpenGLES.GlesConstants.GL_OUT_OF_MEMORY, operation, "The page has used up its memory.");
+            return false;
         }
 
         value.Charge = bytes;
@@ -53,8 +38,30 @@ public sealed partial class WebGLContext
 
     private void Refund(WebGLObject value) => Refund(value, value.Charge);
 
+    /// <summary>
+    /// What the page has forgotten keeps its memory until the garbage collector finds it. This looks for it if
+    /// there is not enough memory left otherwise.
+    /// </summary>
+    private bool TryTakeOrCleanUp(long bytes)
+    {
+        if (TryTake(bytes))
+            return true;
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        DeleteAbandoned();
+        return TryTake(bytes);
+    }
+
+    /// <summary>Takes memory out of both budgets. Less than nothing gives some back, which always works.</summary>
     private bool TryTake(long bytes)
     {
+        if (bytes <= 0)
+        {
+            Return(-bytes);
+            return true;
+        }
+
         if (bytes > _device.MaxBytesPerContext - _bytesInUse || !_budget.TryTake(bytes))
             return false;
 

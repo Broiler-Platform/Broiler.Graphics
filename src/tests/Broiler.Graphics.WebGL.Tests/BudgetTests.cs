@@ -1,0 +1,345 @@
+using Broiler.Graphics.Tests.Shared;
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using static Broiler.Graphics.WebGL.Tests.Drawing;
+using static Broiler.Native.OpenGLES.GlesConstants;
+
+namespace Broiler.Graphics.WebGL.Tests;
+
+/// <summary>How much memory and how many contexts a page can have (roadmap M3-13).</summary>
+internal static class BudgetTests
+{
+    private const int Side = 256;
+    private const long Pixels = Side * Side;
+
+    public static void Register(List<(string Name, Action Body)> tests)
+    {
+        WebGLDevices.Add(tests, "budget: counts what the page has asked for", Counts);
+        WebGLDevices.Add(tests, "budget: too much is an error, and nothing changes", TooMuch);
+        WebGLDevices.Add(tests, "budget: a framebuffer keeps the memory of what is deleted", Held);
+        WebGLDevices.Add(tests, "budget: what is forgotten makes room", MakesRoom);
+        WebGLDevices.Add(tests, "budget: contexts share it", Shared);
+        WebGLDevices.Add(tests, "budget: a drawing buffer becomes smaller", SmallerDrawingBuffer);
+        WebGLDevices.Add(tests, "budget: too many contexts", TooManyContexts);
+        WebGLDevices.Add(tests, "budget: a context in use on another thread stays", InUseElsewhere);
+        tests.Add(("budget: only sensible numbers", () =>
+        {
+            Check.Throws<ArgumentOutOfRangeException>(() => new WebGLBudget(0, 1));
+            Check.Throws<ArgumentOutOfRangeException>(() => new WebGLBudget(1, 0));
+        }));
+    }
+
+    private static void Counts(WebGLDevice device)
+    {
+        // 8 x 8 pixels with four bytes for the colour and four for the depth
+        using WebGLContext gl = device.CreateContext();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        Check.Equal(8 * 8 * 8, gl.BytesInUse, "memory of the drawing buffer");
+        long before = gl.BytesInUse;
+
+        WebGLBuffer buffer = gl.CreateBuffer();
+        gl.BindBuffer(GL_ARRAY_BUFFER, buffer);
+        gl.BufferData(GL_ARRAY_BUFFER, 1000, GL_STATIC_DRAW);
+        Expect(1000, "a buffer");
+        gl.BufferData(GL_ARRAY_BUFFER, new byte[300], GL_STATIC_DRAW);
+        Expect(300, "a smaller one in its place");
+        gl.BufferSubData(GL_ARRAY_BUFFER, 0, new byte[300]);
+        gl.DeleteBuffer(buffer);
+        Expect(0, "no buffer");
+
+        WebGLTexture texture = gl.CreateTexture();
+        gl.BindTexture(GL_TEXTURE_2D, texture);
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, Side, Side, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+        Expect(Pixels * 4, "a texture");
+        gl.GenerateMipmap(GL_TEXTURE_2D);
+        Expect(((Pixels * 4) - 1) / 3 * 4, "with its smaller versions");
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, Side, Side, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE);
+        Expect(Pixels + ((Pixels - 1) / 3 * 4), "with less on the first level");
+        gl.CopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 0, 0, 10, 10, 0);
+        Expect(300 + ((Pixels - 1) / 3 * 4), "a copy");
+        gl.DeleteTexture(texture);
+        Expect(0, "no texture");
+
+        WebGLTexture cube = gl.CreateTexture();
+        gl.BindTexture(GL_TEXTURE_CUBE_MAP, cube);
+        for (uint side = 0; side < 6; side++)
+            gl.TexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + side, 0, GL_RGB, 2, 2, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5);
+        gl.GenerateMipmap(GL_TEXTURE_CUBE_MAP);
+        Expect(6 * (4 + 1) * 2, "a cube with its smaller versions");
+        gl.GetExtension("WEBGL_compressed_texture_s3tc");
+        gl.BindTexture(GL_TEXTURE_2D, gl.CreateTexture());
+        gl.CompressedTexImage2D(GL_TEXTURE_2D, 0, 0x83F3, 8, 4, 0, new byte[32]);
+        Expect((6 * (4 + 1) * 2) + 32, "a compressed texture");
+
+        WebGLRenderbuffer renderbuffer = gl.CreateRenderbuffer();
+        gl.BindRenderbuffer(GL_RENDERBUFFER, renderbuffer);
+        gl.RenderbufferStorage(GL_RENDERBUFFER, GL_RGBA4, 10, 10);
+        gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_STENCIL, 10, 10);
+        Expect((6 * (4 + 1) * 2) + 32 + 400, "a renderbuffer");
+        gl.DeleteRenderbuffer(renderbuffer);
+        Expect((6 * (4 + 1) * 2) + 32, "no renderbuffer");
+        Check.Errors(gl);
+
+        void Expect(long bytes, string what) => Check.Equal(before + bytes, gl.BytesInUse, $"memory for {what}");
+    }
+
+    private static void TooMuch(WebGLDevice real)
+    {
+        StandInDriver.Before(real, out WebGLDevice device, new WebGLDeviceOptions { ShaderTrust = WebGLShaderTrust.HostAuthored, MaxBytesPerContext = 300_000 });
+        using (device)
+        using (WebGLContext gl = device.CreateContext())
+        {
+            using WebGLTurn turn = WebGLTurn.Enter();
+            var messages = new List<string>();
+            gl.ErrorRecorded += messages.Add;
+            gl.BindBuffer(GL_ARRAY_BUFFER, gl.CreateBuffer());
+            gl.BufferData(GL_ARRAY_BUFFER, 100, GL_DYNAMIC_DRAW);
+            gl.BufferData(GL_ARRAY_BUFFER, 1_000_000, GL_STATIC_DRAW);
+            Check.Errors(gl, GL_OUT_OF_MEMORY);
+            Check.Equal("OUT_OF_MEMORY: bufferData: The page has used up its memory.", string.Join(" | ", messages), "messages");
+            gl.BufferData(GL_ARRAY_BUFFER, new byte[1_000_000], GL_STATIC_DRAW);
+            Check.Errors(gl, GL_OUT_OF_MEMORY);
+            Check.Equal((100d, (double)GL_DYNAMIC_DRAW), (gl.GetBufferParameter(GL_ARRAY_BUFFER, GL_BUFFER_SIZE).AsNumber, gl.GetBufferParameter(GL_ARRAY_BUFFER, GL_BUFFER_USAGE).AsNumber), "size and usage of the buffer");
+
+            // 512 x 256 pixels would fit. With the smaller versions it is too much.
+            gl.BindTexture(GL_TEXTURE_2D, gl.CreateTexture());
+            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, [0, 0, 255, 255]);
+            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 512, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+            Check.Errors(gl, GL_OUT_OF_MEMORY);
+            gl.CopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 0, 0, 512, 512, 0);
+            Check.Errors(gl, GL_OUT_OF_MEMORY);
+            gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+            gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, (WebGLTexture)gl.GetParameter(GL_TEXTURE_BINDING_2D).AsObject, 0);
+            Check.Equal("0,0,255,255", Pixel(gl, 0, 0), "texel of the old image");
+            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 256, 256, 0, GL_RGB, GL_UNSIGNED_BYTE);
+            Check.Errors(gl);
+            gl.GenerateMipmap(GL_TEXTURE_2D);
+            Check.Errors(gl);
+            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 256, 256, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+            Check.Errors(gl, GL_OUT_OF_MEMORY);
+
+            gl.BindRenderbuffer(GL_RENDERBUFFER, gl.CreateRenderbuffer());
+            gl.RenderbufferStorage(GL_RENDERBUFFER, GL_RGBA4, 5, 5);
+            gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_STENCIL, 512, 512);
+            Check.Errors(gl, GL_OUT_OF_MEMORY);
+            Check.Equal((5d, (double)GL_RGBA4), (gl.GetRenderbufferParameter(GL_RENDERBUFFER, GL_RENDERBUFFER_WIDTH).AsNumber, gl.GetRenderbufferParameter(GL_RENDERBUFFER, GL_RENDERBUFFER_INTERNAL_FORMAT).AsNumber), "the old renderbuffer");
+        }
+    }
+
+    private static void Held(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext();
+        long before, held;
+        using (WebGLTurn.Enter())
+        {
+            gl.Finish();
+            before = gl.BytesInUse;
+            WebGLFramebuffer first = gl.CreateFramebuffer(), second = gl.CreateFramebuffer();
+            WebGLTexture texture = Attach(gl, first);
+            held = gl.BytesInUse - before;
+            Check.Equal(64 * 64 * 4, held, "memory of a texture");
+            gl.BindFramebuffer(GL_FRAMEBUFFER, second);
+            gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+            gl.BindFramebuffer(GL_FRAMEBUFFER, null);
+            gl.DeleteTexture(texture);
+            Check.Equal(before + held, gl.BytesInUse, "memory while two framebuffers have it");
+            gl.DeleteFramebuffer(first);
+            Check.Equal(before + held, gl.BytesInUse, "memory while one has it");
+            gl.BindFramebuffer(GL_FRAMEBUFFER, second);
+            gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, null, 0);
+            Check.Equal(before, gl.BytesInUse, "memory when none has it");
+            gl.BindFramebuffer(GL_FRAMEBUFFER, null);
+            ForgetFramebuffer(gl);
+            Check.Equal(before + held, gl.BytesInUse, "memory of a texture that only a forgotten framebuffer has");
+        }
+
+        ObjectTests.CollectGarbage();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        gl.Finish();
+        Check.Equal(before, gl.BytesInUse, "memory in the end");
+        Check.Errors(gl);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ForgetFramebuffer(WebGLContext gl)
+    {
+        WebGLTexture texture = Attach(gl, gl.CreateFramebuffer());
+        gl.BindFramebuffer(GL_FRAMEBUFFER, null);
+        gl.DeleteTexture(texture);
+    }
+
+    private static WebGLTexture Attach(WebGLContext gl, WebGLFramebuffer framebuffer)
+    {
+        WebGLTexture texture = gl.CreateTexture();
+        gl.BindTexture(GL_TEXTURE_2D, texture);
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+        return texture;
+    }
+
+    /// <summary>Pages rarely delete anything. Without a look at the garbage, they would run out of memory soon.</summary>
+    private static void MakesRoom(WebGLDevice real)
+    {
+        StandInDriver.Before(real, out WebGLDevice device, new WebGLDeviceOptions { ShaderTrust = WebGLShaderTrust.HostAuthored, MaxBytesPerContext = 1_000_000 });
+        using (device)
+        using (WebGLContext gl = device.CreateContext())
+        {
+            using WebGLTurn turn = WebGLTurn.Enter();
+            for (int i = 0; i < 20; i++)
+                ForgetTexture(gl);
+            Check.Errors(gl);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ForgetTexture(WebGLContext gl)
+    {
+        gl.BindTexture(GL_TEXTURE_2D, gl.CreateTexture());
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, Side, Side, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+    }
+
+    private static void Shared(WebGLDevice device)
+    {
+        var budget = new WebGLBudget(maxBytes: 400_000, maxContexts: 5);
+        Check.That(device.TryCreateContext(new WebGLContextAttributes(), 8, 8, out WebGLContext? first, out string diagnostic, budget), diagnostic);
+        Check.That(device.TryCreateContext(new WebGLContextAttributes(), 8, 8, out WebGLContext? second, out diagnostic, budget), diagnostic);
+        using (first)
+        using (second)
+        {
+            long before = budget.BytesInUse;
+            Check.Equal(first!.BytesInUse + second!.BytesInUse, before, "memory in the budget");
+            using WebGLTurn turn = WebGLTurn.Enter();
+            ForgetTexture(first);
+            Check.Errors(first);
+            ForgetTexture(second);
+            Check.Errors(second, GL_OUT_OF_MEMORY);
+            Check.Equal(before + (Pixels * 4), budget.BytesInUse, "memory with the texture of the first");
+            first.Dispose();
+            ForgetTexture(second);
+            Check.Errors(second);
+        }
+
+        Check.Equal(0, budget.BytesInUse, "memory in the end");
+    }
+
+    private static void SmallerDrawingBuffer(WebGLDevice device)
+    {
+        var budget = new WebGLBudget(maxBytes: 100_000, maxContexts: 1);
+        Check.That(device.TryCreateContext(new WebGLContextAttributes { Antialias = false }, 400, 100, out WebGLContext? gl, out string diagnostic, budget), diagnostic);
+        using (gl)
+        {
+            Check.Equal((200, 50), (gl!.DrawingBufferWidth, gl.DrawingBufferHeight), "half the size");
+            gl.Resize(100, 100);
+            Check.Equal((100, 100), (gl.DrawingBufferWidth, gl.DrawingBufferHeight), "a size that fits");
+            Check.Equal(80_000, budget.BytesInUse, "memory");
+            gl.Resize(1000, 1000);
+            Check.Equal((62, 62), (gl.DrawingBufferWidth, gl.DrawingBufferHeight), "a sixteenth of the size");
+        }
+
+        Check.Equal(0, budget.BytesInUse, "memory in the end");
+
+        // What the page has forgotten does not make the picture smaller.
+        budget = new WebGLBudget(maxBytes: 300_000, maxContexts: 1);
+        Check.That(device.TryCreateContext(new WebGLContextAttributes { Antialias = false }, 8, 8, out gl, out diagnostic, budget), diagnostic);
+        using (gl)
+        {
+            using (WebGLTurn.Enter())
+            {
+                ForgetTexture(gl!);
+                gl!.BindTexture(GL_TEXTURE_2D, null);
+                gl.DrawingBufferStorage(GL_RGBA8, 150, 150);
+                Check.Errors(gl);
+                ForgetTexture(gl);
+                Check.Errors(gl, GL_OUT_OF_MEMORY);
+            }
+
+            gl.Resize(190, 190);
+            Check.Equal((190, 190), (gl.DrawingBufferWidth, gl.DrawingBufferHeight), "the whole size");
+        }
+
+        budget = new WebGLBudget(maxBytes: 4, maxContexts: 1);
+        Check.That(!device.TryCreateContext(new WebGLContextAttributes(), 10, 20, out _, out diagnostic, budget), "no context");
+        Check.Equal("The budget does not allow a drawing buffer of 10x20 pixels.", diagnostic, "diagnostic");
+        Check.Equal(0, budget.BytesInUse, "memory of no context");
+    }
+
+    private static void TooManyContexts(WebGLDevice device)
+    {
+        var budget = new WebGLBudget(maxBytes: long.MaxValue, maxContexts: 2);
+        var lost = new List<string>();
+        WebGLContext first = Create("first"), second = Create("second");
+        try
+        {
+            using (WebGLTurn.Enter())
+                first.Finish();
+            WebGLContext third = Create("third");
+            try
+            {
+                Check.Equal("second", string.Join(", ", lost), "contexts that are lost");
+                Check.That(second.IsContextLost && !first.IsContextLost && !third.IsContextLost, "only the one that was not used for the longest time");
+                using (WebGLTurn.Enter())
+                    Check.Errors(second, 0x9242);
+
+                // It can come back, and then another one has to go.
+                Check.That(second.TryRestore(out string diagnostic), diagnostic);
+                Check.Equal("second, first", string.Join(", ", lost), "contexts that are lost");
+            }
+            finally
+            {
+                third.Dispose();
+            }
+        }
+        finally
+        {
+            first.Dispose();
+            second.Dispose();
+        }
+
+        WebGLContext Create(string name)
+        {
+            Check.That(device.TryCreateContext(new WebGLContextAttributes(), 8, 8, out WebGLContext? gl, out string diagnostic, budget), diagnostic);
+            gl!.Lost += () => lost.Add(name);
+            return gl;
+        }
+    }
+
+    private static void InUseElsewhere(WebGLDevice device)
+    {
+        var budget = new WebGLBudget(maxBytes: long.MaxValue, maxContexts: 1);
+        Check.That(device.TryCreateContext(new WebGLContextAttributes(), 8, 8, out WebGLContext? first, out string diagnostic, budget), diagnostic);
+        using var isUsing = new ManualResetEventSlim();
+        using var isDone = new ManualResetEventSlim();
+        Exception? failure = null;
+        var script = new Thread(() =>
+        {
+            try
+            {
+                using WebGLTurn turn = WebGLTurn.Enter();
+                first!.ClearColor(0, 1, 0, 1);
+                first.Clear(GL_COLOR_BUFFER_BIT);
+                isUsing.Set();
+                isDone.Wait();
+                Check.Equal("0,255,0,255", Pixel(first, 1, 1), "pixel of the context in use");
+            }
+            catch (Exception exception)
+            {
+                failure = exception;
+                isUsing.Set();
+            }
+        });
+        script.Start();
+        isUsing.Wait();
+        bool isCreated = device.TryCreateContext(new WebGLContextAttributes(), 8, 8, out WebGLContext? second, out diagnostic, budget);
+        isDone.Set();
+        script.Join();
+        using (first)
+        using (second)
+        {
+            Check.That(failure is null, $"no failure, and not {failure}");
+            Check.That(isCreated && !first!.IsContextLost && !second!.IsContextLost, "two contexts for a while");
+        }
+    }
+}

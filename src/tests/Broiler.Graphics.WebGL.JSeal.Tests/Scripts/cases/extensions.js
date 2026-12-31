@@ -79,6 +79,18 @@ Object.assign(cases, {
     gl.drawArrays(T, 0, 3);
     return result.concat(error(gl));
   },
+  "ANGLE_instanced_arrays: a framebuffer that is not complete": function (gl) {
+    var ext = gl.getExtension("ANGLE_instanced_arrays"), T = gl.TRIANGLES, B = gl.UNSIGNED_BYTE, result;
+    ready(gl);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint8Array([0, 1, 2]), gl.STATIC_DRAW);
+    framebuffer(gl);
+    result = each(gl, "drawElements", { good: [T, 3, B, 0], nothing: [T, 0, B, 0], type: [T, 3, 0, 0], "too many": [T, 4, B, 0], mode: [9, 3, B, 0] });
+    [["drawArraysInstancedANGLE", [T, 0, 3, 1], [T, 0, 3, 0], [T, 0, 3, -1], [T, 0, 4, 1]], ["drawElementsInstancedANGLE", [T, 3, B, 0, 1], [T, 3, B, 0, 0], [T, 3, B, 0, -1], [T, 4, B, 0, 1]]].forEach(function (calls) {
+      calls.slice(1).forEach(function (list) { ext[calls[0]].apply(ext, list); result.push(calls[0] + " " + list.join() + ": " + error(gl)); });
+    });
+    return result;
+  },
   "EXT_blend_minmax: the smaller and the greater": function (gl) {
     var ext = gl.getExtension("EXT_blend_minmax"), it = ready(gl), at = gl.getUniformLocation(it, "colour");
     gl.uniform4f(at, 0.2, 0.8, 0.4, 0.6);

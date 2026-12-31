@@ -35,6 +35,7 @@
     <EmbeddedResource Include="Scripts\interface.json" LogicalName="interface.json" />
     <EmbeddedResource Include="Scripts\triangle.png" LogicalName="triangle.png" />
     <EmbeddedResource Include="..\..\demos\Broiler.Graphics.WebGL.Demo\triangle.js" LogicalName="triangle.js" />
+    <EmbeddedResource Include="..\..\..\docs\webgl\operations.md" LogicalName="operations.md" />
   </ItemGroup>
 
 </Project>

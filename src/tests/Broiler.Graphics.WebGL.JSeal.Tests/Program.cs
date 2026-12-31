@@ -26,6 +26,7 @@ internal static class Program
         InterfaceTests.Register(tests);
         MemoryTests.Register(tests);
         OperationTests.Register(tests);
+        TableTests.Register(tests);
         PictureTests.Register(tests);
 
         // Tests whose names have one of these words, if there are any. Parts can then run at the same time.

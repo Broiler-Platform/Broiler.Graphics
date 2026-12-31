@@ -1,0 +1,364 @@
+using Broiler.Graphics.Tests.Shared;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.InteropServices;
+using static Broiler.Graphics.WebGL.Tests.Drawing;
+using static Broiler.Native.OpenGLES.GlesConstants;
+
+namespace Broiler.Graphics.WebGL.Tests;
+
+/// <summary>Sizes at their limits, and what the layer does with texels itself (roadmap M3-6).</summary>
+internal static class TextureTests
+{
+    public static void Register(List<(string Name, Action Body)> tests)
+    {
+        tests.Add(("texture: sizes never wrap around", Sizes));
+        tests.Add(("texture: every texel of two bytes comes back as it was", Packing));
+        tests.Add(("texture: colours that are multiplied with alpha", Premultiplying));
+        tests.Add(("texture: rows that are turned", Flipping));
+        tests.Add(("texture: pixels become texels of every format", Converting));
+        WebGLDevices.Add(tests, "texture: the driver has every format", EveryFormat);
+        WebGLDevices.Add(tests, "texture: a large image is copied in parts", LargeUpload);
+        WebGLDevices.Add(tests, "texture: the largest images are refused or fit", LargestImages);
+        WebGLDevices.Add(tests, "texture: no memory for one", NoMemory);
+        WebGLDevices.Add(tests, "texture: new ones hold nothing of others", NothingOfOthers);
+    }
+
+    private static void Sizes()
+    {
+        const int Most = int.MaxValue;
+        Check.Equal(4L * Most * 16, TexelRows.Of(Most, 4, 16, 1).ByteLength, "bytes of four very long rows");
+        Check.Equal((Most - 1L) * 8 + 3, TexelRows.Of(1, Most, 3, 8).ByteLength, "bytes of very many short rows");
+        Check.Equal(0, TexelRows.Of(0, Most, 16, 8).ByteLength, "bytes of rows without texels");
+        Check.Equal(0, TexelRows.Of(Most, 0, 16, 8).ByteLength, "bytes of no rows");
+        Check.Equal((9L, 16L, 25L), (TexelRows.Of(3, 2, 3, 8).RowLength, TexelRows.Of(3, 2, 3, 8).Stride, TexelRows.Of(3, 2, 3, 8).ByteLength), "rows with a gap");
+
+        TextureFormat rgba = TextureFormat.Find(GL_RGBA, GL_FLOAT, WebGLExtensions.TextureFloat)!, dxt = TextureFormat.Find(0x83F3, 0, WebGLExtensions.CompressedTextureS3tc)!;
+
+        // Sides are compared with the limits of the driver first. No driver has a million.
+        const int Side = 1 << 20;
+        Check.Equal(16L * Side * Side, rgba.SizeOf(Side, Side), "bytes of a larger image than any driver takes");
+        Check.Equal(1L * Side * Side, dxt.SizeOf(Side, Side), "bytes of a larger compressed image than any driver takes");
+        Check.Equal((0L, 16L, 16L, 32L, 64L), (dxt.SizeOf(0, 4), dxt.SizeOf(1, 1), dxt.SizeOf(4, 4), dxt.SizeOf(5, 4), dxt.SizeOf(8, 5)), "bytes of small compressed images");
+
+        // The texel size that a page's array is measured with is the one of the format, if there is such a format.
+        foreach (TextureFormat format in TextureFormat.All.Where(format => !format.IsCompressed))
+            Check.Equal(format.ByteLength, TextureFormat.SizeOf(format.Format, format.Type), $"bytes of a texel with format 0x{format.Format:X} and type 0x{format.Type:X}");
+    }
+
+    /// <summary>A driver hands out the pixels of a small format as whole bytes, rounded to the closest one.</summary>
+    private static void Packing()
+    {
+        var values = new ushort[65536];
+        var rgba = new byte[65536 * 4];
+        foreach (uint type in new[] { GL_UNSIGNED_SHORT_5_6_5, GL_UNSIGNED_SHORT_4_4_4_4, GL_UNSIGNED_SHORT_5_5_5_1 })
+        {
+            for (int value = 0; value < 65536; value++)
+            {
+                (int red, int green, int blue, int alpha) = Unpack(type, value);
+                (rgba[value * 4], rgba[(value * 4) + 1], rgba[(value * 4) + 2], rgba[(value * 4) + 3]) = ((byte)red, (byte)green, (byte)blue, (byte)alpha);
+            }
+
+            Texels.Pack(rgba, type, values);
+            for (int value = 0; value < 65536; value++)
+                Check.Equal((ushort)value, values[value], $"value with type 0x{type:X}");
+        }
+    }
+
+    private static (int Red, int Green, int Blue, int Alpha) Unpack(uint type, int value)
+    {
+        return type switch
+        {
+            GL_UNSIGNED_SHORT_5_6_5 => (Widen(value >> 11, 31), Widen((value >> 5) & 63, 63), Widen(value & 31, 31), 255),
+            GL_UNSIGNED_SHORT_4_4_4_4 => (Widen(value >> 12, 15), Widen((value >> 8) & 15, 15), Widen((value >> 4) & 15, 15), Widen(value & 15, 15)),
+            _ => (Widen(value >> 11, 31), Widen((value >> 6) & 31, 31), Widen((value >> 1) & 31, 31), (value & 1) * 255),
+        };
+
+        static int Widen(int value, int greatest) => (int)Math.Round(value * 255.0 / greatest, MidpointRounding.AwayFromZero);
+    }
+
+    private static void Premultiplying()
+    {
+        // Every colour with every alpha
+        TextureFormat bytes = TextureFormat.Find(GL_RGBA, GL_UNSIGNED_BYTE, default)!, pairs = TextureFormat.Find(GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, default)!;
+        var texels = new byte[65536 * 4];
+        var two = new byte[65536 * 2];
+        for (int i = 0; i < 65536; i++)
+        {
+            (texels[i * 4], texels[(i * 4) + 1], texels[(i * 4) + 2], texels[(i * 4) + 3]) = ((byte)i, (byte)(255 - i), 7, (byte)(i >> 8));
+            (two[i * 2], two[(i * 2) + 1]) = ((byte)i, (byte)(i >> 8));
+        }
+
+        Texels.Premultiply(texels, TexelRows.Of(256, 256, 4, 4), bytes);
+        Texels.Premultiply(two, TexelRows.Of(256, 256, 2, 4), pairs);
+        for (int i = 0; i < 65536; i++)
+        {
+            int colour = i & 255, alpha = i >> 8;
+            Check.Equal((colour * alpha / 255, (255 - colour) * alpha / 255, 7 * alpha / 255, alpha), (texels[i * 4], texels[(i * 4) + 1], texels[(i * 4) + 2], texels[(i * 4) + 3]), $"{colour} with alpha {alpha}");
+            Check.Equal((colour * alpha / 255, alpha), (two[i * 2], two[(i * 2) + 1]), $"luminance {colour} with alpha {alpha}");
+        }
+
+        // Two bytes for a texel
+        ushort[] small = [0xFFFF, 0xF840, 0xFFF8, 0x1234];
+        Texels.Premultiply(MemoryMarshal.AsBytes(small.AsSpan()), TexelRows.Of(4, 1, 2, 1), TextureFormat.Find(GL_RGBA, GL_UNSIGNED_SHORT_4_4_4_4, default)!);
+        Check.Equal("FFFF 0000 8888 0004", string.Join(' ', small.Select(value => value.ToString("X4"))), "texels of 4 bits");
+        small = [0xFFFF, 0xFFFE, 0x1235, 0x1234];
+        Texels.Premultiply(MemoryMarshal.AsBytes(small.AsSpan()), TexelRows.Of(4, 1, 2, 1), TextureFormat.Find(GL_RGBA, GL_UNSIGNED_SHORT_5_5_5_1, default)!);
+        Check.Equal("FFFF 0000 1235 0000", string.Join(' ', small.Select(value => value.ToString("X4"))), "texels of 5 bits");
+
+        // Floating-point numbers are not cut off.
+        float[] floats = [2, -1, 0.5f, 0.5f];
+        Texels.Premultiply(MemoryMarshal.AsBytes(floats.AsSpan()), TexelRows.Of(1, 1, 16, 1), TextureFormat.Find(GL_RGBA, GL_FLOAT, WebGLExtensions.TextureFloat)!);
+        Check.That(floats is [1, -0.5f, 0.25f, 0.5f], $"the products, and not {string.Join(' ', floats)}");
+        Half[] halves = [(Half)2, (Half)0.5];
+        Texels.Premultiply(MemoryMarshal.AsBytes(halves.AsSpan()), TexelRows.Of(1, 1, 4, 1), TextureFormat.Find(GL_LUMINANCE_ALPHA, TextureFormat.HalfFloatOes, WebGLExtensions.TextureHalfFloat)!);
+        Check.Equal(((Half)1, (Half)0.5), (halves[0], halves[1]), "half luminance and alpha");
+
+        // The gap behind a row is none of its business.
+        byte[] rows = [100, 100, 100, 51, 9, 9, 9, 9, 200, 200, 200, 51];
+        Texels.Premultiply(rows, new TexelRows(4, 8, 2), bytes);
+        Check.Equal("20 20 20 51 9 9 9 9 40 40 40 51", string.Join(' ', rows), "rows with a gap");
+        byte[] straight = [1, 2, 3];
+        Texels.Premultiply(straight, TexelRows.Of(1, 1, 3, 1), TextureFormat.Find(GL_RGB, GL_UNSIGNED_BYTE, default)!);
+        Check.Equal("1 2 3", string.Join(' ', straight), "colours without alpha");
+    }
+
+    private static void Flipping()
+    {
+        byte[] rows = [1, 2, 0, 3, 4, 0, 5, 6];
+        Texels.Flip(rows, new TexelRows(2, 3, 3));
+        Check.Equal("5 6 0 3 4 0 1 2", string.Join(' ', rows), "three rows");
+        rows = [1, 2, 0, 3, 4];
+        Texels.Flip(rows, new TexelRows(2, 3, 2));
+        Check.Equal("3 4 0 1 2", string.Join(' ', rows), "two rows");
+        Texels.Flip(rows, new TexelRows(5, 5, 1));
+        Texels.Flip([], new TexelRows(0, 0, 0));
+        Check.Equal("3 4 0 1 2", string.Join(' ', rows), "one row");
+    }
+
+    private static void Converting()
+    {
+        byte[] rgba = [51, 102, 153, 204, 0, 255, 1, 2];
+        foreach ((uint format, int[] channels) in new[] { (GL_ALPHA, [3]), (GL_LUMINANCE, [0]), (GL_LUMINANCE_ALPHA, [0, 3]), (GL_RGB, [0, 1, 2]), (GL_RGBA, new[] { 0, 1, 2, 3 }) })
+        {
+            byte[] expected = [.. channels.Select(channel => rgba[channel]), .. channels.Select(channel => rgba[4 + channel])];
+            var bytes = new byte[expected.Length];
+            Texels.Convert(rgba, TextureFormat.Find(format, GL_UNSIGNED_BYTE, default)!, bytes);
+            Check.Equal(string.Join(' ', expected), string.Join(' ', bytes), $"bytes for format 0x{format:X}");
+            var floats = new float[expected.Length];
+            Texels.Convert(rgba, TextureFormat.Find(format, GL_FLOAT, WebGLExtensions.TextureFloat)!, MemoryMarshal.AsBytes(floats.AsSpan()));
+            Check.Equal(string.Join(' ', expected.Select(value => value / 255f)), string.Join(' ', floats), $"floats for format 0x{format:X}");
+            var halves = new Half[expected.Length];
+            Texels.Convert(rgba, TextureFormat.Find(format, TextureFormat.HalfFloatOes, WebGLExtensions.TextureHalfFloat)!, MemoryMarshal.AsBytes(halves.AsSpan()));
+            Check.Equal(string.Join(' ', expected.Select(value => (Half)(value / 255f))), string.Join(' ', halves), $"halves for format 0x{format:X}");
+        }
+    }
+
+    /// <summary>
+    /// The table of formats names a storage, a layout and a type for the driver. It has to take each of them, with
+    /// and without texels, and shaders have to get something out of it.
+    /// </summary>
+    private static void EveryFormat(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        foreach (string name in gl.GetSupportedExtensions()!)
+            gl.GetExtension(name);
+        SetUpPainter(gl);
+        WebGLContext.AsksDriverAlways = true;
+        try
+        {
+            foreach (TextureFormat format in TextureFormat.All)
+            {
+                string label = $"format 0x{format.Format:X} and type 0x{format.Type:X}";
+                WebGLTexture texture = gl.CreateTexture();
+                gl.BindTexture(GL_TEXTURE_2D, texture);
+                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, (int)GL_NEAREST);
+                var texels = new byte[format.SizeOf(4, 4)];
+                if (format.IsCompressed)
+                    gl.CompressedTexImage2D(GL_TEXTURE_2D, 0, format.Format, 4, 4, 0, texels);
+                else
+                    gl.TexImage2D(GL_TEXTURE_2D, 0, format.Format, 4, 4, 0, format.Format, format.Type);
+                if (!format.IsCompressed && !format.IsDepth)
+                    gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 4, 4, format.Format, format.Type, texels);
+                Check.Errors(gl);
+                Check.Equal(format.SizeOf(4, 4), texture.Charge, $"memory for {label}");
+                gl.ClearColor(1, 0, 1, 0);
+                gl.Clear(GL_COLOR_BUFFER_BIT);
+                gl.DrawArrays(GL_TRIANGLES, 0, 3);
+
+                // Only alpha tells a black texel from none. Depths start at 1.
+                string expected = format.IsDepth ? "255,255,255,255" : format.Format is GL_LUMINANCE or GL_RGB or 0x83F0 ? "0,0,0,255" : format.Format is 0x83F1 ? "0,0,0,255" : "0,0,0,0";
+                Check.Equal(expected, Pixel(gl, 4, 4), $"pixel with {label}");
+                Check.Errors(gl);
+            }
+        }
+        finally
+        {
+            WebGLContext.AsksDriverAlways = false;
+        }
+    }
+
+    private static void SetUpPainter(WebGLContext gl) =>
+        Prepare(gl, Vertex, "precision mediump float; uniform sampler2D image; void main() { gl_FragColor = texture2D(image, vec2(0.5)); }");
+
+    /// <summary>
+    /// 4,200 x 4,100 texels take 69 MB, which is more than the layer copies at once. The rows have to be in their
+    /// places all the same.
+    /// </summary>
+    private static void LargeUpload(WebGLDevice device)
+    {
+        const int Width = 4200;
+        const int Height = 4100;
+        using WebGLContext gl = device.CreateContext();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        WebGLTexture texture = gl.CreateTexture();
+        gl.BindTexture(GL_TEXTURE_2D, texture);
+        var source = new Rows(Width);
+        foreach (bool isFlipped in new[] { false, true })
+        {
+            source.Copies = 0;
+            gl.PixelStorei(0x9240, isFlipped ? 1 : 0);
+            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, Width, Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, source);
+            Check.Errors(gl);
+            Check.Equal(2, source.Copies, "parts");
+            gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+            gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+            foreach (int row in new[] { 0, 1, 104, 105, 2000, 3994, 3995, 3996, 4098, 4099 })
+            {
+                int from = isFlipped ? Height - 1 - row : row;
+                Check.Equal($"{from & 255},{from >> 8},7,255", Pixel(gl, Width - 1, row), $"last pixel of row {row}, {(isFlipped ? "turned" : "not turned")}");
+            }
+        }
+    }
+
+    /// <summary>Memory that would be too large to keep. Every row says which one it is.</summary>
+    private sealed class Rows(int width) : IWebGLClientMemory
+    {
+        public int Copies { get; set; }
+
+        public WebGLElementType ElementType => WebGLElementType.Uint8;
+
+        public long ByteLength => long.MaxValue;
+
+        public void CopyTo(long offset, Span<byte> destination)
+        {
+            Copies++;
+            Span<uint> texels = MemoryMarshal.Cast<byte, uint>(destination);
+            for (int start = 0; start < texels.Length; start += width)
+                texels.Slice(start, width).Fill(0xFF070000 | (uint)((offset / 4 / width) + (start / width)));
+        }
+
+        public void CopyFrom(long offset, ReadOnlySpan<byte> source) => throw new InvalidOperationException("Nobody writes here.");
+    }
+
+    private static void LargestImages(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        gl.GetExtension("OES_texture_float");
+        gl.GetExtension("WEBGL_compressed_texture_s3tc");
+        int side = (int)gl.GetParameter(GL_MAX_TEXTURE_SIZE).AsNumber;
+        gl.BindTexture(GL_TEXTURE_2D, gl.CreateTexture());
+
+        // 4 GB and more: refused before anybody has to compute with 32 bits.
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, side, side, 0, GL_RGBA, GL_FLOAT);
+        Check.Errors(gl, GL_OUT_OF_MEMORY);
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, side, side, 0, GL_RGBA, GL_FLOAT, new Rows(side));
+        Check.Errors(gl, GL_INVALID_OPERATION);
+        gl.CompressedTexImage2D(GL_TEXTURE_2D, 0, 0x83F3, side, side, 0, new byte[16]);
+        Check.Errors(gl, GL_INVALID_VALUE);
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, int.MaxValue, int.MaxValue, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+        Check.Errors(gl, GL_INVALID_VALUE);
+
+        // One row of the greatest length fits.
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, side, 1, 0, GL_RGBA, GL_FLOAT);
+        Check.Errors(gl);
+        gl.TexSubImage2D(GL_TEXTURE_2D, 0, side - 1, 0, 1, 1, GL_RGBA, GL_FLOAT, MemoryMarshal.AsBytes<float>([1, 0, 0, 1]));
+        Check.Errors(gl);
+        gl.TexSubImage2D(GL_TEXTURE_2D, 0, int.MaxValue, int.MaxValue, 1, 1, GL_RGBA, GL_FLOAT, new byte[16]);
+        Check.Errors(gl, GL_INVALID_VALUE);
+        Check.Equal((8 * 8 * 8) + (side * 16L), gl.BytesInUse, "memory");
+    }
+
+    private static void NoMemory(WebGLDevice real)
+    {
+        StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device);
+        using (device)
+        using (WebGLContext gl = device.CreateContext())
+        {
+            using WebGLTurn turn = WebGLTurn.Enter();
+            SetUpPainter(gl);
+            gl.BindTexture(GL_TEXTURE_2D, gl.CreateTexture());
+            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, [255, 255, 255, 255]);
+            gl.DrawArrays(GL_TRIANGLES, 0, 3);
+            Check.Equal("255,255,255,255", Pixel(gl, 1, 1), "pixel with a texture");
+            long before = gl.BytesInUse;
+
+            // The driver no longer knows what the texture has, so it counts as empty.
+            driver.IsOutOfMemory = true;
+            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+            Check.Errors(gl, GL_OUT_OF_MEMORY);
+            gl.BindRenderbuffer(GL_RENDERBUFFER, gl.CreateRenderbuffer());
+            gl.RenderbufferStorage(GL_RENDERBUFFER, GL_RGBA4, 2, 2);
+            Check.Errors(gl, GL_OUT_OF_MEMORY);
+            Check.Equal(0, gl.GetRenderbufferParameter(GL_RENDERBUFFER, GL_RENDERBUFFER_WIDTH).AsNumber, "width without memory");
+            driver.IsOutOfMemory = false;
+            Check.Equal(before - 4, gl.BytesInUse, "memory");
+            gl.DrawArrays(GL_TRIANGLES, 0, 3);
+            Check.Equal("0,0,0,255", Pixel(gl, 1, 1), "pixel with a texture that has no image");
+            gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, new byte[4]);
+            Check.Errors(gl, GL_INVALID_OPERATION);
+        }
+    }
+
+    /// <summary>Another context fills memory with a pattern and gives it back. None of it may show up again.</summary>
+    private static void NothingOfOthers(WebGLDevice device)
+    {
+        var pattern = new byte[128 * 128 * 4];
+        pattern.AsSpan().Fill(0xAB);
+        for (int round = 0; round < 3; round++)
+        {
+            using (WebGLContext other = device.CreateContext(128, 128))
+            {
+                using WebGLTurn turn = WebGLTurn.Enter();
+                other.ClearColor(0.7f, 0.7f, 0.7f, 0.7f);
+                other.Clear(GL_COLOR_BUFFER_BIT);
+                for (int i = 0; i < 8; i++)
+                {
+                    other.BindTexture(GL_TEXTURE_2D, other.CreateTexture());
+                    other.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 128, 128, 0, GL_RGBA, GL_UNSIGNED_BYTE, pattern);
+                }
+
+                other.Finish();
+            }
+
+            using WebGLContext gl = device.CreateContext(128, 128);
+            using WebGLTurn own = WebGLTurn.Enter();
+            Check.That(IsZero(gl, 128), "an empty drawing buffer");
+            gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+            foreach ((uint format, uint type) in new[] { (GL_RGBA, GL_UNSIGNED_BYTE), (GL_RGBA, GL_UNSIGNED_SHORT_4_4_4_4), (GL_RGBA, GL_UNSIGNED_SHORT_5_5_5_1) })
+            {
+                WebGLTexture texture = gl.CreateTexture();
+                gl.BindTexture(GL_TEXTURE_2D, texture);
+                gl.TexImage2D(GL_TEXTURE_2D, 0, format, 128, 128, 0, format, type);
+                gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+                Check.That(IsZero(gl, 128), $"an empty texture of type 0x{type:X}");
+                WebGLRenderbuffer renderbuffer = gl.CreateRenderbuffer();
+                gl.BindRenderbuffer(GL_RENDERBUFFER, renderbuffer);
+                gl.RenderbufferStorage(GL_RENDERBUFFER, GL_RGBA4, 128, 128);
+                gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, renderbuffer);
+                Check.That(IsZero(gl, 128), "an empty renderbuffer");
+            }
+        }
+
+        static bool IsZero(WebGLContext gl, int side)
+        {
+            var pixels = new byte[side * side * 4];
+            pixels.AsSpan().Fill(1);
+            gl.ReadPixels(0, 0, side, side, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+            return !pixels.AsSpan().ContainsAnyExcept((byte)0);
+        }
+    }
+}

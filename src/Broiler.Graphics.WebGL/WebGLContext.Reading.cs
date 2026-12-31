@@ -107,12 +107,12 @@ public sealed partial class WebGLContext
             rows = TexelRows.Of(width, height, pixelSize, _state.PackAlignment);
             if (rows.ByteLength > available)
                 Fail(GL_INVALID_OPERATION, Operation, "The array is too small.");
+            else if ((long)x + width > int.MaxValue || (long)y + height > int.MaxValue)
+                Fail(GL_INVALID_OPERATION, Operation, "The area ends beyond the greatest number.");
             else if (!HasCompleteFramebuffer(Operation) || !TryGetSource(Operation, out PixelBits bits))
                 return false;
             else if ((format, type) != (GL_RGBA, GL_UNSIGNED_BYTE) && (format, type) != ReadFormatOf(bits))
                 Fail(GL_INVALID_OPERATION, Operation, "The framebuffer can be read as RGBA with UNSIGNED_BYTE, or as IMPLEMENTATION_COLOR_READ_FORMAT and _TYPE say.");
-            else if ((long)x + width > int.MaxValue || (long)y + height > int.MaxValue)
-                Fail(GL_INVALID_OPERATION, Operation, "The area ends beyond the greatest number.");
             else if (rows.ByteLength > Array.MaxLength || area * BytesPerPixel > Array.MaxLength)
                 Fail(GL_OUT_OF_MEMORY, Operation, "The area is too large.");
             else
