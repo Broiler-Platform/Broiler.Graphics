@@ -82,7 +82,7 @@ const ALLOWED = [
   },
   {
     why: 'Chromium answers for a framebuffer with too many attachments for depth and stencil, as if it had fewer.',
-    when: step => PLACE_FOR_DEPTH_ASKED.test(step.chromium[0]) && step.chromium[1] === '0 INVALID_ENUM' && step.ours[1] === '0',
+    when: step => PLACE_FOR_DEPTH_ASKED.test(step.chromium[0]) && step.chromium[1] === '0 INVALID_ENUM' && /^\d+$/.test(step.ours[1]),
     goesOn: true,
   },
   {

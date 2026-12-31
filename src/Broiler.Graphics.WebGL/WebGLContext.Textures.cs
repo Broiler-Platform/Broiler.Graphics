@@ -746,7 +746,8 @@ public sealed partial class WebGLContext
 
     private bool IsSmallEnough(uint target, int level, int width, int height, string operation)
     {
-        if (Math.Max(width, height) <= LongestSide(target) >> level)
+        // The sides of a cube are squares. That is checked elsewhere, or a part has to lie within one.
+        if ((target == GL_TEXTURE_2D ? Math.Max(width, height) : width) <= LongestSide(target) >> level)
             return true;
 
         Fail(GL_INVALID_VALUE, operation, "The width or the height is greater than the driver allows.");

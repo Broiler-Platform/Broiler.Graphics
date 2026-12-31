@@ -93,10 +93,10 @@ public sealed class WebGLFramebuffer : WebGLObject
     internal (int Width, int Height) Size => FindFirst().Size;
 
     /// <summary>
-    /// The bits of a pixel, of all images together. If there are too many for depth and stencil, nobody can say which
-    /// ones count.
+    /// The bits of a pixel, of all images together. Of several colours, the first one counts. If there are too many
+    /// images for depth and stencil, nobody can say which ones do.
     /// </summary>
-    internal PixelBits Bits => Colors[0].Bits with
+    internal PixelBits Bits => FindColor().Bits with
     {
         Depth = HasConflict ? 0 : Depth.Bits.Depth + DepthStencil.Bits.Depth,
         Stencil = HasConflict ? 0 : Stencil.Bits.Stencil + DepthStencil.Bits.Stencil,
@@ -198,7 +198,9 @@ public sealed class WebGLFramebuffer : WebGLObject
         bool IsSameSize(Attachment attachment) => attachment.IsEmpty || attachment.Size == first.Size;
     }
 
-    private Attachment FindFirst()
+    private Attachment FindFirst() => FindColor() is { IsEmpty: false } color ? color : !Depth.IsEmpty ? Depth : !Stencil.IsEmpty ? Stencil : DepthStencil;
+
+    private Attachment FindColor()
     {
         foreach (Attachment color in Colors)
         {
@@ -206,6 +208,6 @@ public sealed class WebGLFramebuffer : WebGLObject
                 return color;
         }
 
-        return !Depth.IsEmpty ? Depth : !Stencil.IsEmpty ? Stencil : DepthStencil;
+        return default;
     }
 }

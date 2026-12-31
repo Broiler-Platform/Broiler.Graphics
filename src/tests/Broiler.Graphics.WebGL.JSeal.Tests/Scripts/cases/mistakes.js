@@ -63,7 +63,7 @@ Object.assign(cases, {
     colours(gl);
     cube(gl, 4);
     return combine(gl, "texSubImage2D", [gl.TEXTURE_CUBE_MAP_POSITIVE_X, 0, 0, 0, 4, 4, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(64)], {
-      "level 1": { 1: 1 }, "level 99": { 1: 99 }, "x -1": { 2: -1 }, "x 9": { 2: 9 }, "width -1": { 4: -1 }, wide: { 4: 1 << 20 }, depths: { 6: "DEPTH_COMPONENT", 7: shorts, 8: all }, "depths, but none": { 6: "DEPTH_COMPONENT", 7: shorts, 8: null }, "no texels": { 8: null }, "few bytes": { 8: new Uint8Array(3) }, "type 565": { 7: "UNSIGNED_SHORT_5_6_5" }, "format RGB": { 6: "RGB" }
+      "level 1": { 1: 1 }, "level 99": { 1: 99 }, "x -1": { 2: -1 }, "x 9": { 2: 9 }, "width -1": { 4: -1 }, wide: { 4: 1 << 20 }, high: { 5: 1 << 20 }, depths: { 6: "DEPTH_COMPONENT", 7: shorts, 8: all }, "depths, but none": { 6: "DEPTH_COMPONENT", 7: shorts, 8: null }, "no texels": { 8: null }, "few bytes": { 8: new Uint8Array(3) }, "type 565": { 7: "UNSIGNED_SHORT_5_6_5" }, "format RGB": { 6: "RGB" }
     });
   },
   "texSubImage2D: two mistakes": function (gl) {

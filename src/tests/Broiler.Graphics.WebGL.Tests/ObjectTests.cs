@@ -18,6 +18,7 @@ internal static class ObjectTests
         WebGLDevices.Add(tests, "object: what the context uses is not forgotten", InUse);
         WebGLDevices.Add(tests, "object: many that are created and forgotten in one turn", OneTurn);
         WebGLDevices.Add(tests, "object: a program that is no longer used is gone from the driver", Programs);
+        WebGLDevices.Add(tests, "object: a deleted texture is gone from its unit, whoever still has it", GoneFromUnit);
         WebGLDevices.Add(tests, "object: nothing is left of one from before a loss", FromBefore);
     }
 
@@ -46,6 +47,33 @@ internal static class ObjectTests
             Check.Equal(before, gl.BytesInUse, "memory");
             Check.Errors(gl);
         }
+    }
+
+    /// <summary>In Chromium, draws go on with the texture until the page binds something. So no recorded case can show this.</summary>
+    private static void GoneFromUnit(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        Prepare(gl, fragment: "precision mediump float; uniform sampler2D image; void main() { gl_FragColor = texture2D(image, vec2(0.5)); }");
+        WebGLTexture texture = gl.CreateTexture();
+        gl.BindTexture(GL_TEXTURE_2D, texture);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, (int)GL_NEAREST);
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, [255, 0, 0, 255]);
+        WebGLFramebuffer framebuffer = gl.CreateFramebuffer();
+        gl.BindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, null);
+        gl.DrawArrays(GL_TRIANGLES, 0, 3);
+        Check.Equal("255,0,0,255", Pixel(gl, 1, 1), "pixel with the texture");
+
+        gl.DeleteTexture(texture);
+        gl.DrawArrays(GL_TRIANGLES, 0, 3);
+        Check.Equal("0,0,0,255", Pixel(gl, 1, 1), "pixel without a texture");
+
+        // The framebuffer has it for as long as it wants.
+        gl.BindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+        Check.Equal("255,0,0,255", Pixel(gl, 0, 0), "texel in the framebuffer");
+        Check.Errors(gl);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

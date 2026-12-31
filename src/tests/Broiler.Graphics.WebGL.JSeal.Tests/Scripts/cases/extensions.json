@@ -356,6 +356,12 @@
    "one colour for all ok 102,102,102,102 102,102,102,102",
    "masked ok 102,102,102,102 102,102,102,102"
   ],
+  "WEBGL_draw_buffers: the bits are those of the first colour that is there": [
+   "only the second: 8,8,8,0,0 ok complete",
+   "second and third: 8,8,8,0,0 ok unsupported",
+   "all three: 4,4,4,4,0 ok unsupported",
+   "only the third: 4,4,4,4,0 ok complete"
+  ],
   "WEBGL_draw_buffers: the drawing buffer can be left out": [
    "at first 51,0,0,255 ok",
    "none 51,0,0,255 ok",

@@ -346,6 +346,21 @@ Object.assign(cases, {
     draw("masked", one, [C, C + 1]);
     return result;
   },
+  "WEBGL_draw_buffers: the bits are those of the first colour that is there": function (gl) {
+    var ext = gl.getExtension("WEBGL_draw_buffers"), result = [], first = ext.COLOR_ATTACHMENT0_WEBGL, plain = texture(gl, 8, 8, gl.RGB), small = texture(gl, 8, 8, gl.RGBA, gl.UNSIGNED_SHORT_4_4_4_4);
+    var ask = function (label) { result.push(label + ": " + ["RED_BITS", "GREEN_BITS", "BLUE_BITS", "ALPHA_BITS", "DEPTH_BITS"].map(function (name) { return gl.getParameter(gl[name]); }).join() + " " + error(gl) + " " + status(gl)); };
+    framebuffer(gl);
+    attach(gl, first + 1, plain);
+    ask("only the second");
+    attach(gl, first + 2, small);
+    ask("second and third");
+    attach(gl, first, small);
+    ask("all three");
+    attach(gl, first, null);
+    attach(gl, first + 1, null);
+    ask("only the third");
+    return result;
+  },
   "WEBGL_draw_buffers: the drawing buffer can be left out": function (gl) {
     var ext = gl.getExtension("WEBGL_draw_buffers"), at = gl.getUniformLocation(ready(gl), "colour"), most = gl.getParameter(ext.MAX_DRAW_BUFFERS_WEBGL), result = [], list = [];
     var draw = function (label, red) { gl.uniform4f(at, red, 0, 0, 1); gl.drawArrays(gl.TRIANGLES, 0, 3); result.push(label + " " + pixel(gl, 3, 3).join() + " " + error(gl)); };

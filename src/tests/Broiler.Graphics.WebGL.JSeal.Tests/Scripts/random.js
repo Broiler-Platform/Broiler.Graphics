@@ -34,11 +34,13 @@ var play = (function () {
     "COLOR_ATTACHMENT0", "DEPTH_ATTACHMENT", "DEPTH_STENCIL_ATTACHMENT", "RGBA4", "RGB565", "DEPTH_COMPONENT16", "DEPTH_STENCIL", "DEPTH_COMPONENT",
     "UNSIGNED_SHORT_5_6_5", "VERTEX_SHADER", "CURRENT_PROGRAM", "VIEWPORT", "TEXTURE0", "TEXTURE3", "FUNC_ADD", "CONSTANT_COLOR", "STENCIL_REF"];
 
+  // Texture coordinates are a little off, because in the middle of a pixel they would often lie exactly between two
+  // texels. Then rounding would decide which one it is.
   var VERTEX = [
     "attribute vec4 position; void main() { gl_Position = position; gl_PointSize = 5.0; }",
     "attribute vec4 position; attribute vec4 tint; varying vec4 v; uniform vec4 move; void main() { gl_Position = position + move; v = tint; gl_PointSize = 3.0; }",
-    "attribute vec4 position; varying vec2 at; uniform mat4 turn; uniform bool isTurned; void main() { gl_Position = isTurned ? turn * position : position; at = position.xy * 0.5 + 0.5; gl_PointSize = 1.0; }",
-    "attribute mat2 corner; attribute float depth; varying vec2 at; void main() { gl_Position = vec4(corner[0] + corner[1], depth, 1.0); at = corner[0]; gl_PointSize = 2.0; }",
+    "attribute vec4 position; varying vec2 at; uniform mat4 turn; uniform bool isTurned; void main() { gl_Position = isTurned ? turn * position : position; at = position.xy * 0.5 + 0.507; gl_PointSize = 1.0; }",
+    "attribute mat2 corner; attribute float depth; varying vec2 at; void main() { gl_Position = vec4(corner[0] + corner[1], depth, 1.0); at = corner[0] * 0.5 + 0.507; gl_PointSize = 2.0; }",
     "void main() { gl_Position = vec4(0.0, 0.0, 0.0, 1.0); gl_PointSize = 30.0; }",
     "attribute vec4 position; void main() { gl_Position = position }"
   ];
@@ -424,7 +426,19 @@ var play = (function () {
       this.gl_(chance.once(3) ? "texParameterf" : "texParameteri", target, name, value);
     }],
     [2, function (chance) { this.gl_("texParameterf", this.gl.TEXTURE_2D, 0x84FE, chance.pick([1, 2, 0.5])); }],
-    [4, function () { this.gl_("getTexParameter", this.name(["TEXTURE_2D", "TEXTURE_CUBE_MAP"]), this.name(["TEXTURE_MIN_FILTER", "TEXTURE_MAG_FILTER", "TEXTURE_WRAP_S", "TEXTURE_WRAP_T", 0x84FE])); }], [4, function () { this.gl_("deleteTexture", this.object("textures")); }], [3, function () { this.gl_("isTexture", this.object("textures")); }],
+    [4, function () { this.gl_("getTexParameter", this.name(["TEXTURE_2D", "TEXTURE_CUBE_MAP"]), this.name(["TEXTURE_MIN_FILTER", "TEXTURE_MAG_FILTER", "TEXTURE_WRAP_S", "TEXTURE_WRAP_T", 0x84FE])); }],
+    [4, function () {
+      var gl = this.gl, active = gl.getParameter(gl.ACTIVE_TEXTURE);
+      this.gl_("deleteTexture", this.object("textures"));
+      // If a framebuffer still has it, Chromium goes on drawing with it, although no unit has a texture any more.
+      for (var i = 0; i < 4; i++) {
+        gl.activeTexture(gl.TEXTURE0 + i);
+        if (gl.getParameter(gl.TEXTURE_BINDING_2D) === null) gl.bindTexture(gl.TEXTURE_2D, null);
+        if (gl.getParameter(gl.TEXTURE_BINDING_CUBE_MAP) === null) gl.bindTexture(gl.TEXTURE_CUBE_MAP, null);
+      }
+      gl.activeTexture(active);
+    }],
+    [3, function () { this.gl_("isTexture", this.object("textures")); }],
 
     // Framebuffers
     [14, function (chance) { this.gl_("bindFramebuffer", this.name(["FRAMEBUFFER"]), chance.once(2) ? null : this.object("framebuffers")); }], [6, function () { this.gl_("bindRenderbuffer", this.name(["RENDERBUFFER"]), this.object("renderbuffers")); }],
