@@ -190,9 +190,17 @@ internal sealed class PendingResult<T>(ResultQueue queue) : PendingResult
 
     public Task<T> Task => _completion.Task;
 
-    public void Set(T value) => queue.Deliver(this, () => _completion.TrySetResult(value));
+    public void Set(T value) => Settle(completion => completion.TrySetResult(value));
 
-    public void Fail(Exception exception) => queue.Deliver(this, () => _completion.TrySetException(exception));
+    public void Fail(Exception exception) => Settle(completion => completion.TrySetException(exception));
 
+    /// <summary>Hands in that nothing comes of it.</summary>
+    public void Abort() => Settle(static completion => completion.TrySetCanceled());
+
+    /// <summary>Hands in a result that is decided only when it arrives.</summary>
+    /// <param name="settle">This may find it settled already.</param>
+    public void Settle(Action<TaskCompletionSource<T>> settle) => queue.Deliver(this, () => settle(_completion));
+
+    /// <summary>Settles it at once, because the host is gone.</summary>
     public override void Cancel() => _completion.TrySetCanceled();
 }

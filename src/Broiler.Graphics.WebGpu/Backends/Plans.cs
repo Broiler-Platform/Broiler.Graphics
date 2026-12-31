@@ -12,7 +12,10 @@ public sealed record DevicePlan(GpuFeatures Features, GpuSupportedLimits Limits)
 
 /// <summary>A buffer to create.</summary>
 /// <param name="Size">In bytes. Never 0, and a multiple of 4, because the core rounds up what a page asks for.</param>
-/// <param name="Usage">What the page may do with it. Whatever this says, the core may also clear the buffer and copy into it.</param>
+/// <param name="Usage">
+/// What the page may do with it. Whatever this says, the core may also clear the buffer and copy into it. Only a buffer with
+/// <see cref="GpuBufferUsage.MapWrite"/> is never written by the GPU, because some APIs have no such memory.
+/// </param>
 public sealed record BufferPlan(ulong Size, GpuBufferUsage Usage);
 
 /// <summary>A texture to create.</summary>

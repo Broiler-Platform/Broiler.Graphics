@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Broiler.Graphics.WebGpu.Backends;
 
@@ -21,6 +23,11 @@ public sealed class GpuDeviceDescriptor : GpuObjectDescriptor
 public sealed partial class GpuDevice : GpuObject
 {
     private readonly GpuInstance _instance;
+
+    /// <summary>
+    /// The buffers that are mapped, or may be. This does not hold on to them: one that was dropped goes back, whether it is mapped or not.
+    /// </summary>
+    private readonly ConditionalWeakTable<GpuBuffer, GpuBuffer> _mappedBuffers = new();
 
     /// <param name="resources">Its books. Null for a device that is lost from the beginning.</param>
     internal GpuDevice(GpuInstance instance, DeviceResources? resources, GpuDeviceDescriptor descriptor, DevicePlan plan, GpuAdapterInfo adapterInfo)
@@ -69,11 +76,33 @@ public sealed partial class GpuDevice : GpuObject
 
     internal DeviceResources? Resources { get; }
 
+    /// <summary>The way by which results get to the application.</summary>
+    internal ResultQueue Results => _instance.Results;
+
     /// <summary>Whether it can be used. A device ends when it is destroyed or lost, and takes everything on it along.</summary>
     internal override bool IsValid => Resources is { IsClosed: false };
 
     private protected override string Kind => "device";
 
-    /// <summary>Destroys the device and everything on it. What the GPU still works with goes back when it has finished.</summary>
-    public void Destroy() => Lose(GpuDeviceLostReason.Destroyed, "The application destroyed the device.");
+    /// <summary>Creates a buffer.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">It is to be mapped at creation, and its size is not a multiple of 4.</exception>
+    /// <exception cref="OutOfMemoryException">It is to be mapped at creation, and there is not enough memory for that.</exception>
+    public GpuBuffer CreateBuffer(GpuBufferDescriptor descriptor)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return GpuBuffer.Create(this, descriptor);
+    }
+
+    /// <summary>Destroys the device and everything on it, and unmaps its buffers. What the GPU still works with goes back when it has finished.</summary>
+    public void Destroy()
+    {
+        foreach (GpuBuffer buffer in _mappedBuffers.Select(static entry => entry.Key).ToArray())
+            buffer.EndMapping();
+        Lose(GpuDeviceLostReason.Destroyed, "The application destroyed the device.");
+    }
+
+    /// <summary>Notes that a buffer is mapped, or about to be.</summary>
+    internal void AddMapped(GpuBuffer buffer) => _mappedBuffers.TryAdd(buffer, buffer);
+
+    internal void RemoveMapped(GpuBuffer buffer) => _mappedBuffers.Remove(buffer);
 }

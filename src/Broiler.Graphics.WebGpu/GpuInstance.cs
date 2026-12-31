@@ -37,7 +37,8 @@ public sealed class GpuRequestAdapterOptions
 /// <remarks>
 /// <para>An instance and everything that comes from it belong to one thread. That is the thread of the page, if there is a page.</para>
 /// <para>What takes a while is a <see cref="Task"/>. It never finishes before the call returns, even if the result is known by then. It
-/// finishes on the same thread, while the host runs what it was given, and whoever awaits it goes on right there.</para>
+/// finishes on the same thread, while the host runs what it was given, and whoever awaits it goes on right there. There is one exception:
+/// <see cref="GpuBuffer.MapAsync"/> refuses a buffer at once that is mapped already.</para>
 /// <para>Whoever makes an instance disposes it, for example when a page is left. That ends all of its devices, and cancels the results
 /// that have not come yet.</para>
 /// </remarks>

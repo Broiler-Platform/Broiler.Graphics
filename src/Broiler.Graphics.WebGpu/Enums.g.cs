@@ -58,6 +58,14 @@ public enum GpuBufferBindingType
     ReadOnlyStorage, // read-only-storage
 }
 
+/// <summary>Whether an application can get at a buffer.</summary>
+public enum GpuBufferMapState
+{
+    Unmapped, // unmapped
+    Pending, // pending
+    Mapped, // mapped
+}
+
 /// <summary>What a buffer may be used for.</summary>
 [Flags]
 public enum GpuBufferUsage : uint
@@ -149,6 +157,15 @@ public enum GpuLoadOp
 {
     Load, // load
     Clear, // clear
+}
+
+/// <summary>What a buffer is mapped for.</summary>
+[Flags]
+public enum GpuMapMode : uint
+{
+    None = 0,
+    Read = 0x0001,
+    Write = 0x0002,
 }
 
 /// <summary>How a sampler gets from two levels of a texture to a value.</summary>

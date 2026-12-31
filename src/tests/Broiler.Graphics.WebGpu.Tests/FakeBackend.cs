@@ -57,6 +57,7 @@ internal sealed class FakeDevice : IGpuBackendDevice
     private readonly int _thread = Environment.CurrentManagedThreadId;
     private readonly FakeCommands _commands;
     private readonly object _progress = new();
+    private readonly Queue<(ulong Serial, Buffer? Source, long SourceOffset, Buffer Destination, long DestinationOffset, long Size)> _copies = new();
     private ulong _finished;
 
     public FakeDevice(DevicePlan plan, string label)
@@ -133,7 +134,17 @@ internal sealed class FakeDevice : IGpuBackendDevice
     public void Lose(string message)
     {
         Loss = message;
+        lock (_progress)
+            _copies.Clear();
         Finish(ulong.MaxValue);
+    }
+
+    /// <summary>Has the GPU copy something when it finishes the submission that is being carried out. Without a source, these are zeros.</summary>
+    public void CopyLater(IGpuBackendBuffer? source, ulong sourceOffset, IGpuBackendBuffer destination, ulong destinationOffset, ulong size)
+    {
+        Watch((((Buffer)destination).Plan.Usage & GpuBufferUsage.MapWrite) == 0, "The GPU was to write into a buffer that is mapped for writing.");
+        lock (_progress)
+            _copies.Enqueue((Submitted, (Buffer?)source, (long)sourceOffset, (Buffer)destination, (long)destinationOffset, (long)size));
     }
 
     /// <summary>How many other threads are waiting for the GPU right now.</summary>
@@ -158,6 +169,15 @@ internal sealed class FakeDevice : IGpuBackendDevice
         lock (_progress)
         {
             _finished = Math.Max(_finished, serial);
+            while (_copies.TryPeek(out var copy) && copy.Serial <= _finished)
+            {
+                _copies.Dequeue();
+                if (copy.Source is null)
+                    Array.Clear(copy.Destination.Bytes, (int)copy.DestinationOffset, (int)copy.Size);
+                else
+                    Array.Copy(copy.Source.Bytes, copy.SourceOffset, copy.Destination.Bytes, copy.DestinationOffset, copy.Size);
+            }
+
             Monitor.PulseAll(_progress);
         }
     }
@@ -216,7 +236,7 @@ internal sealed class FakeDevice : IGpuBackendDevice
     }
 
     Created<IGpuBackendBuffer> IGpuBackendDevice.CreateBuffer(BufferPlan plan, string label) =>
-        Refuse(plan, label) is { } failure ? failure : new Buffer(this, label);
+        Refuse(plan, label) is { } failure ? failure : new Buffer(this, label, plan);
 
     Created<IGpuBackendTexture> IGpuBackendDevice.CreateTexture(TexturePlan plan, string label) =>
         Refuse(plan, label) is { } failure ? failure : new Texture(this, label);
@@ -283,11 +303,48 @@ internal sealed class FakeDevice : IGpuBackendDevice
         }
     }
 
-    private sealed class Buffer(FakeDevice device, string name) : Resource(device, name), IGpuBackendBuffer
+    /// <summary>A buffer with memory of its own. Whatever was never written there is no zero, as on a real GPU.</summary>
+    public sealed class Buffer(FakeDevice device, string name, BufferPlan plan) : Resource(device, name), IGpuBackendBuffer
     {
-        public void Read(ulong offset, Span<byte> destination) => throw new NotSupportedException();
+        public const byte Junk = 0xEE;
 
-        public void Write(ulong offset, ReadOnlySpan<byte> source) => throw new NotSupportedException();
+        private byte[]? _bytes;
+
+        public BufferPlan Plan { get; } = plan;
+
+        /// <summary>The memory. It is there only once somebody looks, because some tests have buffers of many gigabytes.</summary>
+        public byte[] Bytes
+        {
+            get
+            {
+                if (_bytes is null)
+                {
+                    _bytes = new byte[Plan.Size];
+                    Array.Fill(_bytes, Junk);
+                }
+
+                return _bytes;
+            }
+        }
+
+        public void Read(ulong offset, Span<byte> destination)
+        {
+            CheckReach();
+            Bytes.AsSpan((int)offset, destination.Length).CopyTo(destination);
+        }
+
+        public void Write(ulong offset, ReadOnlySpan<byte> source)
+        {
+            CheckReach();
+            source.CopyTo(Bytes.AsSpan((int)offset));
+        }
+
+        private void CheckReach()
+        {
+            Device.Watch(!IsDisposed, $"The CPU reached for {Name} after it had gone back.");
+            Device.Watch((Plan.Usage & (GpuBufferUsage.MapRead | GpuBufferUsage.MapWrite)) != 0, $"The CPU reached for {Name}, which it cannot reach.");
+            Device.Watch(UsedUntil <= Device.Finished, $"The CPU reached for {Name} while the GPU was using it.");
+        }
     }
 
     private sealed class Texture(FakeDevice device, string name) : Resource(device, name), IGpuBackendTexture;

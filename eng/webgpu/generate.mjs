@@ -19,6 +19,7 @@ const enums = {
   GPUBlendFactor: 'What a color is multiplied with before blending.',
   GPUBlendOperation: 'How two colors become one.',
   GPUBufferBindingType: 'What a shader does with a buffer.',
+  GPUBufferMapState: 'Whether an application can get at a buffer.',
   GPUCompareFunction: 'When a comparison is passed.',
   GPUCullMode: 'Which side of a triangle is not drawn.',
   GPUDeviceLostReason: 'Why a device was lost.',
@@ -45,6 +46,7 @@ const enums = {
 const flags = {
   GPUBufferUsage: 'What a buffer may be used for.',
   GPUColorWrite: 'Which parts of a color are written.',
+  GPUMapMode: 'What a buffer is mapped for.',
   GPUShaderStage: 'The stages of a pipeline that see a binding.',
   GPUTextureUsage: 'What a texture may be used for.',
 };

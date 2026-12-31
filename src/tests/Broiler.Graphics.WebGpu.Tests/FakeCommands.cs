@@ -47,6 +47,7 @@ internal sealed class FakeCommands(FakeDevice device) : ICommandTarget
         CheckAnnounced(source, ResourceUses.CopySource);
         CheckAnnounced(destination, ResourceUses.CopyDestination);
         _uses.Clear();
+        device.CopyLater(source, sourceOffset, destination, destinationOffset, size);
     }
 
     public void CopyBufferToTexture(IGpuBackendBuffer source, in TexelLayout sourceLayout, IGpuBackendTexture destination, in TexelRegion destinationRegion)
@@ -78,6 +79,7 @@ internal sealed class FakeCommands(FakeDevice device) : ICommandTarget
         CheckOutside(size > 0);
         CheckAnnounced(buffer, ResourceUses.CopyDestination);
         _uses.Clear();
+        device.CopyLater(source: null, 0, buffer, offset, size);
     }
 
     public void ClearTexture(IGpuBackendTexture texture, in TextureRange range)

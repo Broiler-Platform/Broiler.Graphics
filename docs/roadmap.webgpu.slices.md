@@ -130,13 +130,18 @@ that are about commands, and complains when one is broken.
 
 *M1 · M · Broiler.Graphics · needs WG-C03, WG-C05*
 
+**Status:** Done on 2026-12-31.
+
 - **Work:** Implement the creation rules (a buffer that can be mapped for reading may otherwise only receive
   copies, one that can be mapped for writing may otherwise only be copied from) and the states of mapping,
   with `mapAsync`, `getMappedRange`, `mappedAtCreation`, `unmap` and `destroy` in each. Remember which bytes
-  were ever written, so that the rest reads as zero.
+  were ever written, so that the rest reads as zero. A mapped range is a copy in memory of .NET (decision
+  7), so nothing goes wrong if an application uses it for too long. What is written into a buffer that the
+  CPU cannot reach comes there through a second buffer and a copy.
 - **Accept:** A table-driven test covers every call in every state. Offsets that are no multiple of 8, sizes
   that are no multiple of 4 and overlapping ranges are refused. `unmap`, `destroy` and the loss of the
-  device each end a waiting map with `AbortError`.
+  device each end a waiting map with `AbortError`, also if the call was wrong and its refusal is still on
+  the way. Whatever is done with a buffer, it has the bytes that a simple model of the specification has.
 
 <a id="wg-c07"></a>
 
@@ -214,9 +219,11 @@ that are about commands, and complains when one is broken.
 
 - **Work:** `submit` with its checks (a mapped or destroyed buffer, a command buffer used twice), clears
   before the first use of whatever was never written, `writeBuffer` and `writeTexture` through staging
-  memory, and `onSubmittedWorkDone`. Keep the two orders the specification promises: calls to
-  `onSubmittedWorkDone` settle in the order they were made, and a map asked for before such a call settles
-  before it.
+  memory, as WG-C06 fills a buffer that was mapped at creation, and `onSubmittedWorkDone`. Keep the two
+  orders the specification promises: calls to `onSubmittedWorkDone` settle in the order they were made, and
+  a map asked for before such a call settles before it. Gather what is uploaded between two submissions into
+  one. The GPU never writes into a buffer that is mapped for writing, because not every API has such memory.
+  So the CPU clears it, before the first use.
 - **Accept:** The C# samples for copying and mapping run on the null adapter. One test for each of the two
   orders, with work that finishes step by step. A submission that fails its checks runs nothing at all. A
   copy from a buffer or a texture that was never written gives zeros, and a dump shows one clear before it.
@@ -1055,8 +1062,8 @@ that are about commands, and complains when one is broken.
 *M3 · M · Broiler.Graphics · needs WG-J14, WG-C06*
 
 - **Work:** `getMappedRange` as a copy, written back and detached at `unmap()`, and only detached at
-  `destroy()` or when the range was mapped for reading. If the page detached the range itself, that part of
-  the buffer stays as it was.
+  `destroy()` of the buffer or of its device, or when the range was mapped for reading. If the page detached
+  the range itself, that part of the buffer stays as it was.
 - **Accept:** The suite's mapping tests that need no GPU. After `unmap()` the length is zero on both engines.
   The first version works through `Clone` with a transfer list, so it does not wait for WG-J02.
 

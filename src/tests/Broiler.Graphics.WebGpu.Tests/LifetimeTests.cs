@@ -2,11 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
+using static Broiler.Graphics.WebGpu.GpuBufferUsage;
 using static Broiler.Graphics.WebGpu.Tests.Setup;
 
 namespace Broiler.Graphics.WebGpu.Tests;
 
-/// <summary>Everything that can end a thing, a device or an instance, in any order.</summary>
+/// <summary>Everything that can end a thing, a buffer, a device or an instance, in any order.</summary>
 internal static class LifetimeTests
 {
     public static void Register(List<(string Name, Action Body)> tests) =>
@@ -41,6 +42,9 @@ internal static class LifetimeTests
 
         /// <summary>What the application has asked for. All of it is sure to come.</summary>
         public List<Task> Results { get; } = [];
+
+        /// <summary>The maps that it has asked for. Something comes of all of them, but some are refused or cancelled.</summary>
+        public List<Task> Maps { get; } = [];
     }
 
     /// <summary>An application that does anything at any time. The GPUs, the clock and the garbage collector do the same.</summary>
@@ -51,13 +55,14 @@ internal static class LifetimeTests
         private readonly ManualClock _clock = new();
         private readonly List<Owned> _devices = [];
         private readonly List<Thing> _things = [];
+        private readonly List<GpuBuffer> _buffers = [];
         private GpuInstance _instance = null!;
 
         public void Run()
         {
             _instance = Open(_host, _clock, _fake);
             OpenDevice();
-            for (int step = 0; step < 80; step++)
+            for (int step = 0; step < 100; step++)
                 DoAnything();
 
             // Some applications end in the middle of all that.
@@ -66,14 +71,23 @@ internal static class LifetimeTests
             _instance.Dispose();
             _fake.Devices.ForEach(AssertClean);
             Check.Equal(0, _host.Expected[^1], "Results that are still to come");
-            Check.True(_devices.TrueForAll(static owned => owned.Results.TrueForAll(static result => result.IsCompleted)), "Nobody waits any longer.");
+            Check.True(_devices.TrueForAll(static owned => owned.Results.TrueForAll(static result => result.IsCompleted) && owned.Maps.TrueForAll(static map => map.IsCompleted)), "Nobody waits any longer.");
             Check.True(_devices.TrueForAll(static owned => owned.Device is null || (!owned.Device.IsValid && owned.Lost.IsCompleted)), "No device is usable, and that has been told.");
         }
 
         private void OpenDevice()
         {
             GpuDevice device = RunDevice(_host, _instance);
-            _devices.Add(new Owned(device, _fake.Devices[^1]));
+            FakeDevice backend = _fake.Devices[^1];
+            _devices.Add(new Owned(device, backend));
+
+            // Its GPU may go on at any moment, also right between two questions about it. Other threads ask as well, so this has numbers of its own.
+            var numbers = new Random(random.Next());
+            backend.WhenAsked = () =>
+            {
+                if (numbers.Next(10) == 0)
+                    backend.Finish(Math.Min(backend.Finished + 1, backend.Submitted));
+            };
         }
 
         // Not inlined, so that nothing of this method keeps alive what the application has dropped.
@@ -83,7 +97,8 @@ internal static class LifetimeTests
             Owned owned = _devices[random.Next(_devices.Count)];
             GpuDevice? device = owned.Device;
             Thing? thing = _things.Count > 0 ? _things[random.Next(_things.Count)] : null;
-            switch (random.Next(16))
+            GpuBuffer? buffer = _buffers.Count > 0 ? _buffers[random.Next(_buffers.Count)] : null;
+            switch (random.Next(22))
             {
                 case 0 when _devices.Count < 4:
                     OpenDevice();
@@ -116,12 +131,15 @@ internal static class LifetimeTests
                     _host.Run();
                     _host.Run();
                     Check.True(owned.Lost.IsCompleted && owned.Results.TrueForAll(static result => result.IsCompleted), "Nobody waits for a device that was destroyed.");
+                    Check.True(owned.Maps.TrueForAll(static map => map.IsCompleted), "Its maps have ended.");
+                    Check.True(_buffers.TrueForAll(buffer => buffer.Device != device || buffer.MapState == GpuBufferMapState.Unmapped), "Its buffers are unmapped.");
                     break;
                 case 11 when random.Next(4) == 0:
                     owned.Backend.Lose("The GPU was reset.");
                     break;
                 case 12 when random.Next(3) == 0:
                     _things.RemoveAll(thing => thing.Device == device);
+                    _buffers.RemoveAll(buffer => buffer.Device == device);
                     owned.Device = null;
                     break;
                 case 13:
@@ -133,9 +151,43 @@ internal static class LifetimeTests
                 case 15 when random.Next(8) == 0:
                     CollectGarbage();
                     break;
+                case 16 or 17 when device is not null:
+                    GpuBufferUsage usage = random.Next(4) switch { 0 => MapRead | CopyDst, 1 => MapWrite | CopySrc, 2 => Vertex, _ => None };
+                    _buffers.Add(BufferTests.Create(device, 16, usage, isMapped: random.Next(2) == 0));
+                    break;
+                case 18 when buffer is not null:
+                    Owned owner = _devices.Find(owned => owned.Device == buffer.Device)!;
+                    if (buffer.IsAvailable)
+                        BufferTests.Use(buffer.Device, buffer);
+                    owner.Maps.Add(buffer.MapAsync((GpuMapMode)random.Next(1, 3)));
+                    break;
+                case 19 when buffer is { MapState: GpuBufferMapState.Mapped }:
+                    WriteOnce(buffer);
+                    break;
+                case 20 when buffer is not null:
+                    if (random.Next(2) == 0)
+                        buffer.Unmap();
+                    else
+                        buffer.Destroy();
+                    break;
+                case 21 when buffer is not null:
+                    _buffers.Remove(buffer);
+                    break;
                 default:
                     _host.Run();
                     break;
+            }
+        }
+
+        private static void WriteOnce(GpuBuffer buffer)
+        {
+            try
+            {
+                buffer.GetMappedRange().Span.Fill(1);
+            }
+            catch (InvalidOperationException)
+            {
+                // It has been written to before.
             }
         }
 
@@ -162,13 +214,14 @@ internal static class LifetimeTests
                 _host.RunNext();
             foreach (Owned owned in _devices)
             {
-                Check.True(owned.Results.TrueForAll(static result => result.IsCompletedSuccessfully), "All results have come.");
+                Check.True(owned.Results.TrueForAll(static result => result.IsCompletedSuccessfully) && owned.Maps.TrueForAll(static map => map.IsCompleted), "All results have come.");
                 if (owned.Device is not null)
                     Check.Equal(owned.IsDestroyed || owned.Backend.Loss is not null, owned.Lost.IsCompletedSuccessfully, "Whether it was told that the device is lost");
                 owned.Device = null;
             }
 
             _things.Clear();
+            _buffers.Clear();
             WaitUntil(HasGoneBack, "Everything goes back without another call of the application.");
 
             static void Use(GpuDevice? device)

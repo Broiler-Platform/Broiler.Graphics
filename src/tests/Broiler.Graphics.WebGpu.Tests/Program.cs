@@ -16,6 +16,7 @@ internal static class Program
         BackendContractTests.Register(tests);
         ResultTests.Register(tests);
         ErrorTests.Register(tests);
+        BufferTests.Register(tests);
         LifetimeTests.Register(tests);
 
         int failures = 0;
