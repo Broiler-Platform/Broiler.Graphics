@@ -331,6 +331,24 @@ Object.assign(cases, {
     gl.texSubImage2D(gl.TEXTURE_2D, 5, 0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
     return result.concat(error(gl));
   },
+  // Mesa needs help with this one.
+  "generateMipmap: what is drawn into the texture later is not lost": function (gl) {
+    var result = [], sides = gl.TEXTURE_CUBE_MAP_POSITIVE_X, flat = texture(gl, 8, 8), round = cube(gl, 8);
+    [[gl.TEXTURE_2D, gl.TEXTURE_2D, flat], [gl.TEXTURE_CUBE_MAP, sides + 3, round]].forEach(function (it) {
+      var frame = framebuffer(gl);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, it[1], it[2], 0);
+      [[1, 0, 0], [0, 1, 0]].forEach(function (colour) {
+        gl.generateMipmap(it[0]);
+        gl.clearColor(colour[0], colour[1], colour[2], 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        result.push(pixel(gl, 1, 1).join());
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+        result.push(pixel(gl, 1, 1).join() + " " + error(gl));
+      });
+    });
+    return result;
+  },
   // Without all it needs, a texture is black (OpenGL ES 2.0, 3.8.2). Drivers for later versions have other rules.
   "drawArrays: a texture that is not complete is black": function (gl) {
     painter(gl);

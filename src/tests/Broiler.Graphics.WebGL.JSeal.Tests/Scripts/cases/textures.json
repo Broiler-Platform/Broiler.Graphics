@@ -399,6 +399,16 @@
    "ok",
    "OPERATION"
   ],
+  "generateMipmap: what is drawn into the texture later is not lost": [
+   "255,0,0,255",
+   "255,0,0,255 ok",
+   "0,255,0,255",
+   "0,255,0,255 ok",
+   "255,0,0,255",
+   "255,0,0,255 ok",
+   "0,255,0,255",
+   "0,255,0,255 ok"
+  ],
   "drawArrays: a texture that is not complete is black": [
    "no texture ok 0,0,0,255",
    "no image ok 0,0,0,255",

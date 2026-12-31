@@ -273,6 +273,13 @@ var play = (function () {
     this.gl_("bufferData", gl.ELEMENT_ARRAY_BUFFER, chance.once(2) ? new Uint8Array(list) : chance.once(4) ? new Uint32Array(list) : new Uint16Array(list), gl.STATIC_DRAW);
   }
 
+  // Sets both filters to the same kind. One is for a texture that is drawn smaller than it is, and the other one for
+  // larger. Close to its own size, the implementation decides which one it takes, and then the pixels would differ.
+  function setFilters(player, target, filter) {
+    player.gl_("texParameteri", target, player.gl.TEXTURE_MIN_FILTER, filter);
+    player.gl_("texParameteri", target, player.gl.TEXTURE_MAG_FILTER, filter);
+  }
+
   function makeTexture(chance) {
     var gl = this.gl, slot = chance.below(SLOTS.textures), isCube = chance.once(4), target = isCube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D, side = chance.pick([1, 2, 4, 4, 8, 3]), pair = this.formatAndType(), i;
     this.textures[slot] = this.gl_("createTexture");
@@ -280,8 +287,7 @@ var play = (function () {
     this.gl_("bindTexture", target, this.textures[slot]);
     for (i = 0; i < (isCube ? 6 : 1); i++)
       this.gl_("texImage2D", isCube ? gl.TEXTURE_CUBE_MAP_POSITIVE_X + i : target, 0, pair[0], side, side, 0, pair[0], pair[1], this.texels(side, side, pair[0], pair[1]));
-    if (!chance.once(3)) this.gl_("texParameteri", target, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    if (!chance.once(3)) this.gl_("texParameteri", target, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    if (!chance.once(4)) setFilters(this, target, chance.once(3) ? gl.LINEAR : gl.NEAREST);
     if (chance.once(2)) { this.gl_("texParameteri", target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); this.gl_("texParameteri", target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); }
     if (chance.once(5)) this.gl_("generateMipmap", target);
   }
@@ -295,7 +301,7 @@ var play = (function () {
       this.textures[t] = this.gl_("createTexture");
       this.gl_("bindTexture", gl.TEXTURE_2D, this.textures[t]);
       this.gl_("texImage2D", gl.TEXTURE_2D, 0, gl[pair[0]], side, side, 0, gl[pair[0]], gl[pair[1]], null);
-      this.gl_("texParameteri", gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      setFilters(this, gl.TEXTURE_2D, gl.NEAREST);
       this.gl_("framebufferTexture2D", gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.textures[t], 0);
       if (chance.once(2)) this.gl_("bindTexture", gl.TEXTURE_2D, null);
     } else {
@@ -362,8 +368,8 @@ var play = (function () {
     [30, function () { this.gl_("enable", this.name(CAPABILITIES)); }], [20, function () { this.gl_("disable", this.name(CAPABILITIES)); }], [4, function () { this.gl_("isEnabled", this.name(CAPABILITIES)); }],
     [40, function (chance) {
       var name = chance.once(30) ? chance.pick(ANY) : chance.pick(PARAMETERS), gl = this.gl;
-      // With too many attachments for depth and stencil, Chromium answers for the ones that were there before.
-      if ((name === "DEPTH_BITS" || name === "STENCIL_BITS") && gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_UNSUPPORTED) return;
+      // OpenGL ES leaves open what the bits are if the framebuffer is not complete.
+      if (/_BITS$/.test(name) && gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return;
       if (LIMITS.indexOf(name) < 0) this.gl_("getParameter", gl[name]);
     }],
     [8, function (chance) { var name = chance.pick([0x84FF, 0x8B8B, 0x85B5, 0x8825]); if (name === 0x84FF || (name === 0x8825 && this.gl.getParameter(this.gl.FRAMEBUFFER_BINDING))) return; this.gl_("getParameter", name); }],
@@ -402,12 +408,21 @@ var play = (function () {
     [8, function (chance) { this.gl_("activeTexture", this.gl.TEXTURE0 + chance.pick([0, 0, 1, 1, 2, 3, 5000])); }], [16, function () { this.gl_("bindTexture", this.name(["TEXTURE_2D", "TEXTURE_2D", "TEXTURE_CUBE_MAP"]), this.object("textures")); }],
     [16, function (chance) { var pair = this.formatAndType(), width = this.side(), height = chance.once(3) ? this.side() : width; this.gl_("texImage2D", this.target(), chance.pick([0, 0, 0, 1, 2, -1]), chance.once(30) ? this.name(COLOUR_FORMATS) : pair[0], width, height, chance.once(30) ? 1 : 0, pair[0], pair[1], this.texels(width, height, pair[0], pair[1])); }],
     [16, function (chance) { var pair = this.formatAndType(), width = this.side(), height = this.side(); this.gl_("texSubImage2D", this.target(), chance.pick([0, 0, 0, 1, -1]), this.small(), this.small(), width, height, pair[0], pair[1], this.texels(width, height, pair[0], pair[1])); }],
-    [10, function (chance) { this.gl_("copyTexImage2D", this.target(), chance.pick([0, 0, 0, 1, -1]), this.name(COLOUR_FORMATS), this.small(), this.small(), this.side(), this.side(), chance.once(30) ? 1 : 0); }],
+    [10, function (chance) {
+      var target = this.target(), level = chance.pick([0, 0, 0, 1, -1]), format = this.name(COLOUR_FORMATS), x = this.small(), y = this.small(), width = this.side(), height = this.side();
+      // Chromium does nothing for a copy without pixels, and the old image stays. It should be one without pixels then.
+      if (width !== 0 && height !== 0) this.gl_("copyTexImage2D", target, level, format, x, y, width, height, chance.once(30) ? 1 : 0);
+    }],
     [10, function (chance) { this.gl_("copyTexSubImage2D", this.target(), chance.pick([0, 0, 0, 1, -1]), this.small(), this.small(), this.small(), this.small(), this.side(), this.side()); }],
     [6, function (chance) { var side = chance.pick([4, 4, 8, 5, 2]), format = chance.pick([0x83F0, 0x83F1, 0x83F2, 0x83F3]), size = Math.ceil(side / 4) * Math.ceil(side / 4) * (format < 0x83F2 ? 8 : 16), list = new Uint8Array(chance.once(9) ? 5 : size), i; for (i = 0; i < list.length; i++) list[i] = i % 8 < 4 ? chance.below(256) : 0; this.gl_("compressedTexImage2D", this.target(), chance.pick([0, 0, 0, 1]), format, side, side, 0, list); }],
     [4, function (chance) { var format = chance.pick([0x83F0, 0x83F1, 0x83F2, 0x83F3]); this.gl_("compressedTexSubImage2D", this.target(), 0, chance.pick([0, 0, 4, 1]), chance.pick([0, 4]), 4, 4, format, new Uint8Array(chance.once(9) ? 5 : format < 0x83F2 ? 8 : 16)); }],
     [6, function () { this.gl_("generateMipmap", this.name(["TEXTURE_2D", "TEXTURE_2D", "TEXTURE_CUBE_MAP"])); }],
-    [12, function (chance) { var target = this.name(["TEXTURE_2D", "TEXTURE_2D", "TEXTURE_CUBE_MAP"]), which = chance.below(4); this.gl_(chance.once(3) ? "texParameterf" : "texParameteri", target, this.name([["TEXTURE_MIN_FILTER"], ["TEXTURE_MAG_FILTER"], ["TEXTURE_WRAP_S"], ["TEXTURE_WRAP_T"]][which]), this.name(which === 0 ? ["NEAREST", "NEAREST", "LINEAR", "NEAREST_MIPMAP_NEAREST", "LINEAR_MIPMAP_LINEAR"] : which === 1 ? ["NEAREST", "NEAREST", "LINEAR"] : ["REPEAT", "CLAMP_TO_EDGE", "CLAMP_TO_EDGE", "MIRRORED_REPEAT"])); }],
+    [12, function (chance) {
+      var gl = this.gl, target = this.name(["TEXTURE_2D", "TEXTURE_2D", "TEXTURE_CUBE_MAP"]), which = chance.below(4), name = this.name([["TEXTURE_MIN_FILTER"], ["TEXTURE_MAG_FILTER"], ["TEXTURE_WRAP_S"], ["TEXTURE_WRAP_T"]][which]);
+      var value = this.name(which === 0 ? ["NEAREST", "NEAREST", "LINEAR", "NEAREST_MIPMAP_NEAREST", "LINEAR_MIPMAP_LINEAR"] : which === 1 ? ["NEAREST", "NEAREST", "LINEAR"] : ["REPEAT", "CLAMP_TO_EDGE", "CLAMP_TO_EDGE", "MIRRORED_REPEAT"]);
+      if (which < 2) setFilters(this, target, value === gl.LINEAR || value === gl.LINEAR_MIPMAP_LINEAR ? gl.LINEAR : gl.NEAREST);
+      this.gl_(chance.once(3) ? "texParameterf" : "texParameteri", target, name, value);
+    }],
     [2, function (chance) { this.gl_("texParameterf", this.gl.TEXTURE_2D, 0x84FE, chance.pick([1, 2, 0.5])); }],
     [4, function () { this.gl_("getTexParameter", this.name(["TEXTURE_2D", "TEXTURE_CUBE_MAP"]), this.name(["TEXTURE_MIN_FILTER", "TEXTURE_MAG_FILTER", "TEXTURE_WRAP_S", "TEXTURE_WRAP_T", 0x84FE])); }], [4, function () { this.gl_("deleteTexture", this.object("textures")); }], [3, function () { this.gl_("isTexture", this.object("textures")); }],
 
@@ -417,8 +432,20 @@ var play = (function () {
     [10, function (chance) { this.gl_("framebufferTexture2D", this.name(["FRAMEBUFFER"]), this.name(PLACES.concat([0x8CE1])), this.target(), this.object("textures"), 0); }],
     [1, function () { var it = this.object("textures"); if (it) this.gl_("framebufferTexture2D", this.gl.FRAMEBUFFER, this.name(PLACES), this.target(), it, 1); }],
     [6, function () { this.gl_("getFramebufferAttachmentParameter", this.name(["FRAMEBUFFER"]), this.name(PLACES), this.name(["FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE", "FRAMEBUFFER_ATTACHMENT_OBJECT_NAME", "FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL", "FRAMEBUFFER_ATTACHMENT_TEXTURE_CUBE_MAP_FACE"])); }],
-    [8, function () { this.gl_("renderbufferStorage", this.name(["RENDERBUFFER"]), this.name(RENDER_FORMATS), this.side(), this.side()); }], [4, function () { this.gl_("getRenderbufferParameter", this.name(["RENDERBUFFER"]), this.name(["RENDERBUFFER_WIDTH", "RENDERBUFFER_HEIGHT", "RENDERBUFFER_INTERNAL_FORMAT", "RENDERBUFFER_RED_SIZE", "RENDERBUFFER_GREEN_SIZE", "RENDERBUFFER_BLUE_SIZE", "RENDERBUFFER_ALPHA_SIZE", "RENDERBUFFER_DEPTH_SIZE", "RENDERBUFFER_STENCIL_SIZE"])); }],
-    [3, function () { this.gl_("deleteFramebuffer", this.object("framebuffers")); }], [3, function () { this.gl_("deleteRenderbuffer", this.object("renderbuffers")); }], [2, function () { this.gl_("isFramebuffer", this.object("framebuffers")); }], [2, function () { this.gl_("isRenderbuffer", this.object("renderbuffers")); }],
+    [8, function () {
+      var gl = this.gl, target = this.name(["RENDERBUFFER"]), format = this.name(RENDER_FORMATS), width = this.side(), height = this.side(), R = gl.RENDERBUFFER;
+      // If nothing changes, the old pixels are still there in Chromium. OpenGL ES leaves open what there is.
+      if (gl.getParameter(gl.RENDERBUFFER_BINDING) && gl.getRenderbufferParameter(R, gl.RENDERBUFFER_WIDTH) === width && gl.getRenderbufferParameter(R, gl.RENDERBUFFER_HEIGHT) === height && gl.getRenderbufferParameter(R, gl.RENDERBUFFER_INTERNAL_FORMAT) === format) return;
+      this.gl_("renderbufferStorage", target, format, width, height);
+    }],
+    [4, function () { this.gl_("getRenderbufferParameter", this.name(["RENDERBUFFER"]), this.name(["RENDERBUFFER_WIDTH", "RENDERBUFFER_HEIGHT", "RENDERBUFFER_INTERNAL_FORMAT", "RENDERBUFFER_RED_SIZE", "RENDERBUFFER_GREEN_SIZE", "RENDERBUFFER_BLUE_SIZE", "RENDERBUFFER_ALPHA_SIZE", "RENDERBUFFER_DEPTH_SIZE", "RENDERBUFFER_STENCIL_SIZE"])); }],
+    [3, function () {
+      var gl = this.gl, it = this.object("framebuffers"), isBound = it !== null && gl.getParameter(gl.FRAMEBUFFER_BINDING) === it;
+      this.gl_("deleteFramebuffer", it);
+      // If it had no stencil buffer, Chromium leaves the stencil test off until something is bound.
+      if (isBound) this.gl_("bindFramebuffer", gl.FRAMEBUFFER, null);
+    }],
+    [3, function () { this.gl_("deleteRenderbuffer", this.object("renderbuffers")); }], [2, function () { this.gl_("isFramebuffer", this.object("framebuffers")); }], [2, function () { this.gl_("isRenderbuffer", this.object("renderbuffers")); }],
     [6, function (chance) { var e = this.ext("WEBGL_draw_buffers"), C = 0x8CE0; if (e) this.call(e, "drawBuffersWEBGL", [chance.pick([[C], [C, C + 1], [0, C + 1], [0], [], [0x405], [C + 1], [C, 0]])]); }],
 
     // Programs

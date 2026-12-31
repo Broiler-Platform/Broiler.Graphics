@@ -218,6 +218,14 @@ public sealed partial class WebGLContext
             return;
         }
 
+        // Mesa moves the texture to memory with room for all levels. If the page is drawing into it, the driver goes on
+        // with the old memory until a framebuffer is bound, and everything up to then would be lost.
+        if (_state.Framebuffer is { } framebuffer && framebuffer.Uses(texture))
+        {
+            _gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+            BindCurrentFramebuffer();
+        }
+
         for (int level = 1; level < levels; level++)
         {
             for (int side = 0; side < texture.Sides; side++)
@@ -244,8 +252,8 @@ public sealed partial class WebGLContext
             return;
         }
 
-        if (!IsFormatAndType(format, type, Operation) || !IsPlaceFor(format, target, level, Operation) || !IsImage(target, level, width, height, border, Operation) ||
-            !IsSquare(target, width, height, Operation) || (hasTexels && !CanUpload(format, Operation)))
+        if (!IsFormatAndType(format, type, Operation) || !IsLevelFor(format, level, Operation) || !IsImage(target, level, width, height, border, Operation) ||
+            !IsSquare(target, width, height, Operation) || !IsTargetFor(format, target, Operation) || (hasTexels && !CanUpload(format, Operation)))
         {
             return;
         }
@@ -272,7 +280,7 @@ public sealed partial class WebGLContext
     {
         const string Operation = "texSubImage2D";
         if (!Begin() || !TryGetSide(target, Operation, out WebGLTexture? texture, out int side) || !IsLevel(target, level, Operation) ||
-            !IsFormatAndType(format, type, Operation) || !IsPlaceFor(format, target, level, Operation) || !IsImage(target, level, width, height, border: 0, Operation) ||
+            !IsFormatAndType(format, type, Operation) || !IsLevelFor(format, level, Operation) || !IsImage(target, level, width, height, border: 0, Operation) ||
             !CanUpload(format, Operation))
         {
             return;
@@ -686,13 +694,21 @@ public sealed partial class WebGLContext
         return false;
     }
 
-    /// <summary>A depth texture is flat and has one level.</summary>
-    private bool IsPlaceFor(uint format, uint target, int level, string operation)
+    private bool IsLevelFor(uint format, int level, string operation)
     {
-        if (format is not (GL_DEPTH_COMPONENT or GL_DEPTH_STENCIL) || (target == GL_TEXTURE_2D && level == 0))
+        if (level == 0 || format is not (GL_DEPTH_COMPONENT or GL_DEPTH_STENCIL))
             return true;
 
-        Fail(GL_INVALID_OPERATION, operation, "A depth texture is flat and has one level.");
+        Fail(GL_INVALID_OPERATION, operation, "A depth texture has only one level.");
+        return false;
+    }
+
+    private bool IsTargetFor(uint format, uint target, string operation)
+    {
+        if (target == GL_TEXTURE_2D || format is not (GL_DEPTH_COMPONENT or GL_DEPTH_STENCIL))
+            return true;
+
+        Fail(GL_INVALID_OPERATION, operation, "A cube map cannot hold depths.");
         return false;
     }
 

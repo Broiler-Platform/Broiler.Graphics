@@ -26,6 +26,38 @@
    "no texels: ok, no texture OPERATION",
    "no texture: OPERATION"
   ],
+  "texImage2D: two mistakes on a side of a cube": [
+   "good: ok",
+   "level 1: ok, not square VALUE, wide VALUE, border VALUE, depths OPERATION, depths with texels OPERATION, few bytes OPERATION, shorts OPERATION, type 565 OPERATION, format RGB OPERATION",
+   "level 99: VALUE, not square VALUE, wide VALUE, border VALUE, depths VALUE, depths with texels VALUE, few bytes VALUE, shorts VALUE, type 565 VALUE, format RGB VALUE",
+   "not square: VALUE, border VALUE, depths VALUE, depths with texels VALUE, few bytes VALUE, shorts VALUE, type 565 VALUE, format RGB VALUE",
+   "not square on level 1: VALUE, border VALUE, depths OPERATION, depths with texels OPERATION, few bytes VALUE, shorts VALUE, type 565 VALUE, format RGB VALUE",
+   "wide: VALUE, border VALUE, depths VALUE, depths with texels VALUE, few bytes VALUE, shorts VALUE, type 565 VALUE, format RGB VALUE",
+   "wide on level 1: VALUE, border VALUE, depths OPERATION, depths with texels OPERATION, few bytes VALUE, shorts VALUE, type 565 VALUE, format RGB VALUE",
+   "three on level 1: VALUE, border VALUE, depths OPERATION, depths with texels OPERATION, few bytes OPERATION, shorts OPERATION, type 565 VALUE, format RGB VALUE",
+   "border: VALUE, depths VALUE, depths with texels VALUE, few bytes VALUE, shorts VALUE, type 565 VALUE, format RGB VALUE",
+   "depths: OPERATION, few bytes OPERATION, shorts OPERATION",
+   "depths with texels: OPERATION",
+   "few bytes: OPERATION, type 565 OPERATION, format RGB OPERATION",
+   "shorts: OPERATION, type 565 OPERATION, format RGB OPERATION",
+   "type 565: OPERATION, format RGB OPERATION",
+   "format RGB: OPERATION"
+  ],
+  "texSubImage2D: two mistakes on a side of a cube": [
+   "good: ok",
+   "level 1: OPERATION, x -1 VALUE, x 9 OPERATION, width -1 VALUE, wide VALUE, depths OPERATION, depths, but none OPERATION, no texels VALUE, few bytes OPERATION, type 565 OPERATION, format RGB OPERATION",
+   "level 99: VALUE, x -1 VALUE, x 9 VALUE, width -1 VALUE, wide VALUE, depths VALUE, depths, but none VALUE, no texels VALUE, few bytes VALUE, type 565 VALUE, format RGB VALUE",
+   "x -1: VALUE, width -1 VALUE, wide VALUE, depths OPERATION, depths, but none OPERATION, no texels VALUE, few bytes VALUE, type 565 VALUE, format RGB VALUE",
+   "x 9: VALUE, width -1 VALUE, wide VALUE, depths OPERATION, depths, but none OPERATION, no texels VALUE, few bytes OPERATION, type 565 OPERATION, format RGB OPERATION",
+   "width -1: VALUE, depths VALUE, depths, but none VALUE, no texels VALUE, few bytes VALUE, type 565 VALUE, format RGB VALUE",
+   "wide: VALUE, depths VALUE, depths, but none VALUE, no texels VALUE, few bytes VALUE, type 565 VALUE, format RGB VALUE",
+   "depths: OPERATION",
+   "depths, but none: OPERATION",
+   "no texels: VALUE, type 565 VALUE, format RGB VALUE",
+   "few bytes: OPERATION, type 565 OPERATION, format RGB OPERATION",
+   "type 565: OPERATION, format RGB OPERATION",
+   "format RGB: OPERATION"
+  ],
   "texSubImage2D: two mistakes": [
    "good: ok",
    "target: ENUM, level -1 ENUM, level 99 ENUM, level 1 ENUM, x -1 ENUM, x 2 ENUM, x far ENUM, y -1 ENUM, y far ENUM, width -1 ENUM, wide ENUM, width 5 ENUM, height -1 ENUM, format ENUM, format RGB ENUM, type ENUM, type 565 ENUM, type 4444 ENUM, type float ENUM, few bytes ENUM, shorts ENUM, no texels ENUM, no texture ENUM",

@@ -49,6 +49,23 @@ Object.assign(cases, {
       format: { 6: 1 }, "format RGB": { 6: "RGB" }, "format depth": { 6: "DEPTH_COMPONENT" }, type: { 7: 1 }, "type 565": { 7: "UNSIGNED_SHORT_5_6_5" }, "type float": { 7: "FLOAT" }, "few bytes": { 8: new Uint8Array(5) }, shorts: { 8: new Uint16Array(64) }, "no texels": { 8: null }, "no texture": unbind(gl, "bindTexture", "TEXTURE_2D", own)
     });
   },
+  "texImage2D: two mistakes on a side of a cube": function (gl) {
+    var shorts = gl.UNSIGNED_SHORT, all = new Uint16Array(64);
+    colours(gl);
+    cube(gl, 4);
+    return combine(gl, "texImage2D", [gl.TEXTURE_CUBE_MAP_POSITIVE_X, 0, gl.RGBA, 4, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, null], {
+      "level 1": { 1: 1 }, "level 99": { 1: 99 }, "not square": { 3: 2 }, "not square on level 1": { 1: 1, 3: 2 }, wide: { 3: 1 << 20, 4: 1 << 20 }, "wide on level 1": { 1: 1, 3: 1 << 20, 4: 1 << 20 }, "three on level 1": { 1: 1, 3: 3, 4: 3 }, border: { 5: 1 },
+      depths: { 2: "DEPTH_COMPONENT", 6: "DEPTH_COMPONENT", 7: shorts }, "depths with texels": { 2: "DEPTH_COMPONENT", 6: "DEPTH_COMPONENT", 7: shorts, 8: all }, "few bytes": { 8: new Uint8Array(3) }, shorts: { 8: all }, "type 565": { 7: "UNSIGNED_SHORT_5_6_5" }, "format RGB": { 6: "RGB" }
+    });
+  },
+  "texSubImage2D: two mistakes on a side of a cube": function (gl) {
+    var shorts = gl.UNSIGNED_SHORT, all = new Uint16Array(64);
+    colours(gl);
+    cube(gl, 4);
+    return combine(gl, "texSubImage2D", [gl.TEXTURE_CUBE_MAP_POSITIVE_X, 0, 0, 0, 4, 4, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(64)], {
+      "level 1": { 1: 1 }, "level 99": { 1: 99 }, "x -1": { 2: -1 }, "x 9": { 2: 9 }, "width -1": { 4: -1 }, wide: { 4: 1 << 20 }, depths: { 6: "DEPTH_COMPONENT", 7: shorts, 8: all }, "depths, but none": { 6: "DEPTH_COMPONENT", 7: shorts, 8: null }, "no texels": { 8: null }, "few bytes": { 8: new Uint8Array(3) }, "type 565": { 7: "UNSIGNED_SHORT_5_6_5" }, "format RGB": { 6: "RGB" }
+    });
+  },
   "texSubImage2D: two mistakes": function (gl) {
     var own = colours(gl);
     return combine(gl, "texSubImage2D", [gl.TEXTURE_2D, 0, 0, 0, 4, 4, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(64)], {

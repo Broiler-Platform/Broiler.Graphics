@@ -22,10 +22,41 @@ internal static class TextureTests
         WebGLDevices.Add(tests, "texture: a large image is copied in parts", LargeUpload);
         WebGLDevices.Add(tests, "texture: the largest images are refused or fit", LargestImages);
         WebGLDevices.Add(tests, "texture: every level that a side can have", Levels);
+        WebGLDevices.Add(tests, "texture: a copy without pixels is an image without pixels", EmptyCopy);
         WebGLDevices.Add(tests, "texture: depths are never mixed", DepthFilters);
         WebGLDevices.Add(tests, "texture: a cube map has no seams", NoSeams);
         WebGLDevices.Add(tests, "texture: no memory for one", NoMemory);
         WebGLDevices.Add(tests, "texture: new ones hold nothing of others", NothingOfOthers);
+    }
+
+    /// <summary>It is like texImage2D with the same size. Chromium does nothing instead, and the old image stays.</summary>
+    private static void EmptyCopy(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        long before = gl.BytesInUse;
+        WebGLTexture texture = gl.CreateTexture();
+        gl.BindTexture(GL_TEXTURE_2D, texture);
+        WebGLFramebuffer framebuffer = gl.CreateFramebuffer();
+        foreach ((int width, int height) in new[] { (0, 4), (4, 0), (0, 0) })
+        {
+            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+            gl.CopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 0, 0, width, height, 0);
+            Check.Errors(gl);
+            Check.Equal(before, gl.BytesInUse, "memory without the old image");
+
+            // Nothing fits, but one texel does not.
+            gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, GL_RGB, GL_UNSIGNED_BYTE, []);
+            gl.CopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, 0, 0);
+            Check.Errors(gl);
+            gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGB, GL_UNSIGNED_BYTE, [1, 2, 3]);
+            Check.Errors(gl, GL_INVALID_VALUE);
+
+            gl.BindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+            gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+            Check.Equal(GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT, gl.CheckFramebufferStatus(GL_FRAMEBUFFER), $"status with {width}x{height} pixels");
+            gl.BindFramebuffer(GL_FRAMEBUFFER, null);
+        }
     }
 
     private static void Sizes()

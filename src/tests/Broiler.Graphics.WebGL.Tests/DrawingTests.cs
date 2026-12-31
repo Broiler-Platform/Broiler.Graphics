@@ -21,10 +21,35 @@ internal static class DrawingTests
         WebGLDevices.Add(tests, "draw: with robust access, the driver keeps to its buffers", LeavesIndicesToDriver);
         WebGLDevices.Add(tests, "draw: instances outside of their buffer", Instances);
         WebGLDevices.Add(tests, "draw: a framebuffer that only the driver finds fault with", DriverRefusesFramebuffer);
+        WebGLDevices.Add(tests, "draw: the stencil test goes on when the framebuffer is deleted", StencilAfterDeleting);
         WebGLDevices.Add(tests, "draw: lines are as wide as the driver can draw them", WideLines);
         WebGLDevices.Add(tests, "draw: calls with numbers allocate nothing", AllocatesNothing);
         WebGLDevices.Add(tests, "draw: a driver that refuses something is noticed", NoticesTheDriver);
         tests.Add(("draw: the greatest index of any range", GreatestIndex));
+    }
+
+    /// <summary>Chromium leaves it off then, until the page binds something. So no recorded case can show this.</summary>
+    private static void StencilAfterDeleting(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext(8, 8, new WebGLContextAttributes { Antialias = false, Stencil = true });
+        using WebGLTurn turn = WebGLTurn.Enter();
+        SetColor(gl, Prepare(gl), 1, 1, 1);
+        gl.Enable(GL_STENCIL_TEST);
+        gl.StencilFunc(GL_NEVER, 0, 0xFF);
+        WebGLTexture texture = gl.CreateTexture();
+        gl.BindTexture(GL_TEXTURE_2D, texture);
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+        WebGLFramebuffer framebuffer = gl.CreateFramebuffer();
+        gl.BindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+
+        // Without a stencil buffer, the test always passes.
+        gl.DrawArrays(GL_TRIANGLES, 0, 3);
+        Check.Equal("255,255,255,255", Pixel(gl, 1, 1), "pixel of the texture");
+        gl.DeleteFramebuffer(framebuffer);
+        gl.DrawArrays(GL_TRIANGLES, 0, 3);
+        Check.Equal("0,0,0,0", Pixel(gl, 1, 1), "pixel of the drawing buffer");
+        Check.Errors(gl);
     }
 
     private static void LooksAtIndices(WebGLDevice real)

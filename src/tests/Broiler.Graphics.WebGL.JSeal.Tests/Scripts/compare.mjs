@@ -24,11 +24,15 @@ const here = new URL('./', import.meta.url);
 
 // ---- what may differ ----------------------------------------------------------------------------------------
 
+const PLACE_FOR_DEPTH = /^gl\.framebuffer(Texture2D|Renderbuffer)\(36160, (36096|36128|33306)/;
+const PLACE_FOR_DEPTH_ASKED = /^gl\.getFramebufferAttachmentParameter\(36160, (36096|36128|33306)/;
+
+// If the pixels cannot be read, there is an error in place of the picture.
+const isError = picture => picture?.length === 1;
+
 // WebGL leaves these open, or the other side does not keep to it. After such a step the two contexts are no
 // longer in the same state, so the rest of the sequence is not compared, unless "goesOn" says that nothing else
 // has changed.
-const PLACE_FOR_DEPTH = /^gl\.framebuffer(Texture2D|Renderbuffer)\(36160, (36096|36128|33306)/;
-const PLACE_FOR_DEPTH_ASKED = /^gl\.getFramebufferAttachmentParameter\(36160, (36096|36128|33306)/;
 const ALLOWED = [
   {
     why: 'A draw needs vertices outside of their buffer. An implementation may refuse that or make something up (6.6).',
@@ -41,7 +45,7 @@ const ALLOWED = [
   {
     why: 'Chromium lets pages draw into floating-point textures as soon as they can read from them. This comes with WEBGL_color_buffer_float (M8-11).',
     when: step => step.usesFloats && /checkFramebufferStatus|clear|draw|copyTex|readPixels|getParameter|makeFramebuffer/.test(step.chromium[0]) &&
-      (step.ours[1].includes('36054') || step.ours[1].includes('INVALID_FRAMEBUFFER_OPERATION') || step.chromium[1].includes('36053')),
+      (step.ours[1].includes('36054') || step.ours[1].includes('INVALID_FRAMEBUFFER_OPERATION') || step.chromium[1].includes('36053') || (isError(step.chromium[2]) && !step.ours[2])),
   },
   {
     why: 'Without OES_texture_float_linear, texels of floating-point numbers cannot be mixed. Chromium does so for luminance and alpha.',
@@ -63,7 +67,8 @@ const ALLOWED = [
   },
   {
     why: 'Chromium remembers an attachment that it has refused, and the framebuffer is not complete or refuses more.',
-    when: step => step.hasRefusedPlace && (/INVALID_FRAMEBUFFER_OPERATION|360(54|57|61)/.test(step.chromium[1]) || (PLACE_FOR_DEPTH.test(step.chromium[0]) && step.chromium[1].includes('INVALID_'))),
+    when: step => step.hasRefusedPlace && (/INVALID_FRAMEBUFFER_OPERATION|360(54|57|61)/.test(step.chromium[1]) ||
+      ((PLACE_FOR_DEPTH.test(step.chromium[0]) || /^gl\.delete(Texture|Renderbuffer)/.test(step.chromium[0])) && step.chromium[1].includes('INVALID_'))),
   },
   {
     why: 'Chromium remembers the format of a renderbufferStorage that it has refused.',
@@ -87,12 +92,18 @@ const ALLOWED = [
   },
   {
     why: 'Chromium remembers a vertexAttribPointer that it has refused, and takes it for one when it draws.',
-    when: step => step.hasRefusedPointer && step.reasons.some(it => it.includes('A vertex attribute is enabled but has no buffer')),
+    when: step => step.hasRefusedPointer && /draw(Arrays|Elements)/.test(step.chromium[0]) &&
+      (step.reasons.some(it => it.includes('A vertex attribute is enabled but has no buffer')) || step.chromium[1] === ' INVALID_OPERATION'),
   },
   {
     why: 'Several arguments are wrong, and WebGL does not say which one counts. Chromium does not look at an internal format of 0.',
-    when: step => /^gl\.texImage2D\(\d+, -?\d+, 0,/.test(step.chromium[0]) && step.ours[1] === ' INVALID_VALUE' && step.chromium[1].includes('INVALID_'),
+    when: step => /gl\.texImage2D\(\d+, -?\d+, 0,/.test(step.chromium[0]) &&
+      step.ours[1].replace('INVALID_VALUE', '?') === step.chromium[1].replace(/INVALID_(ENUM|OPERATION)/, '?'),
     goesOn: true,
+  },
+  {
+    why: 'Mesa cannot draw into a texture if a later level is one texel wide or high and does not fit the first one.',
+    when: step => step.hasLaterLevel && (/INVALID_FRAMEBUFFER_OPERATION|36061/.test(step.ours[1]) || (step.chromium[2] && !step.ours[2])),
   },
   {
     why: 'After an error, questions for a parameter are answered with null. Two of Chromium\'s answers are 0.',
@@ -158,10 +169,11 @@ const isNear = (first, second, i, j) => [0, 1, 2, 3].every(c => Math.abs(first[i
 
 // Whether two pictures of 8 x 8 pixels are the same, except that an edge may lie one pixel further: drivers count
 // in fractions of a pixel, and not in the same ones. Then each pixel that differs looks like one next to it. The tip
-// of a thin triangle can be a pixel of its own, so a few without such a neighbour are fine.
+// of a thin triangle can be a pixel of its own, so a few without such a neighbour are fine. If it is thinner than a
+// pixel all along, there is a line of them.
 function hasMovedEdges(first, second) {
   if (first?.length !== 257 || second?.length !== 257) return false;
-  let tips = 0;
+  const tips = [];
   const at = (x, y) => 1 + ((y * 8) + x) * 4;
   for (let y = 0; y < 8; y++) {
     for (let x = 0; x < 8; x++) {
@@ -173,10 +185,12 @@ function hasMovedEdges(first, second) {
           hasTheirs ||= isNear(first, second, at(x, y), at(u, v));
         }
       }
-      if ((!hasOurs || !hasTheirs) && ++tips > 3) return false;
+      if (!hasOurs || !hasTheirs) tips.push([x, y]);
     }
   }
-  return true;
+
+  const neighbours = ([x, y]) => tips.filter(([u, v]) => Math.max(Math.abs(u - x), Math.abs(v - y)) === 1).length;
+  return tips.length <= 3 || tips.every(tip => neighbours(tip) >= 1 && neighbours(tip) <= 2);
 }
 
 function isClose(first, second) {
@@ -191,7 +205,7 @@ let moved = 0;
 // The first step whose answers differ, or null. "allowed" says that something on the list explains it.
 function findDifference(theirs, ours) {
   if (theirs.exception || ours.exception) return { index: -1, chromium: ['', theirs.exception ?? '', null], ours: ['', ours.exception ?? '', null], reasons: [], allowed: null };
-  let usesDiscard = false, usesFloats = false, hasRefusedPlace = false, hasRefusedStorage = false, hasRefusedPointer = false, isMoved = false;
+  let usesDiscard = false, usesFloats = false, hasRefusedPlace = false, hasRefusedStorage = false, hasRefusedPointer = false, hasLaterLevel = false, isMoved = false;
   for (let index = 0; index < theirs.trace.length; index++) {
     const a = theirs.trace[index], b = ours.trace[index];
     if (!a && !b) continue;
@@ -200,6 +214,7 @@ function findDifference(theirs, ours) {
     hasRefusedPlace ||= /^gl\.framebuffer/.test(a[0]) && b[1].includes('INVALID');
     hasRefusedStorage ||= /^gl\.renderbufferStorage/.test(a[0]) && b[1].includes('INVALID');
     hasRefusedPointer ||= a[0].includes('vertexAttribPointer') && b[1].includes('INVALID');
+    hasLaterLevel ||= /gl\.(copyT|compressedT|t)exImage2D\(\d+, [1-9]/.test(a[0]);
     if (a[0] === b[0] && a[1] === b[1]) {
       if (isClose(a[2], b[2])) continue;
 
@@ -207,7 +222,7 @@ function findDifference(theirs, ours) {
       isMoved ||= hasMovedEdges(a[2], b[2]);
       if (isMoved) { moved++; continue; }
     }
-    const step = { index, chromium: a, ours: b, reasons: ours.reasons[index] ?? [], usesDiscard, usesFloats, hasRefusedPlace, hasRefusedStorage, hasRefusedPointer };
+    const step = { index, chromium: a, ours: b, reasons: ours.reasons[index] ?? [], usesDiscard, usesFloats, hasRefusedPlace, hasRefusedStorage, hasRefusedPointer, hasLaterLevel };
     const allowed = ALLOWED.find(it => it.when(step));
     if (!allowed?.goesOn) return { ...step, allowed: allowed?.why ?? null };
   }
