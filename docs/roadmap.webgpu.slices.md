@@ -259,10 +259,16 @@ for the depth of a color format, which the suite refuses.
 
 *M1 · S · Broiler.Graphics · needs WG-C03*
 
-- **Work:** A backend that creates every resource, copies between buffers, and ignores draws and
-  dispatches. It finishes work when it is told to, so that tests control time.
-- **Accept:** A stream of copies gives the right bytes, and nothing finishes before the test says so. The
-  backend lives in a project that is never published, and asking for a fallback adapter never returns it.
+**Status:** Done on 2026-12-31.
+
+- **Work:** A backend that creates every resource, carries out copies and clears of buffers and textures,
+  and ignores draws and dispatches. It finishes work when it is told to, so that tests control time, or else
+  at once. Its memory holds junk until it is written, like that of a GPU, so that a clear that is missing
+  shows. It sees no more of the core than any other backend. For that, the contract says how large a block
+  of each texture format is.
+- **Accept:** A stream of copies gives the right bytes, and a texture of each format that can be copied both
+  ways survives the trip from a buffer and back. Nothing finishes before the test says so. The backend lives
+  in a project that is never published, and asking for a fallback adapter never returns it.
 
 <a id="wg-c14"></a>
 

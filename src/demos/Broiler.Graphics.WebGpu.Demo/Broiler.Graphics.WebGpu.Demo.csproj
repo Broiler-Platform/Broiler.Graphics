@@ -20,6 +20,7 @@
     <ProjectReference Include="..\..\Broiler.Graphics.WebGpu.Software\Broiler.Graphics.WebGpu.Software.csproj" />
     <ProjectReference Include="..\..\Broiler.Graphics.WebGpu.JSeal\Broiler.Graphics.WebGpu.JSeal.csproj" />
     <ProjectReference Include="..\..\Broiler.Graphics.WebGpu.WasmImports\Broiler.Graphics.WebGpu.WasmImports.csproj" />
+    <ProjectReference Include="..\..\tests\Broiler.Graphics.WebGpu.Null\Broiler.Graphics.WebGpu.Null.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -31,6 +32,7 @@
     <TrimmerRootAssembly Include="Broiler.Graphics.WebGpu.Software" />
     <TrimmerRootAssembly Include="Broiler.Graphics.WebGpu.JSeal" />
     <TrimmerRootAssembly Include="Broiler.Graphics.WebGpu.WasmImports" />
+    <TrimmerRootAssembly Include="Broiler.Graphics.WebGpu.Null" />
   </ItemGroup>
 
 </Project>

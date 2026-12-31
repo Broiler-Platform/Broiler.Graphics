@@ -123,6 +123,7 @@ internal static class TexelCopyTests
 
                 // Depth and stencil are named only where there are both.
                 (new Copy { Texture = TextureTests.Describe(format: Depth32FloatStencil8, usage: AnyCopy), Aspect = StencilOnly }, "at 0, 256 a row, 16 rows an image", "level 0, layer 0, StencilOnly, (0, 0, 0), 16 x 16 x 1"),
+                (new Copy { Texture = TextureTests.Describe(100, 1, format: Depth32FloatStencil8, usage: AnyCopy), Aspect = StencilOnly, Size = new(100), BytesPerRow = null, RowsPerImage = null }, "at 0, 256 a row, 1 rows an image", "level 0, layer 0, StencilOnly, (0, 0, 0), 100 x 1 x 1"),
                 (new Copy { Texture = TextureTests.Describe(format: Stencil8, usage: AnyCopy), Aspect = StencilOnly }, "at 0, 256 a row, 16 rows an image", "level 0, layer 0, (0, 0, 0), 16 x 16 x 1"),
                 (new Copy { Texture = TextureTests.Describe(format: Depth16Unorm, usage: AnyCopy), Aspect = DepthOnly }, "at 0, 256 a row, 16 rows an image", "level 0, layer 0, (0, 0, 0), 16 x 16 x 1"),
             })

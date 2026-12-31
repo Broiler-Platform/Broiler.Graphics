@@ -9,7 +9,8 @@ engines load ([WG-Q01](roadmap.webgpu.slices.md#wg-q01)), the object model of th
 ([WG-C05](roadmap.webgpu.slices.md#wg-c05)), buffers ([WG-C06](roadmap.webgpu.slices.md#wg-c06)), textures
 and samplers ([WG-C07](roadmap.webgpu.slices.md#wg-c07)), layouts and bind groups
 ([WG-C08](roadmap.webgpu.slices.md#wg-c08)), command encoders with their copies
-([WG-C10](roadmap.webgpu.slices.md#wg-c10)), and the way by which results reach the host
+([WG-C10](roadmap.webgpu.slices.md#wg-c10)), an adapter without a GPU for tests
+([WG-C13](roadmap.webgpu.slices.md#wg-c13)), and the way by which results reach the host
 ([WG-C14](roadmap.webgpu.slices.md#wg-c14)). Two [decisions](#decisions-to-take) have been taken, on where
 the code lives and on the revision of the specification. The others are open, and no person has reviewed the
 plan. It was drafted with AI assistance, after reading the repositories it names and measuring what it
@@ -172,7 +173,8 @@ suffix means the opposite: `Broiler.Graphics.WebAssembly` is Broiler itself runn
 SPIR-V is the form in which Vulkan takes shaders, DXIL is that of Direct3D 12. Each writer sits in the
 backend that uses it, so an application that takes only Vulkan carries no DXIL code. The writers are plain
 managed code and can be tested on every system. A null adapter, which executes nothing but copies, serves
-the tests and is never published.
+the tests and demos. It lives [among the tests](../src/tests/Broiler.Graphics.WebGpu.Null) and is never
+published.
 
 ### Releases
 
@@ -449,7 +451,7 @@ Done when:
 
 ### M1 A device that says no correctly
 
-Everything that needs no shader, in C#, on a null adapter that copies buffers and executes nothing else.
+Everything that needs no shader, in C#, on a null adapter that executes nothing but copies.
 
 Slices: [WG-C02](roadmap.webgpu.slices.md#wg-c02) to [WG-C08](roadmap.webgpu.slices.md#wg-c08),
 [WG-C10](roadmap.webgpu.slices.md#wg-c10), [WG-C12](roadmap.webgpu.slices.md#wg-c12) to
@@ -649,8 +651,8 @@ The first four help Broiler even if WebGPU is never finished.
 15. **[WG-C07](roadmap.webgpu.slices.md#wg-c07)**: textures, views and samplers. Done.
 16. **[WG-C08](roadmap.webgpu.slices.md#wg-c08)**: layouts and bind groups. Done.
 17. **[WG-C10](roadmap.webgpu.slices.md#wg-c10)**: command encoders and copies. Done.
-18. **[WG-C13](roadmap.webgpu.slices.md#wg-c13)**: the null adapter. With it and the queue
-    ([WG-C12](roadmap.webgpu.slices.md#wg-c12)), M1 is complete.
+18. **[WG-C13](roadmap.webgpu.slices.md#wg-c13)**: the null adapter. Done.
+19. **[WG-C12](roadmap.webgpu.slices.md#wg-c12)**: the queue, the last card of M1.
 
 ## Work in other repositories
 

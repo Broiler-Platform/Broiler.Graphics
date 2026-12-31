@@ -44,6 +44,8 @@
     </Project>
     <Project Path="src/tests/Broiler.Graphics.Android.Tests/Broiler.Graphics.Android.Tests.csproj" />
     <Project Path="src/tests/Broiler.Graphics.WebAssembly.Tests/Broiler.Graphics.WebAssembly.Tests.csproj" />
+    <!-- WebGPU without a GPU, for tests and demos. It is a library, but never published. -->
+    <Project Path="src/tests/Broiler.Graphics.WebGpu.Null/Broiler.Graphics.WebGpu.Null.csproj" />
     <Project Path="src/tests/Broiler.Graphics.WebGpu.Tests/Broiler.Graphics.WebGpu.Tests.csproj" />
     <!-- Not built with the rest: it brings in both script engines, and needs the conformance suite that
          eng/webgpu/fetch.mjs fetches. The WebGPU workflow builds it. -->

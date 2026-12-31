@@ -480,7 +480,7 @@ internal static class CommandStreamTests
     }
 
     /// <summary>One object or more of each kind, and the longest stream that they allow.</summary>
-    private sealed class Things
+    public sealed class Things
     {
         /// <summary>How many commands <see cref="RecordEveryCommand"/> records at least.</summary>
         public const int CommandCount = 40;

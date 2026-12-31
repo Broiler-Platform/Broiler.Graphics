@@ -202,7 +202,7 @@ Vulkan device, and evdev diagnostics. See the [roadmap](docs/roadmap.md#linux-ba
 
 ```text
 src/                     runtime assemblies, one directory per package
-src/tests/               self-hosted test runner executables
+src/tests/               self-hosted test runner executables, and a WebGPU backend without a GPU for them
 src/demos/               Windows, Linux and WebGPU demo applications (never packaged)
 eng/                     packaging scripts, test runners, and metadata
 docs/                    roadmap, packaging, and CI/CD documentation

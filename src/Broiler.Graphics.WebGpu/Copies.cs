@@ -108,8 +108,8 @@ internal static class Copies
     /// </remarks>
     public static TexelLayout GetLayout(in GpuTexelCopyBufferInfo buffer, in GpuTexelCopyTextureInfo texture, GpuExtent3D size)
     {
-        TextureFormatInfo format = texture.Texture.Info;
-        uint rows = size.Height / format.BlockHeight, rowBytes = size.Width / format.BlockWidth * GetCopiedPart(format, texture.Aspect).Bytes;
+        TexelBlock block = TexelBlock.Of(texture.Texture.Format, texture.Aspect);
+        uint rows = size.Height / block.Height, rowBytes = size.Width / block.Width * block.Bytes;
         return new TexelLayout(
             buffer.Offset,
             rows > 1 || size.DepthOrArrayLayers > 1 ? buffer.BytesPerRow!.Value : (rowBytes + RowAlignment - 1) / RowAlignment * RowAlignment,

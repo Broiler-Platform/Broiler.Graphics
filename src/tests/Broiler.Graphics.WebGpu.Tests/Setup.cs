@@ -13,7 +13,7 @@ internal static class Setup
     /// <summary>The event loop of all tests that do not bring one of their own.</summary>
     public static GpuEventLoop Loop { get; } = new();
 
-    public static GpuInstance Open(params FakeBackend[] backends) => new(new GpuInstanceOptions { Backends = backends, Host = Loop });
+    public static GpuInstance Open(params IGpuBackend[] backends) => new(new GpuInstanceOptions { Backends = backends, Host = Loop });
 
     /// <summary>One whose host does what the test tells it, on a clock that stands still unless the test turns it.</summary>
     public static GpuInstance Open(ManualHost host, TimeProvider? clock = null, FakeBackend? backend = null, Action<string>? log = null) =>

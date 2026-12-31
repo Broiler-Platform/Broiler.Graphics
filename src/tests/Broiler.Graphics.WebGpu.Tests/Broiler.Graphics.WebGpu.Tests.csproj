@@ -28,4 +28,8 @@
     <ProjectReference Include="..\..\Broiler.Graphics.WebGpu.WasmImports\Broiler.Graphics.WebGpu.WasmImports.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\Broiler.Graphics.WebGpu.Null\Broiler.Graphics.WebGpu.Null.csproj" />
+  </ItemGroup>
+
 </Project>

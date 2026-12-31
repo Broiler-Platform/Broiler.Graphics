@@ -160,7 +160,7 @@ public enum ResourceUses
 /// <summary>How texels lie in a buffer.</summary>
 /// <remarks>
 /// None of this is ever left out or less than what is copied. With only one row, or only one image, the way to the next one has no
-/// meaning. Then it is the least that fits.
+/// meaning. Then it is the least that fits. <see cref="TexelBlock"/> knows how large a block is.
 /// </remarks>
 /// <param name="Offset">Where the first one is, in bytes. A multiple of what a block takes up, or of 4 for depth and stencil.</param>
 /// <param name="BytesPerRow">From one row of blocks to the next. A multiple of 256.</param>

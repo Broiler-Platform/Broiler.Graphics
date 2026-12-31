@@ -21,6 +21,7 @@ internal static class Program
         BindingTests.Register(tests);
         EncoderTests.Register(tests);
         TexelCopyTests.Register(tests);
+        NullAdapterTests.Register(tests);
         LifetimeTests.Register(tests);
 
         int failures = 0;

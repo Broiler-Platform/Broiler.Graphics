@@ -94,6 +94,12 @@ internal static class ArchitectureTests
         Plant("a package that would be published",
             copy => copy.Replace(Core + ".JSeal", "<IsPackable>false</IsPackable>", ""),
             $"{Core}.JSeal would go out with the next release.");
+        Plant("the null adapter in a release",
+            copy => copy.Replace($"tests/{Core}.Null", "<IsPackable>false</IsPackable>", ""),
+            $"{Core}.Null would go out with the next release.");
+        Plant("a backend that builds on the null adapter",
+            copy => copy.AddItem(Core + ".Software", $"""<ProjectReference Include="..\tests\{Core}.Null\{Core}.Null.csproj" />"""),
+            $"{Core}.Software references {Core}.Null.");
         Plant("a package that is not in the solution",
             copy => copy.RemoveFromSolution(Core + ".Wgsl"),
             $"{Core}.Wgsl is not in the solution, so nothing builds it.");
@@ -111,7 +117,7 @@ internal static class ArchitectureTests
         // The assemblies are here because this project references all of the packages.
         IEnumerable<AssemblyFacts> assemblies = WebGpuPackages.Keys
             .Select(static name => Repository.ReadAssembly(Path.Combine(AppContext.BaseDirectory, name + ".dll")));
-        AssertViolations([], [.. Judge(Repository.ReadPackages(RepositoryRoot.Find())), .. assemblies.SelectMany(Judge)]);
+        AssertViolations([], [.. JudgeAll(RepositoryRoot.Find()), .. assemblies.SelectMany(Judge)]);
     }
 
     private static void CompiledViolationsAreFound()
@@ -135,6 +141,10 @@ internal static class ArchitectureTests
 
         public static nint Load() => NativeLibrary.Load("planted");
     }
+
+    /// <summary>The rules that a repository breaks, in words.</summary>
+    private static IEnumerable<string> JudgeAll(string root) =>
+        [.. Judge(Repository.ReadPackages(root)), .. Repository.FindOthersThatWouldBePublished(root).Select(static name => $"{name} would go out with the next release.")];
 
     /// <summary>The rules that the packages break, in words.</summary>
     private static IEnumerable<string> Judge(IReadOnlyCollection<PackageFacts> packages)
@@ -199,9 +209,9 @@ internal static class ArchitectureTests
     {
         using var copy = new RepositoryCopy(RepositoryRoot.Find());
         // What is wrong without the plant is for the first test to say, and not for every one of these.
-        string[] before = [.. Judge(Repository.ReadPackages(copy.Root))];
+        string[] before = [.. JudgeAll(copy.Root)];
         plant(copy);
-        AssertViolations(expected, Judge(Repository.ReadPackages(copy.Root)).Except(before));
+        AssertViolations(expected, JudgeAll(copy.Root).Except(before));
     }
 
     private static void AssertViolations(IEnumerable<string> expected, IEnumerable<string> actual)

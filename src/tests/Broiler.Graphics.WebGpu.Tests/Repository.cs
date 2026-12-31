@@ -30,6 +30,9 @@ internal sealed record AssemblyFacts(string Name, bool AllowsUnsafe, bool LoadsL
 /// <summary>Reads what the architecture test judges.</summary>
 internal static class Repository
 {
+    /// <summary>The ends of names that eng/Broiler.Packaging.props keeps out of releases by itself.</summary>
+    private static readonly string[] NamesThatStayHere = [".Tests", ".Demo"];
+
     /// <summary>The packages: one folder each, directly under <c>src/</c>. Tests and demos are a level deeper.</summary>
     public static List<PackageFacts> ReadPackages(string root)
     {
@@ -55,6 +58,19 @@ internal static class Repository
 
         return packages;
     }
+
+    /// <summary>The names of tests, demos and what these need, if a release would take them for packages.</summary>
+    public static IEnumerable<string> FindOthersThatWouldBePublished(string root) =>
+        EnumerateOthers(root)
+            .Where(static project => IsOn(XDocument.Load(project).Root!, "IsPackable", byDefault: !NamesThatStayHere.Any(Path.GetFileNameWithoutExtension(project).EndsWith)))
+            .Select(static project => Path.GetFileNameWithoutExtension(project));
+
+    /// <summary>The project files of tests, demos and what these need.</summary>
+    public static IEnumerable<string> EnumerateOthers(string root) =>
+        ((string[])["tests", "demos"])
+            .SelectMany(folder => Directory.EnumerateDirectories(Path.Combine(root, "src", folder)))
+            .SelectMany(static folder => Directory.EnumerateFiles(folder, "*.csproj"))
+            .Order(StringComparer.Ordinal);
 
     /// <summary>Whether a property is anything but false. An expression counts as on, because what it comes to is not known here.</summary>
     private static bool IsOn(XElement project, string property, bool byDefault) =>

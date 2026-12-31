@@ -24,6 +24,9 @@ internal sealed class RepositoryCopy : IDisposable
                 Copy(assets);
         }
 
+        foreach (string project in Repository.EnumerateOthers(original))
+            Copy(project);
+
         void Copy(string file)
         {
             string target = Path.Combine(Root, Path.GetRelativePath(original, file));
