@@ -50,6 +50,9 @@ dotnet add package Broiler.Graphics.Android --prerelease
 
 # Browser WebAssembly (Canvas 2D)
 dotnet add package Broiler.Graphics.WebAssembly --prerelease
+
+# WebGL for scripts of the application itself (early preview)
+dotnet add package Broiler.Graphics.WebGL.JSeal --prerelease
 ```
 
 There is no meta-package: an application takes the core plus exactly the backends it presents with.
@@ -157,6 +160,39 @@ sealed class HelloWindow() : Direct2DWindow(new BWindowOptions
 }
 ```
 
+### WebGL for Your Own Scripts
+
+`Broiler.Graphics.WebGL` draws with the graphics driver of the system, and `Broiler.Graphics.WebGL.JSeal`
+gives scripts a `WebGLRenderingContext`, with any JavaScript engine behind Broiler.JSeal. There is no
+window and no browser:
+
+```csharp
+using Broiler.Graphics.Imaging;
+using Broiler.Graphics.WebGL;
+using Broiler.Graphics.WebGL.JSeal;
+using Broiler.JSeal;
+using Broiler.JSeal.BroilerJs;
+using System;
+
+// The host vouches for the script. For pages from the web, there is no device yet.
+var options = new WebGLDeviceOptions { ShaderTrust = WebGLShaderTrust.HostAuthored };
+if (!WebGLDevice.TryCreate(options, out WebGLDevice? device, out string diagnostic) ||
+    !device.TryCreateContext(new WebGLContextAttributes(), 640, 480, out WebGLContext? gl, out diagnostic))
+{
+    throw new InvalidOperationException(diagnostic);
+}
+
+BroilerJsEngineProvider.Register();
+using IJsRealm realm = JsEngineRegistry.Find("broiler-js")!.CreateRealm(new JsRealmOptions());
+realm.DefineValue(realm.Global, "gl", WebGLBinding.Install(realm).Wrap(gl));
+using (WebGLTurn.Enter())
+    realm.EvaluateHostScript("gl.clearColor(1, 0.5, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);", "orange.js");
+using BBitmap picture = gl.CopyDrawingBuffer();
+```
+
+This is an early preview: 25 operations of WebGL 1, enough to compile shaders and draw triangles. The
+[roadmap](docs/webgl/roadmap.md) says what comes next.
+
 ## Packages
 
 | Package | Target | Role |
@@ -168,6 +204,9 @@ sealed class HelloWindow() : Direct2DWindow(new BWindowOptions
 | `Broiler.Graphics.Linux.Vulkan` | `net10.0` | Vulkan 1.2 loader/device path. Presentation is still CPU-present. |
 | `Broiler.Graphics.Android` | `net10.0` | EGL / OpenGL ES presentation. Reaches Android through P/Invoke, so it needs no `Mono.Android` reference and no android workload. |
 | `Broiler.Graphics.WebAssembly` | `net10.0` | Browser Canvas backend: a platform-neutral frame planner plus `JSImport`/`JSExport` interop gated with `[SupportedOSPlatform("browser")]`. |
+| `Broiler.Graphics.WebGL` | `net10.0` | WebGL in managed code over the system's OpenGL ES or OpenGL driver. It checks every call itself. Early preview: 25 operations, for trusted scripts only. |
+| `Broiler.Graphics.WebGL.Glsl` | `net10.0` | Shader front end for WebGL 1: checks shaders and writes new ones for the driver. No dependencies. |
+| `Broiler.Graphics.WebGL.JSeal` | `net10.0` | `WebGLRenderingContext` for scripts, for any JavaScript engine behind `Broiler.JSeal`. |
 
 Every package ships XML documentation for IntelliSense and a `.snupkg` symbol package, and is built
 deterministically with SourceLink.
@@ -181,6 +220,9 @@ Broiler.Graphics.Linux.OpenGL  -> Broiler.Graphics.Linux -> Broiler.Graphics
 Broiler.Graphics.Linux.Vulkan  -> Broiler.Graphics.Linux -> Broiler.Graphics
 Broiler.Graphics.Android       -> Broiler.Graphics
 Broiler.Graphics.WebAssembly   -> Broiler.Graphics
+Broiler.Graphics.WebGL.JSeal   -> Broiler.Graphics.WebGL -> Broiler.Graphics
+Broiler.Graphics.WebGL.JSeal   -> Broiler.JSeal                             (contracts only, no engine)
+Broiler.Graphics.WebGL         -> Broiler.Graphics.WebGL.Glsl
 ```
 
 ## Backend Status
@@ -201,10 +243,9 @@ Vulkan device, and evdev diagnostics. See the [roadmap](docs/roadmap.md#linux-ba
 ## Repository Layout
 
 ```text
-src/                     runtime assemblies, one directory per package, and the shader
-                         front end of the planned WebGL layer, which is not packaged yet
+src/                     runtime assemblies, one directory per package
 src/tests/               self-hosted test runner executables
-src/demos/               Windows and Linux demo applications (never packaged)
+src/demos/               Windows, Linux and WebGL demo applications (never packaged)
 eng/                     packaging scripts, test runners, and metadata
 docs/                    roadmap, packaging, and CI/CD documentation
 .github/workflows/       CI and release publishing pipelines
@@ -213,8 +254,8 @@ Directory.Packages.props central package dependency versions
 NuGet.config             hermetic NuGet.org configuration
 ```
 
-External dependencies (`Broiler.Media.*`, `Broiler.Input.*`, `Broiler.Native.*`) are managed centrally
-in `Directory.Packages.props` and resolved directly from NuGet.org.
+External dependencies (`Broiler.Media.*`, `Broiler.Input.*`, `Broiler.Native.*`, `Broiler.JSeal.*`) are
+managed centrally in `Directory.Packages.props` and resolved directly from NuGet.org.
 
 ## Building and Testing
 
@@ -232,11 +273,11 @@ bash ./eng/run-tests.sh Release
 node --test eng/resolve-preview-version.test.mjs
 ```
 
-The test script automatically executes the core, WebAssembly, Android, and shader front end test
+The test script automatically executes the core, WebAssembly, Android, and WebGL test
 suites, and explicitly compiles and executes the platform-specific suite for the host operating
 system (Windows Direct2D or Linux).
 
-On Linux, the OpenGL tests need an EGL driver and an X server, and skip themselves with a note if
+On Linux, the OpenGL and WebGL tests need an EGL driver and an X server, and skip themselves with a note if
 either is missing. A software driver and a virtual display will do, which is what CI uses:
 
 ```bash
@@ -264,9 +305,15 @@ The Linux demo accepts options after `--`: `--vulkan` selects the Vulkan path, `
 --enable-evdev-input --interactive` opens the X11 preview window and wires evdev input,
 and `--artifact-dir=<path>` writes diagnostics artifacts to a specified path.
 
+Run a script that draws with WebGL, and save its picture as a PNG file. Without a script it draws a triangle:
+
+```bash
+dotnet run --project src/demos/Broiler.Graphics.WebGL.Demo -c Debug -- myscript.js picture.png --engine broiler-vm
+```
+
 ## Packaging and Releases
 
-Package all 7 shipping libraries locally:
+Package all 10 shipping libraries locally:
 
 ```powershell
 pwsh -File eng/pack.ps1
@@ -304,7 +351,7 @@ or endorsed by HTML Renderer or Yantra JS.
 
 - [CI, packages, and releases](docs/packaging.md)
 - [Current roadmap](docs/roadmap.md)
-- WebGL layer (proposal): [architecture](docs/webgl/architecture.md) and [roadmap](docs/webgl/roadmap.md)
+- WebGL layer: [architecture](docs/webgl/architecture.md) and [roadmap](docs/webgl/roadmap.md)
 - [Human-review record](HUMAN_REVIEW.md)
 
 ## License

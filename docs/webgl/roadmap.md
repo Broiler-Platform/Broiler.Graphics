@@ -1,14 +1,17 @@
 # WebGL layer: roadmap
 
-**Status: proposal, with two pieces built.** The shader front end for WebGL 1
-([M4](#m4-the-glsl-es-front-end)) checks shaders and writes them for the driver. Only its nightly runs
-are missing. The OpenGL ES bindings ([M1](#m1-opengl-es-bindings-in-broilernative)) are written, on a
-branch of Broiler.Native. A published package and a run on a Windows PC with a graphics driver are
-missing. Nothing else has been started. Two decisions are taken: Broiler checks WebGL calls and shaders
-itself (Q-2), and it works without ANGLE (Q-3). This plan builds the layer that
-[architecture.md](architecture.md) describes. Decisions `D-n` are explained there, and so are the
-measurements this plan refers to. Broiler.Browser and Broiler.HtmlBridge list WebGL as deferred under
-FP-09, and this plan takes up that entry.
+**Status: proposal, with three pieces built.** A script draws a triangle through every layer
+([M2](#m2-one-triangle-through-every-layer)), on both JavaScript engines and on both kinds of OpenGL
+context. The shader front end for WebGL 1 ([M4](#m4-the-glsl-es-front-end)) checks shaders and writes
+them for the driver. Only its nightly runs are missing. All of it stands on the OpenGL ES bindings
+([M1](#m1-opengl-es-bindings-in-broilernative)), which are written, on a branch of Broiler.Native.
+Until that is merged and published, this repository cannot restore its packages. What nobody has tried
+yet is a Windows PC with a graphics driver.
+
+Two decisions are taken: Broiler checks WebGL calls and shaders itself (Q-2), and it works without
+ANGLE (Q-3). This plan builds the layer that [architecture.md](architecture.md) describes. Decisions
+`D-n` are explained there, and so are the measurements this plan refers to. Broiler.Browser and
+Broiler.HtmlBridge list WebGL as deferred under FP-09, and this plan takes up that entry.
 
 - [Overview](#overview)
 - [Decisions the owner has to take](#decisions-the-owner-has-to-take)
@@ -115,7 +118,7 @@ it is done.
 
 | ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Repository | Work | Done when | Until then |
 | --- | --- | --- | --- | --- |
-| **U-1** | Broiler.VM, JavaScript profile | Describe a buffer or view, and copy a range out of it and into it, on `JsHostRealm`. Known by the engine's own type; no page code runs; charged for the range. Extends JSD-0024 section 12. | 64 bytes cost the same in a 1 KiB and in a 16 MiB buffer; detached, resized, shared and foreign values each have a case | Reads copy the whole buffer. Writes go element by element, so `readPixels` works for small areas only |
+| **U-1** | Broiler.VM, JavaScript profile | Describe a buffer or view, and copy a range out of it and into it, on `JsHostRealm`. Known by the engine's own type; no page code runs; charged for the range. Extends JSD-0024 section 12. | 64 bytes cost the same in a 1 KiB and in a 16 MiB buffer; detached, resized, shared and foreign values each have a case | Reads copy the whole buffer. Writes make a second buffer, and the engine copies from there |
 | **U-2** | Broiler.JS | Let a provider see the buffer, offset and length of a typed array and a `DataView`. Today they are partly `internal`. | The provider needs no property of the page's objects | As U-1 |
 | **U-3** | Broiler.JSeal | `IJsBufferViews` with the capability `BufferViews`, in both providers, with shared conformance cases. Adopt the VM's native buffer calls at the same time (JSeal I02 and I04; the pinned VM package already has them). | Pages that replace prototypes, getters or species change nothing | The binding's interim reader (M2-8) |
 | **U-4** | Broiler.VM and Broiler.JSeal | Implement `VmAllowanceMode.Replenishing` as ADR 0007 defines it, and let a JSeal host choose allowances. Look again at one fuel unit per copied byte. | A page runs 10 minutes at 60 turns a second with 2,000 calls and 8 MB of uploads each, and an endless loop is still stopped within one turn | WebGL on the VM is for tests only |
@@ -178,17 +181,17 @@ show early whether the Windows route holds.
 
 | ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
 | --- | --- | --- | --- |
-| M2-1 | Add the projects and a test runner, wired into the solution, `eng/run-tests.sh` and the packaging documents. | S | CI builds, tests and packs them |
-| M2-2 | Create a device: find the driver, ask for a robust context, explain every refusal. | M | Each reason to refuse has a test |
-| M2-3 | Turns, and one tracker per thread that the presenters share (D-8). | M | The OpenGL tests still pass; a context and a presenter alternate on one thread |
-| M2-4 | First drawing buffer: colour, depth, stencil, resizing, and a copy with the top row first and straight alpha. | M | An asymmetric picture comes out the right way up |
-| M2-5 | The 25 operations a triangle needs (listed below), each with its errors. | M | Every one has a test for success and one for each error |
-| M2-6 | Trusted shaders only (D-4). | S | A context for untrusted content is refused, and the message says why |
-| M2-7 | First JSeal binding: interface objects, receiver checks, constants. | M | `gl instanceof WebGLRenderingContext`; a method called on a wrong receiver is a `TypeError` |
-| M2-8 | Interim buffer reader over what JSeal has now, behind the interface U-3 will fill. | S | Replacing it changes one class |
-| M2-9 | Run the same tests on a desktop OpenGL 4.3 context in CI on Linux. It is the kind that Windows drivers offer. | S | Both kinds of context run on every pull request |
-| M2-10 | Run the probes and the triangle on Windows PCs with graphics from NVIDIA, AMD and Intel. This has not been tried. | M | A table names card, driver, OpenGL version, robust access and result. If one maker's driver does not work, Q-3 is looked at again |
-| M2-11 | A demo that runs a script file and writes a PNG. | S | It is in `src/demos` |
+| M2-1 | Add the projects and a test runner, wired into the solution, `eng/run-tests.sh` and the packaging documents. | S | CI builds, tests and packs them. **Written.** **Open:** CI needs the published preview of Broiler.Native (M1-8) |
+| M2-2 | Create a device: find the driver, ask for a robust context, explain every refusal. | M | **Done.** Each reason to refuse has a test. Mesa plays three of them for real, and a driver that fails on purpose the others |
+| M2-3 | Turns, and one tracker per thread that the presenters share (D-8). | M | **Done.** The OpenGL tests still pass; a context and a presenter alternate on one thread. Without the tracker, that test fails |
+| M2-4 | First drawing buffer: colour, depth, stencil, resizing, and a copy with the top row first and straight alpha. | M | **Done.** An asymmetric picture comes out the right way up |
+| M2-5 | The 25 operations a triangle needs (listed below), each with its errors. | M | **Done.** 103 cases in one script, a success and each error of every operation. The answers are those of Chromium, which are recorded next to it |
+| M2-6 | Trusted shaders only (D-4). | S | **Done.** A device for untrusted content is refused, and the message says why |
+| M2-7 | First JSeal binding: interface objects, receiver checks, constants. | M | **Done.** `gl instanceof WebGLRenderingContext`; a method called on a wrong receiver is a `TypeError` |
+| M2-8 | Interim buffer reader over what JSeal has now, behind the interface U-3 will fill. | S | **Done.** Replacing it changes one class. Its tests are for the interface, so they stay |
+| M2-9 | Run the same tests on a desktop OpenGL 4.3 context in CI on Linux. It is the kind that Windows drivers offer. | S | **Done** with the tests themselves: each one runs on both kinds of context |
+| M2-10 | Run the probes and the triangle on Windows PCs with graphics from NVIDIA, AMD and Intel. This has not been tried. | M | A table names card, driver, OpenGL version, robust access and result. If one maker's driver does not work, Q-3 is looked at again. **Open.** Under Wine, with Mesa as the driver, both test suites pass on the Windows path |
+| M2-11 | A demo that runs a script file and writes a PNG. | S | **Done.** `src/demos/Broiler.Graphics.WebGL.Demo` |
 
 The 25 operations are `getError`, `createShader`, `shaderSource`, `compileShader`,
 `getShaderParameter`, `getShaderInfoLog`, `createProgram`, `attachShader`, `linkProgram`,
@@ -198,7 +201,14 @@ The 25 operations are `getError`, `createShader`, `shaderSource`, `compileShader
 
 **Exit gate:** one unchanged script gives the same picture on Broiler.JS and the VM, on an ES
 context and on a desktop context. Flat areas are equal, and edges differ by at most one step per
-channel. Creating and disposing 1,000 contexts leaves nothing behind.
+channel. Creating and disposing 1,000 contexts leaves nothing behind. **It holds.** The four pictures
+are equal in every pixel, and so is the picture of Chromium in flat areas. 37 of 19,200 pixels differ
+from Chromium's by one step.
+
+**What it leaves to later milestones:** a buffer or program that a page drops stays until its context
+ends (M3-1, M5-3). Attributes such as `antialias` have no effect (M3-10). A driver that resets the
+graphics card is not noticed (M3-11). On the VM, every call moves the context to the thread and back,
+until JSeal can say that a turn ends (U-7).
 
 ### M3. The WebGL 1 core
 
@@ -331,7 +341,7 @@ side.
 | M5-5 | Arrays that WebGL returns, built with constructors taken before page code runs. | S | A page that replaces `Float32Array` changes nothing |
 | M5-6 | Images in `texImage2D` and `texSubImage2D`, through the host interface: `ImageData`, `<img>`, `<canvas>`. Video and `ImageBitmap` are refused by name until the bridge has them. | M | An image that is not origin-clean is a `SecurityError` |
 | M5-7 | Context attributes, and the lost, restored and creation-error events. | M | Preventing the default decides whether a context is restored |
-| M5-8 | Installing on demand. Both interfaces together have 1,712 constant properties. | S | A page that never uses WebGL pays for none of them |
+| M5-8 | Installing on demand. Both interfaces together have 1,712 constant properties. On the VM, the 594 of WebGL 1 already take 90 ms. | S | A page that never uses WebGL pays for none of them |
 | M5-9 | Several realms, and disposal in any order. | M | Frames that go away take their contexts along |
 | M5-10 | One shared test suite for both providers. | M | A difference between engines is listed or fixed |
 | M5-11 | A runner for conformance pages without a browser: a small script supplies the few members of `document` and `window` that the suite's harness uses. | L | The first floor is recorded, and it may only rise |

@@ -1,10 +1,11 @@
 # WebGL layer: architecture
 
-**Status: proposal.** Only the shader front end for WebGL 1 is in the code yet, as
-`Broiler.Graphics.WebGL.Glsl`. D-1, D-3 and D-4 are decided. The other decisions below are
-recommendations until the owner takes them. The [roadmap](roadmap.md) plans the work. Statements about
-other repositories were read on 2026-12-30 at the revisions in [Sources](#sources), and the numbers in
-[Measurements](#measurements) were taken that day.
+**Status: proposal, with a first version in the code.** The shader front end for WebGL 1 is complete.
+The core and the JavaScript binding have the 25 operations that a triangle needs. D-1, D-3 and D-4 are
+decided. The other decisions below are recommendations until the owner takes them. The
+[roadmap](roadmap.md) plans the work. Statements about other repositories were read on 2026-12-30 at
+the revisions in [Sources](#sources), and the numbers in [Measurements](#measurements) were taken that
+day, unless they say otherwise.
 
 - [What it is](#what-it-is)
 - [What the code says today](#what-the-code-says-today)
@@ -155,9 +156,10 @@ reason. On Mesa's ES 3 context the driver extension `GL_EXT_shader_texture_lod` 
 same function is part of GLSL ES 3.00. With 1.00 output, WebGL's `EXT_shader_texture_lod` could not be
 offered there.
 
-For WebGL 1 the front end exists. Until the core checks every other call as well, a context can be
-created only if the host declares its shaders its own (`WebGLShaderTrust.HostAuthored`). The same goes
-for WebGL 2 until the front end can read GLSL ES 3.00. No page may reach such a context.
+For WebGL 1 the front end exists. Until the core has everything that protects against a page, such as
+limits on memory and time, there is a device only for hosts that declare their shaders their own
+(`WebGLShaderTrust.HostAuthored`). The same goes for WebGL 2 until the front end can read GLSL ES 3.00.
+No page may reach such a context.
 
 ### D-5. JavaScript binds at JSeal, not at the VM's host surface
 
@@ -240,7 +242,7 @@ below do not depend on the presenters, so they can still move out later.
 | `Broiler.Graphics.WebGL.JSeal` | Broiler.Graphics | WebIDL binding for JavaScript | `…WebGL`, `Broiler.JSeal` |
 | `Broiler.Graphics.WebGL.Wasm` | Broiler.Graphics | Import surface for WebAssembly | `…WebGL`, `Broiler.VM.Profile.WebAssembly` |
 
-Rules that a test should hold:
+Four rules. A test holds the first three:
 
 1. `Broiler.Graphics.WebGL` names no JavaScript engine, no VM and no DOM type.
 2. `…WebGL.JSeal` references the JSeal contracts and no provider.
@@ -300,33 +302,56 @@ size, such as `glReadnPixels`, the binding uses them, and the driver checks once
 
 ### Core
 
+This part exists, with 25 of the 137 operations of WebGL 1:
+
 ```csharp
 namespace Broiler.Graphics.WebGL;
 
-public sealed class WebGLDevice : IDisposable
+public sealed class WebGLDevice : IDisposable      // the graphics driver, once per application
 {
     public static bool TryCreate(WebGLDeviceOptions options, out WebGLDevice? device, out string diagnostic);
-    public WebGLContext CreateContext(WebGLVersion version, WebGLContextAttributes attributes, int width, int height);
+    public bool TryCreateContext(WebGLContextAttributes attributes, int width, int height, out WebGLContext? context, out string diagnostic);
+    public bool IsRobust { get; }
+}
+
+public readonly ref struct WebGLTurn : IDisposable // for the thread, and for all contexts on it
+{
+    public static WebGLTurn Enter();
 }
 
 public sealed class WebGLContext : IDisposable
 {
-    public WebGLTurn EnterTurn();                  // makes the native context current; disposing it releases
     public uint GetError();
+    public event Action<string>? ErrorRecorded;    // the same in words, for a console
     public bool IsContextLost { get; }
 
     public WebGLBuffer CreateBuffer();
     public void BindBuffer(uint target, WebGLBuffer? buffer);
-    public void BufferSubData(uint target, long offset, ReadOnlySpan<byte> data);
+    public void BufferData(uint target, ReadOnlySpan<byte> data, uint usage);
+    public void BufferData(uint target, IWebGLClientMemory? data, uint usage);
     public void DrawArrays(uint mode, int first, int count);
     // … one method per WebGL operation. An invalid call records a GL error and changes nothing else.
 
-    public ILiveSurface Surface { get; }
+    public void Resize(int width, int height);     // for the host, when the canvas changes
+    public BBitmap CopyDrawingBuffer();            // top row first, straight alpha
+}
+
+public interface IWebGLClientMemory                // a typed array, for example
+{
+    WebGLElementType ElementType { get; }
+    long ByteLength { get; }
+    void CopyTo(long offset, Span<byte> destination);
+    void CopyFrom(long offset, ReadOnlySpan<byte> source);
 }
 ```
 
-Creating a device for untrusted content fails, with a diagnostic, unless the driver offers robust
-buffer access, which makes reads outside a buffer harmless, and can report a reset.
+A diagnostic says why there is no device: no driver, a driver that is too old or lacks commands, or
+content that nobody vouches for. Creating a device for untrusted content will also need robust buffer
+access, which makes reads outside a buffer harmless, and a driver that can report a reset. The core
+asks for both today and says in `IsRobust` whether it got them.
+
+The core does not take a span where a copy is expensive, but `IWebGLClientMemory`. It copies only after
+everything else is checked, and only the part that it needs.
 
 ### Shader front end
 
@@ -375,9 +400,25 @@ The [roadmap](roadmap.md#m4-the-glsl-es-front-end) lists the other changes.
 Inside, one step follows the other: preprocessor, parser, checker, pruner, writer. The pruner takes out
 what can never happen, and what the rest names is active.
 
+### JavaScript binding
+
+```csharp
+namespace Broiler.Graphics.WebGL.JSeal;
+
+public sealed class WebGLBinding                   // one for each realm
+{
+    public static WebGLBinding Install(IJsRealm realm);        // before the first script of the page
+    public JsValue Wrap(WebGLContext context);                 // what getContext("webgl") answers
+    public bool TryGetContext(JsValue value, out WebGLContext? context);
+}
+```
+
+It defines the interface objects and constants, checks the receiver, and converts the arguments by the
+rules of Web IDL. All rules of WebGL itself are in the core.
+
 ### JavaScript host seam
 
-The binding needs a few things only a document knows:
+This part does not exist yet. The binding will need a few things only a document knows:
 
 ```csharp
 namespace Broiler.Graphics.WebGL.JSeal;
@@ -399,7 +440,9 @@ scripts WebGL without a browser.
 
 ### Buffer views in JSeal
 
-An optional interface with its own capability bit, as JSeal's roadmap asks of new contracts:
+An optional interface with its own capability bit, as JSeal's roadmap asks of new contracts. Until
+JSeal has it, the binding has a smaller one of its own, with one class behind it. That class has to
+copy the whole buffer for each read:
 
 ```csharp
 public interface IJsBufferViews                    // JsCapabilities.BufferViews = 1 << 12
@@ -412,10 +455,13 @@ public interface IJsBufferViews                    // JsCapabilities.BufferViews
     JsBufferStatus CopyIn(JsValue value, long byteOffset, ReadOnlySpan<byte> source);
 }
 
-public readonly record struct JsBufferRange(JsBufferElement Element, long ByteLength, bool IsShared, bool IsDetached);
+public readonly record struct JsBufferRange(JsBufferElement Element, long ByteLength,
+    bool IsShared, bool IsResizable);
 ```
 
 Offsets count from the start of the view. The cost depends on the range, not on the buffer behind it.
+A detached buffer has no bytes. The binding needs to know about resizable buffers, because Web IDL
+makes them a `TypeError` for every operation of WebGL.
 
 ### WebAssembly imports
 
@@ -493,9 +539,9 @@ EGL and WGL let a context be current on one thread at a time. EGL refuses a seco
 - Broiler.JS runs page script on the thread that also lays out and presents.
 - The VM's JavaScript profile starts a new thread for every turn and waits for it to end.
 
-A *turn* fits both. The first GL call of a script, callback or job opens it and makes the native
-context current. Later calls only compare a field. When the script is done, the turn releases the
-context.
+A *turn* fits both. Whoever runs a script, callback or job opens it. The first GL call in it makes the
+native context current. Later calls only compare a field. When the script is done, the turn releases
+the context. A turn without GL calls costs 10 ns, so a host can open one for every task.
 
 The alternative is what the presenters do now: make the context current and release it around every
 operation. That took 675 ns here, several times the cost of a call from Broiler.JS.
@@ -504,9 +550,11 @@ Four rules follow:
 
 1. **Whoever runs the script ends the turn.** HtmlBridge does it where its event loop already runs
    the checkpoint after each task. For the VM, JSeal has to report the end of a turn. Until it does,
-   the binding releases after every call, which is slower but correct.
-2. **One tracker per thread knows what is current.** The presenters share it, or they would unbind a
-   WebGL context without either side noticing.
+   the binding opens a turn of its own for every call, which is slower but correct. In C#, a call
+   without a turn is an exception.
+2. **One tracker per thread knows what is current.** The presenters for Linux and Android share it
+   (`BCurrentContext`), or they would unbind a WebGL context without either side noticing. A test lets
+   both draw in turns. Without the tracker, WebGL loses its picture at once.
 3. **A thread that ends without releasing is a defect.** Mesa released the context by itself in the
    test. The design does not rely on that.
 4. **On Windows, the hidden window that WGL needs belongs to the device.** Windows destroys a window
@@ -590,6 +638,19 @@ host to grant at most 2^40 fuel. At one unit per byte that is 37 minutes of 1920
 | Make the current context current again | 131 ns |
 | ES renders into a texture of the desktop GL context through `EGLImage` | exact |
 | PNG encode, base64 and decode of one frame, 640x360 and 1280x720 | 131 and 483 ms |
+
+**The layer as it is now**, measured on 2026-12-31 on the same kind of machine, with warm code:
+
+| | broiler-js, in a turn of the host | broiler-js, without one | broiler-vm |
+| --- | --- | --- | --- |
+| `gl.clear(0)` | 149 ns | 1,021 ns | 1,826 ns |
+| `gl.drawArrays(4, 0, 0)` | 183 ns | 992 ns | 2,029 ns |
+| `gl.uniform4f(null, 1, 0, 0, 1)` | 221 ns | 1,638 ns | 2,130 ns |
+| Installing the binding in a realm | 60 ms | | 124 ms |
+
+The same calls from C# take 10 to 30 ns, the driver included. On Broiler.JS, two thirds of the time to
+install go into compiling the script of the interim buffer reader (U-3). On the VM, most of it goes
+into defining 594 constants, one after the other (M5-8).
 
 **WebAssembly:** a module that imports `env.glClear` is refused with `InvalidArtifact` and
 `UnknownFeature`. So are modules with an imported memory, bulk memory or sign extension. Modules

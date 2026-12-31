@@ -52,14 +52,11 @@ solution build.
 `eng/pack.ps1` enumerates **every packable project** in the solution (including platform providers
 excluded from default builds) and builds packages into the target directory (`artifacts` by default).
 It validates:
-- All 7 packages are generated with matching versions and IDs.
+- All 10 packages are generated with matching versions and IDs.
 - Package metadata (README.md, icon.png, license expression).
 - Inter-package dependency versions within the component.
 - Assembly binaries and XML documentation files for IntelliSense.
 - Snupkg symbol packages.
-
-`Broiler.Graphics.WebGL.Glsl` is marked as not packable on purpose. The WebGL layer that needs it does
-not exist yet (see the [WebGL roadmap](webgl/roadmap.md#m4-the-glsl-es-front-end)).
 
 Use Windows to pack the complete package set (the Direct2D backend can only be tested there).
 The output directory must be empty before packing to prevent publishing stale artifacts; specify
@@ -94,7 +91,7 @@ mapping all packages (`*`) strictly to `nuget.org`:
 ```
 
 This ensures hermetic, deterministic restores across developer machines and CI agents.
-Upstream dependencies (`Broiler.Native.*`, `Broiler.Media.*`, `Broiler.Input.*`) are pinned in
+Upstream dependencies (`Broiler.Native.*`, `Broiler.Media.*`, `Broiler.Input.*`, `Broiler.JSeal.*`) are pinned in
 `Directory.Packages.props` and resolve directly from NuGet.org.
 
 ## CI and Publish pipelines
@@ -105,7 +102,7 @@ The CI workflow runs on pushes to `main` and on pull requests:
 1. Matrix builds in `Release` configuration on `ubuntu-latest` and `windows-latest`.
 2. Runs Node.js unit tests for preview version calculation (`eng/resolve-preview-version.test.mjs`).
 3. Runs the test suite via `eng/run-tests.sh Release`, on Linux with a software OpenGL driver and a virtual display.
-4. On `windows-latest`, runs `eng/pack.ps1` to produce and validate all 7 packages.
+4. On `windows-latest`, runs `eng/pack.ps1` to produce and validate all 10 packages.
 5. Uploads the packages as the `nuget-packages` workflow artifact.
 
 ### Publishing (`publish.yml`)
@@ -123,7 +120,7 @@ pull request packs every package and verifies a fresh consumer restore from NuGe
 The publication workflow executes in four stages:
 
 1. **Resolve version**:
-   `eng/resolve-preview-version.mjs` inspects NuGet.org's PackageBaseAddress flat container for all 7 shipping packages, identifies already published preview versions, and determines the next available preview version.
+   `eng/resolve-preview-version.mjs` inspects NuGet.org's PackageBaseAddress flat container for all 10 shipping packages, identifies already published preview versions, and determines the next available preview version.
    If pushing via a tag, the tag version is verified against the release line and must be unused.
 
 2. **Validate and pack**:
