@@ -205,9 +205,16 @@ goes with the suite.
 
 *M1 · L · Broiler.Graphics · needs WG-C03, WG-C06, WG-C07*
 
+**Status:** Done on 2026-12-31. Programs that the suite's own tests give to an encoder were given to one of
+the core as well, 294,151 different ones, and all of them end as the suite expects. In two places the suite
+differs from the text of the specification, and the core goes with the suite. By the text, a copy of depth
+or stencil takes all layers of a texture, while the suite copies some of them. And the text lets a copy ask
+for the depth of a color format, which the suite refuses.
+
 - **Work:** The states of an encoder (open, locked by a pass, ended), copies between buffers and textures,
   clearing, query sets and resolving them, and debug groups. Errors are collected and come out at
-  `finish()`.
+  `finish()`. The checks of a command allocate nothing, as M1 asks. Backends get the layout of texels in a
+  buffer with nothing left out of it.
 - **Accept:** Copy rules are tested at their edges: rows at multiples of 256 bytes, compressed blocks, depth
   and stencil parts, overlapping ranges. Using an encoder after `finish()`, or while a pass is open, gives
   the error the specification names.
@@ -222,7 +229,7 @@ goes with the suite.
   each draw and dispatch, and the rule against using a resource in two conflicting ways at once. For that
   rule each dispatch stands alone, while a render pass counts as a whole. Record state only when a draw or a
   dispatch needs it, in the order that backends are promised: the pipeline, and then what belongs to its
-  layout.
+  layout. A query set without queries counts as none in a render pass, because no backend hears of it.
 - **Accept:** Writing a buffer in one dispatch and reading it in the next is fine; doing both in one is an
   error. In a render pass it is an error even through a bind group that no draw used. Dynamic offsets are
   checked for alignment and range when they are set. The state after a bundle is the one the specification
@@ -236,7 +243,8 @@ goes with the suite.
 
 - **Work:** `submit` with its checks (a mapped or destroyed buffer, a command buffer used twice), clears
   before the first use of whatever was never written, `writeBuffer` and `writeTexture` through staging
-  memory, as WG-C06 fills a buffer that was mapped at creation, and `onSubmittedWorkDone`. Keep the two
+  memory (with the rules that copies have since WG-C10, but texels may begin at any byte and rows may have
+  any length), as WG-C06 fills a buffer that was mapped at creation, and `onSubmittedWorkDone`. Keep the two
   orders the specification promises: calls to `onSubmittedWorkDone` settle in the order they were made, and
   a map asked for before such a call settles before it. Gather what is uploaded between two submissions into
   one. The GPU never writes into a buffer that is mapped for writing, because not every API has such memory.

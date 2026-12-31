@@ -98,10 +98,9 @@ public sealed class GpuTextureView : GpuResource
         };
         return new ViewShape(
             dimension,
-            descriptor.Format ?? GetPart(info, descriptor.Aspect)?.Format ?? texture.Format,
+            descriptor.Format ?? info.GetPart(descriptor.Aspect)?.Format ?? texture.Format,
             new TextureRange(
-                // Where there is only one part, it is all there is.
-                info.HasDepthAndStencil ? descriptor.Aspect : GpuTextureAspect.All,
+                info.Simplify(descriptor.Aspect),
                 descriptor.BaseMipLevel,
                 descriptor.MipLevelCount ?? GetRest(texture.MipLevelCount, descriptor.BaseMipLevel),
                 descriptor.BaseArrayLayer,
@@ -122,7 +121,7 @@ public sealed class GpuTextureView : GpuResource
         GpuFeatures features = texture.Device.Features;
         if (aspect != GpuTextureAspect.All)
         {
-            if (GetPart(texture.Info, aspect) is not { } part)
+            if (texture.Info.GetPart(aspect) is not { } part)
                 yield return $"It is to show {aspect}, which the format {texture.Format} does not have.";
             else if (format != part.Format)
                 yield return $"It is to show {aspect} of the format {texture.Format}, so its format has to be {part.Format}, and it is {format}.";
@@ -170,14 +169,6 @@ public sealed class GpuTextureView : GpuResource
 
         static bool IsOutside(uint first, uint count, uint all) => count == 0 || first > all || count > all - first;
     }
-
-    /// <summary>The depth or the stencil of a format. Null if it has none, or if all of it is meant.</summary>
-    private static TextureAspectInfo? GetPart(TextureFormatInfo format, GpuTextureAspect aspect) => aspect switch
-    {
-        GpuTextureAspect.DepthOnly => format.Depth,
-        GpuTextureAspect.StencilOnly => format.Stencil,
-        _ => null,
-    };
 }
 
 /// <summary>What a view shows.</summary>

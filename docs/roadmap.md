@@ -73,8 +73,8 @@ Broiler.Graphics has no Skia package to remove.
 its tasks in [roadmap.webgpu.slices.md](roadmap.webgpu.slices.md). It is a proposal, and most of its
 decisions are open. The first parts are built: the projects, the object model of the core, its command
 streams, the contract for backends, tables of limits, features and texture formats, errors and the loss of
-a device, buffers, textures, samplers, layouts and bind groups, and the way by which results reach the
-application.
+a device, buffers, textures, samplers, layouts and bind groups, command encoders with their copies, and the
+way by which results reach the application.
 
 Today's packages would change in two places:
 

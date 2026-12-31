@@ -37,7 +37,7 @@ internal sealed class FakeCommands(FakeDevice device) : ICommandTarget
     public void UseQuery(IGpuBackendQuerySet querySet, uint queryIndex)
     {
         Note();
-        Touch(querySet);
+        CheckQueries(querySet, queryIndex, 1);
         Watch(_queries.Add(queryIndex), "A query was announced twice.");
     }
 
@@ -47,7 +47,8 @@ internal sealed class FakeCommands(FakeDevice device) : ICommandTarget
         CheckAnnounced(source, ResourceUses.CopySource);
         CheckAnnounced(destination, ResourceUses.CopyDestination);
         _uses.Clear();
-        device.CopyLater(source, sourceOffset, destination, destinationOffset, size);
+        if (HasBytes(source, sourceOffset, size) && HasBytes(destination, destinationOffset, size))
+            device.CopyLater(source, sourceOffset, destination, destinationOffset, size);
     }
 
     public void CopyBufferToTexture(IGpuBackendBuffer source, in TexelLayout sourceLayout, IGpuBackendTexture destination, in TexelRegion destinationRegion)
@@ -55,6 +56,7 @@ internal sealed class FakeCommands(FakeDevice device) : ICommandTarget
         CheckOutside(!IsEmpty(destinationRegion));
         CheckAnnounced(source, ResourceUses.CopySource);
         CheckAnnounced(destination, ResourceUses.CopyDestination);
+        CheckTexels(source, sourceLayout, destination, destinationRegion);
         _uses.Clear();
     }
 
@@ -63,6 +65,7 @@ internal sealed class FakeCommands(FakeDevice device) : ICommandTarget
         CheckOutside(!IsEmpty(sourceRegion));
         CheckAnnounced(source, ResourceUses.CopySource);
         CheckAnnounced(destination, ResourceUses.CopyDestination);
+        CheckTexels(destination, destinationLayout, source, sourceRegion);
         _uses.Clear();
     }
 
@@ -71,6 +74,13 @@ internal sealed class FakeCommands(FakeDevice device) : ICommandTarget
         CheckOutside(!IsEmpty(sourceRegion) && !IsEmpty(destinationRegion));
         CheckAnnounced(source, ResourceUses.CopySource);
         CheckAnnounced(destination, ResourceUses.CopyDestination);
+        CheckRegion(source, sourceRegion);
+        CheckRegion(destination, destinationRegion);
+        Watch(
+            (sourceRegion.Width, sourceRegion.Height, CountImages(sourceRegion)) == (destinationRegion.Width, destinationRegion.Height, CountImages(destinationRegion)),
+            "The two sides of a copy were not of the same size.");
+        (TexturePlan from, TexturePlan to) = (((FakeDevice.Texture)source).Plan, ((FakeDevice.Texture)destination).Plan);
+        Watch(TextureFormats.Get(from.Format).Linear == TextureFormats.Get(to.Format).Linear && from.SampleCount == to.SampleCount, "The two sides of a copy did not have the same kind of texels.");
         _uses.Clear();
     }
 
@@ -79,7 +89,8 @@ internal sealed class FakeCommands(FakeDevice device) : ICommandTarget
         CheckOutside(size > 0);
         CheckAnnounced(buffer, ResourceUses.CopyDestination);
         _uses.Clear();
-        device.CopyLater(source: null, 0, buffer, offset, size);
+        if (HasBytes(buffer, offset, size))
+            device.CopyLater(source: null, 0, buffer, offset, size);
     }
 
     public void ClearTexture(IGpuBackendTexture texture, in TextureRange range)
@@ -91,15 +102,17 @@ internal sealed class FakeCommands(FakeDevice device) : ICommandTarget
     public void ResolveQuerySet(IGpuBackendQuerySet querySet, uint firstQuery, uint queryCount, IGpuBackendBuffer destination, ulong destinationOffset)
     {
         CheckOutside(queryCount > 0);
-        Touch(querySet);
+        CheckQueries(querySet, firstQuery, queryCount);
         CheckAnnounced(destination, ResourceUses.CopyDestination);
+        HasBytes(destination, destinationOffset, 8ul * queryCount);
+        Watch(destinationOffset % 256 == 0, "Answers to queries did not begin at a place for that.");
         _uses.Clear();
     }
 
     public void WriteTimestamp(IGpuBackendQuerySet querySet, uint queryIndex)
     {
         CheckOutside(true);
-        Touch(querySet);
+        CheckQueries(querySet, queryIndex, 1);
     }
 
     public void BeginComputePass(string label) => Begin("compute");
@@ -201,6 +214,77 @@ internal sealed class FakeCommands(FakeDevice device) : ICommandTarget
 
     private static bool IsEmpty(in TexelRegion region) =>
         region.Width == 0 || region.Height == 0 || region.Depth == 0 || region.Range.MipLevelCount != 1 || region.Range.ArrayLayerCount == 0;
+
+    /// <summary>Checks that queries are there.</summary>
+    private void CheckQueries(IGpuBackendQuerySet querySet, uint first, uint count)
+    {
+        Touch(querySet);
+        Watch((ulong)first + count <= ((FakeDevice.QuerySet)querySet).Plan.Count, "Something was to be done with queries that are not there.");
+    }
+
+    /// <summary>Whether bytes of a buffer are there, and where any API can take them.</summary>
+    private bool HasBytes(IGpuBackendBuffer buffer, ulong offset, ulong size)
+    {
+        bool isThere = buffer is FakeDevice.Buffer { Plan.Size: var end } && offset <= end && size <= end - offset;
+        Watch(isThere, "Something was to be done with bytes that are not there.");
+        Watch(offset % 4 == 0 && size % 4 == 0, "Bytes did not begin or end at a multiple of 4.");
+        return isThere;
+    }
+
+    /// <summary>How many images a box has. These are its layers or its slices, and never both.</summary>
+    private static uint CountImages(in TexelRegion region) => region.Range.ArrayLayerCount * region.Depth;
+
+    /// <summary>Checks that a box of texels is made up of blocks that are there.</summary>
+    private void CheckRegion(IGpuBackendTexture texture, in TexelRegion region)
+    {
+        TexturePlan plan = ((FakeDevice.Texture)texture).Plan;
+        TextureFormatInfo format = TextureFormats.Get(plan.Format);
+        TextureRange range = region.Range;
+        bool isDeep = plan.Dimension == GpuTextureDimension.D3;
+        Watch(range.Aspect == GpuTextureAspect.All || (format.Depth is not null && format.Stencil is not null), "A copy had only a part of something that has no parts.");
+        Watch(range.BaseMipLevel < plan.MipLevelCount, "A copy was in a mip level that is not there.");
+        Watch((ulong)range.BaseArrayLayer + range.ArrayLayerCount <= (plan.Dimension == GpuTextureDimension.D2 ? plan.Size.DepthOrArrayLayers : 1), "A copy was in layers that are not there.");
+        Watch(isDeep || (region.Z == 0 && region.Depth == 1), "A copy was deep in a texture that is flat.");
+        Watch(
+            region.X % format.BlockWidth == 0 && region.Width % format.BlockWidth == 0 && region.Y % format.BlockHeight == 0 && region.Height % format.BlockHeight == 0,
+            "A copy cut through a block.");
+
+        // The last blocks may hang over the edge.
+        Watch(
+            region.X + region.Width < GetEdge(plan.Size.Width) + format.BlockWidth && region.Y + region.Height < GetEdge(plan.Size.Height) + format.BlockHeight
+                && (!isDeep || region.Z + region.Depth <= GetEdge(plan.Size.DepthOrArrayLayers)),
+            "A copy went over the edge of a mip level.");
+        Watch(
+            (format.Color is not null && plan.SampleCount == 1) || (region.Width == GetEdge(plan.Size.Width) && region.Height == GetEdge(plan.Size.Height)),
+            "A copy had only a part of something that can only be copied as a whole.");
+
+        uint GetEdge(uint length) => Math.Max(1, length >> (int)range.BaseMipLevel);
+    }
+
+    /// <summary>Checks a box of texels, and that all of them have a place in the buffer.</summary>
+    private void CheckTexels(IGpuBackendBuffer buffer, in TexelLayout layout, IGpuBackendTexture texture, in TexelRegion region)
+    {
+        CheckRegion(texture, region);
+        TextureFormatInfo format = TextureFormats.Get(((FakeDevice.Texture)texture).Plan.Format);
+        uint bytes = (region.Range.Aspect switch
+        {
+            GpuTextureAspect.DepthOnly => format.Depth,
+            GpuTextureAspect.StencilOnly => format.Stencil,
+            _ => format.Color ?? (format.Depth is null ? format.Stencil : format.Stencil is null ? format.Depth : null),
+        })?.Bytes ?? 0;
+        if (bytes == 0)
+        {
+            Complain("Something was copied that has no form in a buffer.");
+            return;
+        }
+
+        (uint columns, uint rows) = ((region.Width + format.BlockWidth - 1) / format.BlockWidth, (region.Height + format.BlockHeight - 1) / format.BlockHeight);
+        ulong last = ((CountImages(region) - 1ul) * layout.RowsPerImage + rows - 1) * layout.BytesPerRow + (columns - 1ul) * bytes;
+        Watch(layout.Offset % (format.Color is null ? 4 : bytes) == 0, "Texels did not begin at a place for that.");
+        Watch(layout.BytesPerRow % 256 == 0 && layout.BytesPerRow >= columns * bytes, "A row of texels was not where it has to be.");
+        Watch(layout.RowsPerImage >= rows, "The rows of two images were not apart.");
+        Watch(layout.Offset + last + bytes <= ((FakeDevice.Buffer)buffer).Plan.Size, "Texels were beyond the end of the buffer.");
+    }
 
     private void Announce(object thing, in TextureRange range, ResourceUses uses, [CallerMemberName] string kind = "")
     {

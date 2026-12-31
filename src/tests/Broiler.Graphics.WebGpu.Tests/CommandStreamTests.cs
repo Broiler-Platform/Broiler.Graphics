@@ -379,6 +379,75 @@ internal static class CommandStreamTests
             things.Results.Destroy();
         });
 
+        const string NoBytes = "Something was to be done with bytes that are not there.", Crooked = "Bytes did not begin or end at a multiple of 4.", NoQueries = "Something was to be done with queries that are not there.";
+        AssertNoticed(NoBytes, static (stream, things) => stream.CopyBufferToBuffer(things.Numbers, 16380, things.Results, 0, 8));
+        AssertNoticed(NoBytes, static (stream, things) => stream.CopyBufferToBuffer(things.Numbers, 0, things.Results, 16388, 4));
+        AssertNoticed(NoBytes, static (stream, things) => stream.ClearBuffer(things.Results, 16384, 4));
+        AssertNoticed(NoBytes, static (stream, things) => stream.ResolveQuerySet(things.Queries, 0, 1, things.Results, 16384));
+        AssertNoticed(Crooked, static (stream, things) => stream.CopyBufferToBuffer(things.Numbers, 2, things.Results, 0, 4));
+        AssertNoticed(Crooked, static (stream, things) => stream.CopyBufferToBuffer(things.Numbers, 0, things.Results, 2, 4));
+        AssertNoticed(Crooked, static (stream, things) => stream.ClearBuffer(things.Results, 0, 6));
+        AssertNoticed("Answers to queries did not begin at a place for that.", static (stream, things) => stream.ResolveQuerySet(things.Queries, 0, 1, things.Results, 8));
+        AssertNoticed(NoQueries, static (stream, things) => stream.ResolveQuerySet(things.Queries, 7, 2, things.Results, 0));
+        AssertNoticed(NoQueries, static (stream, things) => stream.WriteTimestamp(things.Queries, 8));
+        AssertNoticed(NoQueries, static (stream, things) =>
+        {
+            stream.BeginRenderPass("", 1, 1, things.Queries);
+            stream.BeginOcclusionQuery(8);
+            stream.EndOcclusionQuery(8);
+            stream.EndRenderPass();
+        });
+
+        // Copies of texels. Both of these are right.
+        TexelRegion box = Box(16, 16);
+        var layout = new TexelLayout(0, 256, 16);
+        AssertCopyNoticed("", box, layout);
+        AssertCopyNoticed("A copy was in a mip level that is not there.", box with { Range = box.Range with { BaseMipLevel = 2 }, Width = 8, Height = 8 }, layout);
+        AssertCopyNoticed("A copy was in layers that are not there.", box with { Range = box.Range with { BaseArrayLayer = 4, ArrayLayerCount = 2 } }, layout);
+        AssertCopyNoticed("A copy was deep in a texture that is flat.", box with { Z = 1 }, layout);
+        AssertCopyNoticed("A copy was deep in a texture that is flat.", box with { Depth = 2 }, layout);
+        AssertCopyNoticed("A copy went over the edge of a mip level.", box with { X = 49 }, layout);
+        AssertCopyNoticed("A copy went over the edge of a mip level.", box with { Y = 17 }, layout);
+        AssertCopyNoticed("A copy went over the edge of a mip level.", box with { Z = 15, Depth = 2 }, layout, static things => things.Volume);
+        AssertCopyNoticed("Texels did not begin at a place for that.", box, layout with { Offset = 2 });
+        AssertCopyNoticed("A row of texels was not where it has to be.", box, layout with { BytesPerRow = 128 });
+        AssertCopyNoticed("A row of texels was not where it has to be.", box with { Height = 1 }, layout with { BytesPerRow = 0 });
+        AssertCopyNoticed("The rows of two images were not apart.", box, layout with { RowsPerImage = 15 });
+        AssertCopyNoticed("Texels were beyond the end of the buffer.", box, layout with { Offset = 16384 - 3900 });
+        foreach (TexelRegion cut in (TexelRegion[])[box with { X = 2, Width = 4 }, box with { Y = 2, Height = 4 }, box with { Width = 2 }, box with { Height = 2 }])
+            AssertCopyNoticed("A copy cut through a block.", cut, layout, static things => Texture(things, GpuTextureFormat.Bc1RgbaUnorm));
+        foreach (TexelRegion half in (TexelRegion[])[Box(16, 32), Box(32, 16)])
+        {
+            AssertCopyNoticed("A copy had only a part of something that can only be copied as a whole.", half, layout with { RowsPerImage = 32 }, static things => Texture(things, GpuTextureFormat.Depth16Unorm));
+            AssertCopyNoticed("A copy had only a part of something that can only be copied as a whole.", half, layout with { RowsPerImage = 32 }, static things => Texture(things, GpuTextureFormat.Rgba8Unorm, samples: 4));
+        }
+
+        foreach (GpuTextureFormat format in (GpuTextureFormat[])[GpuTextureFormat.Depth24Plus, GpuTextureFormat.Depth24PlusStencil8])
+            AssertCopyNoticed("Something was copied that has no form in a buffer.", Box(32, 32), layout, things => Texture(things, format));
+
+        AssertNoticed("", (stream, things) => stream.CopyTextureToTexture(things.Picture, box, things.Volume, box));
+        AssertNoticed("The two sides of a copy were not of the same size.", (stream, things) => stream.CopyTextureToTexture(things.Picture, box, things.Volume, box with { Width = 8 }));
+        AssertNoticed("The two sides of a copy were not of the same size.", (stream, things) => stream.CopyTextureToTexture(things.Picture, box, things.Volume, box with { Depth = 2 }));
+        AssertNoticed("A copy had only a part of something that has no parts.", (stream, things) =>
+            stream.CopyTextureToTexture(things.Picture, box, things.Volume, box with { Range = box.Range with { Aspect = GpuTextureAspect.StencilOnly } }));
+        AssertNoticed("A copy went over the edge of a mip level.", (stream, things) => stream.CopyTextureToTexture(things.Picture, box with { X = 56 }, things.Volume, box));
+        AssertNoticed("The two sides of a copy did not have the same kind of texels.", (stream, things) => stream.CopyTextureToTexture(things.Picture, box, Texture(things, GpuTextureFormat.Bgra8Unorm), box));
+        AssertNoticed("The two sides of a copy did not have the same kind of texels.", static (stream, things) =>
+            stream.CopyTextureToTexture(Texture(things, GpuTextureFormat.Rgba8Unorm), Box(32, 32), Texture(things, GpuTextureFormat.Rgba8Unorm, samples: 4), Box(32, 32)));
+
+        static TexelRegion Box(uint width, uint height) => new(new TextureRange(GpuTextureAspect.All, 0, 1, 0, 1), 0, 0, 0, width, height, 1);
+
+        static Thing Texture(Things things, GpuTextureFormat format, uint samples = 1) => Thing.Make(
+            things.Picture.Device, "", new TexturePlan(GpuTextureDimension.D2, new GpuExtent3D(32, 32), format, MipLevelCount: 1, samples, GpuTextureUsage.CopySrc, []),
+            static (backend, plan, label) => backend.CreateTexture(plan, label));
+
+        static void AssertCopyNoticed(string complaint, TexelRegion box, TexelLayout layout, Func<Things, Thing>? texture = null)
+        {
+            texture ??= static things => things.Picture;
+            AssertNoticed(complaint, (stream, things) => stream.CopyBufferToTexture(things.Numbers, layout, texture(things), box));
+            AssertNoticed(complaint, (stream, things) => stream.CopyTextureToBuffer(texture(things), box, things.Results, layout));
+        }
+
         static void Dispatch(CommandStream stream, Things things, params ResourceUses[] uses)
         {
             stream.BeginComputePass("");
@@ -401,7 +470,8 @@ internal static class CommandStreamTests
         }
     }
 
-    private static void AssertText(string expected, string actual)
+    /// <summary>Checks the text of a dump, and shows the first line that is not as expected.</summary>
+    public static void AssertText(string expected, string actual)
     {
         // The file with the expected text may have the line ends of this machine.
         string[] wanted = expected.ReplaceLineEndings("\n").Split('\n'), found = actual.Split('\n');
@@ -426,12 +496,12 @@ internal static class CommandStreamTests
         {
             Numbers = Buffer("numbers");
             Results = Buffer("results");
-            Picture = Texture("picture");
-            Volume = Texture("volume");
-            Depth = Texture("depth");
-            PictureView = View("picture view", Picture);
-            VolumeView = View("volume view", Volume);
-            DepthView = View("depth view", Depth);
+            Picture = Texture("picture", GpuTextureDimension.D2, new GpuExtent3D(64, 32, 5), GpuTextureFormat.Rgba8Unorm);
+            Volume = Texture("volume", GpuTextureDimension.D3, new GpuExtent3D(64, 32, 16), GpuTextureFormat.Rgba8Unorm);
+            Depth = Texture("depth", GpuTextureDimension.D2, new GpuExtent3D(64, 32), GpuTextureFormat.Depth32FloatStencil8);
+            PictureView = View("picture view", Picture, GpuTextureViewDimension.D2, GpuTextureFormat.Rgba8Unorm);
+            VolumeView = View("volume view", Volume, GpuTextureViewDimension.D3, GpuTextureFormat.Rgba8Unorm);
+            DepthView = View("depth view", Depth, GpuTextureViewDimension.D2, GpuTextureFormat.Depth32FloatStencil8);
             Queries = Thing.Make(device, "queries", new QuerySetPlan(GpuQueryType.Occlusion, 8), static (backend, plan, label) => backend.CreateQuerySet(plan, label));
             _sampler = Thing.Make(device, "sampler",
                 new SamplerPlan(default, default, default, default, default, default, 0, 0, null, 1), static (backend, plan, label) => backend.CreateSampler(plan, label));
@@ -451,12 +521,12 @@ internal static class CommandStreamTests
             _bundle.Draw(11, 12, 13, 14);
 
             Thing Buffer(string label) =>
-                Thing.Make(device, label, new BufferPlan(1024, GpuBufferUsage.CopySrc), static (backend, plan, label) => backend.CreateBuffer(plan, label));
-            Thing Texture(string label) =>
-                Thing.Make(device, label, new TexturePlan(GpuTextureDimension.D2, new GpuExtent3D(64, 32), GpuTextureFormat.Rgba8Unorm, 1, 1, GpuTextureUsage.CopySrc, []),
+                Thing.Make(device, label, new BufferPlan(16384, GpuBufferUsage.CopySrc), static (backend, plan, label) => backend.CreateBuffer(plan, label));
+            Thing Texture(string label, GpuTextureDimension dimension, GpuExtent3D size, GpuTextureFormat format) =>
+                Thing.Make(device, label, new TexturePlan(dimension, size, format, MipLevelCount: 2, SampleCount: 1, GpuTextureUsage.CopySrc, []),
                     static (backend, plan, label) => backend.CreateTexture(plan, label));
-            Thing View(string label, Thing texture) =>
-                Thing.Make(device, label, new TextureViewPlan((IGpuBackendTexture)texture.Entry!.Resource, GpuTextureViewDimension.D2, GpuTextureFormat.Rgba8Unorm, new TextureRange(GpuTextureAspect.All, 0, 1, 0, 1), GpuTextureUsage.CopySrc, "rgba"),
+            Thing View(string label, Thing texture, GpuTextureViewDimension dimension, GpuTextureFormat format) =>
+                Thing.Make(device, label, new TextureViewPlan((IGpuBackendTexture)texture.Entry!.Resource, dimension, format, new TextureRange(GpuTextureAspect.All, 0, 1, 0, 1), GpuTextureUsage.CopySrc, "rgba"),
                     static (backend, plan, label) => backend.CreateTextureView(plan, label));
             Thing RenderPipeline(string label) =>
                 Thing.Make(device, label, new RenderPipelinePlan(layout, [], new GpuPrimitiveState(), null, new GpuMultisampleState(), []),

@@ -112,7 +112,7 @@ internal static partial class BackendContractTests
             var sampler = Create(
                 new SamplerPlan(GpuAddressMode.Repeat, GpuAddressMode.Repeat, GpuAddressMode.ClampToEdge, GpuFilterMode.Linear, GpuFilterMode.Linear, GpuMipmapFilterMode.Linear, 0, 32, null, 4),
                 static (backend, plan, label) => backend.CreateSampler(plan, label));
-            Create(new QuerySetPlan(GpuQueryType.Timestamp, 2), static (backend, plan, label) => backend.CreateQuerySet(plan, label));
+            Create(new QuerySetPlan(GpuQueryType.Occlusion, 2), static (backend, plan, label) => backend.CreateQuerySet(plan, label));
             var groupLayout = Create(
                 new BindGroupLayoutPlan(
                 [

@@ -263,8 +263,12 @@ internal sealed class FakeDevice : IGpuBackendDevice
         return Refuse(plan, label) is { } failure ? failure : new Sampler(this, label);
     }
 
-    Created<IGpuBackendQuerySet> IGpuBackendDevice.CreateQuerySet(QuerySetPlan plan, string label) =>
-        Refuse(plan, label) is { } failure ? failure : new QuerySet(this, label);
+    Created<IGpuBackendQuerySet> IGpuBackendDevice.CreateQuerySet(QuerySetPlan plan, string label)
+    {
+        Watch(plan.Count is > 0 and <= 4096, $"{label} was to have {plan.Count} queries.");
+        Watch(plan.Type != GpuQueryType.Timestamp || Plan.Features.HasFlag(GpuFeatures.TimestampQuery), $"{label} was to be for timestamps on a device that has none.");
+        return Refuse(plan, label) is { } failure ? failure : new QuerySet(this, label, plan);
+    }
 
     Created<IGpuBackendBindGroupLayout> IGpuBackendDevice.CreateBindGroupLayout(BindGroupLayoutPlan plan, string label)
     {
@@ -408,7 +412,10 @@ internal sealed class FakeDevice : IGpuBackendDevice
 
     private sealed class Sampler(FakeDevice device, string name) : Resource(device, name), IGpuBackendSampler;
 
-    private sealed class QuerySet(FakeDevice device, string name) : Resource(device, name), IGpuBackendQuerySet;
+    public sealed class QuerySet(FakeDevice device, string name, QuerySetPlan plan) : Resource(device, name), IGpuBackendQuerySet
+    {
+        public QuerySetPlan Plan { get; } = plan;
+    }
 
     public sealed class BindGroupLayout(FakeDevice device, string name, BindGroupLayoutPlan plan) : Resource(device, name), IGpuBackendBindGroupLayout
     {

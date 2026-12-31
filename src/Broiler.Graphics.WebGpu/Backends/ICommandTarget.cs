@@ -16,7 +16,8 @@ namespace Broiler.Graphics.WebGpu.Backends;
 /// <item>A pipeline is set before what belongs to its layout. When a pipeline with another layout is set, then its bind groups and
 /// immediate data are all set again. So a backend can pass each of them on at once.</item>
 /// <item>At a draw or a dispatch, everything that the pipeline needs is set.</item>
-/// <item>No copy and no clear is empty.</item>
+/// <item>No copy and no clear is empty. All of them stay within their buffers and textures, and the two sides of a copy never overlap. In
+/// buffers, offsets and sizes are multiples of 4. For texels, <see cref="TexelLayout"/> and <see cref="TexelRegion"/> say more.</item>
 /// <item>There are no render bundles. Their commands come as if they had been recorded in the pass.</item>
 /// <item>Passes do not nest. Debug groups end in the pass where they began, or outside if they began there.</item>
 /// </list>
@@ -39,6 +40,7 @@ public interface ICommandTarget
     void CopyTextureToBuffer(IGpuBackendTexture source, in TexelRegion sourceRegion, IGpuBackendBuffer destination, in TexelLayout destinationLayout);
 
     /// <summary>Copies texels. Both regions have as many: where one has layers, the other may have depth.</summary>
+    /// <remarks>Both textures have as many samples, and formats that differ at most in whether they are sRGB. Of a format with depth and stencil, both are copied.</remarks>
     void CopyTextureToTexture(IGpuBackendTexture source, in TexelRegion sourceRegion, IGpuBackendTexture destination, in TexelRegion destinationRegion);
 
     /// <summary>Sets bytes to zero.</summary>
@@ -49,6 +51,7 @@ public interface ICommandTarget
     void ClearTexture(IGpuBackendTexture texture, in TextureRange range);
 
     /// <summary>Writes the results of queries into a buffer, 8 bytes for each. A query that was never written gives 0.</summary>
+    /// <param name="destinationOffset">In bytes. A multiple of 256.</param>
     void ResolveQuerySet(IGpuBackendQuerySet querySet, uint firstQuery, uint queryCount, IGpuBackendBuffer destination, ulong destinationOffset);
 
     /// <summary>Writes the time at which the GPU has finished what came before.</summary>
@@ -155,7 +158,11 @@ public enum ResourceUses
 }
 
 /// <summary>How texels lie in a buffer.</summary>
-/// <param name="Offset">Where the first one is, in bytes.</param>
+/// <remarks>
+/// None of this is ever left out or less than what is copied. With only one row, or only one image, the way to the next one has no
+/// meaning. Then it is the least that fits.
+/// </remarks>
+/// <param name="Offset">Where the first one is, in bytes. A multiple of what a block takes up, or of 4 for depth and stencil.</param>
 /// <param name="BytesPerRow">From one row of blocks to the next. A multiple of 256.</param>
 /// <param name="RowsPerImage">How many rows of blocks there are from one image to the next.</param>
 public readonly record struct TexelLayout(ulong Offset, uint BytesPerRow, uint RowsPerImage);

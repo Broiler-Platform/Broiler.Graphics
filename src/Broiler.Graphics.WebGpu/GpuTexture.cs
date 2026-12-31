@@ -132,6 +132,13 @@ public sealed class GpuTexture : GpuResource
             yield return $"The format {format.Format} cannot be that of a storage texture{Capabilities.Without(format.WriteOnly)}.";
     }
 
+    /// <summary>
+    /// How large a mip level is in memory. That is a number of whole blocks, so it can be a little more than what one sees. The layers are
+    /// those of all levels.
+    /// </summary>
+    /// <remarks>https://www.w3.org/TR/webgpu/#abstract-opdef-physical-miplevel-specific-texture-extent</remarks>
+    internal GpuExtent3D GetLevelSize(uint level) => GetLevelSize(Dimension, new GpuExtent3D(Width, Height, DepthOrArrayLayers), Info, (int)level);
+
     /// <summary>Notes that layers were written, or that a pass has discarded what was in them. Those with nothing in them read as zero.</summary>
     internal void SetWritten(in TextureRange range, bool isWritten) => _written!.Set(range, isWritten);
 
@@ -242,6 +249,16 @@ public sealed class GpuTexture : GpuResource
         _ => (uint)BitOperations.Log2(Math.Max(Math.Max(size.Width, size.Height), size.DepthOrArrayLayers)) + 1,
     };
 
+    private static GpuExtent3D GetLevelSize(GpuTextureDimension dimension, GpuExtent3D size, TextureFormatInfo format, int level)
+    {
+        return new GpuExtent3D(
+            Halve(size.Width, format.BlockWidth),
+            Halve(size.Height, format.BlockHeight),
+            dimension == GpuTextureDimension.D3 ? Halve(size.DepthOrArrayLayers, 1) : size.DepthOrArrayLayers);
+
+        uint Halve(uint length, uint block) => (Math.Max(1, length >> level) + block - 1) / block * block;
+    }
+
     /// <summary>About how much memory it takes up.</summary>
     private static long EstimateBytes(GpuTextureDescriptor descriptor)
     {
@@ -249,9 +266,8 @@ public sealed class GpuTexture : GpuResource
         long bytes = 0;
         for (int level = 0; level < descriptor.MipLevelCount; level++)
         {
-            long width = Math.Max(1, descriptor.Size.Width >> level), height = Math.Max(1, descriptor.Size.Height >> level);
-            long depth = descriptor.Dimension == GpuTextureDimension.D3 ? Math.Max(1, descriptor.Size.DepthOrArrayLayers >> level) : descriptor.Size.DepthOrArrayLayers;
-            bytes += (width + format.BlockWidth - 1) / format.BlockWidth * ((height + format.BlockHeight - 1) / format.BlockHeight) * depth * format.Memory;
+            (uint width, uint height, uint depth) = GetLevelSize(descriptor.Dimension, descriptor.Size, format, level);
+            bytes += (long)(width / format.BlockWidth) * (height / format.BlockHeight) * depth * format.Memory;
         }
 
         return bytes * descriptor.SampleCount;

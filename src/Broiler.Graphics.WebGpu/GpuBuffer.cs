@@ -171,6 +171,12 @@ public sealed class GpuBuffer : GpuResource
         Device.RemoveMapped(this);
     }
 
+    /// <summary>How much there is from an offset up to the end of the buffer.</summary>
+    internal ulong GetRest(ulong offset) => offset < Size ? Size - offset : 0;
+
+    /// <summary>Whether it has so many bytes from an offset on.</summary>
+    internal bool Includes(ulong offset, ulong size) => offset <= Size && size <= Size - offset;
+
     /// <summary>Notes that some bytes are written. Those that never were read as zero.</summary>
     internal void AddWritten(ByteRange range) => _written.Add(range);
 
@@ -195,9 +201,6 @@ public sealed class GpuBuffer : GpuResource
         : size % 4 != 0 ? $"The size has to be a multiple of 4, and it is {size}."
         : null;
 
-    /// <summary>How much there is from an offset up to the end of the buffer.</summary>
-    private ulong GetRest(ulong offset) => offset < Size ? Size - offset : 0;
-
     private string? FindMapProblem(PendingMap map) =>
         FindProblem(Device)
         ?? (IsDestroyed ? "It was destroyed."
@@ -205,7 +208,7 @@ public sealed class GpuBuffer : GpuResource
             : map.Mode == GpuMapMode.Read && !Usage.HasFlag(GpuBufferUsage.MapRead) ? $"It has no {GpuBufferUsage.MapRead} among its usages."
             : map.Mode == GpuMapMode.Write && !Usage.HasFlag(GpuBufferUsage.MapWrite) ? $"It has no {GpuBufferUsage.MapWrite} among its usages."
             : FindAlignmentProblem(map.Offset, map.Size) is { } misalignment ? misalignment
-            : map.Offset > Size || map.Size > Size - map.Offset ? $"It has {Size} bytes, which does not include {map.Size} from {map.Offset} on."
+            : !Includes(map.Offset, map.Size) ? $"It has {Size} bytes, which does not include {map.Size} from {map.Offset} on."
             : null);
 
     private InvalidOperationException RefuseMap(string problem)

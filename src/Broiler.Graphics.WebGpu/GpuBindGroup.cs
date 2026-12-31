@@ -164,7 +164,7 @@ public sealed class GpuBindGroup : GpuResource
             yield return $"Binding {binding} takes a buffer with the usage {usage}, and the {buffer} has {buffer.Usage}.";
         if (size == 0)
             yield return $"Binding {binding} gets nothing of the {buffer}, which has {buffer.Size} bytes, from {offset} on.";
-        else if (offset > buffer.Size || size > buffer.Size - offset)
+        else if (!buffer.Includes(offset, size))
             yield return $"Binding {binding} gets {size} bytes from {offset} on, and the {buffer} has {buffer.Size}.";
         if (size < layout.MinBindingSize)
             yield return $"Binding {binding} takes {layout.MinBindingSize} bytes at least, and it gets {size}.";
@@ -244,7 +244,7 @@ internal readonly record struct GroupBinding(GpuBindGroupLayoutEntry Entry, GpuB
     };
 
     /// <summary>How many bytes of a buffer are meant.</summary>
-    public static ulong GetSize(GpuBuffer buffer, GpuBindingResource resource) => resource.Size ?? (resource.Offset < buffer.Size ? buffer.Size - resource.Offset : 0);
+    public static ulong GetSize(GpuBuffer buffer, GpuBindingResource resource) => resource.Size ?? buffer.GetRest(resource.Offset);
 
     public BoundResource ToBackend() =>
         Buffer is not null ? new BoundResource((IGpuBackendBuffer)Buffer.Entry!.Resource, Offset, Size)

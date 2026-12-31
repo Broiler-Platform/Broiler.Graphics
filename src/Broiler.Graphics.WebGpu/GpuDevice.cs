@@ -126,6 +126,17 @@ public sealed partial class GpuDevice : GpuObject
         return GpuBindGroup.Create(this, descriptor);
     }
 
+    /// <summary>Creates a query set.</summary>
+    /// <exception cref="ArgumentException">It is for timestamps, and the device lacks <see cref="GpuFeatures.TimestampQuery"/>.</exception>
+    public GpuQuerySet CreateQuerySet(GpuQuerySetDescriptor descriptor)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return GpuQuerySet.Create(this, descriptor);
+    }
+
+    /// <summary>Creates a command encoder, to record commands with.</summary>
+    public GpuCommandEncoder CreateCommandEncoder(GpuCommandEncoderDescriptor? descriptor = null) => new(this, descriptor?.Label ?? "");
+
     /// <summary>Destroys the device and everything on it, and unmaps its buffers. What the GPU still works with goes back when it has finished.</summary>
     public void Destroy()
     {

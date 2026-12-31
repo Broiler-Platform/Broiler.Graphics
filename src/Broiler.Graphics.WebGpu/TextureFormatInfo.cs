@@ -44,6 +44,17 @@ internal sealed record TextureFormatInfo
     /// <summary>The color, depth or stencil, if it has only one of them.</summary>
     public TextureAspectInfo OnlyPart => Color ?? Depth ?? Stencil!;
 
+    /// <summary>The depth or the stencil. Null if it has none, or if all of it is meant.</summary>
+    public TextureAspectInfo? GetPart(GpuTextureAspect aspect) => aspect switch
+    {
+        GpuTextureAspect.DepthOnly => Depth,
+        GpuTextureAspect.StencilOnly => Stencil,
+        _ => null,
+    };
+
+    /// <summary>The aspect as backends get it. Where there is only one part, it is all there is.</summary>
+    public GpuTextureAspect Simplify(GpuTextureAspect aspect) => HasDepthAndStencil ? aspect : GpuTextureAspect.All;
+
     /// <summary>Whether a render pass can draw to it.</summary>
     public GpuFeatures Render { get; init; } = Never;
 

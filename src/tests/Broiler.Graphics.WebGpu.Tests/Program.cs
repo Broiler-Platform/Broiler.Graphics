@@ -19,6 +19,8 @@ internal static class Program
         BufferTests.Register(tests);
         TextureTests.Register(tests);
         BindingTests.Register(tests);
+        EncoderTests.Register(tests);
+        TexelCopyTests.Register(tests);
         LifetimeTests.Register(tests);
 
         int failures = 0;
