@@ -705,7 +705,7 @@ internal static class BindingTests
         stream.SetBindGroup(0, group, []);
         stream.DispatchWorkgroups(1, 1, 1);
         stream.EndComputePass();
-        return device.Queue.Submit(stream);
+        return SubmitAsIs(device, stream);
     }
 
     private static void GroupHoldsOnToItsThings()

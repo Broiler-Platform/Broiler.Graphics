@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <Compile Include="../Shared/RepositoryRoot.cs" Link="RepositoryRoot.cs" />
+    <Compile Include="../../demos/Broiler.Graphics.WebGpu.Demo/Samples.cs" Link="Samples.cs" />
   </ItemGroup>
 
   <ItemGroup>

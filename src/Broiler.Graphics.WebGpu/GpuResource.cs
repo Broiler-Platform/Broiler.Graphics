@@ -38,6 +38,9 @@ public abstract class GpuResource : GpuObject
     /// <summary>Whether it was destroyed, which is something else than being invalid: such an object was usable once.</summary>
     internal bool IsDestroyed { get; private set; }
 
+    /// <summary>What keeps the queue from working with it at this moment. Null if nothing does. To record a command that uses it is right in any case.</summary>
+    internal virtual string? FindUseProblem() => IsDestroyed ? $"The {this} was destroyed." : null;
+
     /// <summary>Destroys it. Once is enough, and on an invalid object it has no effect either.</summary>
     private protected void DestroyResource()
     {
@@ -46,6 +49,9 @@ public abstract class GpuResource : GpuObject
             return;
 
         GC.SuppressFinalize(this);
+
+        // From here on, only what is submitted keeps it from going back.
+        Device.Queue.SubmitUploadsTo(this);
         Device.Resources!.Release(Entry);
     }
 }

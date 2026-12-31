@@ -36,12 +36,20 @@ public sealed partial class CommandStream
     /// <summary>Every object that the commands name, each of them once.</summary>
     internal ReadOnlySpan<GpuResource> Objects => CollectionsMarshal.AsSpan(_objects);
 
+    /// <summary>Whether any of the commands names an object.</summary>
+    internal bool Names(GpuResource resource) => _indices.ContainsKey(resource);
+
     /// <summary>Gives the commands to a target, one by one.</summary>
     public void Replay(ICommandTarget target)
     {
         ArgumentNullException.ThrowIfNull(target);
+        int clear = 0;
         for (int i = 0; i < _records.Count; i++)
+        {
+            for (; clear < _clears.Count && _clears[clear].Command == i; clear++)
+                Replay(_clears[clear].Clear, target);
             Replay(in _records[i], target);
+        }
     }
 
     /// <summary>The commands as text, for people to read: a line for each, just as a target gets them.</summary>
@@ -60,6 +68,7 @@ public sealed partial class CommandStream
         _renderPasses.Clear();
         _colorAttachments.Clear();
         _bundles.Clear();
+        _clears.Clear();
         _assignedUses = 0;
     }
 

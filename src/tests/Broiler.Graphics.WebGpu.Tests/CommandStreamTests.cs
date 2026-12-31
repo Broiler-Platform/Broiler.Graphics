@@ -115,7 +115,7 @@ internal static class CommandStreamTests
         {
             CommandStream stream = device.Resources!.Streams.Rent();
             new Things(device).RecordEveryCommand(stream);
-            Check.Equal(1UL, device.Queue.Submit(stream), "The number of the submission");
+            Check.Equal(1UL, SubmitAsIs(device, stream), "The number of the submission");
             Check.Equal(
                 string.Join(' ', typeof(ICommandTarget).GetMethods().Select(static method => method.Name).Order()),
                 string.Join(' ', backend.Commands.Order()),
@@ -191,7 +191,7 @@ internal static class CommandStreamTests
             AssertText(expected.ToString(), stream.Dump());
 
             // The memory of a stream is what the next one gets, so what was in it must not show.
-            device.Queue.Submit(stream);
+            SubmitAsIs(device, stream);
             backend.Finish(1);
             instance.Sweep();
             stream = device.Resources!.Streams.Rent();
@@ -220,7 +220,7 @@ internal static class CommandStreamTests
                 CommandStream stream = device.Resources!.Streams.Rent();
                 for (int recorded = 0; recorded < 10_000; recorded += Things.CommandCount)
                     things.RecordEveryCommand(stream);
-                backend.Finish(device.Queue.Submit(stream));
+                backend.Finish(SubmitAsIs(device, stream));
                 instance.Sweep();
                 least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
             }
@@ -240,8 +240,8 @@ internal static class CommandStreamTests
             CommandStream first = streams.Rent(), second = streams.Rent();
             Record(first);
             Record(second);
-            device.Queue.Submit(first);
-            device.Queue.Submit(second);
+            SubmitAsIs(device, first);
+            SubmitAsIs(device, second);
             CommandStream third = streams.Rent();
             Check.True(third != first && third != second, "Neither comes back while the GPU works with it.");
 
@@ -270,10 +270,13 @@ internal static class CommandStreamTests
         var (instance, device, backend) = OpenDevice();
         using (instance)
         {
+            // What a copy reads and nobody has written is cleared, and that has a table of its own.
             CommandStream stream = device.Resources!.Streams.Rent();
+            stream.CopyBufferToBuffer(BufferTests.Create(device, 4, GpuBufferUsage.CopySrc), 0, BufferTests.Create(device, 4, GpuBufferUsage.CopyDst), 0, 4);
+            stream.ClearUnwritten();
             new Things(device).RecordEveryCommand(stream);
             Check.True(CountTables().All(static table => table.Count > 0), "Each table of the stream has something in it.");
-            backend.Finish(device.Queue.Submit(stream));
+            backend.Finish(SubmitAsIs(device, stream));
             instance.Sweep();
             Check.Equal("", string.Join(' ', CountTables().Where(static table => table.Count > 0).Select(static table => table.Name)), "Tables that are not empty");
 
@@ -464,7 +467,7 @@ internal static class CommandStreamTests
             {
                 CommandStream stream = device.Resources!.Streams.Rent();
                 record(stream, new Things(device));
-                device.Queue.Submit(stream);
+                SubmitAsIs(device, stream);
                 Check.Equal(complaint, string.Join(' ', backend.Complaints.Distinct()), "Complaints of the backend");
             }
         }

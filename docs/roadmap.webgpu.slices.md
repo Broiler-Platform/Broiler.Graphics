@@ -227,7 +227,8 @@ for the depth of a color format, which the suite refuses.
 
 - **Work:** Compute passes, render passes and render bundles: the calls that set state, the checks before
   each draw and dispatch, and the rule against using a resource in two conflicting ways at once. For that
-  rule each dispatch stands alone, while a render pass counts as a whole. Record state only when a draw or a
+  rule each dispatch stands alone, while a render pass counts as a whole. What a pass uses and nobody has
+  written is cleared before it begins, as WG-C12 does it for copies. Record state only when a draw or a
   dispatch needs it, in the order that backends are promised: the pipeline, and then what belongs to its
   layout. A query set without queries counts as none in a render pass, because no backend hears of it.
 - **Accept:** Writing a buffer in one dispatch and reading it in the next is fine; doing both in one is an
@@ -241,17 +242,26 @@ for the depth of a color format, which the suite refuses.
 
 *M1 · M · Broiler.Graphics · needs WG-C10, WG-C13*
 
-- **Work:** `submit` with its checks (a mapped or destroyed buffer, a command buffer used twice), clears
-  before the first use of whatever was never written, `writeBuffer` and `writeTexture` through staging
-  memory (with the rules that copies have since WG-C10, but texels may begin at any byte and rows may have
-  any length), as WG-C06 fills a buffer that was mapped at creation, and `onSubmittedWorkDone`. Keep the two
+**Status:** Done on 2026-12-31. The suite's own tests of the queue, of mapping, of copies and of zeros in
+new memory were run on a small GPU written in JavaScript, which copies and does nothing else. The same calls
+were then made on the core with the null adapter, 739,919 different programs on three kinds of devices. All
+of them give the same bytes and the same errors. The tests that need a shader or a pass are still to come.
+
+- **Work:** `submit` with its checks: a command buffer that is used twice, or something that is destroyed,
+  mapped, or about to be mapped, also in a bind group. If one of them fails, nothing runs. Clears, right
+  before the first use of whatever was never written. `writeBuffer` and `writeTexture`, with the rules that
+  copies have since WG-C10, but texels may begin at any byte and rows may have any length. The CPU writes
+  their data into memory that the GPU copies from, and so it does with what a buffer gets that was mapped at
+  creation. These copies are gathered. They go along with the next submission, and before that only if
+  somebody waits for them, if there are very many, or after two seconds. `onSubmittedWorkDone`. Keep the two
   orders the specification promises: calls to `onSubmittedWorkDone` settle in the order they were made, and
-  a map asked for before such a call settles before it. Gather what is uploaded between two submissions into
-  one. The GPU never writes into a buffer that is mapped for writing, because not every API has such memory.
-  So the CPU clears it, before the first use.
+  a map asked for before such a call settles before it. The GPU never writes into a buffer that is mapped
+  for writing, because not every API has such memory. So the CPU clears it, before the GPU gets it for the
+  first time.
 - **Accept:** The C# samples for copying and mapping run on the null adapter. One test for each of the two
   orders, with work that finishes step by step. A submission that fails its checks runs nothing at all. A
   copy from a buffer or a texture that was never written gives zeros, and a dump shows one clear before it.
+  Whatever an application does, its buffers and textures have what a simple model of the specification has.
 
 <a id="wg-c13"></a>
 

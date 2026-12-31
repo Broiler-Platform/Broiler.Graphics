@@ -139,6 +139,16 @@ public sealed class GpuTexture : GpuResource
     /// <remarks>https://www.w3.org/TR/webgpu/#abstract-opdef-physical-miplevel-specific-texture-extent</remarks>
     internal GpuExtent3D GetLevelSize(uint level) => GetLevelSize(Dimension, new GpuExtent3D(Width, Height, DepthOrArrayLayers), Info, (int)level);
 
+    /// <summary>Whether a box has all of its layers, or all of its level if that is 3D.</summary>
+    internal bool IsWhole(in TexelRegion region)
+    {
+        (uint width, uint height, uint depth) = GetLevelSize(region.Range.BaseMipLevel);
+        return region.Width == width && region.Height == height && (Dimension != GpuTextureDimension.D3 || region.Depth == depth);
+    }
+
+    /// <summary>Whether there is something in all of some layers.</summary>
+    internal bool IsWritten(in TextureRange range) => _written!.Includes(range);
+
     /// <summary>Notes that layers were written, or that a pass has discarded what was in them. Those with nothing in them read as zero.</summary>
     internal void SetWritten(in TextureRange range, bool isWritten) => _written!.Set(range, isWritten);
 

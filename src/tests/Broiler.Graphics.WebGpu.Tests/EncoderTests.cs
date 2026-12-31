@@ -104,14 +104,13 @@ internal static class EncoderTests
                 """, commands.Commands!.Dump());
 
             // The queue takes the commands once, and nothing is left of them then.
-            CommandStream? taken = commands.Take();
-            Check.Equal((false, null), (commands.IsValid, commands.Take()), "The command buffer after that");
-            device.Queue.Submit(taken!);
+            device.Queue.Submit(commands);
+            Check.Equal((false, null), (commands.IsValid, commands.Commands), "The command buffer after that");
 
             // Neither needs a description.
             commands = device.CreateCommandEncoder().Finish();
             Check.Equal(("", true, ""), (commands.Label, commands.IsValid, commands.Commands!.Dump()), "A command buffer without commands");
-            device.Queue.Submit(commands.Take()!);
+            device.Queue.Submit(commands);
 
             Check.Throws<ArgumentNullException>(() => encoder.CopyBufferToBuffer(null!, things.Destination), "No source");
             Check.Throws<ArgumentNullException>(() => encoder.CopyBufferToBuffer(things.Source, null!), "No destination");
@@ -217,7 +216,8 @@ internal static class EncoderTests
                     rule.Right(encoder, things);
                     commands = Finish(encoder);
                 }), $"What is wrong with the counterpart to \"{rule.Problem}\"");
-                backend.Finish(device.Queue.Submit(commands!.Take()!));
+                device.Queue.Submit(commands!);
+                backend.Finish(backend.Submitted);
             }
         }
 
@@ -298,7 +298,7 @@ internal static class EncoderTests
             GpuCommandBuffer? second = null;
             Check.Equal("The command buffer \"c\" could not be created. The command encoder \"e\" was finished before.", ErrorOf(device, () => second = Finish(encoder)), "What it says when the encoder is finished again");
             Check.Equal((true, false, recorded), (commands.IsValid, second!.IsValid, commands.Commands!.Dump()), "Which command buffer is valid, and what is in it");
-            device.Queue.Submit(commands.Take()!);
+            device.Queue.Submit(commands);
 
             // One that is invalid ends in the same way.
             encoder = Encoder(device);
@@ -366,7 +366,7 @@ internal static class EncoderTests
                 right.EndPass(problem: null);
                 commands = Finish(right);
             }), "What is wrong with passes and commands that take turns");
-            device.Queue.Submit(commands.Take()!);
+            device.Queue.Submit(commands);
         }
 
         AssertClean(backend);
@@ -401,7 +401,7 @@ internal static class EncoderTests
                 Check.Equal(problem is null ? null : $"The command buffer \"c\" could not be created. {problem}", ErrorOf(device, () => commands = Finish(encoder)), $"What is wrong with {calls}");
                 Check.Equal(problem is null, commands!.IsValid, "Whether the command buffer is valid");
                 if (commands.IsValid)
-                    device.Queue.Submit(commands.Take()!);
+                    device.Queue.Submit(commands);
             }
 
             // Any text will do. It is the business of a backend what the API below it takes.
@@ -467,7 +467,7 @@ internal static class EncoderTests
             Use(finished, things);
             Use(Encoder(device), things);
             Check.True(!Encoder(device).IsValid, "A new encoder is invalid.");
-            device.Queue.Submit(commands.Take()!);
+            device.Queue.Submit(commands);
             Check.True(!device.CreateQuerySet(new GpuQuerySetDescriptor { Type = GpuQueryType.Occlusion, Count = 1 }).IsValid, "So is a new query set.");
         }
 
@@ -553,7 +553,7 @@ internal static class EncoderTests
         static void SubmitHeld(GpuObject?[] held)
         {
             var commands = (GpuCommandBuffer)held[0]!;
-            commands.Device.Queue.Submit(commands.Take()!);
+            commands.Device.Queue.Submit(commands);
             held[0] = null;
         }
     }
@@ -581,7 +581,8 @@ internal static class EncoderTests
                             call(encoder, things);
                     }
 
-                    backend.Finish(device.Queue.Submit(encoder.Finish().Take()!));
+                    device.Queue.Submit(encoder.Finish());
+                    backend.Finish(backend.Submitted);
                     instance.Sweep();
                     least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
                 }

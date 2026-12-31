@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Broiler.Graphics.WebGpu.Backends;
@@ -25,6 +26,7 @@ public sealed class GpuBufferDescriptor : GpuObjectDescriptor
 public sealed class GpuBuffer : GpuResource
 {
     private static readonly GpuBufferUsage AllUsages = Enum.GetValues<GpuBufferUsage>().Aggregate(static (all, usage) => all | usage);
+    private static readonly byte[] Zeros = new byte[64 << 10];
 
     private readonly WrittenBytes _written = new();
     private BufferMapping? _mapping;
@@ -55,13 +57,10 @@ public sealed class GpuBuffer : GpuResource
         : _pendingMap is { Result.Task.IsCompleted: false } ? GpuBufferMapState.Pending
         : GpuBufferMapState.Unmapped;
 
-    /// <summary>Whether the queue can use it: it is neither destroyed, nor mapped, nor about to be. A map that was refused is in nobody's way.</summary>
-    internal bool IsAvailable => FindProblem(Device) is null && !IsDestroyed && _mapping is null && _pendingMap is not { Refusal: null };
+    /// <summary>What the backend has for it, if it is valid.</summary>
+    internal IGpuBackendBuffer Backend => (IGpuBackendBuffer)Entry!.Resource;
 
     private protected override string Kind => "buffer";
-
-    /// <summary>What the backend has for it, if it is valid.</summary>
-    private IGpuBackendBuffer Backend => (IGpuBackendBuffer)Entry!.Resource;
 
     /// <summary>Creates a buffer. If that cannot be, the device has an error, and the buffer is invalid.</summary>
     internal static GpuBuffer Create(GpuDevice device, GpuBufferDescriptor descriptor)
@@ -107,6 +106,7 @@ public sealed class GpuBuffer : GpuResource
         }
         else
         {
+            Device.Queue.SubmitUploadsTo(this);
             Device.Resources!.WhenFinished(Entry!.LastUse, Finish);
         }
 
@@ -161,6 +161,13 @@ public sealed class GpuBuffer : GpuResource
         DestroyResource();
     }
 
+    internal override string? FindUseProblem() =>
+        base.FindUseProblem()
+        ?? (_mapping is not null ? $"The {this} is mapped."
+            // One that was refused is in nobody's way.
+            : _pendingMap is { Refusal: null } ? $"The {this} is about to be mapped."
+            : null);
+
     /// <summary>Unmaps the buffer, without a look at what was written to it.</summary>
     internal void EndMapping()
     {
@@ -177,8 +184,31 @@ public sealed class GpuBuffer : GpuResource
     /// <summary>Whether it has so many bytes from an offset on.</summary>
     internal bool Includes(ulong offset, ulong size) => offset <= Size && size <= Size - offset;
 
-    /// <summary>Notes that some bytes are written. Those that never were read as zero.</summary>
+    /// <summary>Whether all of some bytes were written.</summary>
+    internal bool IsWritten(ByteRange range) => _written.Includes(range);
+
+    /// <summary>Those that were not. Something has to clear these before the GPU reads them.</summary>
+    internal IEnumerable<ByteRange> FindUnwritten(ByteRange range) => _written.FindUnwritten(range);
+
+    /// <summary>Notes that some bytes are written.</summary>
     internal void AddWritten(ByteRange range) => _written.Add(range);
+
+    /// <summary>Has the CPU clear all that was never written. For a buffer that can be mapped for writing it has to be the CPU, because not every API has memory for that where the GPU can write.</summary>
+    /// <remarks>This comes before the GPU uses the buffer for the first time. Later, the CPU would have to wait until the GPU has finished.</remarks>
+    internal void ClearUnwritten()
+    {
+        var all = new ByteRange(0, Allocate(Size));
+        if (IsWritten(all))
+            return;
+
+        foreach (ByteRange range in FindUnwritten(all))
+        {
+            for (ulong start = range.Start; start < range.End; start += (ulong)Zeros.Length)
+                Backend.Write(start, Zeros.AsSpan(0, (int)Math.Min(range.End - start, (ulong)Zeros.Length)));
+        }
+
+        AddWritten(all);
+    }
 
     /// <summary>How much the backend is asked for: never nothing, and a multiple of 4. Some APIs have no empty buffers, and clear four bytes at a time.</summary>
     private static ulong Allocate(ulong size) => Math.Max(4, (size + 3) & ~3ul);
@@ -254,7 +284,7 @@ public sealed class GpuBuffer : GpuResource
     private BufferMapping Read(PendingMap map)
     {
         var mapping = new BufferMapping(map.Mode, new ByteRange(map.Offset, map.Offset + map.Size));
-        foreach (ByteRange written in _written.Within(mapping.Part))
+        foreach (ByteRange written in _written.FindWritten(mapping.Part))
             Backend.Read(written.Start, mapping[written].Span);
         return mapping;
     }
@@ -262,18 +292,19 @@ public sealed class GpuBuffer : GpuResource
     /// <summary>Copies back what the application may have changed.</summary>
     private void Write(BufferMapping mapping)
     {
-        ByteRange[] ranges = [.. mapping.Ranges.Where(static range => range.Length > 0)];
-        if ((Usage & (GpuBufferUsage.MapRead | GpuBufferUsage.MapWrite)) != 0)
+        bool canReach = (Usage & (GpuBufferUsage.MapRead | GpuBufferUsage.MapWrite)) != 0;
+        foreach (ByteRange range in mapping.Ranges)
         {
-            foreach (ByteRange range in ranges)
+            if (canReach)
+            {
                 Backend.Write(range.Start, mapping[range].Span);
+                AddWritten(range);
+            }
+            else if (!Device.Queue.Upload(this, range.Start, mapping[range].Span))
+            {
+                return;
+            }
         }
-        else if (!Device.Queue.Upload(this, [.. ranges.Select(range => (range.Start, (ReadOnlyMemory<byte>)mapping[range]))]))
-        {
-            return;
-        }
-
-        Array.ForEach(ranges, AddWritten);
     }
 
     /// <summary>A map that was asked for, and has not come yet.</summary>

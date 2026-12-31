@@ -297,7 +297,7 @@ internal static class ObjectTests
             stream.BeginComputePass("");
             stream.SetBindGroup(0, group, []);
             stream.EndComputePass();
-            device.Queue.Submit(stream);
+            SubmitAsIs(device, stream);
 
             device.Destroy();
             device.Destroy();

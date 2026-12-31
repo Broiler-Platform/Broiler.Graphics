@@ -601,7 +601,7 @@ internal static class TextureTests
             backend.Failure = null;
 
             backend.Lose("The GPU was reset.");
-            device.Queue.Submit();
+            SubmitAsIs(device);
             Check.True(!device.IsValid, "The device is lost.");
             int asked = backend.Asked.Count;
             Check.Equal(null, ErrorOf(device, () =>
@@ -763,6 +763,7 @@ internal static class TextureTests
                         string.Join(' ', Enumerate(range).Where(place => !model[place.Part][place.Level, place.Layer])),
                         string.Join(' ', found.SelectMany(Enumerate)),
                         $"With seed {seed}: what is not written of {range}");
+                    Check.Equal(found.Length == 0, texture.IsWritten(range), $"With seed {seed}: whether all of {range} is written");
                     Check.True(found.All(static one => one is { MipLevelCount: 1, ArrayLayerCount: > 0 } && one.Aspect != All == (one.Aspect is DepthOnly or StencilOnly)), "Each has one level, and at least one layer.");
                     Check.True(
                         found.Zip(found.Skip(1)).All(static pair => (pair.First.Aspect, pair.First.BaseMipLevel) != (pair.Second.Aspect, pair.Second.BaseMipLevel) || pair.First.BaseArrayLayer + pair.First.ArrayLayerCount < pair.Second.BaseArrayLayer),

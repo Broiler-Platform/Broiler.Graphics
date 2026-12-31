@@ -1,5 +1,5 @@
 using System;
-using System.Runtime.InteropServices;
+using System.Linq;
 using Broiler.Graphics.WebGpu.Null;
 
 namespace Broiler.Graphics.WebGpu.Demo;
@@ -20,14 +20,17 @@ internal static class Program
                 return 1;
             }
 
-            // Numbers go into memory of the GPU, and come back from there.
             GpuDevice device = await adapter.RequestDeviceAsync();
-            GpuBuffer buffer = device.CreateBuffer(new GpuBufferDescriptor { Size = 16, Usage = GpuBufferUsage.MapRead | GpuBufferUsage.CopyDst, MappedAtCreation = true });
-            ((ReadOnlySpan<int>)[1, 1, 2, 3]).CopyTo(MemoryMarshal.Cast<byte, int>(buffer.GetMappedRange().Span));
-            buffer.Unmap();
-            await buffer.MapAsync(GpuMapMode.Read);
-            Console.WriteLine($"The buffer has {string.Join(", ", MemoryMarshal.Cast<byte, int>(buffer.GetMappedRange().Span).ToArray())}.");
-            return 0;
+            Console.WriteLine($"Numbers that the GPU has copied: {string.Join(", ", await Samples.CopyNumbersAsync(device, [1, 1, 2, 3, 5, 8]))}");
+            Console.WriteLine($"Sums of what it has copied from the same place: {string.Join(", ", await Samples.AddNumbersAsync(device, [1, 1, 2, 3], [5, 8, 13, 21]))}");
+            Console.WriteLine("A picture with a smaller one in each corner:");
+            uint[] picture = await Samples.TilePictureAsync(device, [1, 2, 3, 4], new(2, 2), new(7, 5));
+            foreach (uint[] row in picture.Chunk(7))
+                Console.WriteLine($"  {string.Concat(row.Select(static texel => texel == 0 ? "." : $"{texel}"))}");
+
+            string? problem = await Samples.CreateEverythingAsync(device);
+            Console.WriteLine(problem ?? "Every object that needs no shader can be created.");
+            return problem is null ? 0 : 1;
         });
     }
 }

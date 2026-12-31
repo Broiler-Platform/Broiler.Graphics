@@ -45,8 +45,8 @@ public interface IGpuBackendAdapter
 /// <item>Nothing goes back while the GPU uses it. When something is disposed, the GPU has finished every submission that uses it,
 /// also through something else, as it does a sampler through a bind group. Things go back in any order: a texture may go before its
 /// views, and a buffer before the bind groups that it is in. What is left then is not used any more. It is only disposed as well.</item>
-/// <item>What was never written reads as zero. The core puts a command into the stream that clears it first, so a backend does not
-/// keep count of that.</item>
+/// <item>What was never written reads as zero. The core puts a command into the stream that clears it first. If the buffer has
+/// <see cref="GpuBufferUsage.MapWrite"/>, it writes the zeros itself. So a backend does not keep count of that.</item>
 /// </list>
 /// <para>What is left to the backend:</para>
 /// <list type="bullet">

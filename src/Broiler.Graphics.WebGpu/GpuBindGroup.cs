@@ -75,6 +75,17 @@ public sealed class GpuBindGroup : GpuResource
 
     private protected override string Kind => "bind group";
 
+    internal override string? FindUseProblem()
+    {
+        foreach (GroupBinding binding in Bindings)
+        {
+            if ((binding.Buffer?.FindUseProblem() ?? binding.TextureView?.FindUseProblem()) is { } problem)
+                return problem;
+        }
+
+        return null;
+    }
+
     /// <summary>Creates a group. If that cannot be, the device has an error, and the group is invalid.</summary>
     internal static GpuBindGroup Create(GpuDevice device, GpuBindGroupDescriptor descriptor)
     {

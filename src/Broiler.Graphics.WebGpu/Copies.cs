@@ -36,42 +36,25 @@ internal static class Copies
         string? problem = isToBuffer
             ? FindTextureProblem(device, "source", texture, size, GpuTextureUsage.CopySrc) ?? FindUseProblem(device, "destination", buffer.Buffer, GpuBufferUsage.CopyDst)
             : FindUseProblem(device, "source", buffer.Buffer, GpuBufferUsage.CopySrc) ?? FindTextureProblem(device, "destination", texture, size, GpuTextureUsage.CopyDst);
+        problem ??= FindPartProblem(texture, isToBuffer);
         if (problem is not null)
             return problem;
 
         TextureFormatInfo format = texture.Texture.Info;
-        if (texture.Texture.SampleCount > 1)
-            return $"The {texture.Texture} has {texture.Texture.SampleCount} samples of each texel, and these cannot be copied from or to a buffer.";
-        if (texture.Aspect == GpuTextureAspect.All && format.HasDepthAndStencil)
-            return $"The format {format.Format} has both depth and stencil, and only one of them can be copied from or to a buffer at a time.";
-        TextureAspectInfo part = GetCopiedPart(format, texture.Aspect);
-        if (!(isToBuffer ? part.CanCopyToBuffer : part.CanCopyFromBuffer))
-            return $"The {(part == format.Stencil ? "stencil" : "depth")} of the format {format.Format} cannot be copied {(isToBuffer ? "to" : "from")} a buffer.";
-
-        (_, ulong offset, uint? bytesPerRow, uint? rowsPerImage) = buffer;
-        (uint rowBytes, uint rows, uint images) = (size.Width / format.BlockWidth * part.Bytes, size.Height / format.BlockHeight, size.DepthOrArrayLayers);
-        uint alignment = format.Color is null ? 4 : part.Bytes;
-        if (offset % alignment != 0)
-            return $"The texels begin at byte {offset} of the {buffer.Buffer}, and for the format {format.Format} that has to be a multiple of {alignment}.";
-        if (bytesPerRow % RowAlignment > 0)
-            return $"{nameof(buffer.BytesPerRow)} is {bytesPerRow}, and it has to be a multiple of {RowAlignment}.";
-        if (bytesPerRow is null && (rows > 1 || images > 1))
-            return $"There is more than one row of blocks, so {nameof(buffer.BytesPerRow)} is needed.";
-        if (rowsPerImage is null && images > 1)
-            return $"There is more than one image, so {nameof(buffer.RowsPerImage)} is needed.";
-        if (bytesPerRow < rowBytes)
-            return $"{nameof(buffer.BytesPerRow)} is {bytesPerRow}, and a row of what is copied has {rowBytes} bytes.";
-        if (rowsPerImage < rows)
-            return $"{nameof(buffer.RowsPerImage)} is {rowsPerImage}, and what is copied has {rows} rows of blocks.";
-
-        // The last image and the last row only have to be as long as what is copied of them.
-        UInt128 end = offset;
-        if (images > 0)
-            end += (UInt128)(bytesPerRow ?? 0) * (rowsPerImage ?? 0) * (images - 1);
-        if (images > 0 && rows > 0)
-            end += (ulong)(bytesPerRow ?? 0) * (rows - 1) + rowBytes;
-        return end > buffer.Buffer.Size ? $"The texels reach up to byte {end} of the {buffer.Buffer}, and that has {buffer.Buffer.Size}." : null;
+        uint alignment = format.Color is null ? 4 : GetCopiedPart(format, texture.Aspect).Bytes;
+        return buffer.Offset % alignment != 0 ? $"The texels begin at byte {buffer.Offset} of the {buffer.Buffer}, and for the format {format.Format} that has to be a multiple of {alignment}."
+            : buffer.BytesPerRow % RowAlignment > 0 ? $"{nameof(buffer.BytesPerRow)} is {buffer.BytesPerRow}, and it has to be a multiple of {RowAlignment}."
+            : FindLayoutProblem(buffer.Layout, texture, size, buffer.Buffer.Size, buffer.Buffer);
     }
+
+    /// <summary>What keeps texels from being written into a texture from memory of the application.</summary>
+    /// <param name="length">How many bytes there are.</param>
+    /// <remarks>https://www.w3.org/TR/webgpu/#dom-gpuqueue-writetexture</remarks>
+    public static string? FindProblem(GpuDevice device, in GpuTexelCopyBufferLayout data, ulong length, in GpuTexelCopyTextureInfo texture, GpuExtent3D size) =>
+        FindTextureProblem(device, "destination", texture, size, GpuTextureUsage.CopyDst)
+        ?? texture.Texture.FindUseProblem()
+        ?? FindPartProblem(texture, isToBuffer: false)
+        ?? FindLayoutProblem(data, texture, size, length, buffer: null);
 
     /// <summary>What is wrong with a copy from a texture to a texture.</summary>
     /// <remarks>https://www.w3.org/TR/webgpu/#dom-gpucommandencoder-copytexturetotexture</remarks>
@@ -90,6 +73,17 @@ internal static class Copies
         return from == to && source.MipLevel == destination.MipLevel && Overlap(from, source.Origin.Z, destination.Origin.Z, size.DepthOrArrayLayers)
             ? $"The source and the destination overlap, in mip level {source.MipLevel} of the {from}."
             : null;
+    }
+
+    /// <summary>The bytes of a buffer from the first texel of a copy to the last one, and whether the copy leaves out some of them.</summary>
+    /// <remarks>Both ends are at multiples of 4, because nothing smaller than that can be cleared.</remarks>
+    public static (ByteRange Bytes, bool HasGaps) GetBytes(in TexelLayout layout, GpuTextureFormat format, in TexelRegion region)
+    {
+        (uint width, uint height, uint size) = TexelBlock.Of(format, region.Range.Aspect);
+        ulong rowBytes = region.Width / width * size, rows = region.Height / height, images = region.Range.ArrayLayerCount * region.Depth;
+        ulong end = layout.Offset + ((images - 1) * layout.RowsPerImage + rows - 1) * layout.BytesPerRow + rowBytes;
+        var bytes = new ByteRange(layout.Offset & ~3ul, (end + 3) & ~3ul);
+        return (bytes, bytes.Length > images * rows * rowBytes);
     }
 
     /// <summary>What a backend gets to see of a box of texels.</summary>
@@ -112,9 +106,12 @@ internal static class Copies
         uint rows = size.Height / block.Height, rowBytes = size.Width / block.Width * block.Bytes;
         return new TexelLayout(
             buffer.Offset,
-            rows > 1 || size.DepthOrArrayLayers > 1 ? buffer.BytesPerRow!.Value : (rowBytes + RowAlignment - 1) / RowAlignment * RowAlignment,
+            rows > 1 || size.DepthOrArrayLayers > 1 ? buffer.BytesPerRow!.Value : AlignRow(rowBytes),
             size.DepthOrArrayLayers > 1 ? buffer.RowsPerImage!.Value : rows);
     }
+
+    /// <summary>The least that there can be from one row of blocks in a buffer to the next.</summary>
+    public static uint AlignRow(uint rowBytes) => (rowBytes + RowAlignment - 1) / RowAlignment * RowAlignment;
 
     /// <summary>What keeps a box of texels from being the source or the destination of a copy.</summary>
     /// <remarks>https://www.w3.org/TR/webgpu/#abstract-opdef-validating-gputexelcopytextureinfo</remarks>
@@ -149,6 +146,48 @@ internal static class Copies
         }
 
         return null;
+    }
+
+    /// <summary>What keeps a part of a texture from being copied from or to a buffer, wherever the texels are there.</summary>
+    private static string? FindPartProblem(in GpuTexelCopyTextureInfo texture, bool isToBuffer)
+    {
+        TextureFormatInfo format = texture.Texture.Info;
+        if (texture.Texture.SampleCount > 1)
+            return $"The {texture.Texture} has {texture.Texture.SampleCount} samples of each texel, and these cannot be copied from or to a buffer.";
+        if (texture.Aspect == GpuTextureAspect.All && format.HasDepthAndStencil)
+            return $"The format {format.Format} has both depth and stencil, and only one of them can be copied from or to a buffer at a time.";
+
+        TextureAspectInfo part = GetCopiedPart(format, texture.Aspect);
+        return (isToBuffer ? part.CanCopyToBuffer : part.CanCopyFromBuffer)
+            ? null
+            : $"The {(part == format.Stencil ? "stencil" : "depth")} of the format {format.Format} cannot be copied {(isToBuffer ? "to" : "from")} a buffer.";
+    }
+
+    /// <summary>What keeps texels from lying as described.</summary>
+    /// <param name="length">How many bytes there are for them.</param>
+    /// <param name="buffer">Where the bytes are. Null if they are in memory of the application.</param>
+    /// <remarks>https://www.w3.org/TR/webgpu/#abstract-opdef-validating-linear-texture-data</remarks>
+    private static string? FindLayoutProblem(in GpuTexelCopyBufferLayout layout, in GpuTexelCopyTextureInfo texture, GpuExtent3D size, ulong length, GpuBuffer? buffer)
+    {
+        TextureFormatInfo format = texture.Texture.Info;
+        (ulong offset, uint? bytesPerRow, uint? rowsPerImage) = layout;
+        (uint rowBytes, uint rows, uint images) = (size.Width / format.BlockWidth * GetCopiedPart(format, texture.Aspect).Bytes, size.Height / format.BlockHeight, size.DepthOrArrayLayers);
+        if (bytesPerRow is null && (rows > 1 || images > 1))
+            return $"There is more than one row of blocks, so {nameof(layout.BytesPerRow)} is needed.";
+        if (rowsPerImage is null && images > 1)
+            return $"There is more than one image, so {nameof(layout.RowsPerImage)} is needed.";
+        if (bytesPerRow < rowBytes)
+            return $"{nameof(layout.BytesPerRow)} is {bytesPerRow}, and a row of what is copied has {rowBytes} bytes.";
+        if (rowsPerImage < rows)
+            return $"{nameof(layout.RowsPerImage)} is {rowsPerImage}, and what is copied has {rows} rows of blocks.";
+
+        // The last image and the last row only have to be as long as what is copied of them.
+        UInt128 end = offset;
+        if (images > 0)
+            end += (UInt128)(bytesPerRow ?? 0) * (rowsPerImage ?? 0) * (images - 1);
+        if (images > 0 && rows > 0)
+            end += (ulong)(bytesPerRow ?? 0) * (rows - 1) + rowBytes;
+        return end > length ? $"The texels reach up to byte {end} of the {(buffer is null ? "data" : buffer)}, and that has {length}." : null;
     }
 
     /// <summary>What is copied from or to a buffer, if the aspect stands for one part.</summary>

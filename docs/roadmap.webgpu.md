@@ -1,20 +1,22 @@
 # WebGPU roadmap
 
-**Status, 2026-12-31: proposal, with the first parts built.** There are the projects with the test that
-guards them ([WG-C01](roadmap.webgpu.slices.md#wg-c01)), the pinned conformance suite, which both script
-engines load ([WG-Q01](roadmap.webgpu.slices.md#wg-q01)), the object model of the core
-([WG-C02](roadmap.webgpu.slices.md#wg-c02)), the command streams with the contract for backends
-([WG-C03](roadmap.webgpu.slices.md#wg-c03)), limits, features and texture formats
+**Status, 2026-12-31: proposal, with the first parts built.** [M1](#m1-a-device-that-says-no-correctly) is
+complete: a C# program can create every object that needs no shader, record copies, submit them, and read
+the result back. It does that on an adapter without a GPU, because there is no backend for a real one yet.
+Built are the projects with the test that guards them ([WG-C01](roadmap.webgpu.slices.md#wg-c01)), the
+pinned conformance suite, which both script engines load ([WG-Q01](roadmap.webgpu.slices.md#wg-q01)), and in
+the core the object model ([WG-C02](roadmap.webgpu.slices.md#wg-c02)), the command streams with the contract
+for backends ([WG-C03](roadmap.webgpu.slices.md#wg-c03)), limits, features and texture formats
 ([WG-C04](roadmap.webgpu.slices.md#wg-c04)), errors and the loss of a device
 ([WG-C05](roadmap.webgpu.slices.md#wg-c05)), buffers ([WG-C06](roadmap.webgpu.slices.md#wg-c06)), textures
 and samplers ([WG-C07](roadmap.webgpu.slices.md#wg-c07)), layouts and bind groups
 ([WG-C08](roadmap.webgpu.slices.md#wg-c08)), command encoders with their copies
-([WG-C10](roadmap.webgpu.slices.md#wg-c10)), an adapter without a GPU for tests
-([WG-C13](roadmap.webgpu.slices.md#wg-c13)), and the way by which results reach the host
-([WG-C14](roadmap.webgpu.slices.md#wg-c14)). Two [decisions](#decisions-to-take) have been taken, on where
-the code lives and on the revision of the specification. The others are open, and no person has reviewed the
-plan. It was drafted with AI assistance, after reading the repositories it names and measuring what it
-relies on ([Appendix A](#appendix-a-measurements)).
+([WG-C10](roadmap.webgpu.slices.md#wg-c10)), the queue ([WG-C12](roadmap.webgpu.slices.md#wg-c12)), the
+adapter without a GPU ([WG-C13](roadmap.webgpu.slices.md#wg-c13)), and the way by which results reach the
+host ([WG-C14](roadmap.webgpu.slices.md#wg-c14)). Two [decisions](#decisions-to-take) have been taken, on
+where the code lives and on the revision of the specification. The others are open, and no person has
+reviewed the plan. It was drafted with AI assistance, after reading the repositories it names and measuring
+what it relies on ([Appendix A](#appendix-a-measurements)).
 
 The plan is one WebGPU implementation, written in C#, between Broiler.Native and the code that wants a
 GPU: JavaScript through Broiler.JSeal, and WebAssembly modules through the WebAssembly profile of
@@ -264,7 +266,8 @@ Without any script, the same objects are an ordinary C# API: `adapter.RequestDev
 3. `encoder.finish()` closes the stream. It now has the commands and, for each render pass and each
    dispatch, the list of resources used and how.
 4. `queue.submit()` checks that every resource is still alive and not mapped, and puts a clear before the
-   first use of whatever was never written. The backend turns the stream into native commands. It learns what a
+   first use of whatever was never written. What the page has written through the queue since the last
+   submission goes along, in front. The backend turns the streams into native commands. It learns what a
    pass uses before the pass starts, so it can place the barriers.
 5. When the GPU is done, the resources can be reused, waiting maps complete and promises settle.
 
@@ -287,8 +290,9 @@ adapter, the software adapter and a text dump for debugging.
   because on the VM every call from outside costs a turn of its own.
 - **What a page has dropped** goes back in such an action as well. Finalizers ask for one when the collector
   has found something. So does a timer two seconds after a submission, because a submission holds on to what
-  it uses until someone sees that the GPU has finished. In this way a page that has stopped drawing gives
-  back its memory too.
+  it uses until someone sees that the GPU has finished. What a page writes through the queue is submitted
+  then too, if nothing else has done that. In this way a page that has stopped drawing gives back its memory
+  too.
 
 A page counts as busy while a result is outstanding, so that a capture waits for it. `device.lost` must
 not count: it normally never settles, and a page that asks for it would never be finished.
@@ -452,6 +456,8 @@ Done when:
 ### M1 A device that says no correctly
 
 Everything that needs no shader, in C#, on a null adapter that executes nothing but copies.
+
+**Status:** Done on 2026-12-31.
 
 Slices: [WG-C02](roadmap.webgpu.slices.md#wg-c02) to [WG-C08](roadmap.webgpu.slices.md#wg-c08),
 [WG-C10](roadmap.webgpu.slices.md#wg-c10), [WG-C12](roadmap.webgpu.slices.md#wg-c12) to
@@ -652,7 +658,8 @@ The first four help Broiler even if WebGPU is never finished.
 16. **[WG-C08](roadmap.webgpu.slices.md#wg-c08)**: layouts and bind groups. Done.
 17. **[WG-C10](roadmap.webgpu.slices.md#wg-c10)**: command encoders and copies. Done.
 18. **[WG-C13](roadmap.webgpu.slices.md#wg-c13)**: the null adapter. Done.
-19. **[WG-C12](roadmap.webgpu.slices.md#wg-c12)**: the queue, the last card of M1.
+19. **[WG-C12](roadmap.webgpu.slices.md#wg-c12)**: the queue, the last card of M1. Done. For M2, the way goes
+    on with [WG-S01](roadmap.webgpu.slices.md#wg-s01), and the core waits for the compiler.
 
 ## Work in other repositories
 

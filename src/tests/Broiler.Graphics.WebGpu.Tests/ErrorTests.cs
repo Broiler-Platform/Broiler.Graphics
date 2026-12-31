@@ -372,7 +372,7 @@ internal static class ErrorTests
             CommandStream stream = device.Resources!.Streams.Rent();
             stream.ClearBuffer(Thing.Make(device), 0, 4);
             device.Destroy();
-            device.Queue.Submit(stream);
+            SubmitAsIs(device, stream);
             Check.Equal(0ul, backend.Submitted, "Submissions that reached the backend");
             Check.Equal((0, true), (stream.Objects.Length, device.Resources.Streams.Rent() == stream), "What the stream still names, and whether it can be used again");
         }

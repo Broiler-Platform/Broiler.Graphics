@@ -25,7 +25,6 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
     private readonly GpuWaiter _waiter = new(backend, results.CallBack);
     private readonly HeldMemory _memory = new();
     private readonly WeakReference<GpuDevice?> _owner = new(null);
-    private ulong _lastSubmission;
     private long _order;
     private bool _isGone;
 
@@ -46,6 +45,9 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
 
     /// <summary>Whether the device has ended: it was destroyed or lost, or nobody has it any more.</summary>
     public bool IsClosed { get; private set; }
+
+    /// <summary>The number of the last submission. 0 if there is none.</summary>
+    public ulong LastSubmission { get; private set; }
 
     /// <summary>Whether a thread waits for the GPU.</summary>
     public bool IsWaiting => _waiter.IsRunning;
@@ -87,20 +89,20 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
         {
             foreach (CommandStream stream in streams)
                 Streams.Return(stream);
-            return _lastSubmission;
+            return LastSubmission;
         }
 
-        _lastSubmission = backend.Submit(streams);
+        LastSubmission = backend.Submit(streams);
         foreach (CommandStream stream in streams)
         {
             foreach (GpuResource resource in stream.Objects)
-                resource.Entry!.LastUse = _lastSubmission;
-            _running.Enqueue((stream, _lastSubmission));
+                resource.Entry!.LastUse = LastSubmission;
+            _running.Enqueue((stream, LastSubmission));
         }
 
         LookLater();
         EndIfLost();
-        return _lastSubmission;
+        return LastSubmission;
     }
 
     /// <summary>Asks the backend whether the GPU is lost. If so, the device hears of it, and ends.</summary>
@@ -138,6 +140,7 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
     public bool Look()
     {
         EndIfLost();
+        Owner?.Queue.SubmitUploads();
         if (_waiting.Count > 0)
         {
             ulong finished = backend.FinishedSerial;
@@ -221,7 +224,7 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
             entry.Resource.Dispose();
         }
 
-        if (IsClosed && _waiting.Count == 0 && _lastSubmission <= finished)
+        if (IsClosed && _waiting.Count == 0 && LastSubmission <= finished)
         {
             _isGone = true;
             _timer?.Dispose();
@@ -249,11 +252,11 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
         // The GPU may use a thing through another one, as it does a sampler through its bind group. Only the group has a note of that. As long
         // as the page has the group, it has the sampler as well. But here all of them go at the same time, so all of them wait.
         foreach (Entry entry in _entries)
-            entry.LastUse = _lastSubmission;
+            entry.LastUse = LastSubmission;
         while (_entries.Count > 0)
             Release(_entries[^1]);
         if (!Sweep())
-            _waiter.Await(_lastSubmission);
+            _waiter.Await(LastSubmission);
     }
 
     /// <summary>Ends the device, and returns when everything has gone back. What still waits for the GPU is forgotten.</summary>
@@ -262,15 +265,16 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
         Close(isLost: false);
         _waiting.Clear();
         while (!Sweep())
-            backend.WaitFor(_lastSubmission, Timeout.InfiniteTimeSpan);
+            backend.WaitFor(LastSubmission, Timeout.InfiniteTimeSpan);
     }
 
     /// <summary>Gets back whatever is no longer needed. This waits for the GPU, and for the garbage collector.</summary>
     private void Reclaim()
     {
-        // First the GPU, because the streams that it works on hold on to every object that they name.
-        while (_lastSubmission > backend.FinishedSerial)
-            backend.WaitFor(_lastSubmission, Timeout.InfiniteTimeSpan);
+        // First the GPU, because the streams that it works on hold on to every object that they name. So does what is still to be submitted.
+        Owner?.Queue.SubmitUploads();
+        while (LastSubmission > backend.FinishedSerial)
+            backend.WaitFor(LastSubmission, Timeout.InfiniteTimeSpan);
         Sweep();
         GC.Collect();
         GC.WaitForPendingFinalizers();
@@ -279,10 +283,10 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
 
     /// <summary>Has the host call back in a while, unless that is about to happen anyway.</summary>
     /// <remarks>
-    /// A submission holds on to its objects until somebody notices that it has finished. While a page draws, its own calls do that. This
-    /// is for a page that has stopped.
+    /// A submission holds on to its objects until somebody notices that it has finished, and uploads hold on to theirs until they are
+    /// submitted. While a page draws, its own calls do that. This is for a page that has stopped.
     /// </remarks>
-    private void LookLater()
+    public void LookLater()
     {
         if (_isTimerSet)
             return;

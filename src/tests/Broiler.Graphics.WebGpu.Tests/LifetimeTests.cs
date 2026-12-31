@@ -109,7 +109,7 @@ internal static class LifetimeTests
             GpuBindGroup? group = Pick(_groups);
             GpuCommandEncoder? encoder = Pick(_encoders);
             GpuCommandBuffer? commands = Pick(_commandBuffers);
-            switch (random.Next(39))
+            switch (random.Next(44))
             {
                 case 0 when _devices.Count < 4:
                     OpenDevice();
@@ -173,8 +173,7 @@ internal static class LifetimeTests
                     break;
                 case 18 when buffer is not null:
                     Owned owner = _devices.Find(owned => owned.Device == buffer.Device)!;
-                    if (buffer.IsAvailable)
-                        BufferTests.Use(buffer.Device, buffer);
+                    Use(buffer);
                     owner.Maps.Add(buffer.MapAsync((GpuMapMode)random.Next(1, 3)));
                     break;
                 case 19 when buffer is { MapState: GpuBufferMapState.Mapped }:
@@ -232,12 +231,23 @@ internal static class LifetimeTests
                         _encoders.Remove(encoder);
                     break;
                 case 35 or 36 or 37 when commands is not null:
-                    if (commands.Commands is { } recorded && CanBeSubmitted(recorded))
-                        commands.Device.Queue.Submit(commands.Take()!);
-                    _commandBuffers.Remove(commands);
+                    // Some of these are refused, because of what they use, or because the other ones do not go together with them.
+                    GpuCommandBuffer[] submitted = random.Next(4) > 0 ? [commands] : [commands, Pick(_commandBuffers)!];
+                    commands.Device.Queue.Submit(submitted);
+                    Check.True(submitted.All(static commands => !commands.IsValid), "They are used up in any case.");
+                    _commandBuffers.RemoveAll(submitted.Contains);
                     break;
                 case 38 when encoder is not null:
                     _encoders.Remove(encoder);
+                    break;
+                case 39 or 40 when device is not null:
+                    device.Queue.WriteBuffer(PickBuffer(device, CopyDst), (ulong)random.Next(3) * 4, new byte[random.Next(3) * 4]);
+                    break;
+                case 41 when device is not null:
+                    device.Queue.WriteTexture(new(PickTexture(device), Origin: new(0, 0, (uint)random.Next(2))), new byte[1024], new(BytesPerRow: 64), new(16, (uint)random.Next(17)));
+                    break;
+                case 42 or 43 when device is not null:
+                    owned.Results.Add(device.Queue.OnSubmittedWorkDoneAsync());
                     break;
                 default:
                     _host.Run();
@@ -251,55 +261,56 @@ internal static class LifetimeTests
         /// <summary>Records a command. Mostly the things for it fit, although they may be destroyed or mapped. Sometimes they are just any.</summary>
         private void Record(GpuCommandEncoder encoder)
         {
+            GpuDevice device = encoder.Device;
             switch (random.Next(6))
             {
                 case 0:
-                    encoder.CopyBufferToBuffer(PickBuffer(CopySrc), 0, PickBuffer(CopyDst), 8, (ulong)random.Next(3) * 4);
+                    encoder.CopyBufferToBuffer(PickBuffer(device, CopySrc), 0, PickBuffer(device, CopyDst), 8, (ulong)random.Next(3) * 4);
                     break;
                 case 1:
-                    encoder.ClearBuffer(PickBuffer(CopyDst), (ulong)random.Next(5) * 4);
+                    encoder.ClearBuffer(PickBuffer(device, CopyDst), (ulong)random.Next(5) * 4);
                     break;
                 case 2:
-                    encoder.CopyBufferToTexture(new(PickBuffer(CopySrc)), new(PickTexture(), Origin: new(0, 0, (uint)random.Next(2))), new(4));
+                    encoder.CopyBufferToTexture(new(PickBuffer(device, CopySrc)), new(PickTexture(device), Origin: new(0, 0, (uint)random.Next(2))), new(4));
                     break;
                 case 3:
-                    encoder.CopyTextureToBuffer(new(PickTexture()), new(PickBuffer(CopyDst)), new((uint)random.Next(5)));
+                    encoder.CopyTextureToBuffer(new(PickTexture(device)), new(PickBuffer(device, CopyDst)), new((uint)random.Next(5)));
                     break;
                 case 4:
-                    encoder.CopyTextureToTexture(new(PickTexture()), new(PickTexture(), Origin: new(0, 0, 1)), new(16, 16));
+                    encoder.CopyTextureToTexture(new(PickTexture(device)), new(PickTexture(device), Origin: new(0, 0, 1)), new(16, 16));
                     break;
                 case 5:
                     encoder.InsertDebugMarker("nothing");
                     break;
             }
+        }
 
-            GpuBuffer PickBuffer(GpuBufferUsage usage) => PickOne(_buffers, buffer => buffer.Usage.HasFlag(usage), () => BufferTests.Create(encoder.Device, 16, CopySrc | CopyDst));
+        private GpuBuffer PickBuffer(GpuDevice device, GpuBufferUsage usage) =>
+            PickOne(device, _buffers, buffer => buffer.Usage.HasFlag(usage), () => BufferTests.Create(device, 16, CopySrc | CopyDst));
 
-            GpuTexture PickTexture() => PickOne(_textures, static texture => texture.DepthOrArrayLayers == 2, () => CreateTexture(encoder.Device, layers: 2));
+        private GpuTexture PickTexture(GpuDevice device) => PickOne(device, _textures, static texture => texture.DepthOrArrayLayers == 2, () => CreateTexture(device, layers: 2));
 
-            T PickOne<T>(List<T> list, Predicate<T> isRight, Func<T> create)
-                where T : GpuResource
-            {
-                T? thing = Pick(random.Next(20) == 0 ? list : list.FindAll(thing => thing.Device == encoder.Device && thing.IsValid && isRight(thing)));
-                if (thing is null)
-                    list.Add(thing = create());
-                return thing;
-            }
+        private T PickOne<T>(GpuDevice device, List<T> list, Predicate<T> isRight, Func<T> create)
+            where T : GpuResource
+        {
+            T? thing = Pick(random.Next(20) == 0 ? list : list.FindAll(thing => thing.Device == device && thing.IsValid && isRight(thing)));
+            if (thing is null)
+                list.Add(thing = create());
+            return thing;
         }
 
         private static GpuTexture CreateTexture(GpuDevice device, uint layers) =>
             device.CreateTexture(TextureTests.Describe(16, 16, layers, usage: GpuTextureUsage.TextureBinding | GpuTextureUsage.CopySrc | GpuTextureUsage.CopyDst));
 
-        /// <summary>Whether the queue may take commands. It does not see to that by itself yet.</summary>
-        private static bool CanBeSubmitted(CommandStream commands)
+        /// <summary>Has the GPU use a buffer, if that can be.</summary>
+        private static void Use(GpuBuffer buffer)
         {
-            foreach (GpuResource thing in commands.Objects)
-            {
-                if (thing.IsDestroyed || thing is GpuBuffer { IsAvailable: false })
-                    return false;
-            }
-
-            return true;
+            GpuCommandEncoder encoder = buffer.Device.CreateCommandEncoder();
+            if (buffer.Usage.HasFlag(CopySrc))
+                encoder.CopyBufferToBuffer(buffer, BufferTests.Create(buffer.Device, 16, CopyDst));
+            else
+                encoder.ClearBuffer(buffer);
+            buffer.Device.Queue.Submit(encoder.Finish());
         }
 
         private static void WriteOnce(GpuBuffer buffer)

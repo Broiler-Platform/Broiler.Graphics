@@ -22,6 +22,24 @@ internal sealed class WrittenSubresources(int aspects, int levels, int layers)
         }
     }
 
+    /// <summary>Whether all of them have something in them.</summary>
+    public bool Includes(in TextureRange range)
+    {
+        for (int aspect = FirstAspect(range); aspect <= LastAspect(range); aspect++)
+        {
+            for (uint level = range.BaseMipLevel; level < range.BaseMipLevel + range.MipLevelCount; level++)
+            {
+                for (uint layer = range.BaseArrayLayer; layer < range.BaseArrayLayer + range.ArrayLayerCount; layer++)
+                {
+                    if (!_isWritten[Index(aspect, level, layer)])
+                        return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>What has nothing in it. Layers of the same level that come one after the other are in one range.</summary>
     public IEnumerable<TextureRange> FindUnwritten(TextureRange range)
     {

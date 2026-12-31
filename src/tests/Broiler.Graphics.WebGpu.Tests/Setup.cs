@@ -61,8 +61,15 @@ internal static class Setup
         CommandStream stream = device.Resources!.Streams.Rent();
         foreach (Thing thing in things)
             stream.ClearBuffer(thing, 0, 4);
-        return device.Queue.Submit(stream);
+        return SubmitAsIs(device, stream);
     }
+
+    /// <summary>Hands streams to the backend. The queue neither looks at them, nor has anything cleared for them.</summary>
+    /// <returns>The number of the submission.</returns>
+    public static ulong SubmitAsIs(GpuDevice device, params ReadOnlySpan<CommandStream> streams) => device.Resources!.Submit(streams);
+
+    /// <summary>Whether the queue would take commands that use a buffer.</summary>
+    public static bool IsAvailable(GpuBuffer buffer) => (buffer.FindProblem(buffer.Device) ?? buffer.FindUseProblem()) is null;
 
     /// <summary>What goes wrong when something is done, in the words of the device. Null if nothing does.</summary>
     public static string? ErrorOf(GpuDevice device, Action action, GpuErrorFilter filter = GpuErrorFilter.Validation)

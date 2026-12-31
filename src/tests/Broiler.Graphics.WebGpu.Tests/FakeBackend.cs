@@ -81,6 +81,9 @@ internal sealed class FakeDevice : IGpuBackendDevice
     /// <summary>What has gone back, by name, in this order.</summary>
     public List<string> Returned { get; } = [];
 
+    /// <summary>What each submission had it do, if a test wants to know that.</summary>
+    public List<string>? Dumps { get; set; }
+
     /// <summary>The kinds of commands that it has carried out.</summary>
     public IReadOnlySet<string> Commands => _commands.Kinds;
 
@@ -188,6 +191,7 @@ internal sealed class FakeDevice : IGpuBackendDevice
         Submitted++;
         foreach (CommandStream stream in streams)
             _commands.CarryOut(stream);
+        Dumps?.Add(string.Concat(streams.ToArray().Select(static stream => stream.Dump())));
         return Submitted;
     }
 
@@ -394,9 +398,13 @@ internal sealed class FakeDevice : IGpuBackendDevice
 
         private void CheckReach()
         {
-            Device.Watch(!IsDisposed, $"The CPU reached for {Name} after it had gone back.");
-            Device.Watch((Plan.Usage & (GpuBufferUsage.MapRead | GpuBufferUsage.MapWrite)) != 0, $"The CPU reached for {Name}, which it cannot reach.");
-            Device.Watch(UsedUntil <= Device.Finished, $"The CPU reached for {Name} while the GPU was using it.");
+            // These texts are only put together if there is something wrong, because some tests count what is allocated.
+            if (IsDisposed)
+                Device.Watch(false, $"The CPU reached for {Name} after it had gone back.");
+            if ((Plan.Usage & (GpuBufferUsage.MapRead | GpuBufferUsage.MapWrite)) == 0)
+                Device.Watch(false, $"The CPU reached for {Name}, which it cannot reach.");
+            if (UsedUntil > Device.Finished)
+                Device.Watch(false, $"The CPU reached for {Name} while the GPU was using it.");
         }
     }
 

@@ -242,7 +242,7 @@ internal static class BufferTests
 
         Task<GpuError?> error = device.PopErrorScopeAsync();
         GpuBufferMapState after = buffer.MapState;
-        string text = $"{after.ToString()[..1]}{(buffer.IsAvailable ? "+" : "")}";
+        string text = $"{after.ToString()[..1]}{(IsAvailable(buffer) ? "+" : "")}";
         Check.True(map is not { IsCompleted: true }, "What is on its way comes later.");
 
         // And what comes of the map that is on its way. If it has ended, nobody waits for the GPU any more.
@@ -569,12 +569,9 @@ internal static class BufferTests
         GpuBuffer source = Create(device, 16, MapWrite | CopySrc, isMapped: true), result = Create(device, 24, MapRead | CopyDst);
         Fill(source.GetMappedRange(), 1);
         source.Unmap();
-        CommandStream stream = device.Resources!.Streams.Rent();
-        stream.CopyBufferToBuffer(source, 4, result, 8, 8);
-        device.Queue.Submit(stream);
-
-        // The queue will note this.
-        result.AddWritten(new ByteRange(8, 16));
+        GpuCommandEncoder encoder = device.CreateCommandEncoder();
+        encoder.CopyBufferToBuffer(source, 4, result, 8, 8);
+        device.Queue.Submit(encoder.Finish());
         Task map = result.MapAsync(GpuMapMode.Read);
         host.Run();
         Check.True(!map.IsCompleted, "It is not mapped before the GPU has finished.");
@@ -589,20 +586,19 @@ internal static class BufferTests
         var (instance, device, backend) = OpenDevice();
         using (instance)
         {
-            GpuBuffer buffer = device.CreateBuffer(new GpuBufferDescriptor { Label = "vertices", Size = 32, Usage = Vertex, MappedAtCreation = true });
+            GpuBuffer buffer = device.CreateBuffer(new GpuBufferDescriptor { Label = "vertices", Size = 32, Usage = Vertex | CopyDst, MappedAtCreation = true });
             Fill(buffer.GetMappedRange(8, 8), 1);
             buffer.GetMappedRange(16, 0);
             Fill(buffer.GetMappedRange(24, 4), 9);
-            Check.Equal(0ul, backend.Submitted, "Submissions before it is unmapped");
             buffer.Unmap();
-            Check.Equal((1ul, true), (backend.Submitted, buffer.IsAvailable), "Submissions after that, and whether the queue can use the buffer");
-            Check.True(Memory(buffer).ToArray().All(static value => value == FakeDevice.Buffer.Junk), "The GPU has not begun.");
+            Check.Equal((0ul, true), (backend.Submitted, IsAvailable(buffer)), "Submissions when it is unmapped, and whether the queue can use the buffer");
 
-            // What is submitted later comes after it.
-            CommandStream stream = device.Resources!.Streams.Rent();
-            stream.ClearBuffer(buffer, 12, 4);
-            device.Queue.Submit(stream);
-            backend.Finish(2);
+            // The next submission takes this along, and its own commands come after that.
+            GpuCommandEncoder encoder = device.CreateCommandEncoder();
+            encoder.ClearBuffer(buffer, 12, 4);
+            device.Queue.Submit(encoder.Finish());
+            Check.Equal((1ul, true), (backend.Submitted, Memory(buffer).ToArray().All(static value => value == FakeDevice.Buffer.Junk)), "Submissions then, and whether the GPU has not begun yet");
+            backend.Finish(1);
             Check.Equal("EE EE EE EE EE EE EE EE 01 02 03 04 00 00 00 00 EE EE EE EE EE EE EE EE 09 0A 0B 0C EE EE EE EE", Show(Memory(buffer)), "What the backend has");
             instance.Sweep();
             Check.Equal(1, backend.Alive, "What is left: the buffer, and not what it was filled from");
@@ -614,7 +610,8 @@ internal static class BufferTests
             empty.Unmap();
             Fill(destroyed.GetMappedRange(), 1);
             destroyed.Destroy();
-            Check.Equal(2ul, backend.Submitted, "Submissions");
+            device.Queue.SubmitUploads();
+            Check.Equal(1ul, backend.Submitted, "Submissions");
         }
 
         AssertClean(backend);
@@ -639,7 +636,7 @@ internal static class BufferTests
         AssertNoticed("The GPU was to write into a buffer that is mapped for writing.", static (device, stream) =>
         {
             stream.ClearBuffer(Create(device, 4, MapWrite | CopySrc), 0, 4);
-            device.Queue.Submit(stream);
+            SubmitAsIs(device, stream);
         });
 
         static void Reach(GpuBuffer buffer) => ((IGpuBackendBuffer)buffer.Entry!.Resource).Write(0, new byte[4]);
@@ -663,7 +660,7 @@ internal static class BufferTests
             backend.Room = 1;
             Check.Equal("The copy of the data for the buffer \"vertices\" could not be created. There is not enough memory.",
                 ErrorOf(device, buffer.Unmap, GpuErrorFilter.OutOfMemory), "What is wrong");
-            Check.Equal((true, 0ul, true), (buffer.IsAvailable, backend.Submitted, Memory(buffer).ToArray().All(static value => value == FakeDevice.Buffer.Junk)),
+            Check.Equal((true, 0ul, true), (IsAvailable(buffer), backend.Submitted, Memory(buffer).ToArray().All(static value => value == FakeDevice.Buffer.Junk)),
                 "Whether it can be used, submissions, and whether it is as it was");
         }
 
@@ -686,7 +683,7 @@ internal static class BufferTests
         Task map = buffer.MapAsync(GpuMapMode.Write);
         host.Run();
         Check.True(map.Exception?.InnerException is OutOfMemoryException, "It cannot be mapped.");
-        Check.Equal((GpuBufferMapState.Unmapped, true, 0), (buffer.MapState, buffer.IsAvailable, errors), "The state, whether the queue can use it, and errors");
+        Check.Equal((GpuBufferMapState.Unmapped, true, 0), (buffer.MapState, IsAvailable(buffer), errors), "The state, whether the queue can use it, and errors");
         map = buffer.MapAsync(GpuMapMode.Write, Size - 8);
         host.Run();
         Check.Equal((true, 4), (map.IsCompletedSuccessfully, buffer.GetMappedRange(Size - 8, 4).Length), "Whether its end can be mapped, and what is given of that");
@@ -809,6 +806,7 @@ internal static class BufferTests
                     Array.Fill(isWritten, true, rangeStart, range.Length);
             }
 
+            device.Queue.SubmitUploads();
             backend.Finish(backend.Submitted);
             byte[] expected = [.. content.Select((value, i) => isWritten[i] ? value : FakeDevice.Buffer.Junk)];
             Check.Equal(Show(expected), Show(Memory(buffer)), $"With seed {seed}: what the backend has");
@@ -837,7 +835,7 @@ internal static class BufferTests
                 Array.Fill(found, '.');
                 ulong previous = 0;
                 bool isFirst = true;
-                foreach (ByteRange range in written.Within(new ByteRange((ulong)from, (ulong)to)))
+                foreach (ByteRange range in written.FindWritten(new ByteRange((ulong)from, (ulong)to)))
                 {
                     Check.True(range.Length > 0 && (isFirst || range.Start > previous), "Stretches are not empty, and neither touch nor overlap.");
                     (previous, isFirst) = (range.End, false);
@@ -845,6 +843,19 @@ internal static class BufferTests
                 }
 
                 Check.Equal(expected, new string(found), $"With seed {seed}: what was written from {from} to {to}");
+
+                // The rest is what was not, and there is none if all of it was.
+                var part = new ByteRange((ulong)from, (ulong)to);
+                Array.Fill(found, '#');
+                foreach (ByteRange range in written.FindUnwritten(part))
+                {
+                    Check.True(range.Length > 0, "No stretch is empty.");
+                    Array.Fill(found, '.', (int)range.Start - from, (int)range.Length);
+                }
+
+                Check.Equal(expected, new string(found), $"With seed {seed}: what was not written from {from} to {to}");
+                if (part.Length > 0)
+                    Check.Equal(!expected.Contains('.'), written.Includes(part), $"With seed {seed}: whether all from {from} to {to} was written");
             }
         }
     }
@@ -857,7 +868,7 @@ internal static class BufferTests
     {
         CommandStream stream = device.Resources!.Streams.Rent();
         stream.CopyBufferToBuffer(buffer, 0, Thing.Make(device), 0, 4);
-        device.Queue.Submit(stream);
+        SubmitAsIs(device, stream);
     }
 
     /// <summary>Offsets and sizes in and around a buffer, right ones and wrong ones.</summary>

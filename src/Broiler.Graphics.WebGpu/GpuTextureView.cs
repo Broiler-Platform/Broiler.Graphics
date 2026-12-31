@@ -56,6 +56,8 @@ public sealed class GpuTextureView : GpuResource
 
     private protected override string Kind => "texture view";
 
+    internal override string? FindUseProblem() => Texture.FindUseProblem();
+
     /// <summary>Creates a view. If that cannot be, the device has an error, and the view is invalid.</summary>
     internal static GpuTextureView Create(GpuTexture texture, GpuTextureViewDescriptor descriptor)
     {

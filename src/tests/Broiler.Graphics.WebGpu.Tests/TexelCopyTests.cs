@@ -21,7 +21,7 @@ internal static class TexelCopyTests
     public static void Register(List<(string Name, Action Body)> tests)
     {
         tests.Add(("a backend gets boxes of texels, and a layout with nothing left out", BoxesAndLayoutsAreComplete));
-        tests.Add(("each rule for copies between buffers and textures can be broken alone, and what comes nearest to that is right", BufferCopiesFollowTheRules));
+        tests.Add(("each rule for copies between buffers and textures can be broken alone, also when the queue writes texels, and what comes nearest to that is right", BufferCopiesFollowTheRules));
         tests.Add(("each rule for copies between textures can be broken alone, and what comes nearest to that is right", TextureCopiesFollowTheRules));
         tests.Add(("depth and stencil are copied from and to buffers as far as their formats allow", DepthAndStencilAreCopied));
         tests.Add(("a copy needs a buffer up to the last byte of its last block, and not further", CopyEndsWithItsLastBlock));
@@ -63,6 +63,14 @@ internal static class TexelCopyTests
                 encoder.CopyBufferToTexture(inBuffer, inTexture, Size);
         }
 
+        /// <summary>Has the queue write the texels, from memory that is as large as the buffer would be.</summary>
+        /// <returns>What the device says of that.</returns>
+        public string? Write(GpuDevice device)
+        {
+            GpuTexture texture = device.CreateTexture(Texture);
+            return ErrorOf(device, () => device.Queue.WriteTexture(new(texture, Level, Origin, Aspect), new byte[BufferSize], new(Offset, BytesPerRow, RowsPerImage), Size));
+        }
+
         public GpuBuffer CreateBuffer(GpuDevice device, string label, GpuBufferUsage usage) => device.CreateBuffer(new GpuBufferDescriptor { Label = label, Size = BufferSize, Usage = usage });
     }
 
@@ -76,10 +84,10 @@ internal static class TexelCopyTests
             record(encoder);
             commands = encoder.Finish();
         });
+        Check.Equal(error is null, commands!.IsValid, "Whether the command buffer is valid");
         if (error is null)
-            backend.Finish(device.Queue.Submit(commands!.Take()!));
-        else
-            Check.True(!commands!.IsValid, "The command buffer is invalid.");
+            device.Queue.Submit(commands);
+        backend.Finish(backend.Submitted);
         return error;
     }
 
@@ -181,7 +189,8 @@ internal static class TexelCopyTests
     /// <param name="Problem">What the device says of a copy that breaks it. There, {0} is the side of the texture, and {1} that of the buffer.</param>
     /// <param name="Wrong">A copy that breaks this rule and no other, from the buffer as well as to it.</param>
     /// <param name="Right">One that differs only a little, and is right both ways.</param>
-    private sealed record CopyRule(string Problem, Copy Wrong, Copy Right);
+    /// <param name="IsOnlyForBuffers">Whether the queue does not have it, because the texels come from memory of the application there.</param>
+    private sealed record CopyRule(string Problem, Copy Wrong, Copy Right, bool IsOnlyForBuffers = false);
 
     private static void BufferCopiesFollowTheRules()
     {
@@ -228,14 +237,14 @@ internal static class TexelCopyTests
             new("The format Depth32FloatStencil8 has both depth and stencil, and only one of them can be copied from or to a buffer at a time.", stencil with { Texture = Texture(format: Depth32FloatStencil8), Aspect = All }, stencil with { Texture = Texture(format: Depth32FloatStencil8) }),
 
             // Where they are in the buffer.
-            new("The texels begin at byte 2 of the buffer \"b\", and for the format Rgba8Unorm that has to be a multiple of 4.", plain with { Offset = 2 }, plain with { Offset = 4 }),
-            new("The texels begin at byte 4 of the buffer \"b\", and for the format Bc1RgbaUnorm that has to be a multiple of 8.", blocks with { Offset = 4 }, blocks with { Offset = 8 }),
-            new("The texels begin at byte 1 of the buffer \"b\", and for the format R16Uint that has to be a multiple of 2.", plain with { Texture = Texture(format: R16Uint), Offset = 1 }, plain with { Texture = Texture(format: R8Unorm), Offset = 1 }),
-            new("The texels begin at byte 2 of the buffer \"b\", and for the format Depth16Unorm that has to be a multiple of 4.", depth with { Offset = 2 }, depth with { Offset = 4 }),
-            new("The texels begin at byte 2 of the buffer \"b\", and for the format Depth24PlusStencil8 that has to be a multiple of 4.", stencil with { Offset = 2 }, stencil with { Offset = 4 }),
-            new("BytesPerRow is 128, and it has to be a multiple of 256.", plain with { BytesPerRow = 128 }, plain with { BytesPerRow = 256 }),
-            new("BytesPerRow is 384, and it has to be a multiple of 256.", plain with { BytesPerRow = 384 }, plain with { BytesPerRow = 512 }),
-            new("BytesPerRow is 255, and it has to be a multiple of 256.", row with { BytesPerRow = 255 }, row with { BytesPerRow = null }),
+            new("The texels begin at byte 2 of the buffer \"b\", and for the format Rgba8Unorm that has to be a multiple of 4.", plain with { Offset = 2 }, plain with { Offset = 4 }, IsOnlyForBuffers: true),
+            new("The texels begin at byte 4 of the buffer \"b\", and for the format Bc1RgbaUnorm that has to be a multiple of 8.", blocks with { Offset = 4 }, blocks with { Offset = 8 }, IsOnlyForBuffers: true),
+            new("The texels begin at byte 1 of the buffer \"b\", and for the format R16Uint that has to be a multiple of 2.", plain with { Texture = Texture(format: R16Uint), Offset = 1 }, plain with { Texture = Texture(format: R8Unorm), Offset = 1 }, IsOnlyForBuffers: true),
+            new("The texels begin at byte 2 of the buffer \"b\", and for the format Depth16Unorm that has to be a multiple of 4.", depth with { Offset = 2 }, depth with { Offset = 4 }, IsOnlyForBuffers: true),
+            new("The texels begin at byte 2 of the buffer \"b\", and for the format Depth24PlusStencil8 that has to be a multiple of 4.", stencil with { Offset = 2 }, stencil with { Offset = 4 }, IsOnlyForBuffers: true),
+            new("BytesPerRow is 128, and it has to be a multiple of 256.", plain with { BytesPerRow = 128 }, plain with { BytesPerRow = 256 }, IsOnlyForBuffers: true),
+            new("BytesPerRow is 384, and it has to be a multiple of 256.", plain with { BytesPerRow = 384 }, plain with { BytesPerRow = 512 }, IsOnlyForBuffers: true),
+            new("BytesPerRow is 255, and it has to be a multiple of 256.", row with { BytesPerRow = 255 }, row with { BytesPerRow = null }, IsOnlyForBuffers: true),
             new("There is more than one row of blocks, so BytesPerRow is needed.", plain with { BytesPerRow = null, Size = new(16, 2) }, plain with { BytesPerRow = null, Size = new(16, 1) }),
             new("There is more than one row of blocks, so BytesPerRow is needed.", layers with { BytesPerRow = null, Size = new(16, 1, 2) }, layers with { BytesPerRow = null, Size = new(16, 1, 1) }),
             new("There is more than one row of blocks, so BytesPerRow is needed.", blocks with { BytesPerRow = null, Size = new(4, 8) }, blocks with { BytesPerRow = null, Size = new(4, 4) }),
@@ -267,7 +276,7 @@ internal static class TexelCopyTests
         using (instance)
         using (elsewhere)
         {
-            foreach ((string problem, Copy wrong, Copy right) in rules)
+            foreach ((string problem, Copy wrong, Copy right, bool isOnlyForBuffers) in rules)
             {
                 Check.Equal(
                     Refuse("CopyBufferToTexture", string.Format(null, problem, "destination", "source")), Play(device, backend, encoder => wrong.Record(encoder, isToBuffer: false)), "What the device says of a copy from a buffer");
@@ -275,6 +284,11 @@ internal static class TexelCopyTests
                     Refuse("CopyTextureToBuffer", string.Format(null, problem, "source", "destination")), Play(device, backend, encoder => wrong.Record(encoder, isToBuffer: true)), "What it says of the way back");
                 Check.Equal(null, Play(device, backend, encoder => right.Record(encoder, isToBuffer: false)), $"What is wrong with the counterpart to \"{problem}\", from a buffer");
                 Check.Equal(null, Play(device, backend, encoder => right.Record(encoder, isToBuffer: true)), $"What is wrong with the counterpart to \"{problem}\", to a buffer");
+                Check.Equal(
+                    isOnlyForBuffers ? null : $"The data could not be written into the texture \"t\". {string.Format(null, problem, "destination", "source").Replace("buffer \"b\"", "data", StringComparison.Ordinal)}",
+                    wrong.Write(device),
+                    "What it says when the queue is to write the texels");
+                Check.Equal(null, right.Write(device), $"What is wrong with the counterpart to \"{problem}\", for the queue");
             }
 
             // The rules on the things themselves.

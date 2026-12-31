@@ -60,7 +60,7 @@ internal static class NullAdapterTests
         return bytes;
     }
 
-    /// <summary>Records commands and hands them to the queue.</summary>
+    /// <summary>Records commands and hands them to the backend. The queue has no part in this, so that nothing is cleared that a test does not clear.</summary>
     private static void Run(GpuDevice device, Action<GpuCommandEncoder> record)
     {
         GpuCommandBuffer? commands = null;
@@ -70,7 +70,7 @@ internal static class NullAdapterTests
             record(encoder);
             commands = encoder.Finish();
         }), "What is wrong with the commands");
-        device.Queue.Submit(commands!.Take()!);
+        SubmitAsIs(device, commands!.Take()!);
     }
 
     private static byte[] CreateNoise(Random random, uint length)
@@ -97,7 +97,7 @@ internal static class NullAdapterTests
         GpuDevice device = Device(adapter);
         CommandStream stream = device.Resources!.Streams.Rent();
         new CommandStreamTests.Things(device).RecordEveryCommand(stream);
-        device.Queue.Submit(stream);
+        SubmitAsIs(device, stream);
         NullDevice gpu = backend.Devices[0];
         Check.Equal((1ul, 1ul, null), (gpu.SubmittedSerial, gpu.FinishedSerial, gpu.Loss), "The last submission, the last one that has finished, and what has happened to the GPU");
 
@@ -143,7 +143,7 @@ internal static class NullAdapterTests
             CommandStream[] streams = [device.Resources!.Streams.Rent(), device.Resources.Streams.Rent()];
             streams[0].CopyBufferToBuffer(chain[0], 0, chain[1], 0, 4);
             streams[1].CopyBufferToBuffer(chain[1], 0, chain[2], 0, 4);
-            device.Queue.Submit(streams);
+            SubmitAsIs(device, streams);
             Check.Equal("01020304", Convert.ToHexString(Read(chain[2])), "What has come through two streams");
 
             // No draw counts here, so every query gives 0.
@@ -152,31 +152,6 @@ internal static class NullAdapterTests
             Run(device, encoder => encoder.ResolveQuerySet(queries, 1, 2, answers, 256));
             Check.Equal($"{new string('E', 512)}{new string('0', 32)}{new string('E', 16)}", Convert.ToHexString(Read(answers)), "The answers to two queries, and what is around them");
         }
-    }
-
-    /// <summary>Where blocks lie in an array.</summary>
-    /// <param name="Origin">The first of them, counted in blocks and images.</param>
-    /// <param name="Bytes">How many bytes each of them has.</param>
-    private readonly record struct Blocks(uint Offset, uint BytesPerRow, uint RowsPerImage, GpuOrigin3D Origin, uint Bytes)
-    {
-        /// <summary>How long an array has to be for them.</summary>
-        public uint GetLength(GpuExtent3D count) => (uint)At(count.Width - 1, count.Height - 1, count.DepthOrArrayLayers - 1) + Bytes;
-
-        /// <summary>Copies them one by one, by the formula of the specification.</summary>
-        /// <remarks>https://www.w3.org/TR/webgpu/#abstract-opdef-texel-block-byte-offset</remarks>
-        public static void Copy(byte[] source, Blocks from, byte[] destination, Blocks to, GpuExtent3D count)
-        {
-            for (uint z = 0; z < count.DepthOrArrayLayers; z++)
-            {
-                for (uint y = 0; y < count.Height; y++)
-                {
-                    for (uint x = 0; x < count.Width; x++)
-                        source.AsSpan(from.At(x, y, z), (int)from.Bytes).CopyTo(destination.AsSpan(to.At(x, y, z)));
-                }
-            }
-        }
-
-        private int At(uint x, uint y, uint z) => (int)(Offset + ((Origin.Z + z) * RowsPerImage + Origin.Y + y) * BytesPerRow + (Origin.X + x) * Bytes);
     }
 
     private static void TexelsSurvive()
@@ -310,7 +285,7 @@ internal static class NullAdapterTests
             GpuTexture samples = device.CreateTexture(TextureTests.Describe(usage: GpuTextureUsage.CopySrc | GpuTextureUsage.CopyDst | GpuTextureUsage.RenderAttachment, samples: 4));
             CommandStream stream = device.Resources!.Streams.Rent();
             stream.ClearTexture(samples, new TextureRange(All, 0, 1, 0, 1));
-            device.Queue.Submit(stream);
+            SubmitAsIs(device, stream);
             Run(device, encoder => encoder.CopyTextureToTexture(new(samples), new(device.CreateTexture(TextureTests.Describe(usage: samples.Usage, samples: 4))), new(16, 16)));
         }
 
@@ -321,7 +296,7 @@ internal static class NullAdapterTests
         {
             CommandStream stream = device.Resources!.Streams.Rent();
             stream.ClearTexture(texture, range);
-            device.Queue.Submit(stream);
+            SubmitAsIs(device, stream);
             if (texture.Info.HasDepthAndStencil && aspect == All)
                 aspect = DepthOnly;
             return string.Join(' ', Enumerable.Range(0, 3).Select(level => ShowLevel(texture, (uint)level, aspect)));
@@ -359,7 +334,7 @@ internal static class NullAdapterTests
         {
             Submit(encoder => encoder.CopyBufferToBuffer(source, result));
 
-            // The queue will note this.
+            // The queue would note this.
             result.AddWritten(new ByteRange(0, 4));
         }
 
@@ -389,7 +364,7 @@ internal static class NullAdapterTests
         {
             GpuCommandEncoder encoder = device.CreateCommandEncoder();
             record(encoder);
-            device.Queue.Submit(encoder.Finish().Take()!);
+            SubmitAsIs(device, encoder.Finish().Take()!);
         }
 
         void AssertState(ulong submitted, ulong finished, string bytes, bool isMapped, string when) => Check.Equal(
@@ -481,7 +456,7 @@ internal static class NullAdapterTests
             {
                 CommandStream stream = device.Resources!.Streams.Rent();
                 stream.ClearTexture(texture, new TextureRange(All, last, 1, 0, 1));
-                Check.True(CountAllocated(() => device.Queue.Submit(stream)) < 50_000, "A single texel of a large texture takes little memory.");
+                Check.True(CountAllocated(() => SubmitAsIs(device, stream)) < 50_000, "A single texel of a large texture takes little memory.");
             }
 
             // What does not fit into an array is too large. All samples of a texel lie together, and depth and stencil do not.

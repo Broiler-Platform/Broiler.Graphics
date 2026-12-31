@@ -19,18 +19,11 @@ internal sealed class WrittenBytes
 
     public void Add(ByteRange range)
     {
-        if (range.Length == 0)
+        if (range.Length == 0 || Includes(range))
             return;
 
         // The first one that reaches as far as the new one, and all that begin before that ends, become one with it.
-        int first = _ranges.FindIndex(written => written.End >= range.Start);
-        if (first < 0)
-        {
-            _ranges.Add(range);
-            return;
-        }
-
-        int next = first;
+        int first = FindFrom(range.Start), next = first;
         while (next < _ranges.Count && _ranges[next].Start <= range.End)
         {
             range = new ByteRange(Math.Min(range.Start, _ranges[next].Start), Math.Max(range.End, _ranges[next].End));
@@ -41,14 +34,52 @@ internal sealed class WrittenBytes
         _ranges.Insert(first, range);
     }
 
-    /// <summary>What was written of a part of the buffer.</summary>
-    public IEnumerable<ByteRange> Within(ByteRange part)
+    /// <summary>Whether all of a part of the buffer was written. The part is not empty.</summary>
+    public bool Includes(ByteRange part)
     {
-        foreach (ByteRange written in _ranges)
+        int index = FindFrom(part.Start);
+        return index < _ranges.Count && _ranges[index].Start <= part.Start && _ranges[index].End >= part.End;
+    }
+
+    /// <summary>What was written of a part of the buffer.</summary>
+    public IEnumerable<ByteRange> FindWritten(ByteRange part)
+    {
+        for (int i = FindFrom(part.Start); i < _ranges.Count && _ranges[i].Start < part.End; i++)
         {
-            var common = new ByteRange(Math.Max(part.Start, written.Start), Math.Min(part.End, written.End));
+            var common = new ByteRange(Math.Max(part.Start, _ranges[i].Start), Math.Min(part.End, _ranges[i].End));
             if (common.Start < common.End)
                 yield return common;
         }
+    }
+
+    /// <summary>What was never written of it.</summary>
+    public IEnumerable<ByteRange> FindUnwritten(ByteRange part)
+    {
+        ulong start = part.Start;
+        foreach (ByteRange written in FindWritten(part))
+        {
+            if (start < written.Start)
+                yield return new ByteRange(start, written.Start);
+            start = written.End;
+        }
+
+        if (start < part.End)
+            yield return new ByteRange(start, part.End);
+    }
+
+    /// <summary>The index of the first range that ends at an offset or after it.</summary>
+    private int FindFrom(ulong offset)
+    {
+        int low = 0, high = _ranges.Count;
+        while (low < high)
+        {
+            int middle = (low + high) / 2;
+            if (_ranges[middle].End < offset)
+                low = middle + 1;
+            else
+                high = middle;
+        }
+
+        return low;
     }
 }
