@@ -17,6 +17,7 @@ internal static class Program
         ResultTests.Register(tests);
         ErrorTests.Register(tests);
         BufferTests.Register(tests);
+        TextureTests.Register(tests);
         LifetimeTests.Register(tests);
 
         int failures = 0;

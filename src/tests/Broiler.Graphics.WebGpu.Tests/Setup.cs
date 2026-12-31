@@ -33,11 +33,12 @@ internal static class Setup
         return device.Result;
     }
 
-    public static (GpuInstance Instance, GpuDevice Device, FakeDevice Backend) OpenDevice()
+    /// <param name="features">What the device has beyond the features that every device has.</param>
+    public static (GpuInstance Instance, GpuDevice Device, FakeDevice Backend) OpenDevice(GpuFeatures features = GpuFeatures.None)
     {
-        var backend = new FakeBackend();
+        var backend = new FakeBackend { Features = Capabilities.WithRequired(features | GpuFeatures.TextureCompressionBc) };
         GpuInstance instance = Open(backend);
-        GpuDevice device = Device(Request(instance));
+        GpuDevice device = Device(Request(instance), new GpuDeviceDescriptor { RequiredFeatures = features });
         return (instance, device, backend.Devices[0]);
     }
 

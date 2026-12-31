@@ -93,12 +93,31 @@ public sealed partial class GpuDevice : GpuObject
         return GpuBuffer.Create(this, descriptor);
     }
 
+    /// <summary>Creates a texture.</summary>
+    /// <exception cref="ArgumentException">The device lacks the feature for one of the formats.</exception>
+    public GpuTexture CreateTexture(GpuTextureDescriptor descriptor)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return GpuTexture.Create(this, descriptor);
+    }
+
+    /// <summary>Creates a sampler. Without a descriptor, it takes the texel that is nearest, and stays within the edges of a texture.</summary>
+    public GpuSampler CreateSampler(GpuSamplerDescriptor? descriptor = null) => GpuSampler.Create(this, descriptor ?? new GpuSamplerDescriptor());
+
     /// <summary>Destroys the device and everything on it, and unmaps its buffers. What the GPU still works with goes back when it has finished.</summary>
     public void Destroy()
     {
         foreach (GpuBuffer buffer in _mappedBuffers.Select(static entry => entry.Key).ToArray())
             buffer.EndMapping();
         Lose(GpuDeviceLostReason.Destroyed, "The application destroyed the device.");
+    }
+
+    /// <summary>Throws if a format takes a feature that this device does not have. To a page, it is as if there were no such format.</summary>
+    internal void RequireFormat(GpuTextureFormat format)
+    {
+        GpuFeatures required = TextureFormats.Get(format).Feature;
+        if (!Features.Has(required))
+            throw new ArgumentException($"There is no format {format}{Capabilities.Without(required)}.", nameof(format));
     }
 
     /// <summary>Notes that a buffer is mapped, or about to be.</summary>

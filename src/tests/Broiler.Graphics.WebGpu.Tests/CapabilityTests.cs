@@ -21,6 +21,7 @@ internal static class CapabilityTests
         tests.Add(("an adapter that breaks a guarantee is not offered, and the log says which", BrokenGuaranteesAreNoticed));
         tests.Add(("the table has every texture format in its place", FormatsAreInTheirPlace));
         tests.Add(("the table says what the specification says about some formats", FormatsAreAsSpecified));
+        tests.Add(("every storage texture can be written, whatever else shaders can do with it", StorageTexturesCanBeWritten));
     }
 
     /// <summary>A backend whose adapters have more than they need.</summary>
@@ -209,6 +210,16 @@ internal static class CapabilityTests
     {
         foreach (GpuTextureFormat format in Enum.GetValues<GpuTextureFormat>())
             Check.Equal(format, TextureFormats.Get(format).Format, "The entry of a format");
+    }
+
+    private static void StorageTexturesCanBeWritten()
+    {
+        // The core relies on this: to see whether there are storage textures with a format, it only asks whether they can be written.
+        foreach (TextureFormatInfo format in Enum.GetValues<GpuTextureFormat>().Select(TextureFormats.Get))
+        {
+            foreach (GpuFeatures other in new[] { format.ReadOnly, format.ReadWrite })
+                Check.True(other == TextureFormatInfo.Never || Capabilities.WithRequired(other).Has(format.WriteOnly), $"Shaders can write {format.Format} if they can read it.");
+        }
     }
 
     private static void FormatsAreAsSpecified()

@@ -19,7 +19,11 @@ public sealed record DevicePlan(GpuFeatures Features, GpuSupportedLimits Limits)
 public sealed record BufferPlan(ulong Size, GpuBufferUsage Usage);
 
 /// <summary>A texture to create.</summary>
-/// <param name="Usage">What the page may do with it. Whatever this says, the core may also clear the texture and copy into it.</param>
+/// <param name="Usage">
+/// What the page may do with it. Whatever this says, the core may also clear the texture and copy into it. Only with
+/// <see cref="GpuTextureUsage.TransientAttachment"/> does it not. Such a texture lives within single render passes, which clear it first and
+/// discard it last, so it needs no memory of its own on GPUs that render tile by tile.
+/// </param>
 /// <param name="ViewFormats">The other formats that its views may have. They differ from its own only in whether they are sRGB.</param>
 public sealed record TexturePlan(
     GpuTextureDimension Dimension,
@@ -38,15 +42,23 @@ public readonly record struct TextureRange(GpuTextureAspect Aspect, uint BaseMip
 /// <summary>A view to create.</summary>
 /// <param name="Format">For a view of only depth or only stencil, the format of that part.</param>
 /// <param name="Usage">What the page may do with the view: some or all of what it may do with the texture.</param>
+/// <param name="Swizzle">
+/// What a shader gets as red, green, blue and alpha: four of the letters <c>rgba01</c>. This is always <c>rgba</c>, unless the device has
+/// <see cref="GpuFeatures.TextureComponentSwizzle"/>.
+/// </param>
 public sealed record TextureViewPlan(
     IGpuBackendTexture Texture,
     GpuTextureViewDimension Dimension,
     GpuTextureFormat Format,
     TextureRange Range,
-    GpuTextureUsage Usage);
+    GpuTextureUsage Usage,
+    string Swizzle);
 
 /// <summary>A sampler to create.</summary>
+/// <param name="LodMinClamp">From 0 to 32.</param>
+/// <param name="LodMaxClamp">From <paramref name="LodMinClamp"/> to 32.</param>
 /// <param name="Compare">For a sampler that compares, how. Null for any other.</param>
+/// <param name="MaxAnisotropy">1 or more. If that is more than the GPU can do, the backend takes the most that it can.</param>
 public sealed record SamplerPlan(
     GpuAddressMode AddressModeU,
     GpuAddressMode AddressModeV,

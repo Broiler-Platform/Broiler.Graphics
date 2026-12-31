@@ -7,7 +7,7 @@ using static Broiler.Graphics.WebGpu.Tests.Setup;
 
 namespace Broiler.Graphics.WebGpu.Tests;
 
-/// <summary>Everything that can end a thing, a buffer, a device or an instance, in any order.</summary>
+/// <summary>Everything that can end a thing, a buffer, a texture, a device or an instance, in any order.</summary>
 internal static class LifetimeTests
 {
     public static void Register(List<(string Name, Action Body)> tests) =>
@@ -56,6 +56,8 @@ internal static class LifetimeTests
         private readonly List<Owned> _devices = [];
         private readonly List<Thing> _things = [];
         private readonly List<GpuBuffer> _buffers = [];
+        private readonly List<GpuTexture> _textures = [];
+        private readonly List<GpuResource> _viewsAndSamplers = [];
         private GpuInstance _instance = null!;
 
         public void Run()
@@ -98,7 +100,8 @@ internal static class LifetimeTests
             GpuDevice? device = owned.Device;
             Thing? thing = _things.Count > 0 ? _things[random.Next(_things.Count)] : null;
             GpuBuffer? buffer = _buffers.Count > 0 ? _buffers[random.Next(_buffers.Count)] : null;
-            switch (random.Next(22))
+            GpuTexture? texture = _textures.Count > 0 ? _textures[random.Next(_textures.Count)] : null;
+            switch (random.Next(27))
             {
                 case 0 when _devices.Count < 4:
                     OpenDevice();
@@ -140,6 +143,8 @@ internal static class LifetimeTests
                 case 12 when random.Next(3) == 0:
                     _things.RemoveAll(thing => thing.Device == device);
                     _buffers.RemoveAll(buffer => buffer.Device == device);
+                    _textures.RemoveAll(texture => texture.Device == device);
+                    _viewsAndSamplers.RemoveAll(thing => thing.Device == device);
                     owned.Device = null;
                     break;
                 case 13:
@@ -172,6 +177,24 @@ internal static class LifetimeTests
                     break;
                 case 21 when buffer is not null:
                     _buffers.Remove(buffer);
+                    break;
+                case 22 when device is not null:
+                    _textures.Add(device.CreateTexture(TextureTests.Describe(16, 16, (uint)random.Next(3))));
+                    break;
+                case 23 when texture is not null:
+                    _viewsAndSamplers.Add(texture.CreateView(new GpuTextureViewDescriptor { BaseArrayLayer = (uint)random.Next(2) }));
+                    break;
+                case 24 when texture is not null:
+                    if (random.Next(2) == 0)
+                        texture.Destroy();
+                    else
+                        _textures.Remove(texture);
+                    break;
+                case 25 when device is not null:
+                    _viewsAndSamplers.Add(device.CreateSampler());
+                    break;
+                case 26 when _viewsAndSamplers.Count > 0:
+                    _viewsAndSamplers.RemoveAt(random.Next(_viewsAndSamplers.Count));
                     break;
                 default:
                     _host.Run();
@@ -222,6 +245,8 @@ internal static class LifetimeTests
 
             _things.Clear();
             _buffers.Clear();
+            _textures.Clear();
+            _viewsAndSamplers.Clear();
             WaitUntil(HasGoneBack, "Everything goes back without another call of the application.");
 
             static void Use(GpuDevice? device)

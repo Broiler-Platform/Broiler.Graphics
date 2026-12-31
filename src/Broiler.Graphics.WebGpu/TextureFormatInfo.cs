@@ -38,6 +38,9 @@ internal sealed record TextureFormatInfo
 
     public TextureAspectInfo? Stencil { get; init; }
 
+    /// <summary>Whether it has two parts that a view can show, and a pass can write, one without the other.</summary>
+    public bool HasDepthAndStencil => Depth is not null && Stencil is not null;
+
     /// <summary>Whether a render pass can draw to it.</summary>
     public GpuFeatures Render { get; init; } = Never;
 

@@ -107,7 +107,7 @@ internal static partial class BackendContractTests
                 new TexturePlan(GpuTextureDimension.D2, new GpuExtent3D(64, 64, 6), GpuTextureFormat.Bgra8Unorm, 3, 1, GpuTextureUsage.TextureBinding, [GpuTextureFormat.Bgra8UnormSrgb]),
                 static (backend, plan, label) => backend.CreateTexture(plan, label));
             var view = Create(
-                new TextureViewPlan(texture, GpuTextureViewDimension.Cube, GpuTextureFormat.Bgra8UnormSrgb, new TextureRange(GpuTextureAspect.All, 1, 2, 0, 6), GpuTextureUsage.TextureBinding),
+                new TextureViewPlan(texture, GpuTextureViewDimension.Cube, GpuTextureFormat.Bgra8UnormSrgb, new TextureRange(GpuTextureAspect.All, 1, 2, 0, 6), GpuTextureUsage.TextureBinding, "rgba"),
                 static (backend, plan, label) => backend.CreateTextureView(plan, label));
             var sampler = Create(
                 new SamplerPlan(GpuAddressMode.Repeat, GpuAddressMode.Repeat, GpuAddressMode.ClampToEdge, GpuFilterMode.Linear, GpuFilterMode.Linear, GpuMipmapFilterMode.Linear, 0, 32, null, 4),

@@ -6,12 +6,12 @@ engines load ([WG-Q01](roadmap.webgpu.slices.md#wg-q01)), the object model of th
 ([WG-C02](roadmap.webgpu.slices.md#wg-c02)), the command streams with the contract for backends
 ([WG-C03](roadmap.webgpu.slices.md#wg-c03)), limits, features and texture formats
 ([WG-C04](roadmap.webgpu.slices.md#wg-c04)), errors and the loss of a device
-([WG-C05](roadmap.webgpu.slices.md#wg-c05)), buffers ([WG-C06](roadmap.webgpu.slices.md#wg-c06)), and the
-way by which results reach the host ([WG-C14](roadmap.webgpu.slices.md#wg-c14)). Two
-[decisions](#decisions-to-take) have been taken, on where the code lives and on the revision of the
-specification. The others are open, and no person has reviewed the plan. It was drafted with AI assistance,
-after reading the repositories it names and measuring what it relies on
-([Appendix A](#appendix-a-measurements)).
+([WG-C05](roadmap.webgpu.slices.md#wg-c05)), buffers ([WG-C06](roadmap.webgpu.slices.md#wg-c06)), textures
+and samplers ([WG-C07](roadmap.webgpu.slices.md#wg-c07)), and the way by which results reach the host
+([WG-C14](roadmap.webgpu.slices.md#wg-c14)). Two [decisions](#decisions-to-take) have been taken, on where
+the code lives and on the revision of the specification. The others are open, and no person has reviewed the
+plan. It was drafted with AI assistance, after reading the repositories it names and measuring what it
+relies on ([Appendix A](#appendix-a-measurements)).
 
 The plan is one WebGPU implementation, written in C#, between Broiler.Native and the code that wants a
 GPU: JavaScript through Broiler.JSeal, and WebAssembly modules through the WebAssembly profile of
@@ -644,7 +644,8 @@ The first four help Broiler even if WebGPU is never finished.
     Done.
 14. **[WG-C06](roadmap.webgpu.slices.md#wg-c06)**: buffers and their mapping states, the first real objects of
     a device. Done.
-15. **[WG-C07](roadmap.webgpu.slices.md#wg-c07)**: textures, views and samplers.
+15. **[WG-C07](roadmap.webgpu.slices.md#wg-c07)**: textures, views and samplers. Done.
+16. **[WG-C08](roadmap.webgpu.slices.md#wg-c08)**: layouts and bind groups.
 
 ## Work in other repositories
 

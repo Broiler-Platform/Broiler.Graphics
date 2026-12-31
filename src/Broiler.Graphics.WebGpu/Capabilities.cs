@@ -28,6 +28,9 @@ internal static partial class Capabilities
     public static string NamesOf(GpuFeatures features) =>
         string.Join(", ", Features.Where(known => features.Has(known.Feature)).Select(static known => known.Name));
 
+    /// <summary>What to add to a sentence about something that a device cannot do: the features that it would take. Nothing, if there are none for it.</summary>
+    public static string Without(GpuFeatures required) => required.Has(TextureFormatInfo.Never) ? "" : $" on a device without {NamesOf(required)}";
+
     /// <summary>What the specification guarantees of every adapter and this one does not keep, in words.</summary>
     /// <remarks>https://www.w3.org/TR/webgpu/#adapter-capability-guarantees</remarks>
     public static IEnumerable<string> FindBrokenGuarantees(GpuFeatures features, GpuSupportedLimits limits)

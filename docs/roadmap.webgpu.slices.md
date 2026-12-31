@@ -149,10 +149,18 @@ that are about commands, and complains when one is broken.
 
 *M1 · M · Broiler.Graphics · needs WG-C03, WG-C04, WG-C05*
 
+**Status:** Done on 2026-12-31. The calls that the suite's own tests make for this were also recorded and
+played on the core, on devices with different features. Of 354,335 different ones, all but 42 come out as
+the suite expects. Those 42 belong to `texture_compression_bc_sliced_3d` and
+`texture_compression_astc_sliced_3d`. These expect an error on a device that was asked for the 3D feature
+alone, but the specification gives such a device the feature for the formats as well.
+
 - **Work:** Implement the rules for creating them on top of the format table: sizes against limits and block
   sizes, mip and sample counts, uses per format, view formats that differ only in sRGB, the defaults of a
-  view, and what a sampler may combine. Remember for each level and layer whether it was ever written, as
-  WG-C06 does for bytes.
+  view, its swizzle, and what a sampler may combine. A format whose feature the device lacks makes the call
+  throw, as if there were no such format. A view of a destroyed texture is valid, but no backend hears of
+  it. Remember for each level and layer whether it was ever written, as WG-C06 does for bytes, and for depth
+  and stencil apart.
 - **Accept:** Each rule has a test that breaks only that rule. The defaults of a view match the
   specification for every dimension and kind of format.
 
@@ -190,7 +198,8 @@ that are about commands, and complains when one is broken.
 *M1 · L · Broiler.Graphics · needs WG-C03, WG-C06, WG-C07*
 
 - **Work:** The states of an encoder (open, locked by a pass, ended), copies between buffers and textures,
-  clearing, resolving queries and debug groups. Errors are collected and come out at `finish()`.
+  clearing, query sets and resolving them, and debug groups. Errors are collected and come out at
+  `finish()`.
 - **Accept:** Copy rules are tested at their edges: rows at multiples of 256 bytes, compressed blocks, depth
   and stencil parts, overlapping ranges. Using an encoder after `finish()`, or while a pass is open, gives
   the error the specification names.

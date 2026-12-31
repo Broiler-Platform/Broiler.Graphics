@@ -239,13 +239,29 @@ internal sealed class FakeDevice : IGpuBackendDevice
         Refuse(plan, label) is { } failure ? failure : new Buffer(this, label, plan);
 
     Created<IGpuBackendTexture> IGpuBackendDevice.CreateTexture(TexturePlan plan, string label) =>
-        Refuse(plan, label) is { } failure ? failure : new Texture(this, label);
+        Refuse(plan, label) is { } failure ? failure : new Texture(this, label, plan);
 
-    Created<IGpuBackendTextureView> IGpuBackendDevice.CreateTextureView(TextureViewPlan plan, string label) =>
-        Refuse(plan, label) is { } failure ? failure : new TextureView(this, label, plan);
+    Created<IGpuBackendTextureView> IGpuBackendDevice.CreateTextureView(TextureViewPlan plan, string label)
+    {
+        // A real driver looks at none of this, and goes wrong without a word.
+        var texture = (Texture)plan.Texture;
+        (TexturePlan of, TextureRange range) = (texture.Plan, plan.Range);
+        uint layers = of.Dimension == GpuTextureDimension.D2 ? of.Size.DepthOrArrayLayers : 1;
+        Watch(texture.Device == this && !texture.IsDisposed, $"{label} was to show a texture that is not there.");
+        Watch(range.MipLevelCount > 0 && (ulong)range.BaseMipLevel + range.MipLevelCount <= of.MipLevelCount, $"{label} was to show mip levels that are not there.");
+        Watch(range.ArrayLayerCount > 0 && (ulong)range.BaseArrayLayer + range.ArrayLayerCount <= layers, $"{label} was to show layers that are not there.");
+        Watch(range.Aspect != GpuTextureAspect.All || plan.Format == of.Format || of.ViewFormats.Contains(plan.Format), $"{label} was to show a texture in a format that this was not made for.");
+        Watch(plan.Usage != GpuTextureUsage.None && (plan.Usage & ~of.Usage) == 0, $"{label} was to be used for something that its texture was not made for.");
+        Watch(plan.Swizzle == "rgba" || Plan.Features.HasFlag(GpuFeatures.TextureComponentSwizzle), $"{label} was to change the channels on a device that cannot.");
+        return Refuse(plan, label) is { } failure ? failure : new TextureView(this, label, plan);
+    }
 
-    Created<IGpuBackendSampler> IGpuBackendDevice.CreateSampler(SamplerPlan plan, string label) =>
-        Refuse(plan, label) is { } failure ? failure : new Sampler(this, label);
+    Created<IGpuBackendSampler> IGpuBackendDevice.CreateSampler(SamplerPlan plan, string label)
+    {
+        Watch(plan.LodMinClamp >= 0 && plan.LodMinClamp <= plan.LodMaxClamp && plan.LodMaxClamp <= 32, $"{label} was to use mip levels that there are not.");
+        Watch(plan.MaxAnisotropy >= 1, $"{label} was to use no texel at all.");
+        return Refuse(plan, label) is { } failure ? failure : new Sampler(this, label);
+    }
 
     Created<IGpuBackendQuerySet> IGpuBackendDevice.CreateQuerySet(QuerySetPlan plan, string label) =>
         Refuse(plan, label) is { } failure ? failure : new QuerySet(this, label);
@@ -347,7 +363,10 @@ internal sealed class FakeDevice : IGpuBackendDevice
         }
     }
 
-    private sealed class Texture(FakeDevice device, string name) : Resource(device, name), IGpuBackendTexture;
+    public sealed class Texture(FakeDevice device, string name, TexturePlan plan) : Resource(device, name), IGpuBackendTexture
+    {
+        public TexturePlan Plan { get; } = plan;
+    }
 
     public sealed class TextureView(FakeDevice device, string name, TextureViewPlan plan) : Resource(device, name), IGpuBackendTextureView
     {
