@@ -1,12 +1,13 @@
 # WebGL layer: roadmap
 
-**Status: proposal, with three pieces built.** A script draws a triangle through every layer
-([M2](#m2-one-triangle-through-every-layer)), on both JavaScript engines and on both kinds of OpenGL
-context. The shader front end for WebGL 1 ([M4](#m4-the-glsl-es-front-end)) checks shaders and writes
-them for the driver. Only its nightly runs are missing. All of it stands on the OpenGL ES bindings
+**Status: proposal, with four pieces built.** WebGL 1 is complete in C# and for scripts, on both
+JavaScript engines and on both kinds of OpenGL context ([M2](#m2-one-triangle-through-every-layer),
+[M3](#m3-the-webgl-1-core)): all 137 operations and 17 extensions, with the errors that Chromium gives.
+The shader front end ([M4](#m4-the-glsl-es-front-end)) checks shaders and writes them for the driver.
+Both still have to show that they hold for a week of nights. All of it stands on the OpenGL ES bindings
 ([M1](#m1-opengl-es-bindings-in-broilernative)), which are written, on a branch of Broiler.Native.
-Until that is merged and published, this repository cannot restore its packages. What nobody has tried
-yet is a Windows PC with a graphics driver.
+Until that is merged and published, this repository cannot restore its packages, and no nightly run can
+begin. What nobody has tried yet is a Windows PC with a graphics driver.
 
 Two decisions are taken: Broiler checks WebGL calls and shaders itself (Q-2), and it works without
 ANGLE (Q-3). This plan builds the layer that [architecture.md](architecture.md) describes. Decisions
@@ -205,10 +206,8 @@ channel. Creating and disposing 1,000 contexts leaves nothing behind. **It holds
 are equal in every pixel, and so is the picture of Chromium in flat areas. 37 of 19,200 pixels differ
 from Chromium's by one step.
 
-**What it leaves to later milestones:** a buffer or program that a page drops stays until its context
-ends (M3-1, M5-3). Attributes such as `antialias` have no effect (M3-10). A driver that resets the
-graphics card is not noticed (M3-11). On the VM, every call moves the context to the thread and back,
-until JSeal can say that a turn ends (U-7).
+**What it leaves to later milestones:** on the VM, every call moves the context to the thread and back,
+until JSeal can say that a turn ends (U-7). The rest of what was missing here came with M3.
 
 ### M3. The WebGL 1 core
 
@@ -220,35 +219,84 @@ start with the first of them and grow with the rest.
 
 | ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
 | --- | --- | --- | --- |
-| M3-1 | Objects: creating, deleting, deleting while in use, and using an object of another context. | M | Every object type has all four cases |
-| M3-2 | State. The core knows its own state, and `getParameter` answers from a table: name, type, source (own state, driver limit, computed). | L | Every name in the interface definition has a row, and no query of own state reaches the driver |
-| M3-3 | Errors. One flag per code, as in GL. Errors from the layer's own work never reach the page. | S | Debug builds ask the driver after every call and fail on a surprise |
-| M3-4 | Buffers. A buffer is an index buffer or it is not, for life (6.1). New storage is zeroed. | M | Storage that was never written reads as zero |
-| M3-5 | Vertex input and drawing: offsets and strides (6.5), index buffer bounds (6.7), no current program (6.37), textures that are also the target (6.27). | L | Draws beyond the index buffer fail on Mesa too, which stays silent by itself |
-| M3-6 | Textures: allowed formats as a table, sizes in 64 bits, clearing before first use, flipping and premultiplying in managed code, cube maps, compressed data. | XL | Sizes at every limit are computed or refused, never wrapped |
-| M3-7 | Framebuffers and reading: the default framebuffer stands for the drawing buffer; combined depth and stencil (6.8); missing attachments (6.28, 6.29); reading outside (6.11). | L | Each incomplete state has a test |
-| M3-8 | Programs and uniforms. A location belongs to one link of one program. Types and counts are checked against the front end's list. A failed link (6.43). | L | A location from before a new link is refused |
-| M3-9 | Fixed-function state, with WebGL's extra rules for stencil, depth range, constant blending and line width (6.12, 6.14, 6.15, 6.30). | M | Each rule has a case that a plain ES driver accepts and the core refuses |
-| M3-10 | The full drawing buffer: all context attributes, antialiasing, clearing after presenting unless preserved, a smaller size when the wanted one is impossible, the live surface. | L | Each attribute is tested on and off |
-| M3-11 | Losing and restoring a context. The driver's reset status is asked for at the end of a turn. | M | Every operation has its defined answer while the context is lost |
-| M3-12 | The extension registry and the first 12 extensions ([Appendix B](#appendix-b-extensions)). | L | A constant of an extension is refused until the page asks for that extension |
-| M3-13 | Budgets: bytes per context and per page, and the number of contexts. | M | Going over gives `OUT_OF_MEMORY` or loses the oldest context, never a crash |
-| M3-14 | The comparison with Chromium: random call sequences on both, shortened when they differ, and a list of differences that WebGL allows. | L | It runs every night and keeps what it finds |
-| M3-15 | A table from operation to section to tests. | S | CI fails for an operation without a test for success and one for each defined error |
-| M3-16 | Even out a desktop context: the six differences listed under [D-1](architecture.md#d-1-one-native-interface-the-commands-of-opengl-es-30). | M | Every test of this milestone passes on both kinds of context |
-
-**What the shader front end leaves to the core** (M3-5, M3-8): it gives a program's attributes and
-uniforms with two names, one for the page and one for the driver. The driver may know fewer of them, or
-shorter arrays, because it finds out more about what a shader needs. The page should not notice. The
-front end also says how many buffers a program draws to. If there are none, the pixels stay as they are
-(6.38). Chromium answers such a draw with `INVALID_OPERATION`, unless all colours are masked.
+| M3-1 | Objects: creating, deleting, deleting while in use, and using an object of another context. | M | **Done.** Every object type has all four cases. What a page forgets is deleted in a later turn |
+| M3-2 | State. The core knows its own state, and `getParameter` answers from a table: name, type, source (own state, driver limit, computed). | L | **Done.** Every name in the interface definition has a row, and no query of own state reaches the driver. A sweep over all constants does the same for every other argument that is a name |
+| M3-3 | Errors. One flag per code, as in GL. Errors from the layer's own work never reach the page. | S | **Done.** Debug builds and tests ask the driver after every call and fail on a surprise |
+| M3-4 | Buffers. A buffer is an index buffer or it is not, for life (6.1). New storage is zeroed. | M | **Done.** Storage that was never written reads as zero |
+| M3-5 | Vertex input and drawing: offsets and strides (6.5), index buffer bounds (6.7), no current program (6.37), textures that are also the target (6.27). | L | **Done.** Draws beyond the index buffer fail on Mesa too, which stays silent by itself |
+| M3-6 | Textures: allowed formats as a table, sizes in 64 bits, clearing before first use, flipping and premultiplying in managed code, cube maps, compressed data. | XL | **Done.** Sizes at every limit are computed or refused, never wrapped |
+| M3-7 | Framebuffers and reading: the default framebuffer stands for the drawing buffer; combined depth and stencil (6.8); missing attachments (6.28, 6.29); reading outside (6.11). | L | **Done.** Each incomplete state has a test |
+| M3-8 | Programs and uniforms. A location belongs to one link of one program. Types and counts are checked against the front end's list. A failed link (6.43). | L | **Done.** A location from before a new link is refused |
+| M3-9 | Fixed-function state, with WebGL's extra rules for stencil, depth range, constant blending and line width (6.12, 6.14, 6.15, 6.30). | M | **Done.** Each rule has a case that a plain ES driver accepts and the core refuses |
+| M3-10 | The full drawing buffer: all context attributes, antialiasing, clearing after presenting unless preserved, a smaller size when the wanted one is impossible, the live surface. | L | **Done.** Each attribute is tested on and off |
+| M3-11 | Losing and restoring a context. The driver's reset status is asked for at the end of a turn. | M | **Done.** Every operation has its defined answer while the context is lost |
+| M3-12 | The extension registry and the first 12 extensions ([Appendix B](#appendix-b-extensions)). | L | **Done**, with the five of M4-8. A constant of an extension is refused until the page asks for that extension |
+| M3-13 | Budgets: bytes per context and per page, and the number of contexts. | M | **Done.** Going over gives `OUT_OF_MEMORY` or loses the oldest context, never a crash |
+| M3-14 | The comparison with Chromium: random call sequences on both, shortened when they differ, and a list of differences that WebGL allows. | L | It runs every night and keeps what it finds. **Written.** **Open:** the nights begin when the workflow is on the main branch and the packages can be restored |
+| M3-15 | A table from operation to section to tests. | S | **Done.** [operations.md](operations.md). CI fails for an operation without a test for success and one for each defined error |
+| M3-16 | Even out a desktop context: the six differences listed under [D-1](architecture.md#d-1-one-native-interface-the-commands-of-opengl-es-30). | M | **Done.** Every test of this milestone passes on both kinds of context. The one about sRGB waits for a format that has it (M8) |
 
 **M3-6 splits into** the format table with its size arithmetic; uploads from memory with the
 `pixelStorei` settings; clearing before first use; copies from a framebuffer; parameters, mipmaps and
 completeness, with WebGL 1's rules for sizes that are no power of two; compressed formats.
 
+**How it was checked.** In three ways. The first runs on every pull request, the second is meant for
+every night, and the third was done once:
+
+- Chromium's answers are recorded for 542 small scripts: a success and each error of every operation,
+  every pair of mistakes for 22 operations, and every constant in place of every name. Both engines
+  give the same answers, on both kinds of context.
+- `compare.mjs` makes random calls in Chromium and here. By hand, on 2026-12-31, it ran until two runs
+  in a row, each as large as a night, had no difference that its list does not explain. These two have
+  19,200 sequences with 1.4 million steps. More than 75,000 sequences before them found mistakes here
+  that no written test had looked for.
+- 2,776 mistakes were planted in the core and the binding, one at a time: a condition turned around, a
+  limit moved by one, a call left out. What no test noticed got a test, unless nobody can see the
+  difference from outside, as with a cache.
+
+**Where Chromium decides differently.** The list in [compare.mjs][allowed] has the reason for each
+case. The larger ones are:
+
+- A draw that needs vertices outside of their buffer is refused here. Chromium reads something else
+  instead. Both are allowed (6.6).
+- A fragment shader without a colour leaves the pixels as they are (6.38). Chromium refuses the draw.
+- With floating-point textures, Chromium lets pages draw into them, too. Here that comes with
+  `WEBGL_color_buffer_float` (M8-11).
+- Chromium remembers some arguments that it has refused, and answers questions with them.
+- Three mistakes of Chromium are not repeated here, and tests show what is right. A `copyTexImage2D`
+  without pixels leaves the old image. If a page deletes the framebuffer in use, the stencil test can
+  stay off until the next `bindFramebuffer`. If a framebuffer still has a texture that was deleted,
+  draws go on with it until the next `bindTexture`.
+
+[allowed]: ../../src/tests/Broiler.Graphics.WebGL.JSeal.Tests/Scripts/compare.mjs
+
+**What the core does about drivers** that a page does not notice:
+
+- It keeps the values of uniforms, because a driver may drop a uniform that the shader does not need,
+  or shorten an array. The front end gives each attribute and uniform two names, one for the page and
+  one for the driver.
+- A texture that is not complete by the rules of WebGL 1 is black. An OpenGL ES 3.0 driver has other
+  rules for sizes that are no power of two, so the core puts a black texture in its place while it
+  draws.
+- Without robust buffer access, it looks at all indices of a draw itself. It keeps a copy of them for
+  that.
+- After `generateMipmap` for a texture that the page draws into, it binds the framebuffer anew. Mesa
+  has moved the texture then, and would lose what is drawn.
+- Textures with three floating-point numbers get a fourth one in the driver. OpenGL ES 3.0 refuses
+  `generateMipmap` for three.
+
+One peculiarity of Mesa stays: it does not draw into a texture if a later level does not fit the first
+one and is one texel wide or high. `checkFramebufferStatus` answers `FRAMEBUFFER_UNSUPPORTED` then. The
+specification allows such a framebuffer, but such a level is of no use to a page.
+
+**What it leaves to later milestones:** textures take memory, but no images yet (M5-6). There are no
+events for a lost context, only for the host (M5-7). Nobody paints the live surface yet (M6-1). A
+shader that never ends keeps the graphics card busy (M11-2). On the VM, a page still has a limit for
+its whole life (U-4).
+
 **Exit gate:** M3-15 has no gaps. The nightly comparison has had no unexplained difference for seven
-nights. Calls with only numbers allocate nothing once warm.
+nights. Calls with only numbers allocate nothing once warm. **The first and the last hold**, and a test
+watches each of them. The seven nights are open.
 
 ### M4. The GLSL ES front end
 
@@ -279,8 +327,7 @@ two underscores follow each other in a name, which WebGL allows (6.44) and Chrom
 8 need extensions that the front end does not have yet. The two also agree on about 2,800 pieces of
 shaders, on 347 pairs of small ones, and on every combination of types for operators, constructors and
 built-in functions. The few other differences are on purpose, and [a list][differences] gives the
-section for each. The package is not published yet, because nothing outside this repository can use it
-before the core exists.
+section for each.
 
 **How the output was checked.** On every pull request, Mesa compiles all recorded shaders that the
 front end accepts and links their programs, with both kinds of context, and draws small shaders whose
@@ -297,7 +344,7 @@ result is known. Three more checks were made once, by hand, on 2026-12-30:
 - The Khronos reference compiler took the output of 60,000 shaders, most of them made by random
   changes.
 
-M3-14 brings a comparison with Chromium that runs every night.
+The nightly comparison of M3-14 is about calls and takes a few fixed shaders. Random ones are M4-11.
 
 [differences]: ../../src/tests/Broiler.Graphics.WebGL.Glsl.Tests/Corpus/README.md#where-the-front-end-decides-differently
 
@@ -322,8 +369,8 @@ stricter here:
 
 **Exit gate:** the front end and Chromium agree on every shader of `conformance/glsl` and
 `conformance/ogles` (457 pages), or the difference is listed with its section. Seven nights of fuzzing
-without a crash, a hang or a broken limit. Together with M3, this allows contexts for untrusted
-content.
+without a crash, a hang or a broken limit. Together with the gate of M3, this allows contexts for
+untrusted content.
 
 ### M5. WebGL 1 for JavaScript
 

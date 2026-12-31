@@ -692,18 +692,23 @@ host to grant at most 2^40 fuel. At one unit per byte that is 37 minutes of 1920
 | ES renders into a texture of the desktop GL context through `EGLImage` | exact |
 | PNG encode, base64 and decode of one frame, 640x360 and 1280x720 | 131 and 483 ms |
 
-**The layer as it is now**, measured on 2026-12-31 on the same kind of machine, with warm code:
+**The layer as it is now**, measured on 2026-12-31 on the same kind of machine, with warm code. The
+short times differ from run to run, because .NET compiles the code anew:
 
 | | broiler-js, in a turn of the host | broiler-js, without one | broiler-vm |
 | --- | --- | --- | --- |
-| `gl.clear(0)` | 149 ns | 1,021 ns | 1,826 ns |
-| `gl.drawArrays(4, 0, 0)` | 183 ns | 992 ns | 2,029 ns |
-| `gl.uniform4f(null, 1, 0, 0, 1)` | 221 ns | 1,638 ns | 2,130 ns |
-| Installing the binding in a realm | 60 ms | | 124 ms |
+| `gl.clear(0)` | 160 to 450 ns | 0.9 to 1.4 µs | 1.5 to 2.0 µs |
+| `gl.drawArrays(4, 0, 0)` | 170 to 320 ns | 0.9 to 1.2 µs | 1.5 to 2.0 µs |
+| `gl.uniform4f(null, 1, 0, 0, 1)` | 210 to 350 ns | 0.9 to 1.6 µs | 1.8 to 2.5 µs |
+| `gl.uniformMatrix4fv` with a `Float32Array` | 21 µs | 22 µs | 30 µs |
+| `gl.texSubImage2D` with 256x256 texels | 0.15 ms | | 6.6 ms |
+| Installing the binding in a realm | 100 ms | | 110 ms |
 
-The same calls from C# take 10 to 30 ns, the driver included. On Broiler.JS, two thirds of the time to
-install go into compiling the script of the interim buffer reader (U-3). On the VM, most of it goes
-into defining 594 constants, one after the other (M5-8).
+The first three calls take 10 to 30 ns from C#, the driver included. Everything that takes a buffer
+goes through the interim buffer reader, and that is slow until U-3 replaces it. On the VM, fewer than
+50 uploads of 1 MiB end the realm (U-4). On Broiler.JS, 40 of the 100 ms to install go into compiling
+the script of the interim reader. On the VM, most of the time goes into defining 594 constants, one
+after the other (M5-8).
 
 **WebAssembly:** a module that imports `env.glClear` is refused with `InvalidArtifact` and
 `UnknownFeature`. So are modules with an imported memory, bulk memory or sign extension. Modules

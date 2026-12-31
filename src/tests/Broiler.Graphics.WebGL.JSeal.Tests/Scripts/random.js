@@ -451,8 +451,9 @@ var play = (function () {
     [6, function () { this.gl_("getFramebufferAttachmentParameter", this.name(["FRAMEBUFFER"]), this.name(PLACES), this.name(["FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE", "FRAMEBUFFER_ATTACHMENT_OBJECT_NAME", "FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL", "FRAMEBUFFER_ATTACHMENT_TEXTURE_CUBE_MAP_FACE"])); }],
     [8, function () {
       var gl = this.gl, target = this.name(["RENDERBUFFER"]), format = this.name(RENDER_FORMATS), width = this.side(), height = this.side(), R = gl.RENDERBUFFER;
-      // If nothing changes, the old pixels are still there in Chromium. OpenGL ES leaves open what there is.
-      if (gl.getParameter(gl.RENDERBUFFER_BINDING) && gl.getRenderbufferParameter(R, gl.RENDERBUFFER_WIDTH) === width && gl.getRenderbufferParameter(R, gl.RENDERBUFFER_HEIGHT) === height && gl.getRenderbufferParameter(R, gl.RENDERBUFFER_INTERNAL_FORMAT) === format) return;
+      // If nothing changes, the old pixels are still there in Chromium. OpenGL ES leaves open what there is. The size has
+      // to do for this question, because Chromium's answer for the format can be one that it has refused.
+      if (gl.getParameter(gl.RENDERBUFFER_BINDING) && gl.getRenderbufferParameter(R, gl.RENDERBUFFER_WIDTH) === width && gl.getRenderbufferParameter(R, gl.RENDERBUFFER_HEIGHT) === height) return;
       this.gl_("renderbufferStorage", target, format, width, height);
     }],
     [4, function () { this.gl_("getRenderbufferParameter", this.name(["RENDERBUFFER"]), this.name(["RENDERBUFFER_WIDTH", "RENDERBUFFER_HEIGHT", "RENDERBUFFER_INTERNAL_FORMAT", "RENDERBUFFER_RED_SIZE", "RENDERBUFFER_GREEN_SIZE", "RENDERBUFFER_BLUE_SIZE", "RENDERBUFFER_ALPHA_SIZE", "RENDERBUFFER_DEPTH_SIZE", "RENDERBUFFER_STENCIL_SIZE"])); }],
