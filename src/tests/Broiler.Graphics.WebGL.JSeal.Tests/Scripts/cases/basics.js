@@ -1,64 +1,7 @@
-// What the first 25 operations of WebGL 1 answer: a case for success and one for each error. The same file
-// runs in Chromium, whose answers are in operations.json, and through the binding on both engines.
-//
-// Whoever runs it supplies two functions. newContext() gives a context of its own with 8 x 8 pixels. Each
-// case gets one and answers with a list of plain values. outside(gl) says "allowed" if a draw that needs
-// vertices outside their buffer was answered as this implementation should: WebGL leaves it open whether it
-// is an error or the driver makes something up (6.6), and Chromium does the latter.
+// The interface that scripts see, and the 25 operations that a triangle needs: a case for success and one for each
+// error. helpers.js has what these cases use.
 
-var VERTEX = "attribute vec4 position; void main() { gl_Position = position; gl_PointSize = 1.0; }";
-var FRAGMENT = "precision mediump float; uniform vec4 colour; void main() { gl_FragColor = colour; }";
-
-function shader(gl, type, source) {
-  var result = gl.createShader(type);
-  gl.shaderSource(result, source);
-  gl.compileShader(result);
-  return result;
-}
-
-function program(gl, vertex, fragment) {
-  var result = gl.createProgram();
-  gl.attachShader(result, shader(gl, gl.VERTEX_SHADER, vertex || VERTEX));
-  gl.attachShader(result, shader(gl, gl.FRAGMENT_SHADER, fragment || FRAGMENT));
-  gl.linkProgram(result);
-  return result;
-}
-
-// A program in use, and a buffer with a triangle that covers everything.
-function ready(gl) {
-  var result = program(gl);
-  gl.useProgram(result);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-  var position = gl.getAttribLocation(result, "position");
-  gl.enableVertexAttribArray(position);
-  gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
-  gl.uniform4f(gl.getUniformLocation(result, "colour"), 1, 0, 0, 1);
-  return result;
-}
-
-function pixel(gl, x, y) {
-  var pixels = new Uint8Array(4);
-  gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-  return [pixels[0], pixels[1], pixels[2], pixels[3]];
-}
-
-function thrown(action) {
-  try {
-    action();
-    return "nothing";
-  } catch (error) {
-    return error instanceof TypeError ? "TypeError" : String(error && error.name);
-  }
-}
-
-function repeat(text, count) {
-  var result = "";
-  for (var i = 0; i < count; i++) result += text;
-  return result;
-}
-
-var cases = {
+Object.assign(cases, {
   // ---- the interface -----------------------------------------------------------------------------------
 
   "interface: a context is one": function (gl) {
@@ -802,19 +745,4 @@ var cases = {
     });
     return result;
   }
-};
-
-function caseNames() {
-  return Object.keys(cases).join("\n");
-}
-
-function runCase(name) {
-  var result;
-  try {
-    result = cases[name](newContext());
-  } catch (error) {
-    result = ["the case itself threw " + error];
-  }
-
-  return JSON.stringify(result);
-}
+});

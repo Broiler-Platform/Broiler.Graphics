@@ -185,7 +185,7 @@
    1280
   ],
   "shaderSource: anything becomes a text": [
-   null,
+   "undefined",
    0,
    true,
    0

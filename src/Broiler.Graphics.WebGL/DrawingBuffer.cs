@@ -9,39 +9,70 @@ namespace Broiler.Graphics.WebGL;
 /// not come with such a thing, so the layer makes one.
 /// </summary>
 /// <remarks>The context has to be current for every method.</remarks>
-internal sealed class DrawingBuffer(GlesFunctions gl, WebGLContextAttributes attributes, int longestSide)
+/// <param name="samples">How many samples each pixel has, or 0 if edges are not smoothed.</param>
+internal sealed class DrawingBuffer(GlesFunctions gl, WebGLContextAttributes attributes, int samples)
 {
-    private static readonly float[] s_transparent = [0, 0, 0, 0];
-
-    private uint _framebuffer;
     private uint _color;
     private uint _depthStencil;
+
+    /// <summary>Where the pixels go that become of the samples. Both are 0 without any.</summary>
+    private uint _resolvedFramebuffer;
+
+    private uint _resolvedColor;
+
+    /// <summary>The driver's number for the framebuffer that is drawn into.</summary>
+    public uint Framebuffer { get; private set; }
 
     public int Width { get; private set; }
 
     public int Height { get; private set; }
 
-    /// <summary>Makes an empty buffer of this size. A side of zero becomes one pixel.</summary>
+    public int Samples { get; } = samples;
+
+    /// <summary>What the page has asked for. A driver may have a depth buffer that comes with a stencil buffer.</summary>
+    public PixelBits Bits { get; } = new(8, 8, 8, attributes.Alpha ? 8 : 0, attributes.Depth ? 24 : 0, attributes.Stencil ? 8 : 0);
+
+    /// <summary>How many bytes a buffer of some size takes.</summary>
+    public long SizeOf(int width, int height)
+    {
+        int depth = attributes.Depth || attributes.Stencil ? 1 : 0;
+        int values = ((1 + depth) * Math.Max(Samples, 1)) + (Samples > 0 ? 1 : 0);
+        return (long)width * height * 4 * values;
+    }
+
+    /// <summary>
+    /// Makes a buffer of this size and binds it. It holds what somebody else has left there, so the caller has
+    /// to clear it. If there is not enough memory, there is none.
+    /// </summary>
     public bool TryResize(int width, int height, out string diagnostic)
     {
-        width = Math.Clamp(width, 1, longestSide);
-        height = Math.Clamp(height, 1, longestSide);
-        if (_framebuffer == 0)
+        if (Framebuffer == 0)
             Create();
 
         // OpenGL ES 3.0 and OpenGL 4.3 both have all of these formats. Drivers do not like a stencil buffer
         // alone, so it comes with a depth buffer that is not attached.
-        gl.BindRenderbuffer(GL_RENDERBUFFER, _color);
-        gl.RenderbufferStorage(GL_RENDERBUFFER, attributes.Alpha ? GL_RGBA8 : GL_RGB8, width, height);
+        uint color = attributes.Alpha ? GL_RGBA8 : GL_RGB8;
+        SetStorage(_color, Samples, color, width, height);
         if (_depthStencil != 0)
+            SetStorage(_depthStencil, Samples, attributes.Stencil ? GL_DEPTH24_STENCIL8 : GL_DEPTH_COMPONENT24, width, height);
+        uint status = GL_FRAMEBUFFER_COMPLETE;
+        if (Samples > 0)
         {
-            gl.BindRenderbuffer(GL_RENDERBUFFER, _depthStencil);
-            gl.RenderbufferStorage(GL_RENDERBUFFER, attributes.Stencil ? GL_DEPTH24_STENCIL8 : GL_DEPTH_COMPONENT24, width, height);
+            SetStorage(_resolvedColor, 0, color, width, height);
+            gl.BindFramebuffer(GL_FRAMEBUFFER, _resolvedFramebuffer);
+            status = gl.CheckFramebufferStatus(GL_FRAMEBUFFER);
         }
 
-        gl.BindRenderbuffer(GL_RENDERBUFFER, 0);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, Framebuffer);
+        if (status == GL_FRAMEBUFFER_COMPLETE)
+            status = gl.CheckFramebufferStatus(GL_FRAMEBUFFER);
+
+        // A driver has one flag for each kind of error.
         uint error = gl.GetError();
-        uint status = gl.CheckFramebufferStatus(GL_FRAMEBUFFER);
+        for (int i = 0; i < 8 && error != GL_NO_ERROR && gl.GetError() != GL_NO_ERROR; i++)
+        {
+        }
+
         if (error != GL_NO_ERROR || status != GL_FRAMEBUFFER_COMPLETE)
         {
             diagnostic = error == GL_OUT_OF_MEMORY
@@ -52,20 +83,33 @@ internal sealed class DrawingBuffer(GlesFunctions gl, WebGLContextAttributes att
 
         Width = width;
         Height = height;
-        Clear();
         diagnostic = "";
         return true;
     }
 
+    /// <summary>
+    /// Binds something that can be read. If each pixel has several samples, that is another framebuffer, and
+    /// they become one pixel there. The scissor test has to be off.
+    /// </summary>
+    public void Resolve()
+    {
+        if (Samples == 0)
+        {
+            gl.BindFramebuffer(GL_FRAMEBUFFER, Framebuffer);
+            return;
+        }
+
+        gl.BindFramebuffer(GL_READ_FRAMEBUFFER, Framebuffer);
+        gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, _resolvedFramebuffer);
+        gl.BlitFramebuffer(0, 0, Width, Height, 0, 0, Width, Height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, _resolvedFramebuffer);
+    }
+
     private void Create()
     {
-        Span<uint> name = [0];
-        gl.GenFramebuffers(name);
-        _framebuffer = name[0];
-        gl.BindFramebuffer(GL_FRAMEBUFFER, _framebuffer);
-
-        _color = CreateRenderbuffer();
-        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, _color);
+        if (Samples > 0)
+            (_resolvedFramebuffer, _resolvedColor) = CreateFramebuffer();
+        (Framebuffer, _color) = CreateFramebuffer();
         if (!attributes.Depth && !attributes.Stencil)
             return;
 
@@ -74,6 +118,16 @@ internal sealed class DrawingBuffer(GlesFunctions gl, WebGLContextAttributes att
             gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, _depthStencil);
         if (attributes.Stencil)
             gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, _depthStencil);
+    }
+
+    private (uint Framebuffer, uint Color) CreateFramebuffer()
+    {
+        Span<uint> name = [0];
+        gl.GenFramebuffers(name);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, name[0]);
+        uint color = CreateRenderbuffer();
+        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, color);
+        return (name[0], color);
     }
 
     /// <summary>A name becomes a renderbuffer when it is bound, and only then it can be attached.</summary>
@@ -85,19 +139,12 @@ internal sealed class DrawingBuffer(GlesFunctions gl, WebGLContextAttributes att
         return name[0];
     }
 
-    /// <summary>
-    /// Makes everything transparent black, with the greatest depth. New memory holds whatever another program
-    /// left in it, which is none of the page's business. These commands do not touch the colour that the page
-    /// has chosen for its own <c>clear</c>.
-    /// </summary>
-    private void Clear()
+    private void SetStorage(uint renderbuffer, int count, uint format, int width, int height)
     {
-        gl.ClearBufferfv(GL_COLOR, 0, s_transparent);
-        if (attributes.Depth && attributes.Stencil)
-            gl.ClearBufferfi(GL_DEPTH_STENCIL, 0, 1, 0);
-        else if (attributes.Depth)
-            gl.ClearBufferfv(GL_DEPTH, 0, [1]);
-        else if (attributes.Stencil)
-            gl.ClearBufferiv(GL_STENCIL, 0, [0]);
+        gl.BindRenderbuffer(GL_RENDERBUFFER, renderbuffer);
+        if (count > 0)
+            gl.RenderbufferStorageMultisample(GL_RENDERBUFFER, count, format, width, height);
+        else
+            gl.RenderbufferStorage(GL_RENDERBUFFER, format, width, height);
     }
 }

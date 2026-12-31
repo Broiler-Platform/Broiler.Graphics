@@ -1,0 +1,71 @@
+using Broiler.Graphics.Tests.Shared;
+using Broiler.JSeal;
+using System;
+using System.Collections.Generic;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Broiler.Graphics.WebGL.Tests;
+
+namespace Broiler.Graphics.WebGL.JSeal.Tests;
+
+/// <summary>
+/// Plays sequences of random calls for Scripts/compare.mjs, which plays the same ones in Chromium
+/// (roadmap M3-14). Each line of the input asks for one sequence, and each line of the output answers.
+/// </summary>
+internal static class RandomPlayer
+{
+    /// <param name="engine">The JavaScript engine.</param>
+    /// <param name="kind">The kind of context.</param>
+    public static int Run(string engine, WebGLNativeApi kind)
+    {
+        WebGLContext.AsksDriverAlways = true;
+
+        // On a device without robust contexts, the core looks for vertices outside of their buffer itself, also for
+        // drawElements. Otherwise the driver would make something up, and so would Chromium, but not the same.
+        WebGLDeviceOptions options = WebGLDevices.Options(kind);
+        if (!NativeDriver.TryOpen(options, out NativeDriver? driver, out string diagnostic) ||
+            !WebGLDevice.TryCreate(options, new StandInDriver(driver) { RefusesRobustContexts = true }.Open, out WebGLDevice? device, out diagnostic))
+        {
+            Console.Error.WriteLine(diagnostic);
+            return 1;
+        }
+
+        using WebGLDevice owned = device;
+        using var host = new ScriptHost(engine, device);
+        var reasons = new Dictionary<int, List<string>>();
+        int step = 0;
+        host.Define("stepBegins", (in call) =>
+        {
+            step = (int)call[0].AsNumber;
+            return JsValue.Undefined;
+        });
+        host.ErrorRecorded += message =>
+        {
+            if (!reasons.TryGetValue(step, out List<string>? list))
+                reasons.Add(step, list = []);
+            list.Add(message);
+        };
+        host.Run("random.js");
+        host.Realm.EvaluateHostScript("function answer(request) { var it = JSON.parse(request); return JSON.stringify(play(it.seed, it.count, it.skipped)); }", "answer.js");
+        Console.WriteLine("ready");
+        while (Console.ReadLine() is { Length: > 0 } request)
+        {
+            reasons.Clear();
+            var answer = new JsonObject();
+            try
+            {
+                answer["trace"] = JsonNode.Parse(host.Call("answer", JsValue.String(request)));
+            }
+            catch (Exception exception)
+            {
+                answer["exception"] = exception.ToString();
+            }
+
+            host.CleanUp();
+            answer["reasons"] = JsonSerializer.SerializeToNode(reasons);
+            Console.WriteLine(answer.ToJsonString());
+        }
+
+        return 0;
+    }
+}

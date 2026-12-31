@@ -3,6 +3,7 @@ using Broiler.Native.OpenGLES;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Threading;
 using static Broiler.Native.OpenGLES.GlesConstants;
 
 namespace Broiler.Graphics.WebGL;
@@ -17,11 +18,16 @@ namespace Broiler.Graphics.WebGL;
 /// </remarks>
 public sealed class WebGLDevice : IDisposable
 {
+    private static long s_lastUse;
+
     private readonly HashSet<WebGLContext> _contexts = [];
+    private readonly WebGLBudget _budget;
     private bool _isDisposed;
 
-    private WebGLDevice(NativeDriver driver, GlesFunctions functions, WebGLLimits limits, bool isRobust)
+    private WebGLDevice(NativeDriver driver, GlesFunctions functions, WebGLLimits limits, bool isRobust, WebGLDeviceOptions options)
     {
+        MaxBytesPerContext = options.MaxBytesPerContext;
+        _budget = options.Budget;
         Driver = driver;
         Functions = functions;
         Limits = limits;
@@ -53,6 +59,11 @@ public sealed class WebGLDevice : IDisposable
 
     internal WebGLLimits Limits { get; }
 
+    internal long MaxBytesPerContext { get; }
+
+    /// <summary>Counts the turns of all contexts.</summary>
+    internal static long NextUse() => Interlocked.Increment(ref s_lastUse);
+
     /// <summary>Finds the graphics driver and tries it out.</summary>
     /// <param name="diagnostic">Why there is no device, for a log. If there is one, what kind it is.</param>
     /// <exception cref="ArgumentException">The path of the library's folder is not absolute.</exception>
@@ -77,7 +88,7 @@ public sealed class WebGLDevice : IDisposable
             return false;
         }
 
-        if (!TryCreate(driver, out device, out diagnostic))
+        if (!TryCreate(driver, options, out device, out diagnostic))
         {
             driver.Dispose();
             diagnostic = "There is no WebGL: " + diagnostic;
@@ -92,7 +103,7 @@ public sealed class WebGLDevice : IDisposable
     /// Creates a context for the only purpose of asking it what it can do. A driver can promise more than it
     /// keeps, and this is better found out before a page has a canvas.
     /// </summary>
-    private static bool TryCreate(NativeDriver driver, [NotNullWhen(true)] out WebGLDevice? device, out string diagnostic)
+    private static bool TryCreate(NativeDriver driver, WebGLDeviceOptions options, [NotNullWhen(true)] out WebGLDevice? device, out string diagnostic)
     {
         device = null;
         bool isRobust = driver.HasRobustContexts;
@@ -116,7 +127,7 @@ public sealed class WebGLDevice : IDisposable
             try
             {
                 GlesFunctions functions = GlesFunctions.LoadCurrentContext(driver.GetProcAddress);
-                device = new WebGLDevice(driver, functions, WebGLLimits.Read(functions), isRobust && functions.HasRobustness);
+                device = new WebGLDevice(driver, functions, WebGLLimits.Read(functions), isRobust && functions.HasRobustness, options);
                 return true;
             }
             catch (GlesException exception)
@@ -143,7 +154,11 @@ public sealed class WebGLDevice : IDisposable
     /// </param>
     /// <param name="height">The same for the height.</param>
     /// <param name="diagnostic">Why there is no context. Empty if there is one.</param>
-    public bool TryCreateContext(WebGLContextAttributes attributes, int width, int height, [NotNullWhen(true)] out WebGLContext? context, out string diagnostic)
+    /// <param name="budget">
+    /// What the context shares with others, such as those of the same page. Null means the one of the device.
+    /// </param>
+    public bool TryCreateContext(
+        WebGLContextAttributes attributes, int width, int height, [NotNullWhen(true)] out WebGLContext? context, out string diagnostic, WebGLBudget? budget = null)
     {
         ArgumentNullException.ThrowIfNull(attributes);
         ArgumentOutOfRangeException.ThrowIfNegative(width);
@@ -153,9 +168,11 @@ public sealed class WebGLDevice : IDisposable
         if (!Driver.TryCreateContext(IsRobust, out NativeContext native, out diagnostic))
             return false;
 
-        var created = new WebGLContext(this, native, attributes);
+        budget ??= _budget;
+        var created = new WebGLContext(this, native, attributes, budget);
         lock (_contexts)
             _contexts.Add(created);
+        budget.Add(created);
         if (!created.TryInitialize(width, height, out diagnostic))
         {
             created.Dispose();

@@ -13,8 +13,12 @@ namespace Broiler.Graphics.WebGL.JSeal.Tests;
 /// </summary>
 internal static class Program
 {
-    private static int Main()
+    private static int Main(string[] args)
     {
+        // For Scripts/compare.mjs
+        if (args is ["--play", var engine, var kind])
+            return RandomPlayer.Run(engine, Enum.Parse<WebGLNativeApi>(kind));
+
         BImageCodecs.Use(new MediaCodecCatalog(ManagedImageCodecs.CreateCodecs()));
 
         var tests = new List<(string Name, Action Body)>();
@@ -23,6 +27,10 @@ internal static class Program
         MemoryTests.Register(tests);
         OperationTests.Register(tests);
         PictureTests.Register(tests);
+
+        // Tests whose names have one of these words, if there are any. Parts can then run at the same time.
+        if (args.Length > 0)
+            tests.RemoveAll(test => !Array.Exists(args, word => test.Name.Contains(word, StringComparison.Ordinal)));
 
         int passed = 0;
         var failures = new List<string>();

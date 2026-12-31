@@ -3,81 +3,73 @@ using Broiler.Graphics.WebGL.Tests;
 using Broiler.JSeal;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json.Nodes;
 
 namespace Broiler.Graphics.WebGL.JSeal.Tests;
 
 /// <summary>
-/// Runs the script operations.js: every operation of the layer, with a case for success and one for each
-/// error. The answers have to be those of Chromium (roadmap M2-5, M2-7 and M2-9).
+/// Runs the cases in Scripts/cases: every operation, with a case for success and one for each error. The
+/// answers have to be those of Chromium (roadmap M2-5, M2-7, M2-9 and M3).
 /// </summary>
 internal static class OperationTests
 {
-    private const uint InvalidOperation = 0x0502;
-
     public static void Register(List<(string Name, Action Body)> tests)
     {
-        foreach (string engine in Engines.Names)
-            WebGLDevices.Add(tests, $"operations: {engine} answers like Chromium", device => AnswersLikeChromium(engine, device));
+        foreach (string topic in Topics)
+        {
+            foreach (string engine in Engines.Names)
+                WebGLDevices.Add(tests, $"operations: {engine} answers like Chromium about {topic}", device => AnswersLikeChromium(topic, engine, device));
+        }
     }
 
-    private static void AnswersLikeChromium(string engine, WebGLDevice device)
+    /// <summary>The files with cases, without the helpers.</summary>
+    public static IReadOnlyList<string> Topics { get; } =
+        [.. typeof(OperationTests).Assembly.GetManifestResourceNames().Where(name => name.StartsWith("cases/") && name.EndsWith(".json")).Select(name => name["cases/".Length..^".json".Length]).Order()];
+
+    private static void AnswersLikeChromium(string topic, string engine, WebGLDevice device)
     {
-        JsonObject expected = JsonNode.Parse(Engines.Read("operations.json"))!["answers"]!.AsObject();
-        using IJsRealm realm = Engines.CreateRealm(engine);
-        WebGLBinding binding = WebGLBinding.Install(realm);
-        var contexts = new List<WebGLContext>();
+        JsonObject expected = JsonNode.Parse(Engines.Read($"cases/{topic}.json"))!["answers"]!.AsObject();
         var differences = new List<string>();
         string current = "";
-        realm.DefineValue(realm.Global, "newContext", realm.NewMethod("newContext", (in _) =>
+        using var host = new ScriptHost(engine, device);
+
+        // Whatever a script does wrong, the core has to find it. The driver may be one that does not.
+        host.ErrorRecorded += message =>
         {
-            WebGLContext gl = device.CreateContext(8, 8, new WebGLContextAttributes { Stencil = true });
-            contexts.Add(gl);
+            if (message.Contains(WebGLContext.DriverReport, StringComparison.Ordinal))
+                differences.Add($"{current}: the driver had to refuse something: {message}");
+        };
+        host.Run("cases/helpers.js");
+        host.Run($"cases/{topic}.js");
+        Check.Equal(string.Join('\n', expected.Select(pair => pair.Key)), host.Call("caseNames"), "names of the cases");
 
-            // Whatever a script does wrong, the core has to find it. The driver may be one that does not.
-            gl.ErrorRecorded += message =>
-            {
-                if (message.Contains(WebGLContext.DriverReport, StringComparison.Ordinal))
-                    differences.Add($"{current}: the driver had to refuse something: {message}");
-            };
-            return binding.Wrap(gl);
-        }));
-
-        // The core refuses to draw vertices that do not exist. Chromium makes something up.
-        realm.DefineValue(realm.Global, "outside", realm.NewMethod("outside", (in call) =>
-            JsValue.String(binding.TryGetContext(call[0], out WebGLContext? gl) && gl.GetError() is var error and not InvalidOperation ? $"error {error}" : "allowed")));
-        realm.EvaluateHostScript(Engines.Read("operations.js"), "operations.js");
-        JsValue run = realm.GetProperty(realm.Global, "runCase");
-        Check.Equal(string.Join('\n', Names(expected)), realm.Invoke(realm.GetProperty(realm.Global, "caseNames"), JsValue.Undefined).AsString, "names of the cases");
-
-        foreach (string name in Names(expected))
+        WebGLContext.AsksDriverAlways = true;
+        try
         {
-            current = name;
-            string actual = realm.Invoke(run, JsValue.Undefined, [JsValue.String(name)]).AsString!;
-            if (!JsonNode.DeepEquals(expected[name], JsonNode.Parse(actual)))
-                differences.Add($"{name}: {actual} and not {expected[name]!.ToJsonString()}");
-            foreach (WebGLContext gl in contexts)
+            foreach ((string name, JsonNode? answer) in expected)
             {
-                // This is where an error of the driver that the script did not ask for comes out.
-                using (WebGLTurn.Enter())
-                {
-                    while (gl.GetError() != 0)
-                    {
-                    }
-                }
-
-                gl.Dispose();
+                current = name;
+                JsonNode actual = JsonNode.Parse(host.Call("runCase", JsValue.String(name)))!;
+                if (!JsonNode.DeepEquals(answer, actual))
+                    differences.Add($"{name}: {Describe(answer!, actual)}");
+                host.CleanUp();
             }
-
-            contexts.Clear();
+        }
+        finally
+        {
+            WebGLContext.AsksDriverAlways = false;
         }
 
         Check.That(differences.Count == 0, $"no differences, and not {differences.Count}:\n           {string.Join("\n           ", differences)}\n");
     }
 
-    private static IEnumerable<string> Names(JsonObject answers)
+    /// <summary>The entries of two lists that are not the same.</summary>
+    private static string Describe(JsonNode expected, JsonNode actual)
     {
-        foreach ((string name, _) in answers)
-            yield return name;
+        if (expected is not JsonArray first || actual is not JsonArray second || first.Count != second.Count)
+            return $"{actual.ToJsonString()} and not {expected.ToJsonString()}";
+        return string.Join("; ", Enumerable.Range(0, first.Count).Where(i => !JsonNode.DeepEquals(first[i], second[i]))
+            .Select(i => $"[{i}] {second[i]?.ToJsonString() ?? "null"} and not {first[i]?.ToJsonString() ?? "null"}"));
     }
 }

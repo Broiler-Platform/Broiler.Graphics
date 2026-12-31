@@ -1,0 +1,337 @@
+using Broiler.Graphics.WebGL.Glsl;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Linq;
+using static Broiler.Native.OpenGLES.GlesConstants;
+
+namespace Broiler.Graphics.WebGL;
+
+// Shaders and programs.
+public sealed partial class WebGLContext
+{
+    private const int LongestName = 256;
+
+    /// <summary><c>shaderSource</c></summary>
+    public void ShaderSource(WebGLShader shader, string source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (Begin() && IsUsable(shader, "shaderSource"))
+            shader.Source = source;
+    }
+
+    /// <summary><c>getShaderSource</c>: what the page wrote, and not what the driver gets.</summary>
+    public string? GetShaderSource(WebGLShader shader) => Begin() && IsUsable(shader, "getShaderSource") ? shader.Source : null;
+
+    /// <summary><c>compileShader</c></summary>
+    /// <remarks>
+    /// The front end checks the shader here. The driver gets what it has written instead when a program is
+    /// linked, because only then it is certain which version of the shader that will be.
+    /// </remarks>
+    public void CompileShader(WebGLShader shader)
+    {
+        if (!Begin() || !IsUsable(shader, "compileShader"))
+            return;
+
+        GlslStage stage = shader.Type == GL_VERTEX_SHADER ? GlslStage.Vertex : GlslStage.Fragment;
+        shader.Translation = GlslFrontEnd.Translate(stage, shader.Source, ShaderExtensions, _device.Limits.Shaders);
+    }
+
+    /// <summary><c>getShaderParameter</c></summary>
+    public WebGLValue GetShaderParameter(WebGLShader shader, uint name)
+    {
+        if (!Begin() || !IsUsable(shader, "getShaderParameter"))
+            return WebGLValue.Null;
+
+        switch (name)
+        {
+            case GL_SHADER_TYPE:
+                return WebGLValue.From(shader.Type);
+            case GL_COMPILE_STATUS:
+                return WebGLValue.From(shader.Translation?.DriverSource is not null);
+            case GL_DELETE_STATUS:
+                return WebGLValue.From(shader.IsDeleted);
+            default:
+                Fail(GL_INVALID_ENUM, "getShaderParameter", "Shaders have no such parameter.");
+                return WebGLValue.Null;
+        }
+    }
+
+    /// <summary><c>getShaderInfoLog</c>: the errors and warnings of the last <c>compileShader</c>.</summary>
+    public string? GetShaderInfoLog(WebGLShader shader) =>
+        Begin() && IsUsable(shader, "getShaderInfoLog") ? shader.Translation?.InfoLog ?? "" : null;
+
+    /// <summary><c>getShaderPrecisionFormat</c></summary>
+    public WebGLShaderPrecisionFormat? GetShaderPrecisionFormat(uint shaderType, uint precisionType)
+    {
+        const string Operation = "getShaderPrecisionFormat";
+        if (!Begin())
+            return null;
+        if (shaderType is not (GL_VERTEX_SHADER or GL_FRAGMENT_SHADER))
+        {
+            Fail(GL_INVALID_ENUM, Operation, "The type is neither VERTEX_SHADER nor FRAGMENT_SHADER.");
+            return null;
+        }
+
+        if (precisionType is not (>= GL_LOW_FLOAT and <= GL_HIGH_INT))
+        {
+            Fail(GL_INVALID_ENUM, Operation, "There is no such precision.");
+            return null;
+        }
+
+        Span<int> range = [0, 0];
+        _gl.GetShaderPrecisionFormat(shaderType, precisionType, range, out int precision);
+        return new WebGLShaderPrecisionFormat(range[0], range[1], precision);
+    }
+
+    /// <summary><c>attachShader</c>. A program has one shader of each type.</summary>
+    public void AttachShader(WebGLProgram program, WebGLShader shader)
+    {
+        const string Operation = "attachShader";
+        if (!Begin() || !IsUsable(program, Operation) || !IsUsable(shader, Operation))
+            return;
+
+        bool isVertex = shader.Type == GL_VERTEX_SHADER;
+        if ((isVertex ? program.VertexShader : program.FragmentShader) is not null)
+        {
+            Fail(GL_INVALID_OPERATION, Operation, "The program already has a shader of this type.");
+            return;
+        }
+
+        if (isVertex)
+            program.VertexShader = shader;
+        else
+            program.FragmentShader = shader;
+        shader.Holders++;
+    }
+
+    /// <summary><c>detachShader</c>. What the last link has made stays as it is.</summary>
+    public void DetachShader(WebGLProgram program, WebGLShader shader)
+    {
+        const string Operation = "detachShader";
+        if (!Begin() || !IsUsable(program, Operation) || !IsUsable(shader, Operation))
+            return;
+        if (program.VertexShader != shader && program.FragmentShader != shader)
+            Fail(GL_INVALID_OPERATION, Operation, "The shader is not attached to the program.");
+        else
+            Detach(program, shader);
+    }
+
+    /// <summary><c>getAttachedShaders</c></summary>
+    public IReadOnlyList<WebGLShader>? GetAttachedShaders(WebGLProgram program) =>
+        Begin() && IsUsable(program, "getAttachedShaders") ? [.. new[] { program.VertexShader, program.FragmentShader }.OfType<WebGLShader>()] : null;
+
+    /// <summary>
+    /// <c>bindAttribLocation</c>. The number counts from the next time that the program is linked.
+    /// </summary>
+    public void BindAttribLocation(WebGLProgram program, uint index, string name)
+    {
+        const string Operation = "bindAttribLocation";
+        ArgumentNullException.ThrowIfNull(name);
+        if (!Begin() || !IsUsable(program, Operation) || !IsName(name, Operation))
+            return;
+        if (IsReserved(name))
+            Fail(GL_INVALID_OPERATION, Operation, "The name belongs to the language or to WebGL.");
+        else if (IsAttribute(index, Operation))
+            program.WantedLocations[name] = index;
+    }
+
+    /// <summary><c>linkProgram</c>. If it fails, that is no error: <c>LINK_STATUS</c> and the log say so.</summary>
+    public void LinkProgram(WebGLProgram program)
+    {
+        if (!Begin() || !IsUsable(program, "linkProgram"))
+            return;
+
+        LinkedProgram? before = program.Linked;
+        program.Linked = Link(program, out string log);
+        program.InfoLog = log;
+        program.IsValid = false;
+
+        // The page sees the new program at once if it is in use, and nothing any more if the link failed.
+        if (program == _state.Program)
+            _gl.UseProgram(program.Linked?.Name ?? 0);
+        before?.Delete();
+    }
+
+    /// <summary><c>getProgramParameter</c></summary>
+    public WebGLValue GetProgramParameter(WebGLProgram program, uint name)
+    {
+        if (!Begin() || !IsUsable(program, "getProgramParameter"))
+            return WebGLValue.Null;
+
+        switch (name)
+        {
+            case GL_LINK_STATUS:
+                return WebGLValue.From(program.Linked is not null);
+            case GL_DELETE_STATUS:
+                return WebGLValue.From(program.IsDeleted);
+            case GL_VALIDATE_STATUS:
+                return WebGLValue.From(program.IsValid);
+            case GL_ATTACHED_SHADERS:
+                return WebGLValue.From((program.VertexShader is null ? 0 : 1) + (program.FragmentShader is null ? 0 : 1));
+            case GL_ACTIVE_ATTRIBUTES:
+                return WebGLValue.From(program.Linked?.Attributes.Count ?? 0);
+            case GL_ACTIVE_UNIFORMS:
+                return WebGLValue.From(program.Linked?.Uniforms.Length ?? 0);
+            default:
+                Fail(GL_INVALID_ENUM, "getProgramParameter", "Programs have no such parameter.");
+                return WebGLValue.Null;
+        }
+    }
+
+    /// <summary>
+    /// <c>getProgramInfoLog</c>: why the last <c>linkProgram</c> or <c>validateProgram</c> failed.
+    /// </summary>
+    public string? GetProgramInfoLog(WebGLProgram program) =>
+        Begin() && IsUsable(program, "getProgramInfoLog") ? program.InfoLog : null;
+
+    /// <summary><c>validateProgram</c>: whether the program could draw with the uniforms that it has now.</summary>
+    public void ValidateProgram(WebGLProgram program)
+    {
+        if (!Begin() || !IsUsable(program, "validateProgram"))
+            return;
+
+        // The driver would check more, such as the framebuffer. That says nothing about the program.
+        program.InfoLog = program.Linked is null ? "The program is not linked."
+            : program.Linked.HasSamplerConflict() ? "Samplers of different types read from the same texture unit."
+            : "";
+        program.IsValid = program.InfoLog.Length == 0;
+    }
+
+    /// <summary><c>useProgram</c>. Null means none.</summary>
+    public void UseProgram(WebGLProgram? program)
+    {
+        const string Operation = "useProgram";
+        if (!Begin() || !CanBind(program, Operation))
+            return;
+        if (program is { Linked: null })
+        {
+            Fail(GL_INVALID_OPERATION, Operation, "The program is not linked.");
+            return;
+        }
+
+        WebGLProgram? before = _state.Program;
+        _state.Program = program;
+        _gl.UseProgram(program?.Linked.Name ?? 0);
+        if (before is { IsDeleted: true } && before != program)
+            Delete(before);
+    }
+
+    /// <summary><c>getActiveAttrib</c></summary>
+    public WebGLActiveInfo? GetActiveAttrib(WebGLProgram program, uint index)
+    {
+        const string Operation = "getActiveAttrib";
+        if (!Begin() || !IsUsable(program, Operation) || !IsActive(index, program.Linked?.Attributes.Count ?? 0, Operation))
+            return null;
+
+        GlslActiveVariable attribute = program.Linked!.Attributes[(int)index];
+        return new WebGLActiveInfo(attribute.Name, attribute.Type, attribute.Size);
+    }
+
+    /// <summary><c>getActiveUniform</c></summary>
+    public WebGLActiveInfo? GetActiveUniform(WebGLProgram program, uint index)
+    {
+        const string Operation = "getActiveUniform";
+        return Begin() && IsUsable(program, Operation) && IsActive(index, program.Linked?.Uniforms.Length ?? 0, Operation)
+            ? program.Linked!.Uniforms[index].Info
+            : null;
+    }
+
+    /// <summary><c>getAttribLocation</c>. The answer is -1 if the program does not use such an attribute.</summary>
+    public int GetAttribLocation(WebGLProgram program, string name) =>
+        TryGetLinked(program, name, "getAttribLocation", out LinkedProgram? linked) && !IsReserved(name) ? linked.GetAttributeLocation(name) : -1;
+
+    /// <summary>
+    /// <c>getUniformLocation</c>. The answer is null if the program does not use such a uniform.
+    /// </summary>
+    public WebGLUniformLocation? GetUniformLocation(WebGLProgram program, string name) =>
+        TryGetLinked(program, name, "getUniformLocation", out LinkedProgram? linked) && !IsReserved(name) ? linked.FindUniform(program, name) : null;
+
+    private LinkedProgram? Link(WebGLProgram program, out string log)
+    {
+        if (program is not { VertexShader: { } vertex, FragmentShader: { } fragment })
+        {
+            log = $"The program has no {(program.VertexShader is null ? "vertex" : "fragment")} shader.";
+            return null;
+        }
+
+        if (vertex.Translation is null || fragment.Translation is null)
+        {
+            log = $"The {(vertex.Translation is null ? "vertex" : "fragment")} shader is not compiled.";
+            return null;
+        }
+
+        GlslProgram linked = GlslFrontEnd.Link(vertex.Translation, fragment.Translation, _device.Limits.Shaders);
+        log = linked.InfoLog;
+        return linked.IsLinked ? LinkedProgram.TryLink(_gl, linked, program.WantedLocations, _device.Limits.VertexAttributes, out log) : null;
+    }
+
+    private static void Detach(WebGLProgram program, WebGLShader shader)
+    {
+        if (program.VertexShader == shader)
+            program.VertexShader = null;
+        else
+            program.FragmentShader = null;
+        shader.Holders--;
+    }
+
+    /// <summary>
+    /// Whether an operation can use a program or a shader. One that is deleted can still be used, as long as it
+    /// is part of something.
+    /// </summary>
+    private bool IsUsable([NotNull] WebGLObject? value, string operation)
+    {
+        if (!Belongs(value, operation))
+            return false;
+        if (!IsGone(value))
+            return true;
+
+        Fail(GL_INVALID_VALUE, operation, "The object is deleted.");
+        return false;
+    }
+
+    /// <summary>Whether it makes sense to look the name up at all.</summary>
+    private bool TryGetLinked(WebGLProgram program, string name, string operation, [NotNullWhen(true)] out LinkedProgram? linked)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        linked = null;
+        if (!Begin() || !IsUsable(program, operation) || !IsName(name, operation))
+            return false;
+
+        linked = program.Linked;
+        if (linked is not null)
+            return true;
+
+        Fail(GL_INVALID_OPERATION, operation, "The program is not linked.");
+        return false;
+    }
+
+    private bool IsActive(uint index, int count, string operation)
+    {
+        if (index < (uint)count)
+            return true;
+
+        Fail(GL_INVALID_VALUE, operation, "The program does not use that many.");
+        return false;
+    }
+
+    /// <summary>Whether a shader could contain the name.</summary>
+    private bool IsName(string name, string operation)
+    {
+        if (name.Length > LongestName)
+            Fail(GL_INVALID_VALUE, operation, "The name has more than 256 characters.");
+        else if (!name.All(CanBeInShader))
+            Fail(GL_INVALID_VALUE, operation, "The name has a character that no shader can have.");
+        else
+            return true;
+        return false;
+    }
+
+    /// <summary>These names belong to the language and to WebGL (6.18). A page cannot have declared them.</summary>
+    private static bool IsReserved(string name) =>
+        name.StartsWith("gl_", StringComparison.Ordinal) || name.StartsWith("webgl_", StringComparison.Ordinal) || name.StartsWith("_webgl_", StringComparison.Ordinal);
+
+    /// <summary>The characters of GLSL ES 1.00 (3.1): ASCII without <c>" $ ' @ \ `</c>, and white space.</summary>
+    private static bool CanBeInShader(char character) =>
+        character is (>= ' ' and <= '~' and not ('"' or '$' or '\'' or '@' or '\\' or '`')) or (>= '\t' and <= '\r');
+}

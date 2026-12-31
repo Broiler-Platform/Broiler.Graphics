@@ -1,36 +1,69 @@
 using Broiler.Graphics.WebGL.Glsl;
+using System;
+using System.Collections.Generic;
 
 namespace Broiler.Graphics.WebGL;
 
 /// <summary>Something that a page has created in a context. No other context can use it.</summary>
+/// <remarks>
+/// A page can delete an object, or simply forget it. In the second case the driver's part of it is deleted at
+/// the beginning of a later turn.
+/// </remarks>
 public abstract class WebGLObject
 {
-    private protected WebGLObject(WebGLContext context) => Context = context;
+    /// <param name="name">The driver's number for it, or 0 if the driver knows nothing of it.</param>
+    private protected WebGLObject(WebGLContext context, uint name)
+    {
+        Context = context;
+        Life = context.Life;
+        Name = name;
+    }
+
+    /// <summary>
+    /// Nobody has the object any more, neither the page nor the context. This runs on a thread of its own, where
+    /// no context is current, so all it can do is to hand itself to the next turn.
+    /// </summary>
+    ~WebGLObject() => Context.Abandon(this);
 
     internal WebGLContext Context { get; }
-}
 
-/// <summary>Memory of the graphics card that holds vertices or indices.</summary>
-public sealed class WebGLBuffer : WebGLObject
-{
-    internal WebGLBuffer(WebGLContext context, uint name) : base(context) => Name = name;
+    /// <summary>
+    /// In which life of the context it was created. A context that was lost and restored starts a new one, and
+    /// nothing from before works in it.
+    /// </summary>
+    internal int Life { get; }
 
     /// <summary>The driver's number for it.</summary>
     internal uint Name { get; }
 
     /// <summary>
-    /// The target that it was first bound to, or 0. A buffer holds vertices or indices, and never changes
-    /// from one to the other (WebGL 1.0, 6.1).
+    /// Whether the page has deleted it. It can still be in use, for example as part of a framebuffer.
     /// </summary>
-    internal uint Target { get; set; }
+    internal bool IsDeleted { get; set; }
 
-    internal long ByteLength { get; set; }
+    /// <summary>Whether it was ever bound. Before that, OpenGL does not take it for an object.</summary>
+    internal bool WasBound { get; set; }
+
+    /// <summary>
+    /// In how many places of framebuffers it is, or how many programs have the shader. It lives on for them after
+    /// it was deleted.
+    /// </summary>
+    internal int Holders { get; set; }
+
+    /// <summary>The memory that it takes from the budget, in bytes.</summary>
+    internal long Charge { get; set; }
 }
 
 /// <summary>A vertex shader or a fragment shader.</summary>
 public sealed class WebGLShader : WebGLObject
 {
-    internal WebGLShader(WebGLContext context, uint type) : base(context) => Type = type;
+    internal WebGLShader(WebGLContext context, uint type) : base(context, 0)
+    {
+        Type = type;
+
+        // The driver gets shaders only as part of a program, so there is nothing to delete.
+        GC.SuppressFinalize(this);
+    }
 
     internal uint Type { get; }
 
@@ -44,7 +77,8 @@ public sealed class WebGLShader : WebGLObject
 /// <summary>A vertex shader and a fragment shader that work together.</summary>
 public sealed class WebGLProgram : WebGLObject
 {
-    internal WebGLProgram(WebGLContext context) : base(context)
+    // The driver's program belongs to the link, and each link has a new one.
+    internal WebGLProgram(WebGLContext context) : base(context, 0)
     {
     }
 
@@ -53,32 +87,52 @@ public sealed class WebGLProgram : WebGLObject
     internal WebGLShader? FragmentShader { get; set; }
 
     /// <summary>
+    /// The numbers that the page wants for attributes, by name. They count from the next time that the program
+    /// is linked.
+    /// </summary>
+    internal Dictionary<string, uint> WantedLocations { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
     /// What the last link made, or null if there was none or it failed. A program in use whose link fails
     /// has nothing left to draw with (WebGL 1.0, 6.43).
     /// </summary>
     internal LinkedProgram? Linked { get; set; }
 
     internal string InfoLog { get; set; } = "";
+
+    /// <summary>What the last <c>validateProgram</c> found.</summary>
+    internal bool IsValid { get; set; }
 }
 
 /// <summary>Where a uniform is, in one link of one program. After the next link, it is nowhere.</summary>
 public sealed class WebGLUniformLocation
 {
-    internal WebGLUniformLocation(LinkedProgram program, uint type, int driverLocation)
+    internal WebGLUniformLocation(WebGLProgram program, LinkedProgram link, LinkedUniform uniform, int element)
     {
         Program = program;
-        Type = type;
-        DriverLocation = driverLocation;
+        Link = link;
+        Uniform = uniform;
+        Element = element;
     }
 
-    internal LinkedProgram Program { get; }
+    internal WebGLProgram Program { get; }
 
-    /// <summary>The type of the uniform in OpenGL's numbers, such as 0x8B52 for <c>vec4</c>.</summary>
-    internal uint Type { get; }
+    internal LinkedProgram Link { get; }
 
-    /// <summary>
-    /// The driver's number for it. It is -1 if the driver has found out that it can do without the uniform.
-    /// Values for -1 are ignored, so the page does not notice.
-    /// </summary>
-    internal int DriverLocation { get; }
+    internal LinkedUniform Uniform { get; }
+
+    /// <summary>Which element of an array it is.</summary>
+    internal int Element { get; }
 }
+
+/// <summary>An attribute or a uniform that a program uses.</summary>
+/// <param name="Name">Its name. For an array it ends in <c>[0]</c>.</param>
+/// <param name="Type">Its type in OpenGL's numbers, such as 0x8B51 for <c>vec3</c>.</param>
+/// <param name="Size">The number of elements, or 1.</param>
+public sealed record WebGLActiveInfo(string Name, uint Type, int Size);
+
+/// <summary>What the numbers in shaders can hold.</summary>
+/// <param name="RangeMin">The logarithm to the base 2 of the smallest value.</param>
+/// <param name="RangeMax">The logarithm to the base 2 of the greatest value.</param>
+/// <param name="Precision">The number of bits behind the point.</param>
+public sealed record WebGLShaderPrecisionFormat(int RangeMin, int RangeMax, int Precision);

@@ -81,8 +81,8 @@ internal static class OperationTests
         Expect(() => gl.DrawArrays(GL_TRIANGLES, 1, 3), "INVALID_OPERATION: drawArrays: A buffer does not have that many vertices.");
         Expect(() => gl.DrawArrays(GL_TRIANGLES, int.MaxValue, int.MaxValue), "INVALID_OPERATION: drawArrays: A buffer does not have");
         Expect(() => gl.ReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, new byte[3]), "INVALID_OPERATION: readPixels: The array is too small.");
-        Expect(() => gl.ReadPixels(0, 0, 1, 1, GL_RGB, GL_UNSIGNED_BYTE, new byte[4]), "INVALID_OPERATION: readPixels: The drawing buffer can only be read as");
-        Expect(() => gl.ReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_SHORT_4_4_4_4, new byte[4]), "INVALID_OPERATION: readPixels: The type does not go with");
+        Expect(() => gl.ReadPixels(0, 0, 1, 1, GL_RGB, GL_UNSIGNED_BYTE, new byte[4]), "INVALID_OPERATION: readPixels: The framebuffer can be read as");
+        Expect(() => gl.ReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_SHORT_4_4_4_4, new byte[4]), "INVALID_OPERATION: readPixels: The framebuffer can be read as");
 
         // Chromium does not look at these as long as no buffer is bound. The specification says nothing of
         // the kind.
@@ -402,6 +402,7 @@ internal static class OperationTests
             gl.ClearColor(1, 0, 0, 1);
             gl.Clear(GL_COLOR_BUFFER_BIT);
             Prepare(gl, fragment: "void main() { }");
+            driver.Commands.Clear();
             gl.DrawArrays(GL_TRIANGLES, 0, 3);
             Check.Equal("255,0,0,255", Pixel(gl, 4, 4), "pixel under a shader without a colour");
             Check.Equal("mask 0000, draw 3, mask 1111", string.Join(", ", driver.Commands), "commands for a shader without a colour");

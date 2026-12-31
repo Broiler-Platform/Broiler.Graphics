@@ -1,0 +1,281 @@
+// Makes the same random calls in Chromium and through the binding, and compares every answer and every picture
+// (random.js, roadmap M3-14). A sequence that differs is shortened to the calls that it needs.
+//
+//   node compare.mjs [--from 1] [--count 200] [--steps 80] [--engine broiler-js] [--kind OpenGLES] [--out folder]
+//
+// It needs a Node.js that finds Playwright, and the test project built in the Release configuration. The exit
+// code is 1 if there is a difference that nothing explains. What it finds goes to the folder, one file each.
+
+import { spawn } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+
+const { values: options } = parseArgs({
+  options: {
+    from: { type: 'string', default: '1' }, count: { type: 'string', default: '200' }, steps: { type: 'string', default: '80' },
+    engine: { type: 'string', default: 'broiler-js' }, kind: { type: 'string', default: 'OpenGLES' }, out: { type: 'string' },
+    most: { type: 'string', default: '10' }, app: { type: 'string', default: '../bin/Release/net10.0/Broiler.Graphics.WebGL.JSeal.Tests.dll' },
+  },
+});
+const here = new URL('./', import.meta.url);
+
+// ---- what may differ ----------------------------------------------------------------------------------------
+
+// WebGL leaves these open, or the other side does not keep to it. After such a step the two contexts are no
+// longer in the same state, so the rest of the sequence is not compared, unless "goesOn" says that nothing else
+// has changed.
+const PLACE_FOR_DEPTH = /^gl\.framebuffer(Texture2D|Renderbuffer)\(36160, (36096|36128|33306)/;
+const PLACE_FOR_DEPTH_ASKED = /^gl\.getFramebufferAttachmentParameter\(36160, (36096|36128|33306)/;
+const ALLOWED = [
+  {
+    why: 'A draw needs vertices outside of their buffer. An implementation may refuse that or make something up (6.6).',
+    when: step => step.reasons.some(it => it.includes('A buffer does not have that many vertices')) && step.chromium[1] === step.ours[1].replace(' INVALID_OPERATION', ''),
+  },
+  {
+    why: 'A fragment shader sets no colour. The pixels stay as they are (6.38), and Chromium refuses the draw.',
+    when: step => /draw(Arrays|Elements)/.test(step.chromium[0]) && step.chromium[1] === ' INVALID_OPERATION' && step.usesDiscard,
+  },
+  {
+    why: 'Chromium lets pages draw into floating-point textures as soon as they can read from them. This comes with WEBGL_color_buffer_float (M8-11).',
+    when: step => step.usesFloats && /checkFramebufferStatus|clear|draw|copyTex|readPixels|getParameter|makeFramebuffer/.test(step.chromium[0]) &&
+      (step.ours[1].includes('36054') || step.ours[1].includes('INVALID_FRAMEBUFFER_OPERATION') || step.chromium[1].includes('36053')),
+  },
+  {
+    why: 'Without OES_texture_float_linear, texels of floating-point numbers cannot be mixed. Chromium does so for luminance and alpha.',
+    when: step => step.reasons.some(it => it.includes('generateMipmap: Texels of this kind')) && !step.chromium[1].includes('INVALID'),
+  },
+  {
+    why: 'With its extensions for floating-point framebuffers, Chromium no longer keeps the blend colour between 0 and 1.',
+    when: step => step.usesFloats && step.chromium[0] === 'gl.getParameter(32773)',
+    goesOn: true,
+  },
+  {
+    why: 'Chromium does not look at a second attachment for depth or stencil as long as there are too many.',
+    when: step => PLACE_FOR_DEPTH.test(step.chromium[0]) && step.chromium[1] === '' && /INVALID_(ENUM|VALUE|OPERATION)/.test(step.ours[1]),
+  },
+  {
+    why: 'Chromium remembers an attachment that it has refused, and says so when it is asked.',
+    when: step => step.hasRefusedPlace && /^gl\.getFramebufferAttachmentParameter/.test(step.chromium[0]),
+    goesOn: true,
+  },
+  {
+    why: 'Chromium remembers an attachment that it has refused, and the framebuffer is not complete or refuses more.',
+    when: step => step.hasRefusedPlace && (/INVALID_FRAMEBUFFER_OPERATION|360(54|57|61)/.test(step.chromium[1]) || (PLACE_FOR_DEPTH.test(step.chromium[0]) && step.chromium[1].includes('INVALID_'))),
+  },
+  {
+    why: 'Chromium remembers the format of a renderbufferStorage that it has refused.',
+    when: step => step.hasRefusedStorage && step.chromium[0] === 'gl.getRenderbufferParameter(36161, 36164)',
+    goesOn: true,
+  },
+  {
+    why: 'Chromium answers for a framebuffer with too many attachments for depth and stencil, as if it had fewer.',
+    when: step => /^gl\.getParameter\(3573[89]\)$/.test(step.chromium[0]) && step.ours[1] === 'null INVALID_OPERATION',
+    goesOn: true,
+  },
+  {
+    why: 'Chromium answers for a framebuffer with too many attachments for depth and stencil, as if it had fewer.',
+    when: step => PLACE_FOR_DEPTH_ASKED.test(step.chromium[0]) && step.chromium[1] === '0 INVALID_ENUM' && step.ours[1] === '0',
+    goesOn: true,
+  },
+  {
+    why: 'Chromium remembers a vertexAttribPointer that it has refused, and says so when it is asked.',
+    when: step => step.hasRefusedPointer && /^gl\.getVertexAttrib/.test(step.chromium[0]),
+    goesOn: true,
+  },
+  {
+    why: 'Chromium remembers a vertexAttribPointer that it has refused, and takes it for one when it draws.',
+    when: step => step.hasRefusedPointer && step.reasons.some(it => it.includes('A vertex attribute is enabled but has no buffer')),
+  },
+  {
+    why: 'After an error, questions for a parameter are answered with null. Two of Chromium\'s answers are 0.',
+    when: step => /^gl\.get(Buffer|FramebufferAttachment)Parameter/.test(step.chromium[0]) && step.chromium[1].replace(/^0 /, 'null ') === step.ours[1],
+    goesOn: true,
+  },
+];
+
+// ---- the two sides ------------------------------------------------------------------------------------------
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+const source = readFileSync(new URL('random.js', here), 'utf8');
+
+async function openChromium() {
+  const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const page = await browser.newPage();
+  await page.setContent('<!DOCTYPE html>');
+  await page.addScriptTag({
+    content: `
+      var contexts = [];
+      function newContext(attributes, width, height) {
+        var canvas = document.createElement("canvas");
+        canvas.width = width || 8;
+        canvas.height = height || 8;
+        var gl = canvas.getContext("webgl", attributes);
+        contexts.push(gl);
+        return gl;
+      }
+      function releaseContexts() {
+        contexts.forEach(function (gl) { gl.getExtension("WEBGL_lose_context").loseContext(); });
+        contexts = [];
+      }`,
+  });
+  await page.addScriptTag({ content: source });
+  return {
+    play: requests => page.evaluate(requests => requests.map(it => {
+      try { return { trace: JSON.parse(JSON.stringify(play(it.seed, it.count, it.skipped))) }; } catch (error) { return { exception: String(error && error.stack) }; } finally { releaseContexts(); }
+    }), requests),
+    close: () => browser.close(),
+  };
+}
+
+async function openBroiler() {
+  const app = fileURLToPath(new URL(options.app, here));
+  const child = spawn('dotnet', [app, '--play', options.engine, options.kind], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const next = async () => { const line = await lines.next(); if (line.done) throw new Error('The player has ended.'); return line.value; };
+  while (await next() !== 'ready');
+  return {
+    play: async requests => {
+      for (const it of requests) child.stdin.write(`${JSON.stringify(it)}\n`);
+      const answers = [];
+      for (const _ of requests) answers.push(JSON.parse(await next()));
+      return answers;
+    },
+    close: () => child.stdin.end('\n'),
+  };
+}
+
+// ---- comparing ----------------------------------------------------------------------------------------------
+
+const isNear = (first, second, i, j) => [0, 1, 2, 3].every(c => Math.abs(first[i + c] - second[j + c]) <= first[0]);
+
+// Whether two pictures of 8 x 8 pixels are the same, except that an edge may lie one pixel further: drivers count
+// in fractions of a pixel, and not in the same ones. Then each pixel that differs looks like one next to it. The tip
+// of a thin triangle can be a pixel of its own, so a few without such a neighbour are fine.
+function hasMovedEdges(first, second) {
+  if (first?.length !== 257 || second?.length !== 257) return false;
+  let tips = 0;
+  const at = (x, y) => 1 + ((y * 8) + x) * 4;
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 8; x++) {
+      if (isNear(first, second, at(x, y), at(x, y))) continue;
+      let hasOurs = false, hasTheirs = false;
+      for (let v = Math.max(y - 1, 0); v <= Math.min(y + 1, 7); v++) {
+        for (let u = Math.max(x - 1, 0); u <= Math.min(x + 1, 7); u++) {
+          hasOurs ||= isNear(first, second, at(u, v), at(x, y));
+          hasTheirs ||= isNear(first, second, at(x, y), at(u, v));
+        }
+      }
+      if ((!hasOurs || !hasTheirs) && ++tips > 3) return false;
+    }
+  }
+  return true;
+}
+
+function isClose(first, second) {
+  if (!first || !second) return !first === !second;
+  if (first.length !== second.length) return false;
+  for (let i = 1; i < first.length; i++) if (Math.abs(first[i] - second[i]) > first[0]) return false;
+  return true;
+}
+
+let moved = 0;
+
+// The first step whose answers differ, or null. "allowed" says that something on the list explains it.
+function findDifference(theirs, ours) {
+  if (theirs.exception || ours.exception) return { index: -1, chromium: ['', theirs.exception ?? '', null], ours: ['', ours.exception ?? '', null], reasons: [], allowed: null };
+  let usesDiscard = false, usesFloats = false, hasRefusedPlace = false, hasRefusedStorage = false, hasRefusedPointer = false, isMoved = false;
+  for (let index = 0; index < theirs.trace.length; index++) {
+    const a = theirs.trace[index], b = ours.trace[index];
+    if (!a && !b) continue;
+    usesDiscard ||= a[0].includes('discard');
+    usesFloats ||= a[0].includes('OES_texture_float') || a[0].includes('OES_texture_half_float');
+    hasRefusedPlace ||= /^gl\.framebuffer/.test(a[0]) && b[1].includes('INVALID');
+    hasRefusedStorage ||= /^gl\.renderbufferStorage/.test(a[0]) && b[1].includes('INVALID');
+    hasRefusedPointer ||= a[0].includes('vertexAttribPointer') && b[1].includes('INVALID');
+    if (a[0] === b[0] && a[1] === b[1]) {
+      if (isClose(a[2], b[2])) continue;
+
+      // Once an edge has moved, everything that comes of it differs too, for example what readPixels gives.
+      isMoved ||= hasMovedEdges(a[2], b[2]);
+      if (isMoved) { moved++; continue; }
+    }
+    const step = { index, chromium: a, ours: b, reasons: ours.reasons[index] ?? [], usesDiscard, usesFloats, hasRefusedPlace, hasRefusedStorage, hasRefusedPointer };
+    const allowed = ALLOWED.find(it => it.when(step));
+    if (!allowed?.goesOn) return { ...step, allowed: allowed?.why ?? null };
+  }
+  return null;
+}
+
+const [browser, broiler] = await Promise.all([openChromium(), openBroiler()]);
+const ask = async requests => {
+  const [theirs, ours] = await Promise.all([browser.play(requests), broiler.play(requests)]);
+  return requests.map((_, i) => ({ theirs: theirs[i], ours: ours[i], difference: findDifference(theirs[i], ours[i]) }));
+};
+
+// Leaves out steps for as long as something still differs that nothing explains.
+async function shorten(seed, count) {
+  let skipped = [];
+  const differs = async list => { const [it] = await ask([{ seed, count, skipped: list }]); return it.difference && !it.difference.allowed ? it.difference : null; };
+  let size = count;
+  while (size >= 1) {
+    let hasShrunk = false;
+    for (let first = count; first > 0; first -= size) {
+      const more = [];
+      for (let i = Math.max(first - size, 0); i < first; i++) if (!skipped.includes(i)) more.push(i);
+      if (more.length === 0) continue;
+      const found = await differs([...skipped, ...more]);
+      if (!found) continue;
+      skipped = [...skipped, ...more];
+      hasShrunk = true;
+    }
+    if (size === 1 && !hasShrunk) break;
+    size = size === 1 ? 1 : Math.floor(size / 2);
+  }
+  return skipped.sort((a, b) => a - b);
+}
+
+const pixels = list => {
+  if (!list) return 'none';
+  const rows = [];
+  for (let i = 1; i < list.length; i += 32) rows.push(list.slice(i, i + 32).reduce((text, v, k) => text + (k % 4 === 0 ? '  ' : ',') + v, ''));
+  return `(may be off by ${list[0]})\n    ${rows.join('\n    ')}`;
+};
+
+let steps = 0, found = 0;
+const explained = new Map();
+const from = Number(options.from), count = Number(options.count), length = Number(options.steps);
+for (let first = from; first < from + count && found < Number(options.most); first += 20) {
+  const requests = [];
+  for (let seed = first; seed < Math.min(first + 20, from + count); seed++) requests.push({ seed, count: length, skipped: [] });
+  for (const [i, { difference }] of (await ask(requests)).entries()) {
+    steps += difference ? Math.max(difference.index, 0) : length;
+    if (!difference) continue;
+    if (difference.allowed) {
+      explained.set(difference.allowed, (explained.get(difference.allowed) ?? 0) + 1);
+      continue;
+    }
+
+    found++;
+    const { seed } = requests[i];
+    const skipped = await shorten(seed, difference.index + 1 || length);
+    const [{ theirs, difference: last }] = await ask([{ seed, count: difference.index + 1 || length, skipped }]);
+    const calls = theirs.trace ? theirs.trace.filter(Boolean).map(it => `  ${it[0]}\n      -> ${it[1]}`).join('\n') : theirs.exception;
+    const report = `Seed ${seed}, ${options.engine}, ${options.kind}\n${calls}\n  Chromium: ${last.chromium[1]}\n  Broiler:  ${last.ours[1]}   ${last.reasons.join(' | ')}\n` +
+      (isClose(last.chromium[2], last.ours[2]) ? '' : `  Pixels in Chromium ${pixels(last.chromium[2])}\n  Pixels here ${pixels(last.ours[2])}\n`);
+    console.log(report);
+    if (options.out) {
+      mkdirSync(options.out, { recursive: true });
+      writeFileSync(`${options.out}/${options.engine}-${options.kind}-${seed}.txt`, report);
+      writeFileSync(`${options.out}/${options.engine}-${options.kind}-${seed}.json`, `${JSON.stringify({ seed, count: difference.index + 1 || length, skipped })}\n`);
+    }
+  }
+}
+
+console.log(`${options.engine}, ${options.kind}: ${count} sequences from ${from}, ${steps} steps compared, ${found} unexplained differences, ${moved} pictures with an edge that lies a little further.`);
+for (const [why, times] of explained) console.log(`  ${times} times: ${why}`);
+await browser.close();
+broiler.close();
+process.exitCode = found > 0 ? 1 : 0;

@@ -30,8 +30,8 @@
 
   <ItemGroup>
     <!-- Scripts, and what Chromium answers to them; see Scripts/README.md. -->
-    <EmbeddedResource Include="Scripts\operations.js" LogicalName="operations.js" />
-    <EmbeddedResource Include="Scripts\operations.json" LogicalName="operations.json" />
+    <EmbeddedResource Include="Scripts\cases\*" LogicalName="cases/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Scripts\random.js" LogicalName="random.js" />
     <EmbeddedResource Include="Scripts\interface.json" LogicalName="interface.json" />
     <EmbeddedResource Include="Scripts\triangle.png" LogicalName="triangle.png" />
     <EmbeddedResource Include="..\..\demos\Broiler.Graphics.WebGL.Demo\triangle.js" LogicalName="triangle.js" />

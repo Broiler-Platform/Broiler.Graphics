@@ -179,8 +179,8 @@ internal static class TurnTests
         Check.That(gl.IsContextLost, "a lost context");
         Check.Equal((0, 0), (gl.DrawingBufferWidth, gl.DrawingBufferHeight), "size");
 
-        // Every one of the 25 operations, and none of them does anything.
-        Check.That(gl.CreateShader(GL_VERTEX_SHADER) is null, "no shader");
+        // None of the operations does anything. The scripts in Broiler.Graphics.WebGL.JSeal.Tests go through all.
+        Check.That(!gl.IsShader(gl.CreateShader(GL_VERTEX_SHADER)), "a shader that is of no use");
         gl.ShaderSource(shader, "");
         gl.CompileShader(shader);
         Check.Equal(WebGLValue.Null, gl.GetShaderParameter(shader, GL_COMPILE_STATUS), "shader parameter");

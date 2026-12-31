@@ -1,0 +1,331 @@
+using Broiler.Graphics.Rendering;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using static Broiler.Native.OpenGLES.GlesConstants;
+
+namespace Broiler.Graphics.WebGL;
+
+// Threads, errors, and the ways in which a context ends and begins again.
+public sealed partial class WebGLContext
+{
+    private const uint ContextLostWebGL = 0x9242;
+
+    private readonly List<uint> _errors = [];
+
+    /// <summary>
+    /// Held while the context goes to a thread or leaves it, so that nobody takes it away in between. The
+    /// operations themselves need no lock.
+    /// </summary>
+    private readonly Lock _ownership = new();
+
+    private NativeContext _native;
+
+    /// <summary>The thread on which the context is current, or 0.</summary>
+    private int _currentThread;
+
+    private int _life = 1;
+
+    /// <summary>The size that the drawing buffer should have. It can change while the context is lost.</summary>
+    private (int Width, int Height) _canvasSize;
+
+    private bool _isLostByPage;
+    private bool _canBeRestored;
+
+    /// <summary>The operation that ran last, for <see cref="AsksDriverAlways"/>.</summary>
+    private string _lastOperation = "";
+
+    /// <summary>
+    /// Raised when the context is lost. In a browser, the page then gets the event <c>webglcontextlost</c>. If it
+    /// prevents the default, the host calls <see cref="AllowRestoring"/>.
+    /// </summary>
+    public event Action? Lost;
+
+    /// <summary>
+    /// Raised when a page wants a context back that it has given up itself, with <c>restoreContext</c>. The host
+    /// calls <see cref="TryRestore"/>, though not from here, because that is only allowed once the script is done.
+    /// </summary>
+    public event Action? RestoringRequested;
+
+    /// <summary>
+    /// <c>isContextLost</c>: whether the driver has taken the context away, or somebody has given it up. From
+    /// then on the operations do nothing and answer nothing.
+    /// </summary>
+    public bool IsContextLost { get; private set; }
+
+    /// <summary>
+    /// Whether the driver is asked after every operation if it had to refuse something. It never should. This
+    /// costs time, so only debug builds and tests do it.
+    /// </summary>
+    internal static bool AsksDriverAlways { get; set; }
+#if DEBUG
+        = true;
+#endif
+
+    /// <summary>
+    /// How often the context has been restored, plus one. Objects of an earlier life are of no use, and those
+    /// that are created while the context is lost have the life 0.
+    /// </summary>
+    internal int Life => IsContextLost ? 0 : _life;
+
+    /// <summary>A number that grows with every turn of any context. The context with the smallest one is the oldest.</summary>
+    internal long LastUse { get; private set; }
+
+    /// <summary>
+    /// <c>loseContext</c> of <c>WEBGL_lose_context</c>: gives up the context and everything in it. A page can do
+    /// this to free memory, or to see whether it gets along with a loss.
+    /// </summary>
+    public void LoseContext()
+    {
+        const string Operation = "loseContext";
+        if (IsContextLost)
+            Fail(GL_INVALID_OPERATION, Operation, "The context is lost already.");
+        else if (Begin() && HasAskedFor(WebGLExtensions.LoseContext, Operation))
+            Lose(isByPage: true, "The page has called loseContext.");
+    }
+
+    /// <summary>
+    /// <c>restoreContext</c> of <c>WEBGL_lose_context</c>. The context comes back later, when the host has called
+    /// <see cref="TryRestore"/>.
+    /// </summary>
+    public void RestoreContext()
+    {
+        const string Operation = "restoreContext";
+        if (!IsContextLost)
+            Fail(GL_INVALID_OPERATION, Operation, "The context is not lost.");
+        else if (!_isLostByPage)
+            Fail(GL_INVALID_OPERATION, Operation, "The context was not lost with loseContext.");
+        else if (!_canBeRestored)
+            Fail(GL_INVALID_OPERATION, Operation, "The page has not prevented the default of webglcontextlost.");
+        else
+        {
+            _canBeRestored = false;
+            RestoringRequested?.Invoke();
+        }
+    }
+
+    /// <summary>
+    /// To be called by the host after the page has heard of the loss and wants the context back. In a browser, it
+    /// says so by preventing the default of the event.
+    /// </summary>
+    public void AllowRestoring() => _canBeRestored = IsContextLost && !_isDisposed;
+
+    /// <summary>
+    /// Gives a lost context a new life: a new drawing buffer, and all values as at the beginning. Objects from
+    /// before stay lost. In a browser, the page then gets the event <c>webglcontextrestored</c>.
+    /// </summary>
+    /// <param name="diagnostic">Why it did not work, for a log. The host can try again later.</param>
+    public bool TryRestore(out string diagnostic)
+    {
+        ObjectDisposedException.ThrowIf(_isDisposed, this);
+        if (!IsContextLost)
+            throw new InvalidOperationException("The context is not lost.");
+        if (!_device.Driver.TryCreateContext(_device.IsRobust, out NativeContext native, out diagnostic))
+            return false;
+
+        _native = native;
+        _life++;
+        _errors.Clear();
+        IsContextLost = false;
+        _budget.Add(this);
+        if (TryInitialize(_canvasSize.Width, _canvasSize.Height, out diagnostic))
+            return true;
+
+        lock (_ownership)
+            GiveUp(isByPage: false);
+        return false;
+    }
+
+    /// <summary>Loses the context to make room for others, unless a script is using it on another thread.</summary>
+    internal bool TryLoseForOthers()
+    {
+        lock (_ownership)
+        {
+            if (_currentThread != 0 && _currentThread != Environment.CurrentManagedThreadId)
+                return false;
+            if (IsContextLost)
+                return true;
+
+            GiveUp(isByPage: false);
+        }
+
+        Say(ContextLostWebGL, "WebGL", "There are too many contexts, and this one was not used for the longest time.");
+        Lost?.Invoke();
+        return true;
+    }
+
+    // ---- threads -----------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Every operation starts here. If the answer is true, the context is current on this thread. If it is
+    /// false, the context is lost, and the operation has to do nothing.
+    /// </summary>
+    private bool Begin([CallerMemberName] string operation = "")
+    {
+        if (_currentThread != Environment.CurrentManagedThreadId && !TryMakeCurrent())
+            return false;
+        if (AsksDriverAlways)
+            AskDriver(operation);
+        return true;
+    }
+
+    private bool TryMakeCurrent()
+    {
+        if (IsContextLost)
+            return false;
+
+        string diagnostic;
+        lock (_ownership)
+        {
+            if (_currentThread != 0)
+                throw InUseElsewhere();
+            if (!WebGLTurn.IsOpen)
+                throw new InvalidOperationException("WebGL needs an open turn on this thread. Call WebGLTurn.Enter() before the script or the calls, and dispose of it afterwards.");
+            if (IsContextLost)
+                return false;
+            if (_device.Driver.TryMakeCurrent(_native, out diagnostic))
+            {
+                TookThread();
+                DeleteAbandoned();
+                return true;
+            }
+        }
+
+        Lose(isByPage: false, diagnostic);
+        return false;
+    }
+
+    private void TookThread()
+    {
+        BCurrentContext.Changed(this);
+        _currentThread = Environment.CurrentManagedThreadId;
+        LastUse = WebGLDevice.NextUse();
+    }
+
+    /// <summary>Lets go of the thread. The next operation takes one again.</summary>
+    internal void Release()
+    {
+        if (AsksDriverAlways)
+            AskDriver("");
+
+        // Now is the time to find out whether something has made the graphics card start anew.
+        bool wasReset = _device.IsRobust && _gl.GetGraphicsResetStatus() != GL_NO_ERROR;
+        lock (_ownership)
+            LetGo();
+        if (wasReset)
+            Lose(isByPage: false, "The graphics card was reset.");
+    }
+
+    private void LetGo()
+    {
+        _device.Driver.ReleaseCurrent();
+        BCurrentContext.Changed(null);
+    }
+
+    /// <summary>
+    /// Somebody else on this thread, such as a presenter, has made another context current, or this one was
+    /// released. The next operation notices.
+    /// </summary>
+    void IBCurrentContextOwner.CurrentContextLost() => _currentThread = 0;
+
+    private static InvalidOperationException InUseElsewhere() =>
+        new("A turn on another thread is using this WebGL context. That turn has to end first.");
+
+    // ---- losing ------------------------------------------------------------------------------------
+
+    private void Lose(bool isByPage, string diagnostic)
+    {
+        lock (_ownership)
+            GiveUp(isByPage);
+        Say(ContextLostWebGL, "WebGL", diagnostic);
+        Lost?.Invoke();
+    }
+
+    /// <summary>
+    /// From now on nothing works, and a script that asks for the error learns why. The driver's context goes at
+    /// once, and with it all memory.
+    /// </summary>
+    private void GiveUp(bool isByPage)
+    {
+        if (IsContextLost)
+            return;
+
+        IsContextLost = true;
+        _isLostByPage = isByPage;
+        _canBeRestored = false;
+        _errors.Clear();
+        _errors.Add(ContextLostWebGL);
+
+        // The page has to ask for extensions again, except for the one with which it can restore the context.
+        _extensions &= WebGLExtensions.LoseContext;
+        foreach (WebGLExtensions flag in _extensionObjects.Keys)
+        {
+            if (flag != WebGLExtensions.LoseContext)
+                _extensionObjects.Remove(flag);
+        }
+
+        if (_currentThread != 0)
+            LetGo();
+        _device.Driver.DestroyContext(_native);
+        _native = default;
+        _budget.Remove(this);
+        _budget.Return(_bytesInUse);
+        _bytesInUse = 0;
+        _drawingBufferCharge = 0;
+        _abandoned.Clear();
+        _ownFramebuffer = _blackTexture = _blackCubeMap = 0;
+        _unpackAlignment = 4;
+        _wasPresented = false;
+        _surface.Changed();
+    }
+
+    // ---- errors ------------------------------------------------------------------------------------
+
+    private void Fail(uint error, string operation, string reason)
+    {
+        if (!_errors.Contains(error))
+            _errors.Add(error);
+        Say(error, operation, reason);
+    }
+
+    private void Say(uint error, string operation, string reason) =>
+        ErrorRecorded?.Invoke($"{NameOf(error)}: {operation}: {reason}");
+
+    /// <summary>
+    /// Takes over the errors that the driver has. Whoever wants to know how its own commands went has to do
+    /// this first, so that an error of the page does not get lost.
+    /// </summary>
+    private void KeepDriverErrors()
+    {
+        // A driver that has lost its context may answer with an error forever.
+        for (int i = 0; i < 8 && _gl.GetError() is var error and not GL_NO_ERROR; i++)
+            Fail(error, "WebGL", DriverReport);
+    }
+
+    /// <summary>Asks whether the operation before this one has made the driver refuse something.</summary>
+    private void AskDriver(string next)
+    {
+        string last = _lastOperation;
+        _lastOperation = next;
+        uint error = _gl.GetError();
+        if (error == GL_NO_ERROR)
+            return;
+
+        // To run out of memory is no mistake.
+        Fail(error, last, DriverReport);
+        Debug.Assert(error == GL_OUT_OF_MEMORY, $"{last} made the driver refuse something: {NameOf(error)}.");
+    }
+
+    private static string NameOf(uint error) => error switch
+    {
+        GL_INVALID_ENUM => "INVALID_ENUM",
+        GL_INVALID_VALUE => "INVALID_VALUE",
+        GL_INVALID_OPERATION => "INVALID_OPERATION",
+        GL_INVALID_FRAMEBUFFER_OPERATION => "INVALID_FRAMEBUFFER_OPERATION",
+        GL_OUT_OF_MEMORY => "OUT_OF_MEMORY",
+        ContextLostWebGL => "CONTEXT_LOST_WEBGL",
+        _ => $"0x{error:X}",
+    };
+}

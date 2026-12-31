@@ -49,10 +49,11 @@ internal static class InterfaceTests
         Check.That(JsonNode.DeepEquals(Sorted(expected), Sorted(own["constants"]!.AsObject())), "the same constants");
         Check.Equal(297, own["constants"]!.AsObject().Count, "constants");
 
-        JsonObject methods = own["methods"]!.AsObject();
-        Check.Equal(25, methods.Count, "methods");
-        foreach ((string name, JsonNode? length) in methods)
-            Check.That(JsonNode.DeepEquals(length, chromium["methods"]![name]), $"the length of {name} from Chromium");
+        // It also has a method that is still a proposal.
+        JsonObject methods = chromium["methods"]!.AsObject();
+        Check.That(methods.Remove("texElementSubImage2D"), "texElementSubImage2D in Chromium");
+        Check.Equal(Sorted(methods).ToJsonString(), Sorted(own["methods"]!.AsObject()).ToJsonString(), "methods and their lengths");
+        Check.Equal(137, methods.Count, "methods");
 
         static JsonObject Sorted(JsonObject from) => new(from.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => KeyValuePair.Create(pair.Key, pair.Value?.DeepClone())));
     }

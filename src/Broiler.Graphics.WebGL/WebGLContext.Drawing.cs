@@ -1,79 +1,228 @@
 using System;
-using System.Buffers;
 using System.Numerics;
 using static Broiler.Native.OpenGLES.GlesConstants;
 
 namespace Broiler.Graphics.WebGL;
 
-// Drawing, and reading what was drawn.
+// Clearing and drawing.
 public sealed partial class WebGLContext
 {
-    private const int BytesPerPixel = 4;
+    /// <summary>One black texel for each target, for shaders that read from a texture that is not complete.</summary>
+    private uint _blackTexture;
 
-    /// <summary><c>viewport</c></summary>
-    public void Viewport(int x, int y, int width, int height)
-    {
-        if (!Begin())
-            return;
-        if (width < 0 || height < 0)
-            Fail(GL_INVALID_VALUE, "viewport", "The width or the height is negative.");
-        else
-            _gl.Viewport(x, y, width, height);
-    }
-
-    /// <summary><c>clearColor</c>. A value that is no number counts as 0.</summary>
-    public void ClearColor(float red, float green, float blue, float alpha)
-    {
-        if (Begin())
-            _gl.ClearColor(OrZero(red), OrZero(green), OrZero(blue), OrZero(alpha));
-
-        static float OrZero(float value) => float.IsNaN(value) ? 0 : value;
-    }
+    private uint _blackCubeMap;
 
     /// <summary><c>clear</c></summary>
     public void Clear(uint mask)
     {
+        const string Operation = "clear";
         if (!Begin())
             return;
         if ((mask & ~(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT)) != 0)
-            Fail(GL_INVALID_VALUE, "clear", "The mask has a bit that is none of COLOR_BUFFER_BIT, DEPTH_BUFFER_BIT and STENCIL_BUFFER_BIT.");
-        else
-            _gl.Clear(mask);
+        {
+            Fail(GL_INVALID_VALUE, Operation, "The mask has a bit that is none of COLOR_BUFFER_BIT, DEPTH_BUFFER_BIT and STENCIL_BUFFER_BIT.");
+            return;
+        }
+
+        if (!HasCompleteFramebuffer(Operation))
+            return;
+
+        _gl.Clear(mask);
+        PictureChanged();
     }
 
     /// <summary><c>drawArrays</c></summary>
-    public void DrawArrays(uint mode, int first, int count)
+    public void DrawArrays(uint mode, int first, int count) => DrawArrays(mode, first, count, instances: null, "drawArrays");
+
+    /// <summary><c>drawElements</c>: vertices in the order that the element buffer gives.</summary>
+    public void DrawElements(uint mode, int count, uint type, long offset) => DrawElements(mode, count, type, offset, instances: null, "drawElements");
+
+    /// <summary><c>drawArraysInstancedANGLE</c> of <c>ANGLE_instanced_arrays</c></summary>
+    public void DrawArraysInstanced(uint mode, int first, int count, int instances)
     {
-        if (!Begin() || !CanDraw("drawArrays"))
-            return;
-        if (first < 0 || count < 0)
-            Fail(GL_INVALID_VALUE, "drawArrays", "The first vertex or the number of vertices is negative.");
-        else if (mode > GL_TRIANGLE_FAN)
-            Fail(GL_INVALID_ENUM, "drawArrays", "There is no such mode.");
-        else if (count > 0 && HasVertices((long)first + count - 1, "drawArrays"))
-            Draw(mode, first, count);
+        const string Operation = "drawArraysInstancedANGLE";
+        if (Begin() && HasAskedFor(WebGLExtensions.InstancedArrays, Operation))
+            DrawArrays(mode, first, count, instances, Operation);
     }
 
-    private void Draw(uint mode, int first, int count)
+    /// <summary><c>drawElementsInstancedANGLE</c> of <c>ANGLE_instanced_arrays</c></summary>
+    public void DrawElementsInstanced(uint mode, int count, uint type, long offset, int instances)
     {
-        // A shader that sets no colour leaves the pixels alone (6.38). Drivers may write anything then.
-        bool writesColor = _program!.Linked!.WritesColor;
-        if (!writesColor)
-            _gl.ColorMask(false, false, false, false);
-        _gl.DrawArrays(mode, first, count);
-        if (!writesColor)
-            _gl.ColorMask(true, true, true, true);
+        const string Operation = "drawElementsInstancedANGLE";
+        if (Begin() && HasAskedFor(WebGLExtensions.InstancedArrays, Operation))
+            DrawElements(mode, count, type, offset, instances, Operation);
+    }
+
+    /// <param name="instances">How often everything is drawn, or null for an operation that does not say.</param>
+    private void DrawArrays(uint mode, int first, int count, int? instances, string operation)
+    {
+        if (!Begin() || !HasProgram(operation, out LinkedProgram? program))
+            return;
+        if (first < 0 || count < 0 || instances < 0)
+        {
+            Fail(GL_INVALID_VALUE, operation, "The first vertex or a number is negative.");
+            return;
+        }
+
+        if (instances == 0 || !CanDraw(program, mode, instances, operation) || count == 0 || !HasVertices(program, (long)first + count - 1, instances ?? 1, operation))
+            return;
+
+        Prepare(program, isBefore: true);
+        if (instances is { } number)
+            _gl.DrawArraysInstanced(mode, first, count, number);
+        else
+            _gl.DrawArrays(mode, first, count);
+        Prepare(program, isBefore: false);
+        PictureChanged();
+    }
+
+    private void DrawElements(uint mode, int count, uint type, long offset, int? instances, string operation)
+    {
+        if (!Begin())
+            return;
+        if (type == GL_UNSIGNED_INT && !Has(WebGLExtensions.ElementIndexUint))
+        {
+            Fail(GL_INVALID_ENUM, operation, "UNSIGNED_INT needs the extension OES_element_index_uint.");
+            return;
+        }
+
+        if (offset is < 0 or > int.MaxValue)
+        {
+            Fail(offset < 0 ? GL_INVALID_VALUE : GL_INVALID_OPERATION, operation, "The offset is negative, or no buffer is that long.");
+            return;
+        }
+
+        if (!HasProgram(operation, out LinkedProgram? program))
+            return;
+        if (count < 0 || instances < 0)
+        {
+            Fail(GL_INVALID_VALUE, operation, "A number is negative.");
+            return;
+        }
+
+        int size = type switch
+        {
+            GL_UNSIGNED_BYTE => 1,
+            GL_UNSIGNED_SHORT => 2,
+            GL_UNSIGNED_INT => 4,
+            _ => 0,
+        };
+        WebGLBuffer? indices = _state.VertexArray.Indices;
+        if (size == 0)
+            Fail(GL_INVALID_ENUM, operation, "The type is neither UNSIGNED_BYTE nor UNSIGNED_SHORT.");
+        else if (offset % size != 0)
+            Fail(GL_INVALID_OPERATION, operation, "The offset is no multiple of the size of the type.");
+        else if (indices is null)
+            Fail(GL_INVALID_OPERATION, operation, "No buffer is bound to ELEMENT_ARRAY_BUFFER.");
+        else if (!CanDraw(program, mode, instances, operation) || count == 0 || instances == 0)
+            return;
+        else if (offset > indices.ByteLength - ((long)count * size))
+            Fail(GL_INVALID_OPERATION, operation, "The element buffer does not have that many indices (6.7).");
+        else if (indices.Indices is null || HasVertices(program, indices.Indices.GreatestIn(type, offset, count), instances ?? 1, operation))
+        {
+            // A driver that keeps to its buffers makes something up for a vertex that is not there.
+            Prepare(program, isBefore: true);
+            if (instances is { } number)
+                _gl.DrawElementsInstanced(mode, count, type, (nint)offset, number);
+            else
+                _gl.DrawElements(mode, count, type, (nint)offset);
+            Prepare(program, isBefore: false);
+            PictureChanged();
+        }
     }
 
     /// <summary>Whether there is a program, and a buffer for each attribute that is enabled.</summary>
-    private bool CanDraw(string operation)
+    private bool HasProgram(string operation, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out LinkedProgram? program)
     {
-        if (_program?.Linked is null)
+        program = _state.Program?.Linked;
+        if (program is null)
             Fail(GL_INVALID_OPERATION, operation, "No linked program is in use.");
-        else if ((_enabledAttributes & ~_suppliedAttributes) != 0)
+        else if (!HasNoConflict(operation))
+            return false;
+        else if ((_state.VertexArray.Enabled & ~_state.VertexArray.Supplied) != 0)
             Fail(GL_INVALID_OPERATION, operation, "A vertex attribute is enabled but has no buffer.");
         else
             return true;
+        return false;
+    }
+
+    /// <summary>What has to be right for everything that draws, no matter how much.</summary>
+    private bool CanDraw(LinkedProgram program, uint mode, int? instances, string operation)
+    {
+        if (!HasCompleteFramebuffer(operation))
+            return false;
+        if (_state.Has(Capability.StencilTest) && HasStencil && !IsStencilAlike())
+            Fail(GL_INVALID_OPERATION, operation, "The front and the back need the same reference value and masks for the stencil test (6.14).");
+        else if (program.HasSamplerConflict())
+            Fail(GL_INVALID_OPERATION, operation, "Samplers of different types read from the same texture unit.");
+        else if (DrawsIntoOwnTexture(program))
+            Fail(GL_INVALID_OPERATION, operation, "The program reads from a texture that it draws into (6.27).");
+        else if (!HasColors(program))
+            Fail(GL_INVALID_OPERATION, operation, "The fragment shader does not have a colour for each of the draw buffers.");
+        else if (mode > GL_TRIANGLE_FAN)
+            Fail(GL_INVALID_ENUM, operation, "There is no such mode.");
+        else if (instances is not null && !HasVertexForEach(program))
+            Fail(GL_INVALID_OPERATION, operation, "The program has no vertex attribute that changes with the vertex and not with the instance.");
+        else
+            return true;
+        return false;
+    }
+
+    private bool HasStencil => _state.Framebuffer is { } framebuffer ? !framebuffer.Stencil.IsEmpty || !framebuffer.DepthStencil.IsEmpty : _drawingBuffer.Bits.Stencil > 0;
+
+    /// <summary>Some interfaces below OpenGL have only one of each. The buffer has 8 bits, and the rest does not count.</summary>
+    private bool IsStencilAlike()
+    {
+        const uint Bits = 0xFF;
+        StencilFace front = _state.Front;
+        StencilFace back = _state.Back;
+        return front.Reference == back.Reference && ((front.ValueMask ^ back.ValueMask) & Bits) == 0 &&
+            ((front.WriteMask ^ back.WriteMask) & Bits) == 0;
+    }
+
+    private bool DrawsIntoOwnTexture(LinkedProgram program)
+    {
+        if (_state.Framebuffer is not { } framebuffer)
+            return false;
+
+        foreach (LinkedUniform sampler in program.Samplers)
+        {
+            foreach (int unit in sampler.Integers)
+            {
+                if (TextureAt(sampler, unit) is { } texture && framebuffer.Uses(texture) && texture.IsComplete(_extensions))
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether the shader sets the colour of each buffer that it draws into. If it sets none at all, nothing
+    /// happens to them.
+    /// </summary>
+    private bool HasColors(LinkedProgram program)
+    {
+        if (_state.Framebuffer is not { } framebuffer || program.ColorOutputs == 0 || !_state.ColorMask.AsSpan().Contains(true))
+            return true;
+
+        for (int i = program.ColorOutputs; i < framebuffer.DrawBuffers.Length; i++)
+        {
+            if (framebuffer.DrawBuffers[i] != GL_NONE && !framebuffer.Colors[i].IsEmpty)
+                return false;
+        }
+
+        return true;
+    }
+
+    private bool HasVertexForEach(LinkedProgram program)
+    {
+        for (uint left = program.AttributeMask; left != 0; left &= left - 1)
+        {
+            if (_state.VertexArray.Attributes[BitOperations.TrailingZeroCount(left)].Divisor == 0)
+                return true;
+        }
+
         return false;
     }
 
@@ -81,14 +230,14 @@ public sealed partial class WebGLContext
     /// Whether every buffer that the program reads has values up to this vertex. WebGL would also allow the
     /// driver to make something up (6.6). Not every driver keeps to its buffers, though.
     /// </summary>
-    private bool HasVertices(long last, string operation)
+    private bool HasVertices(LinkedProgram program, long last, int instances, string operation)
     {
         // Drivers count in 32 bits.
         bool hasAll = last <= int.MaxValue;
-        for (uint left = _program!.Linked!.AttributeMask & _enabledAttributes; hasAll && left != 0; left &= left - 1)
+        for (uint left = program.AttributeMask & _state.VertexArray.Enabled; hasAll && left != 0; left &= left - 1)
         {
-            VertexAttribute attribute = _attributes[BitOperations.TrailingZeroCount(left)];
-            hasAll = attribute.Offset + (last * attribute.Stride) + attribute.ByteLength <= attribute.Buffer!.ByteLength;
+            ref readonly VertexAttribute attribute = ref _state.VertexArray.Attributes[BitOperations.TrailingZeroCount(left)];
+            hasAll = attribute.EndOf(attribute.Divisor == 0 ? last : (instances - 1) / attribute.Divisor) <= attribute.Buffer!.ByteLength;
         }
 
         if (!hasAll)
@@ -96,140 +245,68 @@ public sealed partial class WebGLContext
         return hasAll;
     }
 
-    /// <summary>
-    /// <c>readPixels</c> into memory of the script. Null is an error. Pixels that lie outside of the drawing
-    /// buffer are left out, and the memory keeps there what it has.
-    /// </summary>
-    public void ReadPixels(int x, int y, int width, int height, uint format, uint type, IWebGLClientMemory? pixels)
+    /// <summary>Changes for the time of a draw what the driver would do differently, and changes it back.</summary>
+    private void Prepare(LinkedProgram program, bool isBefore)
     {
-        if (!Begin())
-            return;
-        if (pixels is null)
+        // A shader that sets no colour leaves the pixels alone (6.38). Drivers may write anything then.
+        if (program.ColorOutputs == 0)
         {
-            Fail(GL_INVALID_VALUE, "readPixels", "There is nothing to read into.");
-            return;
+            bool[] mask = _state.ColorMask;
+            _gl.ColorMask(!isBefore && mask[0], !isBefore && mask[1], !isBefore && mask[2], !isBefore && mask[3]);
         }
 
-        if (!CanRead(x, y, width, height, format, type, pixels.ElementType, pixels.ByteLength, out int byteLength) || byteLength == 0)
-            return;
+        // A texture that is not complete is black, and so is none. Drivers have other ideas of that.
+        bool isChanged = false;
+        foreach (LinkedUniform sampler in program.Samplers)
+        {
+            foreach (int unit in sampler.Integers)
+            {
+                WebGLTexture? texture = TextureAt(sampler, unit);
+                if (texture is not null && texture.IsComplete(_extensions))
+                    continue;
 
-        byte[] block = ArrayPool<byte>.Shared.Rent(byteLength);
-        try
-        {
-            // The block still holds what somebody else in the application had in it. If the driver leaves
-            // anything out, the script must not get to see that.
-            Span<byte> all = block.AsSpan(0, byteLength);
-            if (IsInside(x, y, width, height))
-                all.Clear();
-            else
-                pixels.CopyTo(0, all);
-            ReadDrawingBuffer(x, y, width, height, all);
-            pixels.CopyFrom(0, all);
+                isChanged = true;
+                _gl.ActiveTexture(GL_TEXTURE0 + (uint)unit);
+                if (sampler.Info.Type == GL_SAMPLER_CUBE)
+                    _gl.BindTexture(GL_TEXTURE_CUBE_MAP, isBefore ? GetBlack(ref _blackCubeMap, GL_TEXTURE_CUBE_MAP) : texture?.Name ?? 0);
+                else
+                    _gl.BindTexture(GL_TEXTURE_2D, isBefore ? GetBlack(ref _blackTexture, GL_TEXTURE_2D) : texture?.Name ?? 0);
+            }
         }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(block);
-        }
+
+        if (isChanged)
+            _gl.ActiveTexture(GL_TEXTURE0 + (uint)_state.ActiveTexture);
     }
 
-    /// <summary>
-    /// <c>readPixels</c> into bytes. Pixels that lie outside of the drawing buffer are left out, and the span
-    /// keeps there what it has.
-    /// </summary>
-    public void ReadPixels(int x, int y, int width, int height, uint format, uint type, Span<byte> pixels)
-    {
-        if (Begin() && CanRead(x, y, width, height, format, type, WebGLElementType.Uint8, pixels.Length, out int byteLength))
-            ReadDrawingBuffer(x, y, width, height, pixels[..byteLength]);
-    }
+    private WebGLTexture? TextureAt(LinkedUniform sampler, int unit) =>
+        sampler.Info.Type == GL_SAMPLER_CUBE ? _state.TextureUnits[unit].CubeMap : _state.TextureUnits[unit].Texture2D;
 
-    private bool CanRead(int x, int y, int width, int height, uint format, uint type, WebGLElementType elementType, long available, out int byteLength)
+    /// <summary>A texture with one black texel. It may be bound to the active unit afterwards.</summary>
+    private uint GetBlack(ref uint name, uint target)
     {
-        const string Operation = "readPixels";
-        byteLength = 0;
-        int channels = format switch
-        {
-            GL_ALPHA => 1,
-            GL_RGB => 3,
-            GL_RGBA => 4,
-            _ => 0,
-        };
+        if (name != 0)
+            return name;
 
-        // The other types put a whole pixel into two bytes. Rows of these and of RGB can have a gap between
-        // them. That does not matter here, because only RGBA gets through.
-        bool isBytes = type == GL_UNSIGNED_BYTE;
-        bool isShorts = type is GL_UNSIGNED_SHORT_5_6_5 or GL_UNSIGNED_SHORT_4_4_4_4 or GL_UNSIGNED_SHORT_5_5_5_1;
-        int pixelSize = isBytes ? channels : 2;
-        long area = (long)width * height;
-        if (channels == 0)
-            Fail(GL_INVALID_ENUM, Operation, "The format is none of ALPHA, RGB and RGBA.");
-        else if (!isBytes && !isShorts)
-            Fail(GL_INVALID_ENUM, Operation, "There is no such type.");
-        else if (isBytes ? elementType is not (WebGLElementType.Uint8 or WebGLElementType.Uint8Clamped) : elementType != WebGLElementType.Uint16)
-            Fail(GL_INVALID_OPERATION, Operation, "The type does not go with this kind of array.");
-        else if (width < 0 || height < 0)
-            Fail(GL_INVALID_VALUE, Operation, "The width or the height is negative.");
-        else if (area > uint.MaxValue / pixelSize)
-            Fail(GL_INVALID_VALUE, Operation, "The area is too large.");
-        else if (area * pixelSize > available)
-            Fail(GL_INVALID_OPERATION, Operation, "The array is too small.");
-        else if (format != GL_RGBA || !isBytes)
-            Fail(GL_INVALID_OPERATION, Operation, "The drawing buffer can only be read as RGBA with UNSIGNED_BYTE.");
-        else if ((long)x + width > int.MaxValue || (long)y + height > int.MaxValue)
-            Fail(GL_INVALID_OPERATION, Operation, "The area ends beyond the greatest number.");
-        else if (area * pixelSize > Array.MaxLength)
-            Fail(GL_OUT_OF_MEMORY, Operation, "The area is too large.");
-        else
+        Span<uint> created = [0];
+        _gl.GenTextures(created);
+        name = created[0];
+        _gl.BindTexture(target, name);
+        ReadOnlySpan<byte> black = [0, 0, 0, byte.MaxValue];
+        if (target == GL_TEXTURE_2D)
         {
-            byteLength = (int)(area * pixelSize);
-            return true;
+            _gl.TexImage2D(target, 0, (int)GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, black);
+            return name;
         }
 
-        return false;
+        for (uint side = 0; side < 6; side++)
+            _gl.TexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + side, 0, (int)GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, black);
+        return name;
     }
 
-    private bool IsInside(int x, int y, int width, int height) =>
-        x >= 0 && y >= 0 && x + width <= _drawingBuffer.Width && y + height <= _drawingBuffer.Height;
-
-    /// <summary>
-    /// Reads pixels, the bottom row first. Those outside of the drawing buffer are left out. Drivers do not
-    /// promise that.
-    /// </summary>
-    private void ReadDrawingBuffer(int x, int y, int width, int height, Span<byte> pixels)
+    /// <summary>To be called after something was drawn. If the page sees it, there is a new picture to show.</summary>
+    private void PictureChanged()
     {
-        int left = Math.Max(x, 0);
-        int bottom = Math.Max(y, 0);
-        int right = (int)Math.Min((long)x + width, _drawingBuffer.Width);
-        int top = (int)Math.Min((long)y + height, _drawingBuffer.Height);
-        if (left >= right || bottom >= top)
-            return;
-
-        // Not every driver learns how long the span is. If the callers got this wrong, it would write into
-        // memory that belongs to somebody else.
-        long start = (((bottom - (long)y) * width) + left - x) * BytesPerPixel;
-        long end = (((top - 1 - (long)y) * width) + right - x) * BytesPerPixel;
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(end, pixels.Length, nameof(pixels));
-
-        // Reading has to wait for the drawing by itself. Still, the Linux presenter has caught Mesa's
-        // software driver answering with an older picture. To wait here costs nothing.
-        _gl.Finish();
-        _gl.PixelStorei(GL_PACK_ROW_LENGTH, width);
-        _gl.ReadPixels(left, bottom, right - left, top - bottom, GL_RGBA, GL_UNSIGNED_BYTE, pixels[(int)start..(int)end]);
-        _gl.PixelStorei(GL_PACK_ROW_LENGTH, 0);
-    }
-
-    /// <summary>
-    /// Turns premultiplied colours into straight ones. A colour that is brighter than its alpha allows
-    /// becomes the brightest one.
-    /// </summary>
-    private static void DivideByAlpha(Span<byte> rgba)
-    {
-        for (int i = 0; i < rgba.Length; i += BytesPerPixel)
-        {
-            int alpha = rgba[i + 3];
-            if (alpha == byte.MaxValue)
-                continue;
-            for (int channel = i; channel < i + 3; channel++)
-                rgba[channel] = alpha == 0 ? (byte)0 : (byte)Math.Min(((rgba[channel] * byte.MaxValue) + (alpha / 2)) / alpha, byte.MaxValue);
-        }
+        if (_state.Framebuffer is null)
+            _surface.Changed();
     }
 }

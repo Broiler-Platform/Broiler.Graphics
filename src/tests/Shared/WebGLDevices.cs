@@ -51,9 +51,12 @@ internal static class WebGLDevices
         return device;
     }
 
-    /// <summary>Creates a context, and fails the test if that does not work.</summary>
+    /// <summary>
+    /// Creates a context, and fails the test if that does not work. Edges are not smooth unless a test asks for
+    /// it, so that the pixels are the same everywhere.
+    /// </summary>
     public static WebGLContext CreateContext(this WebGLDevice device, int width = 8, int height = 8, WebGLContextAttributes? attributes = null) =>
-        device.TryCreateContext(attributes ?? new WebGLContextAttributes(), width, height, out WebGLContext? context, out string diagnostic)
+        device.TryCreateContext(attributes ?? new WebGLContextAttributes { Antialias = false }, width, height, out WebGLContext? context, out string diagnostic)
             ? context
             : throw new InvalidOperationException(diagnostic);
 }

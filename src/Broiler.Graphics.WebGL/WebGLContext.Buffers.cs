@@ -5,7 +5,7 @@ using static Broiler.Native.OpenGLES.GlesConstants;
 
 namespace Broiler.Graphics.WebGL;
 
-// Buffers, and the vertices in them.
+// Buffers for vertices and indices.
 public sealed partial class WebGLContext
 {
     /// <summary>More than this is copied in several steps, so that a block of managed memory can hold it.</summary>
@@ -18,75 +18,46 @@ public sealed partial class WebGLContext
 
     private static readonly byte[] s_zeros = new byte[1 << 20];
 
-    private readonly VertexAttribute[] _attributes;
-    private WebGLBuffer? _arrayBuffer;
-    private WebGLBuffer? _elementArrayBuffer;
-
-    /// <summary>The attributes that are enabled, one bit for each number.</summary>
-    private uint _enabledAttributes;
-
-    /// <summary>The attributes that have a buffer, one bit for each number.</summary>
-    private uint _suppliedAttributes;
-
-    /// <summary>Where an attribute finds its values.</summary>
-    /// <param name="Buffer">The buffer that was bound when the page called <c>vertexAttribPointer</c>.</param>
-    /// <param name="Offset">Where the value for the first vertex starts.</param>
-    /// <param name="Stride">How far it is from one vertex to the next.</param>
-    /// <param name="ByteLength">How long one value is.</param>
-    private readonly record struct VertexAttribute(WebGLBuffer? Buffer, long Offset, int Stride, int ByteLength);
-
-    /// <summary><c>createBuffer</c></summary>
-    public WebGLBuffer CreateBuffer()
-    {
-        Span<uint> name = [0];
-        if (Begin())
-            _gl.GenBuffers(name);
-        return new WebGLBuffer(this, name[0]);
-    }
-
     /// <summary><c>bindBuffer</c>. Null means none.</summary>
     public void BindBuffer(uint target, WebGLBuffer? buffer)
     {
-        if (!Begin() || (buffer is not null && !Owns(buffer, "bindBuffer")))
+        const string Operation = "bindBuffer";
+        if (!Begin() || !CanBind(buffer, Operation))
             return;
         if (target is not (GL_ARRAY_BUFFER or GL_ELEMENT_ARRAY_BUFFER))
         {
-            Fail(GL_INVALID_ENUM, "bindBuffer", "The target is neither ARRAY_BUFFER nor ELEMENT_ARRAY_BUFFER.");
+            Fail(GL_INVALID_ENUM, Operation, "The target is neither ARRAY_BUFFER nor ELEMENT_ARRAY_BUFFER.");
             return;
         }
 
         if (buffer is not null)
         {
-            if (buffer.Target != 0 && buffer.Target != target)
+            if (buffer.WasBound && buffer.Target != target)
             {
-                Fail(GL_INVALID_OPERATION, "bindBuffer", "A buffer for vertices cannot hold indices, and the other way round.");
+                Fail(GL_INVALID_OPERATION, Operation, "A buffer for vertices cannot hold indices, and the other way round.");
                 return;
             }
 
+            buffer.WasBound = true;
             buffer.Target = target;
         }
 
         if (target == GL_ARRAY_BUFFER)
-            _arrayBuffer = buffer;
+            _state.ArrayBuffer = buffer;
         else
-            _elementArrayBuffer = buffer;
+            _state.VertexArray.Indices = buffer;
         _gl.BindBuffer(target, buffer?.Name ?? 0);
     }
 
     /// <summary><c>bufferData</c> with a size. All bytes are zero.</summary>
     public void BufferData(uint target, long size, uint usage)
     {
-        if (!Begin() || !TryGetBuffer(target, usage, out WebGLBuffer? buffer))
+        const string Operation = "bufferData";
+        if (!Begin() || !TryGetBuffer(target, Operation, out WebGLBuffer? buffer) || !IsUsage(usage, Operation))
             return;
         if (size < 0)
         {
-            Fail(GL_INVALID_VALUE, "bufferData", "The size is negative.");
-            return;
-        }
-
-        if (size <= s_zeros.Length)
-        {
-            Store(target, buffer, s_zeros.AsSpan(0, (int)size), usage);
+            Fail(GL_INVALID_VALUE, Operation, "The size is negative.");
             return;
         }
 
@@ -97,49 +68,47 @@ public sealed partial class WebGLContext
         buffer.ByteLength = size;
     }
 
-    /// <summary><c>bufferData</c> with bytes</summary>
+    /// <summary><c>bufferData</c> with bytes.</summary>
     public void BufferData(uint target, ReadOnlySpan<byte> data, uint usage)
     {
-        if (Begin() && TryGetBuffer(target, usage, out WebGLBuffer? buffer))
+        const string Operation = "bufferData";
+        if (Begin() && TryGetBuffer(target, Operation, out WebGLBuffer? buffer) && IsUsage(usage, Operation))
             Store(target, buffer, data, usage);
     }
 
     /// <summary><c>bufferData</c> with memory of the script. Null is an error.</summary>
     public void BufferData(uint target, IWebGLClientMemory? data, uint usage)
     {
+        const string Operation = "bufferData";
         if (!Begin())
             return;
         if (data is null)
         {
-            Fail(GL_INVALID_VALUE, "bufferData", "There is no data.");
+            Fail(GL_INVALID_VALUE, Operation, "There is no data.");
             return;
         }
 
-        if (!TryGetBuffer(target, usage, out WebGLBuffer? buffer))
+        if (!TryGetBuffer(target, Operation, out WebGLBuffer? buffer) || !IsUsage(usage, Operation))
             return;
 
         long size = data.ByteLength;
-        byte[] block = ArrayPool<byte>.Shared.Rent((int)Math.Min(size, LongestCopy));
+        if (size > LongestCopy)
+        {
+            if (Reserve(target, buffer, size, usage))
+            {
+                CopyToBuffer(target, buffer, 0, data);
+                buffer.ByteLength = size;
+            }
+
+            return;
+        }
+
+        byte[] block = ArrayPool<byte>.Shared.Rent((int)size);
         try
         {
-            if (size <= LongestCopy)
-            {
-                Span<byte> all = block.AsSpan(0, (int)size);
-                data.CopyTo(0, all);
-                Store(target, buffer, all, usage);
-                return;
-            }
-
-            if (!Reserve(target, buffer, size, usage))
-                return;
-            for (long done = 0; done < size; done += LongestCopy)
-            {
-                Span<byte> part = block.AsSpan(0, (int)Math.Min(LongestCopy, size - done));
-                data.CopyTo(done, part);
-                _gl.BufferSubData(target, (nint)done, part);
-            }
-
-            buffer.ByteLength = size;
+            Span<byte> all = block.AsSpan(0, (int)size);
+            data.CopyTo(0, all);
+            Store(target, buffer, all, usage);
         }
         finally
         {
@@ -147,20 +116,78 @@ public sealed partial class WebGLContext
         }
     }
 
-    private bool TryGetBuffer(uint target, uint usage, [NotNullWhen(true)] out WebGLBuffer? buffer)
+    /// <summary><c>bufferSubData</c> with bytes.</summary>
+    public void BufferSubData(uint target, long offset, ReadOnlySpan<byte> data)
+    {
+        if (!Begin() || !CanWrite(target, offset, data.Length, out WebGLBuffer? buffer))
+            return;
+
+        _gl.BufferSubData(target, (nint)offset, data);
+        buffer.Indices?.Write(offset, data);
+    }
+
+    /// <summary><c>bufferSubData</c> with memory of the script.</summary>
+    public void BufferSubData(uint target, long offset, IWebGLClientMemory data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        if (Begin() && CanWrite(target, offset, data.ByteLength, out WebGLBuffer? buffer))
+            CopyToBuffer(target, buffer, offset, data);
+    }
+
+    /// <summary><c>getBufferParameter</c>: <c>BUFFER_SIZE</c> or <c>BUFFER_USAGE</c>.</summary>
+    public WebGLValue GetBufferParameter(uint target, uint name)
+    {
+        const string Operation = "getBufferParameter";
+        if (!Begin())
+            return WebGLValue.Null;
+        if (name is not (GL_BUFFER_SIZE or GL_BUFFER_USAGE))
+        {
+            Fail(GL_INVALID_ENUM, Operation, "Buffers have no such parameter.");
+            return WebGLValue.Null;
+        }
+
+        if (!TryGetBuffer(target, Operation, out WebGLBuffer? buffer))
+            return WebGLValue.Null;
+        return WebGLValue.From(name == GL_BUFFER_SIZE ? buffer.ByteLength : buffer.Usage);
+    }
+
+    private bool TryGetBuffer(uint target, string operation, [NotNullWhen(true)] out WebGLBuffer? buffer)
     {
         buffer = target switch
         {
-            GL_ARRAY_BUFFER => _arrayBuffer,
-            GL_ELEMENT_ARRAY_BUFFER => _elementArrayBuffer,
+            GL_ARRAY_BUFFER => _state.ArrayBuffer,
+            GL_ELEMENT_ARRAY_BUFFER => _state.VertexArray.Indices,
             _ => null,
         };
         if (target is not (GL_ARRAY_BUFFER or GL_ELEMENT_ARRAY_BUFFER))
-            Fail(GL_INVALID_ENUM, "bufferData", "The target is neither ARRAY_BUFFER nor ELEMENT_ARRAY_BUFFER.");
+            Fail(GL_INVALID_ENUM, operation, "The target is neither ARRAY_BUFFER nor ELEMENT_ARRAY_BUFFER.");
         else if (buffer is null)
-            Fail(GL_INVALID_OPERATION, "bufferData", "No buffer is bound to the target.");
-        else if (usage is not (GL_STREAM_DRAW or GL_STATIC_DRAW or GL_DYNAMIC_DRAW))
-            Fail(GL_INVALID_ENUM, "bufferData", "The usage is none of STREAM_DRAW, STATIC_DRAW and DYNAMIC_DRAW.");
+            Fail(GL_INVALID_OPERATION, operation, "No buffer is bound to the target.");
+        else
+            return true;
+        return false;
+    }
+
+    private bool IsUsage(uint usage, string operation)
+    {
+        if (usage is GL_STREAM_DRAW or GL_STATIC_DRAW or GL_DYNAMIC_DRAW)
+            return true;
+
+        Fail(GL_INVALID_ENUM, operation, "The usage is none of STREAM_DRAW, STATIC_DRAW and DYNAMIC_DRAW.");
+        return false;
+    }
+
+    private bool CanWrite(uint target, long offset, long size, [NotNullWhen(true)] out WebGLBuffer? buffer)
+    {
+        const string Operation = "bufferSubData";
+        if (!TryGetBuffer(target, Operation, out buffer))
+            return false;
+        if (offset < 0)
+            Fail(GL_INVALID_VALUE, Operation, "The offset is negative.");
+        else if (offset > int.MaxValue)
+            Fail(GL_INVALID_OPERATION, Operation, "No buffer is large enough for the offset.");
+        else if (offset > buffer.ByteLength - size)
+            Fail(GL_INVALID_VALUE, Operation, "The data ends beyond the end of the buffer.");
         else
             return true;
         return false;
@@ -171,7 +198,11 @@ public sealed partial class WebGLContext
     {
         KeepDriverErrors();
         _gl.BufferData(target, data, usage);
-        buffer.ByteLength = HasMemory() ? data.Length : 0;
+        bool hasMemory = HasMemory("bufferData");
+        buffer.ByteLength = hasMemory ? data.Length : 0;
+        if (hasMemory)
+            Describe(target, buffer, data.Length, usage);
+        buffer.Indices?.Write(0, data);
     }
 
     /// <summary>
@@ -180,84 +211,63 @@ public sealed partial class WebGLContext
     /// </summary>
     private bool Reserve(uint target, WebGLBuffer buffer, long size, uint usage)
     {
+        const string Operation = "bufferData";
         if (size > LargestBuffer)
         {
-            Fail(GL_OUT_OF_MEMORY, "bufferData", "No buffer can be that large.");
+            Fail(GL_OUT_OF_MEMORY, Operation, "No buffer can be that large.");
             return false;
         }
 
         KeepDriverErrors();
         buffer.ByteLength = 0;
         _gl.BufferData(target, (nint)size, usage);
-        return HasMemory();
+        if (!HasMemory(Operation))
+            return false;
+
+        Describe(target, buffer, size, usage);
+        return true;
     }
 
-    /// <summary>Whether the driver has found memory for the last <c>glBufferData</c>.</summary>
-    private bool HasMemory()
+    private void Describe(uint target, WebGLBuffer buffer, long size, uint usage)
+    {
+        buffer.Usage = usage;
+        if (_device.IsRobust || target != GL_ELEMENT_ARRAY_BUFFER)
+            return;
+
+        buffer.Indices ??= new IndexData();
+        buffer.Indices.Reset(size);
+    }
+
+    private void CopyToBuffer(uint target, WebGLBuffer buffer, long offset, IWebGLClientMemory data)
+    {
+        long size = data.ByteLength;
+        byte[] block = ArrayPool<byte>.Shared.Rent((int)Math.Min(size, LongestCopy));
+        try
+        {
+            for (long done = 0; done < size; done += LongestCopy)
+            {
+                Span<byte> part = block.AsSpan(0, (int)Math.Min(LongestCopy, size - done));
+                data.CopyTo(done, part);
+                _gl.BufferSubData(target, (nint)(offset + done), part);
+                buffer.Indices?.Write(offset + done, part);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(block);
+        }
+    }
+
+    /// <summary>
+    /// Whether the driver has found memory for what it was asked for last. The caller has taken over all
+    /// errors from before.
+    /// </summary>
+    private bool HasMemory(string operation)
     {
         if (_gl.GetError() == GL_NO_ERROR)
             return true;
 
-        Fail(GL_OUT_OF_MEMORY, "bufferData", "The graphics driver has no memory left.");
-        return false;
-    }
-
-    /// <summary><c>enableVertexAttribArray</c></summary>
-    public void EnableVertexAttribArray(uint index)
-    {
-        if (!Begin() || !IsAttribute(index, "enableVertexAttribArray"))
-            return;
-
-        _enabledAttributes |= 1u << (int)index;
-        _gl.EnableVertexAttribArray(index);
-    }
-
-    /// <summary>
-    /// <c>vertexAttribPointer</c>. The values come from the buffer that is bound to <c>ARRAY_BUFFER</c> now.
-    /// </summary>
-    public void VertexAttribPointer(uint index, int size, uint type, bool normalized, int stride, long offset)
-    {
-        const string Operation = "vertexAttribPointer";
-        if (!Begin() || !IsAttribute(index, Operation))
-            return;
-
-        int typeSize = type switch
-        {
-            GL_BYTE or GL_UNSIGNED_BYTE => 1,
-            GL_SHORT or GL_UNSIGNED_SHORT => 2,
-            GL_FLOAT => 4,
-            _ => 0,
-        };
-        if (offset < 0)
-            Fail(GL_INVALID_VALUE, Operation, "The offset is negative.");
-        else if (offset > int.MaxValue)
-            Fail(GL_INVALID_OPERATION, Operation, "No buffer is large enough for the offset.");
-        else if (_arrayBuffer is null && offset != 0)
-            Fail(GL_INVALID_OPERATION, Operation, "There is an offset, but no buffer is bound to ARRAY_BUFFER.");
-        else if (typeSize == 0)
-            Fail(GL_INVALID_ENUM, Operation, "The type is none of BYTE, UNSIGNED_BYTE, SHORT, UNSIGNED_SHORT and FLOAT.");
-        else if (size is < 1 or > 4)
-            Fail(GL_INVALID_VALUE, Operation, "The size is not 1, 2, 3 or 4.");
-        else if (stride is < 0 or > 255)
-            Fail(GL_INVALID_VALUE, Operation, "The stride is negative or greater than 255.");
-        else if (stride % typeSize != 0 || offset % typeSize != 0)
-            Fail(GL_INVALID_OPERATION, Operation, "The stride and the offset have to be multiples of the size of the type.");
-        else
-        {
-            int byteLength = size * typeSize;
-            _attributes[index] = new VertexAttribute(_arrayBuffer, offset, stride == 0 ? byteLength : stride, byteLength);
-            uint bit = 1u << (int)index;
-            _suppliedAttributes = _arrayBuffer is null ? _suppliedAttributes & ~bit : _suppliedAttributes | bit;
-            _gl.VertexAttribPointer(index, size, type, normalized, stride, (nint)offset);
-        }
-    }
-
-    private bool IsAttribute(uint index, string operation)
-    {
-        if (index < (uint)_attributes.Length)
-            return true;
-
-        Fail(GL_INVALID_VALUE, operation, "There are not that many vertex attributes.");
+        Fail(GL_OUT_OF_MEMORY, operation, "The graphics driver has no memory left.");
         return false;
     }
 }

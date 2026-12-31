@@ -2,8 +2,6 @@ using Broiler.Graphics.Imaging;
 using Broiler.Graphics.Rendering;
 using Broiler.Native.OpenGLES;
 using System;
-using System.Collections.Generic;
-using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using static Broiler.Native.OpenGLES.GlesConstants;
 
@@ -15,39 +13,50 @@ namespace Broiler.Graphics.WebGL;
 /// </summary>
 /// <remarks>
 /// <para>
-/// This is an early preview with 25 operations, enough for a triangle (docs/webgl/roadmap.md, M2).
+/// This is an early preview. It has all operations of WebGL 1, except that images, videos and canvases cannot
+/// become textures yet (docs/webgl/roadmap.md, M5).
 /// </para>
 /// <para>
 /// The operations need an open <see cref="WebGLTurn"/>. A context works on any thread, but only on one at
 /// a time.
 /// </para>
+/// <para>Numbers in brackets, such as (6.7), are sections of the WebGL 1.0 specification.</para>
 /// </remarks>
 public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
 {
     /// <summary>What <see cref="ErrorRecorded"/> says about an error that the core did not see coming.</summary>
     internal const string DriverReport = "The graphics driver reports it.";
 
-    private const uint ContextLostWebGL = 0x9242;
-
     private readonly WebGLDevice _device;
     private readonly GlesFunctions _gl;
-    private readonly NativeContext _native;
-    private readonly DrawingBuffer _drawingBuffer;
-    private readonly List<uint> _errors = [];
+    private readonly WebGLSurface _surface;
 
-    /// <summary>The thread on which the context is current, or 0.</summary>
-    private int _currentThread;
+    /// <summary>Everything that the page can set. A context that was restored starts with a new one.</summary>
+    private WebGLState _state = null!;
+
+    private DrawingBuffer _drawingBuffer = null!;
+
+    /// <summary>For work of the layer's own, such as clearing a new renderbuffer. 0 before the first time.</summary>
+    private uint _ownFramebuffer;
+
+    /// <summary>What the driver takes for the alignment of rows now.</summary>
+    private int _unpackAlignment = 4;
+
+    /// <summary>
+    /// Whether the picture has been shown. Unless the page wants to keep it, it goes before the next one begins.
+    /// </summary>
+    private bool _wasPresented;
 
     private bool _isDisposed;
 
-    internal WebGLContext(WebGLDevice device, NativeContext native, WebGLContextAttributes attributes)
+    internal WebGLContext(WebGLDevice device, NativeContext native, WebGLContextAttributes attributes, WebGLBudget budget)
     {
         _device = device;
         _gl = device.Functions;
         _native = native;
-        Attributes = attributes;
-        _drawingBuffer = new DrawingBuffer(_gl, attributes, device.Limits.DrawingBufferSide);
-        _attributes = new VertexAttribute[device.Limits.VertexAttributes];
+        _budget = budget;
+        Attributes = attributes with { Antialias = attributes.Antialias && device.Limits.Samples > 0 };
+        _surface = new WebGLSurface(this);
     }
 
     /// <summary>
@@ -56,14 +65,11 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
     /// </summary>
     public event Action<string>? ErrorRecorded;
 
-    /// <summary>What kind of drawing buffer it has.</summary>
+    /// <summary>What kind of drawing buffer it has. This can be less than what was asked for.</summary>
     public WebGLContextAttributes Attributes { get; }
 
-    /// <summary>
-    /// Whether the driver has taken the context away, or the host has disposed of it. From then on the
-    /// operations do nothing and answer nothing.
-    /// </summary>
-    public bool IsContextLost { get; private set; }
+    /// <summary><c>getContextAttributes</c>. The answer is null if the context is lost.</summary>
+    public WebGLContextAttributes? GetContextAttributes() => IsContextLost ? null : Attributes;
 
     /// <summary>The width of the drawing buffer. For a very large canvas, it is smaller than that.</summary>
     public int DrawingBufferWidth => IsContextLost ? 0 : _drawingBuffer.Width;
@@ -71,26 +77,57 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
     /// <summary>The height of the drawing buffer.</summary>
     public int DrawingBufferHeight => IsContextLost ? 0 : _drawingBuffer.Height;
 
+    /// <summary><c>drawingBufferFormat</c>: RGBA8, or RGB8 if there is no alpha.</summary>
+    public uint DrawingBufferFormat => IsContextLost ? 0 : Attributes.Alpha ? GL_RGBA8 : GL_RGB8;
+
+    /// <summary>
+    /// The picture, for whoever paints the page. Copying it counts as showing it: unless the page has asked
+    /// for <see cref="WebGLContextAttributes.PreserveDrawingBuffer"/>, the drawing buffer is empty again when
+    /// it draws the next time.
+    /// </summary>
+    public ILiveSurface Surface => _surface;
+
     /// <summary>
     /// Follows the canvas to a new size. The drawing buffer is empty afterwards, and everything else stays
     /// as it is, the viewport too. If the size is the same, nothing happens.
     /// </summary>
+    /// <remarks>
+    /// Setting the width or the height of a canvas empties it even if the size is the same. A host that wants
+    /// that calls <see cref="DrawingBufferStorage"/>.
+    /// </remarks>
     public void Resize(int width, int height)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(width);
         ArgumentOutOfRangeException.ThrowIfNegative(height);
-        if (width == DrawingBufferWidth && height == DrawingBufferHeight)
+        if ((width, height) == _canvasSize)
             return;
 
+        _canvasSize = (width, height);
         using WebGLTurn turn = WebGLTurn.Enter();
+        if (Begin() && !TryResizeDrawingBuffer(out string diagnostic))
+            Lose(isByPage: false, diagnostic);
+    }
+
+    /// <summary>
+    /// <c>drawingBufferStorage</c>: a new size and a new format for the drawing buffer. It is empty afterwards.
+    /// </summary>
+    /// <param name="sizedFormat">RGBA8. The others need extensions that this layer does not have.</param>
+    public void DrawingBufferStorage(uint sizedFormat, uint width, uint height)
+    {
+        const string Operation = "drawingBufferStorage";
         if (!Begin())
             return;
-
-        KeepDriverErrors();
-        if (!_drawingBuffer.TryResize(width, height, out string diagnostic))
+        if (Math.Min(width, height) == 0 || Math.Max(width, height) > (uint)_device.Limits.RenderbufferSide)
+            Fail(GL_INVALID_VALUE, Operation, "The width or the height is 0 or greater than MAX_RENDERBUFFER_SIZE.");
+        else if (!Attributes.Alpha)
+            Fail(GL_INVALID_OPERATION, Operation, "The drawing buffer has no alpha.");
+        else if (sizedFormat != GL_RGBA8)
+            Fail(GL_INVALID_ENUM, Operation, "The drawing buffer cannot have this format.");
+        else
         {
-            Lose();
-            Say(ContextLostWebGL, "WebGL", diagnostic);
+            _canvasSize = ((int)width, (int)height);
+            if (!TryResizeDrawingBuffer(out string diagnostic))
+                Lose(isByPage: false, diagnostic);
         }
     }
 
@@ -109,14 +146,13 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
         int height = _drawingBuffer.Height;
         int stride = checked(width * BytesPerPixel);
         var pixels = new byte[checked(stride * height)];
-        ReadDrawingBuffer(0, 0, width, height, pixels);
+        ReadDrawingBuffer(pixels, stride);
         if (Attributes is { Alpha: true, PremultipliedAlpha: true })
-            DivideByAlpha(pixels);
+            Texels.DivideByAlpha(pixels);
 
-        // OpenGL counts the rows from the bottom.
         var picture = new BBitmap(width, height);
         for (int y = 0; y < height; y++)
-            pixels.AsSpan((height - 1 - y) * stride, stride).CopyTo(MemoryMarshal.AsBytes(picture.Row(y)));
+            pixels.AsSpan(y * stride, stride).CopyTo(MemoryMarshal.AsBytes(picture.Row(y)));
         return picture;
     }
 
@@ -143,19 +179,40 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
     {
         if (_isDisposed)
             return;
-        if (_currentThread != 0 && _currentThread != Environment.CurrentManagedThreadId)
-            throw InUseElsewhere();
 
-        _isDisposed = true;
-        if (_currentThread != 0)
-            Release();
-        if (!IsContextLost)
-            Lose();
+        lock (_ownership)
+        {
+            if (_currentThread != 0 && _currentThread != Environment.CurrentManagedThreadId)
+                throw InUseElsewhere();
+
+            _isDisposed = true;
+            GiveUp(isByPage: false);
+        }
+
         _device.Remove(this);
-        _device.Driver.DestroyContext(_native);
     }
 
-    /// <summary>What a new context needs before a page can use it.</summary>
+    /// <summary>Shows the picture to somebody who paints it, the top row first.</summary>
+    internal bool TryPresent(Span<byte> rgba, int stride)
+    {
+        // The one who paints may be another thread than the one that runs the script.
+        if (IsContextLost || (_currentThread != 0 && _currentThread != Environment.CurrentManagedThreadId))
+            return false;
+
+        using WebGLTurn turn = WebGLTurn.Enter();
+        if (!Begin())
+            return false;
+
+        long rowLength = (long)_drawingBuffer.Width * BytesPerPixel;
+        if (stride < rowLength || stride % BytesPerPixel != 0 || ((_drawingBuffer.Height - 1L) * stride) + rowLength > rgba.Length)
+            throw new ArgumentException($"A picture of {_drawingBuffer.Width}x{_drawingBuffer.Height} pixels does not fit.", nameof(rgba));
+
+        ReadDrawingBuffer(rgba, stride);
+        _wasPresented = true;
+        return true;
+    }
+
+    /// <summary>What a context needs before a page can use it, at first and after it was restored.</summary>
     internal bool TryInitialize(int width, int height, out string diagnostic)
     {
         using WebGLTurn turn = WebGLTurn.Enter();
@@ -164,123 +221,116 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
 
         TookThread();
 
-        // In OpenGL ES, the shader always says how large a point is. Desktop OpenGL has a switch for that.
-        // It differs in more ways, but none of the operations so far can show them (roadmap, M3-16).
+        // Desktop OpenGL has switches for what OpenGL ES always does (architecture, D-1).
         const uint GL_PROGRAM_POINT_SIZE = 0x8642;
+        const uint GL_TEXTURE_CUBE_MAP_SEAMLESS = 0x884F;
         if (_gl.IsDesktop)
+        {
             _gl.Enable(GL_PROGRAM_POINT_SIZE);
+            _gl.Enable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+        }
 
-        // Desktop OpenGL draws nothing without such an object. On OpenGL ES it does no harm.
+        // It also draws nothing without a vertex array object. On OpenGL ES that does no harm.
         Span<uint> vertexArray = [0];
         _gl.GenVertexArrays(vertexArray);
         _gl.BindVertexArray(vertexArray[0]);
 
-        if (!_drawingBuffer.TryResize(width, height, out diagnostic))
+        WebGLLimits limits = _device.Limits;
+        _state = new WebGLState(limits.Shaders.CombinedTextureImageUnits, new VertexArray(vertexArray[0], limits.VertexAttributes), limits.VertexAttributes);
+        _drawingBuffer = new DrawingBuffer(_gl, Attributes, Attributes.Antialias ? limits.Samples : 0);
+        _canvasSize = (width, height);
+        if (!TryResizeDrawingBuffer(out diagnostic))
             return false;
 
-        _gl.Viewport(0, 0, _drawingBuffer.Width, _drawingBuffer.Height);
+        ReadOnlySpan<int> box = [0, 0, _drawingBuffer.Width, _drawingBuffer.Height];
+        box.CopyTo(_state.Viewport);
+        box.CopyTo(_state.Scissor);
+        _gl.Viewport(0, 0, box[2], box[3]);
+        _gl.Scissor(0, 0, box[2], box[3]);
         return true;
     }
 
-    // ---- threads -----------------------------------------------------------------------------------
-
     /// <summary>
-    /// Every operation starts here. If the answer is true, the context is current on this thread. If it is
-    /// false, the context is lost, and the operation has to do nothing.
+    /// Gives the drawing buffer the size of the canvas, or a smaller one if there is no memory for that. A side
+    /// of zero becomes one pixel.
     /// </summary>
-    private bool Begin() => _currentThread == Environment.CurrentManagedThreadId || TryMakeCurrent();
-
-    private bool TryMakeCurrent()
+    private bool TryResizeDrawingBuffer(out string diagnostic)
     {
-        if (IsContextLost)
-            return false;
-        if (_currentThread != 0)
-            throw InUseElsewhere();
-        if (!WebGLTurn.IsOpen)
-            throw new InvalidOperationException("WebGL needs an open turn on this thread. Call WebGLTurn.Enter() before the script or the calls, and dispose of it afterwards.");
-        if (!_device.Driver.TryMakeCurrent(_native, out string diagnostic))
+        int longest = _device.Limits.DrawingBufferSide;
+        int width = Math.Clamp(_canvasSize.Width, 1, longest);
+        int height = Math.Clamp(_canvasSize.Height, 1, longest);
+        KeepDriverErrors();
+        Return(_drawingBufferCharge);
+        _drawingBufferCharge = 0;
+        diagnostic = "";
+        while (true)
         {
-            Lose();
-            Say(ContextLostWebGL, "WebGL", diagnostic);
-            return false;
+            long bytes = _drawingBuffer.SizeOf(width, height);
+            string reason = $"The budget does not allow a drawing buffer of {width}x{height} pixels.";
+            if (TryTake(bytes))
+            {
+                if (_drawingBuffer.TryResize(width, height, out reason))
+                {
+                    _drawingBufferCharge = bytes;
+                    break;
+                }
+
+                Return(bytes);
+            }
+
+            // If even one pixel is too much, the size that was wanted says more about the reason.
+            if (diagnostic.Length == 0)
+                diagnostic = reason;
+            if (width == 1 && height == 1)
+                return false;
+
+            width = Math.Max(width / 2, 1);
+            height = Math.Max(height / 2, 1);
         }
 
-        TookThread();
+        // New memory holds whatever another program left in it, which is none of the page's business.
+        ClearDrawingBuffer();
+        _wasPresented = false;
+        _gl.BindRenderbuffer(GL_RENDERBUFFER, _state.Renderbuffer?.Name ?? 0);
+        BindCurrentFramebuffer();
+        _surface.Changed();
+        diagnostic = "";
         return true;
     }
 
-    private void TookThread()
+    /// <summary>Empties the drawing buffer if it was shown and the page has not asked to keep it.</summary>
+    private void ClearIfPresented()
     {
-        BCurrentContext.Changed(this);
-        _currentThread = Environment.CurrentManagedThreadId;
+        if (!_wasPresented)
+            return;
+
+        _wasPresented = false;
+        if (!Attributes.PreserveDrawingBuffer)
+            ClearDrawingBuffer();
     }
 
-    /// <summary>Lets go of the thread. The next operation takes one again.</summary>
-    internal void Release()
+    /// <summary>Empties the drawing buffer, which is bound in the driver.</summary>
+    private void ClearDrawingBuffer()
     {
-        _device.Driver.ReleaseCurrent();
-        BCurrentContext.Changed(null);
-    }
-
-    /// <summary>
-    /// Somebody else on this thread, such as a presenter, has made another context current, or this one was
-    /// released. The next operation notices.
-    /// </summary>
-    void IBCurrentContextOwner.CurrentContextLost() => _currentThread = 0;
-
-    private static InvalidOperationException InUseElsewhere() =>
-        new("A turn on another thread is using this WebGL context. That turn has to end first.");
-
-    // ---- errors ------------------------------------------------------------------------------------
-
-    private void Fail(uint error, string operation, string reason)
-    {
-        if (!_errors.Contains(error))
-            _errors.Add(error);
-        Say(error, operation, reason);
-    }
-
-    private void Say(uint error, string operation, string reason) =>
-        ErrorRecorded?.Invoke($"{NameOf(error)}: {operation}: {reason}");
-
-    /// <summary>From now on nothing works, and a script that asks for the error learns why.</summary>
-    private void Lose()
-    {
-        IsContextLost = true;
-        _errors.Clear();
-        _errors.Add(ContextLostWebGL);
+        if (_state.DrawBuffer == GL_NONE)
+            _gl.DrawBuffers([GL_COLOR_ATTACHMENT0]);
+        ClearAll(color: true, Attributes.Depth, Attributes.Stencil);
+        if (_state.DrawBuffer == GL_NONE)
+            _gl.DrawBuffers([GL_NONE]);
     }
 
     /// <summary>
-    /// Takes over the errors that the driver has. Whoever wants to know how its own commands went has to do
-    /// this first, so that an error of the page does not get lost.
+    /// Reads the drawing buffer, whatever framebuffer the page has bound, and with the top row first. OpenGL
+    /// counts from the bottom.
     /// </summary>
-    private void KeepDriverErrors()
+    private void ReadDrawingBuffer(Span<byte> pixels, int stride)
     {
-        // A driver that has lost its context may answer with an error forever.
-        for (int i = 0; i < 8 && _gl.GetError() is var error and not GL_NO_ERROR; i++)
-            Fail(error, "WebGL", DriverReport);
+        WebGLFramebuffer? bound = _state.Framebuffer;
+        _state.Framebuffer = null;
+        BindCurrentFramebuffer();
+        ReadRgba(0, 0, _drawingBuffer.Width, _drawingBuffer.Height, stride, pixels);
+        _state.Framebuffer = bound;
+        BindCurrentFramebuffer();
+        Texels.Flip(pixels, new TexelRows((long)_drawingBuffer.Width * BytesPerPixel, stride, _drawingBuffer.Height));
     }
-
-    /// <summary>Whether an object is one of this context. If not, that is an error.</summary>
-    private bool Owns([NotNull] WebGLObject? value, string operation)
-    {
-        ArgumentNullException.ThrowIfNull(value);
-        if (value.Context == this)
-            return true;
-
-        Fail(GL_INVALID_OPERATION, operation, "The object belongs to another context.");
-        return false;
-    }
-
-    private static string NameOf(uint error) => error switch
-    {
-        GL_INVALID_ENUM => "INVALID_ENUM",
-        GL_INVALID_VALUE => "INVALID_VALUE",
-        GL_INVALID_OPERATION => "INVALID_OPERATION",
-        GL_INVALID_FRAMEBUFFER_OPERATION => "INVALID_FRAMEBUFFER_OPERATION",
-        GL_OUT_OF_MEMORY => "OUT_OF_MEMORY",
-        ContextLostWebGL => "CONTEXT_LOST_WEBGL",
-        _ => $"0x{error:X}",
-    };
 }

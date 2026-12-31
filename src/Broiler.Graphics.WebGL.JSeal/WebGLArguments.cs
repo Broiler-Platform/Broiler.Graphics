@@ -1,5 +1,7 @@
 using Broiler.JSeal;
 using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
 
 namespace Broiler.Graphics.WebGL.JSeal;
 
@@ -7,13 +9,17 @@ namespace Broiler.Graphics.WebGL.JSeal;
 /// The arguments of an operation, converted by the rules of Web IDL. Converting can run code of the page, so
 /// it has to go from the first argument to the last.
 /// </summary>
-internal readonly ref struct WebGLArguments(WebGLBinding binding, JsCall call, string operation)
+/// <param name="owner">The interface that has the operation, for messages.</param>
+internal readonly ref struct WebGLArguments(WebGLBinding binding, JsCall call, string operation, string owner)
 {
     private const double TwoTo32 = 4294967296.0;
     private const double TwoTo63 = 9223372036854775808.0;
     private const double TwoTo64 = 18446744073709551616.0;
 
     private readonly JsCall _call = call;
+
+    /// <summary>How many there are.</summary>
+    public int Count => _call.Length;
 
     /// <summary><c>unsigned long</c>, for <c>GLenum</c>, <c>GLuint</c> and <c>GLbitfield</c></summary>
     public uint UInt32(int index) => unchecked((uint)Int32(index));
@@ -74,13 +80,38 @@ internal readonly ref struct WebGLArguments(WebGLBinding binding, JsCall call, s
         : throw WrongType(index, "ArrayBuffer");
 
     /// <summary>A view, or null for <c>null</c> and <c>undefined</c>. An <c>ArrayBuffer</c> is a <c>TypeError</c>.</summary>
-    public JsClientMemory? ViewOrNull(int index)
+    public JsClientMemory? ViewOrNull(int index) => _call[index].IsNullish ? null : View(index);
+
+    /// <summary>A view. Everything else is a <c>TypeError</c>.</summary>
+    public JsClientMemory View(int index) => TryDescribe(index, out JsBufferRange range) && range.Element != JsBufferElement.ArrayBuffer
+        ? new JsClientMemory(binding.Views, _call[index], range)
+        : throw WrongType(index, "ArrayBufferView");
+
+    /// <summary><c>Float32List</c>: a <c>Float32Array</c>, or anything else that one can walk through.</summary>
+    public float[] Floats(int index) =>
+        TryRead(index, JsBufferElement.Float32Array, out float[]? numbers) ? numbers : binding.Lists.ReadFloats(_call[index]);
+
+    /// <summary><c>Int32List</c></summary>
+    public int[] Integers(int index) =>
+        TryRead(index, JsBufferElement.Int32Array, out int[]? numbers) ? numbers : binding.Lists.ReadIntegers(_call[index]);
+
+    /// <summary><c>sequence&lt;GLenum&gt;</c></summary>
+    public uint[] Enums(int index) => binding.Lists.ReadUnsignedIntegers(_call[index]);
+
+    /// <summary>For an operation that has no version for this number of arguments, or this kind.</summary>
+    public Exception NoOverload(string reason) =>
+        _call.Realm.Error(JsErrorKind.TypeError, $"Failed to execute '{operation}' on '{owner}': {reason}");
+
+    /// <summary>Copies the numbers out of the kind of array that fits exactly.</summary>
+    private bool TryRead<T>(int index, JsBufferElement element, [NotNullWhen(true)] out T[]? numbers) where T : unmanaged
     {
-        if (_call[index].IsNullish)
-            return null;
-        return TryDescribe(index, out JsBufferRange range) && range.Element != JsBufferElement.ArrayBuffer
-            ? new JsClientMemory(binding.Views, _call[index], range)
-            : throw WrongType(index, "ArrayBufferView");
+        numbers = null;
+        if (!TryDescribe(index, out JsBufferRange range) || range.Element != element)
+            return false;
+
+        numbers = new T[range.ByteLength / Marshal.SizeOf<T>()];
+        new JsClientMemory(binding.Views, _call[index], range).CopyTo(0, MemoryMarshal.AsBytes(numbers.AsSpan()));
+        return true;
     }
 
     private bool TryDescribe(int index, out JsBufferRange range)
@@ -105,5 +136,5 @@ internal readonly ref struct WebGLArguments(WebGLBinding binding, JsCall call, s
     private Exception WrongType(int index, string type) => Wrong(index, $"is not of type '{type}'");
 
     private Exception Wrong(int index, string reason) =>
-        _call.Realm.Error(JsErrorKind.TypeError, $"Failed to execute '{operation}' on 'WebGLRenderingContext': parameter {index + 1} {reason}.");
+        _call.Realm.Error(JsErrorKind.TypeError, $"Failed to execute '{operation}' on '{owner}': parameter {index + 1} {reason}.");
 }
