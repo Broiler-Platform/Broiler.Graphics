@@ -247,7 +247,7 @@ internal sealed class FakeDevice : IGpuBackendDevice
         var texture = (Texture)plan.Texture;
         (TexturePlan of, TextureRange range) = (texture.Plan, plan.Range);
         uint layers = of.Dimension == GpuTextureDimension.D2 ? of.Size.DepthOrArrayLayers : 1;
-        Watch(texture.Device == this && !texture.IsDisposed, $"{label} was to show a texture that is not there.");
+        Watch(IsThere(texture), $"{label} was to show a texture that is not there.");
         Watch(range.MipLevelCount > 0 && (ulong)range.BaseMipLevel + range.MipLevelCount <= of.MipLevelCount, $"{label} was to show mip levels that are not there.");
         Watch(range.ArrayLayerCount > 0 && (ulong)range.BaseArrayLayer + range.ArrayLayerCount <= layers, $"{label} was to show layers that are not there.");
         Watch(range.Aspect != GpuTextureAspect.All || plan.Format == of.Format || of.ViewFormats.Contains(plan.Format), $"{label} was to show a texture in a format that this was not made for.");
@@ -266,20 +266,53 @@ internal sealed class FakeDevice : IGpuBackendDevice
     Created<IGpuBackendQuerySet> IGpuBackendDevice.CreateQuerySet(QuerySetPlan plan, string label) =>
         Refuse(plan, label) is { } failure ? failure : new QuerySet(this, label);
 
-    Created<IGpuBackendBindGroupLayout> IGpuBackendDevice.CreateBindGroupLayout(BindGroupLayoutPlan plan, string label) =>
-        Refuse(plan, label) is { } failure ? failure : new BindGroupLayout(this, label);
+    Created<IGpuBackendBindGroupLayout> IGpuBackendDevice.CreateBindGroupLayout(BindGroupLayoutPlan plan, string label)
+    {
+        IReadOnlyList<GpuBindGroupLayoutEntry> entries = plan.Entries;
+        Watch(entries.Count > 0, $"{label} was to be a layout of nothing.");
+        Watch(entries.Zip(entries.Skip(1)).All(static pair => pair.First.Binding < pair.Second.Binding), $"{label} was to have its bindings out of order.");
+        Watch(
+            entries.All(static entry => ((object?[])[entry.Buffer, entry.Sampler, entry.Texture, entry.StorageTexture]).Count(static kind => kind is not null) == 1 && entry.ExternalTexture is null),
+            $"{label} was to have a binding for something that a backend does not know.");
+        return Refuse(plan, label) is { } failure ? failure : new BindGroupLayout(this, label, plan);
+    }
 
-    Created<IGpuBackendBindGroup> IGpuBackendDevice.CreateBindGroup(BindGroupPlan plan, string label) =>
-        Refuse(plan, label) is { } failure ? failure : new BindGroup(this, label, plan);
+    Created<IGpuBackendBindGroup> IGpuBackendDevice.CreateBindGroup(BindGroupPlan plan, string label)
+    {
+        var layout = (BindGroupLayout)plan.Layout;
+        IReadOnlyList<GpuBindGroupLayoutEntry> entries = layout.Plan.Entries;
+        Watch(IsThere(layout), $"{label} was to have a layout that is not there.");
+        Watch(entries.Count == plan.Resources.Count, $"{label} was to have {plan.Resources.Count} things for {entries.Count} bindings.");
+        foreach ((GpuBindGroupLayoutEntry entry, BoundResource resource) in entries.Zip(plan.Resources))
+        {
+            bool isRight =
+                entry.Buffer is not null ? resource.Buffer is Buffer buffer && IsThere(buffer) && resource.Size > 0 && resource.Offset + resource.Size <= buffer.Plan.Size
+                : entry.Sampler is not null ? resource.Sampler is Sampler sampler && IsThere(sampler)
+                : resource.TextureView is TextureView view && IsThere(view) && IsThere((Texture)view.Plan.Texture)
+                    && view.Plan.Dimension == (entry.Texture?.ViewDimension ?? entry.StorageTexture!.ViewDimension)
+                    && view.Plan.Usage.HasFlag(entry.Texture is null ? GpuTextureUsage.StorageBinding : GpuTextureUsage.TextureBinding);
+            Watch(isRight, $"{label} was to have something in binding {entry.Binding} that has no place there.");
+        }
 
-    Created<IGpuBackendPipelineLayout> IGpuBackendDevice.CreatePipelineLayout(PipelineLayoutPlan plan, string label) =>
-        Refuse(plan, label) is { } failure ? failure : new PipelineLayout(this, label);
+        return Refuse(plan, label) is { } failure ? failure : new BindGroup(this, label, plan);
+    }
+
+    Created<IGpuBackendPipelineLayout> IGpuBackendDevice.CreatePipelineLayout(PipelineLayoutPlan plan, string label)
+    {
+        Watch(plan.Groups.All(layout => layout is null || IsThere((BindGroupLayout)layout)), $"{label} was to have the layout of a group that is not there.");
+        Watch(plan.Groups.Count == 0 || plan.Groups[^1] is not null, $"{label} was to end with no group.");
+        Watch(plan.ImmediateSize % 4 == 0, $"{label} was to have {plan.ImmediateSize} bytes of immediate data.");
+        return Refuse(plan, label) is { } failure ? failure : new PipelineLayout(this, label);
+    }
 
     Created<IGpuBackendComputePipeline> IGpuBackendDevice.CreateComputePipeline(ComputePipelinePlan plan, string label) =>
         Refuse(plan, label) is { } failure ? failure : new ComputePipeline(this, label);
 
     Created<IGpuBackendRenderPipeline> IGpuBackendDevice.CreateRenderPipeline(RenderPipelinePlan plan, string label) =>
         Refuse(plan, label) is { } failure ? failure : new RenderPipeline(this, label);
+
+    /// <summary>Whether something was created by this device, and has not gone back.</summary>
+    private bool IsThere(Resource resource) => resource.Device == this && !resource.IsDisposed;
 
     /// <summary>Notes what it is asked for, and says why it cannot create it. Null if it can.</summary>
     private CreationFailure? Refuse(object plan, string label)
@@ -377,7 +410,10 @@ internal sealed class FakeDevice : IGpuBackendDevice
 
     private sealed class QuerySet(FakeDevice device, string name) : Resource(device, name), IGpuBackendQuerySet;
 
-    private sealed class BindGroupLayout(FakeDevice device, string name) : Resource(device, name), IGpuBackendBindGroupLayout;
+    public sealed class BindGroupLayout(FakeDevice device, string name, BindGroupLayoutPlan plan) : Resource(device, name), IGpuBackendBindGroupLayout
+    {
+        public BindGroupLayoutPlan Plan { get; } = plan;
+    }
 
     public sealed class BindGroup(FakeDevice device, string name, BindGroupPlan plan) : Resource(device, name), IGpuBackendBindGroup
     {

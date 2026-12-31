@@ -34,11 +34,13 @@ internal static class Setup
     }
 
     /// <param name="features">What the device has beyond the features that every device has.</param>
-    public static (GpuInstance Instance, GpuDevice Device, FakeDevice Backend) OpenDevice(GpuFeatures features = GpuFeatures.None)
+    /// <param name="limits">How far it goes. Without this, it has the defaults.</param>
+    public static (GpuInstance Instance, GpuDevice Device, FakeDevice Backend) OpenDevice(GpuFeatures features = GpuFeatures.None, GpuSupportedLimits? limits = null)
     {
-        var backend = new FakeBackend { Features = Capabilities.WithRequired(features | GpuFeatures.TextureCompressionBc) };
+        limits ??= new GpuSupportedLimits();
+        var backend = new FakeBackend { Features = Capabilities.WithRequired(features | GpuFeatures.TextureCompressionBc), Limits = limits };
         GpuInstance instance = Open(backend);
-        GpuDevice device = Device(Request(instance), new GpuDeviceDescriptor { RequiredFeatures = features });
+        GpuDevice device = Device(Request(instance), new GpuDeviceDescriptor { RequiredFeatures = features, RequiredLimits = limits });
         return (instance, device, backend.Devices[0]);
     }
 

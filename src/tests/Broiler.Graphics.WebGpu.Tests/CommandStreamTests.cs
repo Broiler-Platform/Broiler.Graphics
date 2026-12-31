@@ -420,6 +420,7 @@ internal static class CommandStreamTests
 
         private readonly CommandStream _bundle;
         private readonly Thing _bundlePipeline;
+        private readonly Thing _sampler;
 
         public Things(GpuDevice device)
         {
@@ -432,8 +433,13 @@ internal static class CommandStreamTests
             VolumeView = View("volume view", Volume);
             DepthView = View("depth view", Depth);
             Queries = Thing.Make(device, "queries", new QuerySetPlan(GpuQueryType.Occlusion, 8), static (backend, plan, label) => backend.CreateQuerySet(plan, label));
-            var groupLayout = Thing.Make(device, "", new BindGroupLayoutPlan([]), static (backend, plan, label) => backend.CreateBindGroupLayout(plan, label));
-            Group = Thing.Make(device, "group", new BindGroupPlan((IGpuBackendBindGroupLayout)groupLayout.Entry!.Resource, []), static (backend, plan, label) => backend.CreateBindGroup(plan, label));
+            _sampler = Thing.Make(device, "sampler",
+                new SamplerPlan(default, default, default, default, default, default, 0, 0, null, 1), static (backend, plan, label) => backend.CreateSampler(plan, label));
+            var groupLayout = Thing.Make(device, "",
+                new BindGroupLayoutPlan([new() { Binding = 0, Visibility = GpuShaderStage.Fragment, Sampler = new() }]), static (backend, plan, label) => backend.CreateBindGroupLayout(plan, label));
+            Group = Thing.Make(device, "group",
+                new BindGroupPlan((IGpuBackendBindGroupLayout)groupLayout.Entry!.Resource, [new BoundResource((IGpuBackendSampler)_sampler.Entry!.Resource)]),
+                static (backend, plan, label) => backend.CreateBindGroup(plan, label));
             var layout = (IGpuBackendPipelineLayout)Thing.Make(device, "", new PipelineLayoutPlan([], 0), static (backend, plan, label) => backend.CreatePipelineLayout(plan, label)).Entry!.Resource;
             Compute = Thing.Make(device, "compute", new ComputePipelinePlan(layout), static (backend, plan, label) => backend.CreateComputePipeline(plan, label));
             Render = RenderPipeline("render");

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using static Broiler.Graphics.WebGpu.GpuBufferUsage;
@@ -7,7 +8,7 @@ using static Broiler.Graphics.WebGpu.Tests.Setup;
 
 namespace Broiler.Graphics.WebGpu.Tests;
 
-/// <summary>Everything that can end a thing, a buffer, a texture, a device or an instance, in any order.</summary>
+/// <summary>Everything that can end a thing, a buffer, a texture, a bind group, a device or an instance, in any order.</summary>
 internal static class LifetimeTests
 {
     public static void Register(List<(string Name, Action Body)> tests) =>
@@ -58,6 +59,7 @@ internal static class LifetimeTests
         private readonly List<GpuBuffer> _buffers = [];
         private readonly List<GpuTexture> _textures = [];
         private readonly List<GpuResource> _viewsAndSamplers = [];
+        private readonly List<GpuBindGroup> _groups = [];
         private GpuInstance _instance = null!;
 
         public void Run()
@@ -101,7 +103,8 @@ internal static class LifetimeTests
             Thing? thing = _things.Count > 0 ? _things[random.Next(_things.Count)] : null;
             GpuBuffer? buffer = _buffers.Count > 0 ? _buffers[random.Next(_buffers.Count)] : null;
             GpuTexture? texture = _textures.Count > 0 ? _textures[random.Next(_textures.Count)] : null;
-            switch (random.Next(27))
+            GpuBindGroup? group = _groups.Count > 0 ? _groups[random.Next(_groups.Count)] : null;
+            switch (random.Next(30))
             {
                 case 0 when _devices.Count < 4:
                     OpenDevice();
@@ -145,6 +148,7 @@ internal static class LifetimeTests
                     _buffers.RemoveAll(buffer => buffer.Device == device);
                     _textures.RemoveAll(texture => texture.Device == device);
                     _viewsAndSamplers.RemoveAll(thing => thing.Device == device);
+                    _groups.RemoveAll(group => group.Device == device);
                     owned.Device = null;
                     break;
                 case 13:
@@ -195,6 +199,15 @@ internal static class LifetimeTests
                     break;
                 case 26 when _viewsAndSamplers.Count > 0:
                     _viewsAndSamplers.RemoveAt(random.Next(_viewsAndSamplers.Count));
+                    break;
+                case 27 when _viewsAndSamplers.Count > 0:
+                    _groups.Add(BindingTests.Wrap(_viewsAndSamplers[random.Next(_viewsAndSamplers.Count)]));
+                    break;
+                case 28 when group is { IsValid: true } && !group.Bindings.Any(static binding => binding.IsDestroyed):
+                    BindingTests.Use(group.Device, group);
+                    break;
+                case 29 when group is not null:
+                    _groups.Remove(group);
                     break;
                 default:
                     _host.Run();
@@ -247,6 +260,7 @@ internal static class LifetimeTests
             _buffers.Clear();
             _textures.Clear();
             _viewsAndSamplers.Clear();
+            _groups.Clear();
             WaitUntil(HasGoneBack, "Everything goes back without another call of the application.");
 
             static void Use(GpuDevice? device)

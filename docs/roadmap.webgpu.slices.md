@@ -170,10 +170,18 @@ alone, but the specification gives such a device the feature for the formats as 
 
 *M1 · M · Broiler.Graphics · needs WG-C06, WG-C07*
 
+**Status:** Done on 2026-12-31. The calls that the suite's own tests make for this were played on the core
+as well, 21,077 different ones, and all come out as the suite expects. In two places the text of the
+specification lets something pass that the suite refuses: a read-only storage buffer with a dynamic offset
+takes no slot there, and a pipeline layout may have an empty bind group layout of another device. The core
+goes with the suite.
+
 - **Work:** Bind group layouts, compared by content; pipeline layouts, including empty slots; bind groups
   with every kind of resource. Count the slots of each stage against the limits. An external texture counts
-  as four sampled textures, one sampler and one uniform buffer. A group keeps hold of what is in it, so that
-  none of that goes back while the GPU uses the group.
+  as four sampled textures, one sampler and one uniform buffer. A backend gets it as one 2D texture, because
+  there are no frames of videos yet, only the plain textures that such a binding takes as well. A group
+  keeps hold of what is in it, so that none of that goes back while the GPU uses the group. Empty groups and
+  those with something destroyed in them stay in the core, because no backend could use them.
 - **Accept:** Two layouts with equal entries can stand in for each other. Every slot limit has a test at the
   limit and one above it.
 
@@ -383,7 +391,8 @@ alone, but the specification gives such a device the feature for the formats as 
 
 - **Work:** Design the IR: typed values, structured control flow, loads and stores that name their address
   space, and none of WGSL's shorthand left. Write the lowering, a verifier and a text form. Give it to
-  backends: the plans of the two pipelines (WG-C03) have no shaders yet.
+  backends: the plans of the two pipelines (WG-C03) have no shaders yet. An external texture is a 2D texture
+  there, as it is to backends (WG-C08).
 - **Accept:** The verifier accepts what the lowering makes of every valid test module, and refuses each of a
   set of modules broken by hand. A module survives the trip through text.
 

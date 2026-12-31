@@ -41,6 +41,9 @@ internal sealed record TextureFormatInfo
     /// <summary>Whether it has two parts that a view can show, and a pass can write, one without the other.</summary>
     public bool HasDepthAndStencil => Depth is not null && Stencil is not null;
 
+    /// <summary>The color, depth or stencil, if it has only one of them.</summary>
+    public TextureAspectInfo OnlyPart => Color ?? Depth ?? Stencil!;
+
     /// <summary>Whether a render pass can draw to it.</summary>
     public GpuFeatures Render { get; init; } = Never;
 
@@ -82,6 +85,14 @@ internal sealed record TextureAspectInfo
 
     /// <summary>Whether a sampler can filter it, so that it counts as <see cref="GpuTextureSampleType.Float"/> as well.</summary>
     public GpuFeatures Filterable { get; init; } = TextureFormatInfo.Never;
+
+    /// <summary>Whether shaders can take it for one of these types on a device with some features.</summary>
+    public bool HasSampleType(GpuTextureSampleType type, GpuFeatures features) => type switch
+    {
+        GpuTextureSampleType.Float => SampleType == GpuTextureSampleType.UnfilterableFloat && features.Has(Filterable),
+        GpuTextureSampleType.UnfilterableFloat => SampleType is GpuTextureSampleType.UnfilterableFloat or GpuTextureSampleType.Depth,
+        _ => SampleType == type,
+    };
 
     /// <summary>How many bytes a block takes up in a buffer. 0 if there is no copying between the two.</summary>
     public uint Bytes { get; init; }

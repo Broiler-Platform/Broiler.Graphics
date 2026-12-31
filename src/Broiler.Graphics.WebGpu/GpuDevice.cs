@@ -104,6 +104,28 @@ public sealed partial class GpuDevice : GpuObject
     /// <summary>Creates a sampler. Without a descriptor, it takes the texel that is nearest, and stays within the edges of a texture.</summary>
     public GpuSampler CreateSampler(GpuSamplerDescriptor? descriptor = null) => GpuSampler.Create(this, descriptor ?? new GpuSamplerDescriptor());
 
+    /// <summary>Creates a bind group layout.</summary>
+    /// <exception cref="ArgumentException">The device lacks the feature for the format of a storage texture.</exception>
+    public GpuBindGroupLayout CreateBindGroupLayout(GpuBindGroupLayoutDescriptor descriptor)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return GpuBindGroupLayout.Create(this, descriptor);
+    }
+
+    /// <summary>Creates a pipeline layout.</summary>
+    public GpuPipelineLayout CreatePipelineLayout(GpuPipelineLayoutDescriptor descriptor)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return GpuPipelineLayout.Create(this, descriptor);
+    }
+
+    /// <summary>Creates a bind group.</summary>
+    public GpuBindGroup CreateBindGroup(GpuBindGroupDescriptor descriptor)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return GpuBindGroup.Create(this, descriptor);
+    }
+
     /// <summary>Destroys the device and everything on it, and unmaps its buffers. What the GPU still works with goes back when it has finished.</summary>
     public void Destroy()
     {

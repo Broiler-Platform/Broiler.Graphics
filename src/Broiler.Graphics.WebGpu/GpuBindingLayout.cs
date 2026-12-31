@@ -1,6 +1,6 @@
 namespace Broiler.Graphics.WebGpu;
 
-/// <summary>One binding of a bind group layout. It is for a buffer, a sampler, a texture or a storage texture, so one of these four is set.</summary>
+/// <summary>One binding of a bind group layout. It is for one kind of resource, so one of the last five is set, and the others are null.</summary>
 public sealed record GpuBindGroupLayoutEntry
 {
     /// <summary>The number that shaders use for it.</summary>
@@ -16,6 +16,8 @@ public sealed record GpuBindGroupLayoutEntry
     public GpuTextureBindingLayout? Texture { get; init; }
 
     public GpuStorageTextureBindingLayout? StorageTexture { get; init; }
+
+    public GpuExternalTextureBindingLayout? ExternalTexture { get; init; }
 }
 
 /// <summary>What a binding for a buffer takes.</summary>
@@ -55,3 +57,10 @@ public sealed record GpuStorageTextureBindingLayout
 
     public GpuTextureViewDimension ViewDimension { get; init; } = GpuTextureViewDimension.D2;
 }
+
+/// <summary>What a binding for an external texture takes. That is meant for the frames of a video, but there are none yet.</summary>
+/// <remarks>
+/// It also takes a plain texture, as <see cref="GpuTextureViewDimension.D2"/>, with one mip level, one sample of each texel, and the format
+/// <see cref="GpuTextureFormat.Rgba8Unorm"/>, <see cref="GpuTextureFormat.Bgra8Unorm"/> or <see cref="GpuTextureFormat.Rgba16Float"/>.
+/// </remarks>
+public sealed record GpuExternalTextureBindingLayout;

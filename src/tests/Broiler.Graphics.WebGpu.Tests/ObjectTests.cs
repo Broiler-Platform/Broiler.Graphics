@@ -288,7 +288,8 @@ internal static class ObjectTests
             // The submission names the group, but not the sampler that the GPU uses through it.
             Thing sampler = Thing.Make(device, "sampler",
                 new SamplerPlan(default, default, default, default, default, default, 0, 0, null, 1), static (backend, plan, label) => backend.CreateSampler(plan, label));
-            Thing layout = Thing.Make(device, "layout", new BindGroupLayoutPlan([]), static (backend, plan, label) => backend.CreateBindGroupLayout(plan, label));
+            Thing layout = Thing.Make(device, "layout",
+                new BindGroupLayoutPlan([new() { Binding = 0, Visibility = GpuShaderStage.Compute, Sampler = new() }]), static (backend, plan, label) => backend.CreateBindGroupLayout(plan, label));
             Thing group = Thing.Make(device, "group",
                 new BindGroupPlan((IGpuBackendBindGroupLayout)layout.Entry!.Resource, [new BoundResource((IGpuBackendSampler)sampler.Entry!.Resource)]),
                 static (backend, plan, label) => backend.CreateBindGroup(plan, label));

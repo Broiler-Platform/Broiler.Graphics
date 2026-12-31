@@ -72,8 +72,9 @@ public sealed partial class GpuDevice
     /// <param name="kind">What the object is, in a word.</param>
     /// <param name="problem">What the core has found to be wrong, so that the backend is not even asked. Null if nothing is.</param>
     /// <param name="create">Calls the right method of the backend.</param>
+    /// <param name="isHollow">Whether the backend is not to hear of this one: see <see cref="HollowThing"/>.</param>
     /// <returns>Null if there is to be an invalid object. That includes any object of a lost device.</returns>
-    internal T? Create<TPlan, T>(string kind, string label, string? problem, TPlan plan, Func<IGpuBackendDevice, TPlan, string, Created<T>> create)
+    internal T? Create<TPlan, T>(string kind, string label, string? problem, TPlan plan, Func<IGpuBackendDevice, TPlan, string, Created<T>> create, bool isHollow = false)
         where T : class, IDisposable
     {
         if (!IsValid)
@@ -82,6 +83,9 @@ public sealed partial class GpuDevice
         var error = GpuErrorFilter.Validation;
         if (problem is null)
         {
+            if (isHollow)
+                return new HollowThing() as T;
+
             Created<T> created = Resources!.Create(plan, label, create);
             if (created.Failure is not { } failure)
                 return created.Thing;

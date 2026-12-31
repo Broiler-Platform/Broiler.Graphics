@@ -68,16 +68,14 @@ public sealed class GpuTextureView : GpuResource
         ViewShape shape = Complete(texture, descriptor);
         string? problem = texture.FindProblem(device) ?? FindProblems(texture, shape, descriptor.Aspect).FirstOrDefault();
 
-        // The specification lets it have a view all the same. But the backend may not have the texture any more.
-        IGpuBackendTextureView? backend = problem is null && texture.IsDestroyed
-            ? new HollowThing()
-            : device.Create(
-                "texture view",
-                descriptor.Label,
-                problem,
-                (Texture: texture.Entry?.Resource as IGpuBackendTexture, Shape: shape),
-                static (backend, plan, label) => backend.CreateTextureView(
-                    new TextureViewPlan(plan.Texture!, plan.Shape.Dimension, plan.Shape.Format, plan.Shape.Range, plan.Shape.Usage, plan.Shape.Swizzle), label));
+        IGpuBackendTextureView? backend = device.Create(
+            "texture view",
+            descriptor.Label,
+            problem,
+            (Texture: texture, Shape: shape),
+            static (backend, plan, label) => backend.CreateTextureView(
+                new TextureViewPlan((IGpuBackendTexture)plan.Texture.Entry!.Resource, plan.Shape.Dimension, plan.Shape.Format, plan.Shape.Range, plan.Shape.Usage, plan.Shape.Swizzle), label),
+            isHollow: texture.IsDestroyed);
         return new GpuTextureView(texture, descriptor.Label, shape, backend);
     }
 

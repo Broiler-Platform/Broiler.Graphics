@@ -75,7 +75,11 @@ public sealed record SamplerPlan(
 public sealed record QuerySetPlan(GpuQueryType Type, uint Count);
 
 /// <summary>A bind group layout to create.</summary>
-/// <param name="Entries">In the order of their numbers. These may be large and have gaps, so a backend had better count the entries through.</param>
+/// <remarks>Two layouts with equal entries can stand in for each other: a group that was created with one is also set where the pipeline has the other.</remarks>
+/// <param name="Entries">
+/// At least one, in the order of their numbers. These may be large and have gaps, so a backend had better count the entries through. None is
+/// for an external texture: that arrives as an entry for a texture.
+/// </param>
 public sealed record BindGroupLayoutPlan(IReadOnlyList<GpuBindGroupLayoutEntry> Entries);
 
 /// <summary>A bind group to create.</summary>
@@ -104,7 +108,7 @@ public readonly record struct BoundResource
 }
 
 /// <summary>A pipeline layout to create.</summary>
-/// <param name="Groups">The layouts of its bind groups, by their index. Null where the pipeline has none.</param>
+/// <param name="Groups">The layouts of its bind groups, by their index, up to the last one. Null where the pipeline has none. There may be no groups at all.</param>
 /// <param name="ImmediateSize">How many bytes of immediate data there are. A multiple of 4.</param>
 public sealed record PipelineLayoutPlan(IReadOnlyList<IGpuBackendBindGroupLayout?> Groups, uint ImmediateSize);
 
