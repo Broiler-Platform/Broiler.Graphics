@@ -306,10 +306,18 @@ of them give the same bytes and the same errors. The tests that need a shader or
 
 *M2 · S · Broiler.Graphics · needs WG-C01*
 
+**Status:** Done on 2026-12-31. The suite's own tests have 217,074 different modules that are right. None of
+them has a problem here, and their template lists are those that the specification's algorithm finds. In two
+places, the tokenizer does not go by the letter. By that algorithm, no template list can have a `<=` in it
+that follows a number or a bracket. The assumptions that it begins with say otherwise, and all browsers
+accept it. And the suite writes the largest number of `f32` as JavaScript does, which is too much by a hair.
+So a number is rounded to 64 bits before its size counts.
+
 - **Work:** Turn source text into tokens: blankspace, nested comments, every form of number including
-  hexadecimal floats, identifiers by Unicode's rules from a small generated table. Find template lists
-  before parsing, as the specification asks; without that step `a < b, c > d` has two readings. Positions
-  count UTF-16 units, because the API reports them so.
+  hexadecimal floats, identifiers by Unicode's rules from a small generated table. Numbers get their values,
+  and reserved words are an error. Find template lists before parsing, as the specification asks; without
+  that step `f(a < b, c > (d))` has two readings. Positions count UTF-16 units, because the API reports them
+  so.
 - **Accept:** The specification's examples for literals and templates. Time grows in proportion to the
   length for hostile input, such as a megabyte of `<` or ten thousand nested comments. No input raises an
   exception.
@@ -321,7 +329,8 @@ of them give the same bytes and the same errors. The tests that need a shader or
 *M2 · M · Broiler.Graphics · needs WG-S01*
 
 - **Work:** Write a parser for the 124 rules of the grammar, with the directives `enable`, `requires` and
-  `diagnostic`. After an error, go on at the next declaration, so that one run reports more than one
+  `diagnostic`. In an expression, `--` is two signs, because the specification takes the longest token that
+  fits in its place. After an error, go on at the next declaration, so that one run reports more than one
   mistake. Stop at the nesting limits the specification sets.
 - **Accept:** Every example in the specification parses, except where its text speaks of a syntax error.
   Source nested 10,000 deep gives an error and not a stack overflow.
@@ -332,8 +341,8 @@ of them give the same bytes and the same errors. The tests that need a shader or
 
 *M2 · S · Broiler.Graphics · needs WG-S02*
 
-- **Work:** Scopes, shadowing, built-in names, declarations in any order, cycles between them, reserved
-  words.
+- **Work:** Scopes, shadowing, built-in names, declarations in any order, cycles between them, names that
+  begin with two underscores, which are not allowed.
 - **Accept:** A test for each kind of cycle and each rule on declaring a name twice. The message names both
   places.
 
@@ -344,8 +353,9 @@ of them give the same bytes and the same errors. The tests that need a shader or
 *M2 · L · Broiler.Graphics · needs WG-S03*
 
 - **Work:** All types, the abstract number types with their conversions, references and pointers, and the
-  choice between overloads. Built-in functions are a table, generated from the specification where its
-  markup allows it and completed by hand elsewhere.
+  choice between overloads. The type `f16` and numbers that end with `h` need `enable f16;`. Built-in
+  functions are a table, generated from the specification where its markup allows it and completed by hand
+  elsewhere.
 - **Accept:** Each overload of each built-in function has a call that is right and one that is wrong. The
   message for a wrong call lists the overloads that came closest.
 

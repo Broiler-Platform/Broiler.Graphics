@@ -1,7 +1,7 @@
 // Reads what generate.mjs needs out of the source of the WebGPU specification: interfaces, and the tables of limits, features and
 // texture formats. Whatever does not look as expected is an error, so that a newer revision cannot slip through half understood.
 
-const only = (matches, what) => {
+export const only = (matches, what) => {
   if (matches.length !== 1) throw new Error(`Expected one ${what} in the specification, and found ${matches.length}.`);
   return matches[0];
 };

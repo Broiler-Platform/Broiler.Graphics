@@ -16,6 +16,11 @@
     "revision": "a1dc77409bb2b8bd80540cbf4b8db219e123e909",
     "sha256": "21fb2164587bcca0019ae779c4042898745f60d4c239eead7043eccff274f453"
   },
+  "unicode": {
+    "version": "14.0.0",
+    "url": "https://raw.githubusercontent.com/unicode-org/icu/a56dde820dc35665a66f2e9ee8ba58e75049b668/icu4c/source/data/unidata/DerivedCoreProperties.txt",
+    "integrity": "sha512-RN5wBvrrx691yPqCVyxBnqpR0whSE9/UEJmmbfeFsK2KfvtqaIu89qpucyignF78GfRs0zLecm0n72VCc53mAg=="
+  },
   "typescript": {
     "url": "https://registry.npmjs.org/typescript/-/typescript-5.2.2.tgz",
     "integrity": "sha512-mI4WrpHsbCIcwT9cF4FZvr80QUeKvsUsUvKDoR+X/7XHQH98xYD8YHZg7ANtz2GtZt/CBq2QJ0thkGJMHfqc1w=="

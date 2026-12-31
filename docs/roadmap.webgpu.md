@@ -13,10 +13,12 @@ and samplers ([WG-C07](roadmap.webgpu.slices.md#wg-c07)), layouts and bind group
 ([WG-C08](roadmap.webgpu.slices.md#wg-c08)), command encoders with their copies
 ([WG-C10](roadmap.webgpu.slices.md#wg-c10)), the queue ([WG-C12](roadmap.webgpu.slices.md#wg-c12)), the
 adapter without a GPU ([WG-C13](roadmap.webgpu.slices.md#wg-c13)), and the way by which results reach the
-host ([WG-C14](roadmap.webgpu.slices.md#wg-c14)). Two [decisions](#decisions-to-take) have been taken, on
-where the code lives and on the revision of the specification. The others are open, and no person has
-reviewed the plan. It was drafted with AI assistance, after reading the repositories it names and measuring
-what it relies on ([Appendix A](#appendix-a-measurements)).
+host ([WG-C14](roadmap.webgpu.slices.md#wg-c14)). Of the shader compiler, which is
+[M2](#m2-wgsl-understood), there is the first step, from the source to its tokens
+([WG-S01](roadmap.webgpu.slices.md#wg-s01)). Two [decisions](#decisions-to-take) have been taken, on where
+the code lives and on the revision of the specification. The others are open, and no person has reviewed the
+plan. It was drafted with AI assistance, after reading the repositories it names and measuring what it
+relies on ([Appendix A](#appendix-a-measurements)).
 
 The plan is one WebGPU implementation, written in C#, between Broiler.Native and the code that wants a
 GPU: JavaScript through Broiler.JSeal, and WebAssembly modules through the WebAssembly profile of
@@ -647,8 +649,7 @@ The first four help Broiler even if WebGPU is never finished.
 8. **[WG-C02](roadmap.webgpu.slices.md#wg-c02)**: the object model. Done.
 9. **[WG-C03](roadmap.webgpu.slices.md#wg-c03)**: command streams and the contract for backends. Done.
 10. **[WG-C04](roadmap.webgpu.slices.md#wg-c04)**: limits, features and formats as generated tables. Done.
-11. **[WG-S01](roadmap.webgpu.slices.md#wg-s01)**: the WGSL tokenizer. From here the core and the compiler
-    can go on side by side.
+11. **[WG-S01](roadmap.webgpu.slices.md#wg-s01)**: the WGSL tokenizer. Done.
 12. **[WG-C14](roadmap.webgpu.slices.md#wg-c14)**: results go back through the host. Done.
 13. **[WG-C05](roadmap.webgpu.slices.md#wg-c05)**: error scopes, uncaptured errors and losing the device.
     Done.
@@ -658,8 +659,9 @@ The first four help Broiler even if WebGPU is never finished.
 16. **[WG-C08](roadmap.webgpu.slices.md#wg-c08)**: layouts and bind groups. Done.
 17. **[WG-C10](roadmap.webgpu.slices.md#wg-c10)**: command encoders and copies. Done.
 18. **[WG-C13](roadmap.webgpu.slices.md#wg-c13)**: the null adapter. Done.
-19. **[WG-C12](roadmap.webgpu.slices.md#wg-c12)**: the queue, the last card of M1. Done. For M2, the way goes
-    on with [WG-S01](roadmap.webgpu.slices.md#wg-s01), and the core waits for the compiler.
+19. **[WG-C12](roadmap.webgpu.slices.md#wg-c12)**: the queue, the last card of M1. Done.
+20. **[WG-S02](roadmap.webgpu.slices.md#wg-s02)**: the WGSL parser, and from there on the other cards of the
+    compiler in their order. The core waits for them.
 
 ## Work in other repositories
 
@@ -805,6 +807,7 @@ The pins. [`eng/webgpu/pins.json`](../eng/webgpu/pins.json) has them in full, ea
 | [WebGPU and WGSL specifications](https://github.com/gpuweb/gpuweb) | `375fd01398683db48c8b2fadab482d0abce0a9d9` | 2026-12-28 |
 | [WebGPU CTS](https://github.com/gpuweb/cts) | `0042084b762e1e17c2e0f253147533c0e752200c` | 2026-12-30 |
 | [`webgpu.h`](https://github.com/webgpu-native/webgpu-headers) | `a1dc77409bb2b8bd80540cbf4b8db219e123e909` | 2026-09-28 |
+| [Unicode](https://www.unicode.org/versions/Unicode14.0.0/), for the characters that names in WGSL can have | 14.0.0, which WGSL names itself | 2021-08-12 |
 | TypeScript, for turning the suite into JavaScript | 5.2.2, which the suite names itself | |
 
 At these revisions the API has 36 interfaces, 7 mixins, 56 dictionaries, 33 enums, 36 limits and 25 named

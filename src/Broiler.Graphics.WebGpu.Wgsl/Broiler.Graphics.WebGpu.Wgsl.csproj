@@ -17,4 +17,9 @@
     <PackageTags>broiler;graphics;webgpu;wgsl;shader;compiler</PackageTags>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- The tests look at each step of the compiler. -->
+    <InternalsVisibleTo Include="Broiler.Graphics.WebGpu.Tests" />
+  </ItemGroup>
+
 </Project>

@@ -1,7 +1,8 @@
-// Writes the parts of the WebGPU core that the pinned specification spells out, so that nobody types them by hand: enums and
-// flags, limits, features, and what each texture format can do. What this writes is committed.
+// Writes what the pinned specifications spell out, so that nobody types it by hand. For the WebGPU core, these are enums and flags,
+// limits, features, and what each texture format can do. For the WGSL compiler, these are the words and signs of the language, and the
+// characters that names can have. What this writes is committed.
 //
-//   node eng/webgpu/fetch.mjs               once before, because it fetches the specification
+//   node eng/webgpu/fetch.mjs               once before, because it fetches what this reads
 //   node eng/webgpu/generate.mjs
 //   node eng/webgpu/generate.mjs --check    writes nothing, and fails if there would be something to change
 
@@ -10,6 +11,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPins } from './fetch.mjs';
 import { readEnum, readFeatures, readFlags, readFormats, readIdl, readLimits } from './specification.mjs';
+import { readKeywords, readProperty, readReservedWords, readSigns, readUnicodeVersion } from './wgsl.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -63,10 +65,13 @@ export function toIdentifier(name) {
     .replace(/(?<!\d)_|_(?!\d)/g, '');
 }
 
+function checkNames(type, names) {
+  const twice = names.find((name, index) => names.indexOf(name) !== index);
+  if (twice) throw new Error(`${type} would have ${twice} twice.`);
+}
+
 export function writeEnum(name, summary, members, { isFlags } = {}) {
-  const names = members.map(([member]) => member);
-  const twice = names.find((member, index) => names.indexOf(member) !== index);
-  if (twice) throw new Error(`${name} would have ${twice} twice.`);
+  checkNames(name, members.map(([member]) => member));
   return [
     `/// <summary>${summary}</summary>`,
     ...(isFlags ? ['[Flags]'] : []),
@@ -179,38 +184,149 @@ ${rows.join('\n')}
 }`;
 }
 
-const files = {
-  'Enums.g.cs': { using: ['System'], write: writeEnums },
-  'Capabilities.g.cs': { using: ['System'], write: writeCapabilities },
-  'TextureFormats.g.cs': { using: ['static Broiler.Graphics.WebGpu.GpuFeatures', 'static Broiler.Graphics.WebGpu.TextureFormatInfo'], write: writeFormats },
+// Joins items into lines that have so many of them.
+function joinLines(items, count) {
+  return Array.from({ length: Math.ceil(items.length / count) }, (_, line) => `        ${items.slice(line * count, (line + 1) * count).join(', ')},`).join('\n');
+}
+
+export function writeVocabulary({ wgsl, reservedWords }) {
+  const keywords = readKeywords(wgsl), signs = readSigns(wgsl), reserved = readReservedWords(reservedWords);
+  const others = ['End', 'Unknown', 'Identifier', 'AbstractIntLiteral', 'I32Literal', 'U32Literal', 'AbstractFloatLiteral', 'F32Literal', 'F16Literal', 'TemplateArgsStart', 'TemplateArgsEnd'];
+  checkNames('TokenKind', [...others, ...keywords.map(toIdentifier), ...signs.map(({ name }) => toIdentifier(name))]);
+  const twice = reserved.find((word, index) => reserved.indexOf(word) !== index || keywords.includes(word));
+  if (twice) throw new Error(`The specification has the word ${twice} twice.`);
+  const longestFirst = [...signs].sort((a, b) => b.text.length - a.text.length);
+  return `/// <summary>The kinds of tokens.</summary>
+internal enum TokenKind
+{
+    /// <summary>Behind all others.</summary>
+    End,
+
+    /// <summary>Something that is not WGSL. There is a problem that tells what is wrong with it.</summary>
+    Unknown,
+
+    /// <summary>Any word that is no keyword. It may be a name, or something that has a meaning only in some places.</summary>
+    Identifier,
+
+    /// <summary>An integer without a suffix.</summary>
+    AbstractIntLiteral,
+    I32Literal,
+    U32Literal,
+
+    /// <summary>A number with a point or an exponent, and without a suffix.</summary>
+    AbstractFloatLiteral,
+    F32Literal,
+    F16Literal,
+
+    /// <summary>The first sign of a template list. It is written like <see cref="LessThan"/>.</summary>
+    TemplateArgsStart,
+
+    /// <summary>The last sign of a template list. It is written like <see cref="GreaterThan"/>.</summary>
+    TemplateArgsEnd,
+
+    // Keywords
+${keywords.map(word => `    ${toIdentifier(word)}, // ${word}`).join('\n')}
+
+    // Signs
+${signs.map(({ name, text }) => `    ${toIdentifier(name)}, // ${text}`).join('\n')}
+}
+
+/// <summary>The words and signs of the language.</summary>
+internal static class Vocabulary
+{
+    /// <summary>Which keyword a word is. Any other word is an identifier.</summary>
+    public static TokenKind FindKeyword(ReadOnlySpan<char> word) => word switch
+    {
+${keywords.map(word => `        "${word}" => TokenKind.${toIdentifier(word)},`).join('\n')}
+        _ => TokenKind.Identifier,
+    };
+
+    /// <summary>Whether a word is kept for later versions of the language, so that no module can have it.</summary>
+    public static bool IsReserved(ReadOnlySpan<char> word) => word is
+${reserved.map((word, index) => `        ${index === 0 ? '' : 'or '}"${word}"`).join('\n')};
+
+    /// <summary>The longest sign that a text begins with. It is unknown, and has no length, if there is none.</summary>
+    public static (TokenKind Kind, int Length) FindSign(ReadOnlySpan<char> text) => text switch
+    {
+${longestFirst.map(({ name, text }) => `        [${[...text].map(character => `'${character}'`).join(', ')}, ..] => (TokenKind.${toIdentifier(name)}, ${text.length}),`).join('\n')}
+        _ => (TokenKind.Unknown, 0),
+    };
+}`;
+}
+
+export function writeNameCharacters({ wgsl, unicode }, { unicode: { version } }) {
+  const needed = readUnicodeVersion(wgsl);
+  if (needed !== version) throw new Error(`WGSL goes by Unicode ${needed}, and pins.json has ${version}.`);
+  const write = (name, property) => `    private static ReadOnlySpan<int> ${name} =>
+    [
+${joinLines(readProperty(unicode, version, property).map(border => `0x${border.toString(16).toUpperCase()}`), 16)}
+    ];`;
+  return `// In both tables, every other number is a character that has the property, and the one behind it is the next that does not have it.
+internal static partial class NameCharacters
+{
+    /// <summary>The property XID_Start.</summary>
+${write('First', 'XID_Start')}
+
+    /// <summary>The property XID_Continue.</summary>
+${write('Others', 'XID_Continue')}
+}`;
+}
+
+// What the license asks for, by what is in a file.
+const notices = {
+  webgpu: (sources, pins) => writeW3CNotice('WebGPU', 'https://www.w3.org/TR/webgpu/', pins.specification),
+  wgsl: (sources, pins) => writeW3CNotice('WGSL', 'https://www.w3.org/TR/WGSL/', pins.specification),
+  unicode: (sources, pins) => `//   This file includes data from DerivedCoreProperties-${pins.unicode.version}.txt of the Unicode Character Database.
+//   ${sources.unicode.match(/^# (© .*)$/m)[1]} THIRD_PARTY_NOTICES.md has the license.`,
 };
 
-// The text of each file, by its name.
-export function writeFiles(specification, revision) {
-  return Object.fromEntries(Object.entries(files).map(([file, { using, write }]) => [file, `// <auto-generated>
+const writeW3CNotice = (name, url, { revision }) => `//   This file includes material derived from ${name}, ${url}, as of revision ${revision.slice(0, 12)}
+//   of https://github.com/gpuweb/gpuweb. Copyright © 2026 World Wide Web Consortium.
+//   https://www.w3.org/copyright/software-license-2023/`;
+
+const files = {
+  'Broiler.Graphics.WebGpu/Enums.g.cs': { from: 'webgpu', using: ['System'], write: ({ webgpu }) => writeEnums(webgpu) },
+  'Broiler.Graphics.WebGpu/Capabilities.g.cs': { from: 'webgpu', using: ['System'], write: ({ webgpu }) => writeCapabilities(webgpu) },
+  'Broiler.Graphics.WebGpu/TextureFormats.g.cs': {
+    from: 'webgpu', using: ['static Broiler.Graphics.WebGpu.GpuFeatures', 'static Broiler.Graphics.WebGpu.TextureFormatInfo'], write: ({ webgpu }) => writeFormats(webgpu),
+  },
+  'Broiler.Graphics.WebGpu.Wgsl/Vocabulary.g.cs': { from: 'wgsl', using: ['System'], write: writeVocabulary },
+  'Broiler.Graphics.WebGpu.Wgsl/NameCharacters.g.cs': { from: 'unicode', using: ['System'], write: writeNameCharacters },
+};
+
+// The text of each file, by its name. The sources are texts as well: webgpu, wgsl, reservedWords and unicode.
+export function writeFiles(sources, pins) {
+  return Object.fromEntries(Object.entries(files).map(([file, { from, using, write }]) => [file, `// <auto-generated>
 //   Written by eng/webgpu/generate.mjs. Change that, and not this.
 //
-//   This file includes material derived from WebGPU, https://www.w3.org/TR/webgpu/, as of revision ${revision.slice(0, 12)}
-//   of https://github.com/gpuweb/gpuweb. Copyright © 2026 World Wide Web Consortium.
-//   https://www.w3.org/copyright/software-license-2023/
+${notices[from](sources, pins)}
 // </auto-generated>
 
 ${using.map(name => `using ${name};`).join('\n')}
 
-namespace Broiler.Graphics.WebGpu;
+namespace ${file.split('/')[0]};
 
-${write(specification)}
+${write(sources, pins)}
 `]));
 }
 
 function main(isCheck) {
-  const { specification } = readPins();
-  const source = `${root}.cache/webgpu/specification-${specification.revision.slice(0, 12)}/spec/index.bs`;
-  if (!existsSync(source)) throw new Error('The specification is not here yet. Run this first: node eng/webgpu/fetch.mjs');
+  const pins = readPins();
+  const specification = `specification-${pins.specification.revision.slice(0, 12)}`;
+  const sources = Object.fromEntries(Object.entries({
+    webgpu: `${specification}/spec/index.bs`,
+    wgsl: `${specification}/wgsl/index.bs`,
+    reservedWords: `${specification}/wgsl/wgsl.reserved.bs.include`,
+    unicode: `unicode-${pins.unicode.version}.txt`,
+  }).map(([name, file]) => {
+    const source = `${root}.cache/webgpu/${file}`;
+    if (!existsSync(source)) throw new Error(`${file} is not here yet. Run this first: node eng/webgpu/fetch.mjs`);
+    return [name, readFileSync(source, 'utf8')];
+  }));
 
   const outdated = [];
-  for (const [name, text] of Object.entries(writeFiles(readFileSync(source, 'utf8'), specification.revision))) {
-    const file = `src/Broiler.Graphics.WebGpu/${name}`;
+  for (const [name, text] of Object.entries(writeFiles(sources, pins))) {
+    const file = `src/${name}`;
     // Git may have given the committed file the line ends of this machine.
     if (existsSync(root + file) && readFileSync(root + file, 'utf8').replaceAll('\r\n', '\n') === text) {
       console.log(`${file} is up to date.`);

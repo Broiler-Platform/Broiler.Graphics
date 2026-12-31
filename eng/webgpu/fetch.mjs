@@ -81,23 +81,27 @@ export function readFromPackage(archive, name) {
   throw new Error(`The package has no file ${name}.`);
 }
 
-async function fetchTypeScript({ url, integrity }, cache) {
-  const archive = join(cache, basename(url));
-  if (!existsSync(archive)) {
+// Fetches one file, unless it is there already. The hash is written as npm writes it.
+export async function fetchFile({ url, integrity }, file) {
+  if (!existsSync(file)) {
     const response = await fetch(url, { signal: AbortSignal.timeout(120_000) });
     if (!response.ok) throw new Error(`HTTP ${response.status} from ${url}`);
-    writeFileSync(archive, Buffer.from(await response.arrayBuffer()));
+    writeFileSync(file, Buffer.from(await response.arrayBuffer()));
   }
 
-  const bytes = readFileSync(archive);
+  const bytes = readFileSync(file);
   const found = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
   if (found !== integrity) {
-    rmSync(archive);
+    rmSync(file);
     throw new Error(`${url} is not what is pinned: its hash is ${found}, and pins.json says ${integrity}.`);
   }
+  return bytes;
+}
 
+async function fetchTypeScript(pin, cache) {
+  const archive = join(cache, basename(pin.url));
   const compiler = archive.replace(/\.tgz$/, '.cjs');
-  writeFileSync(compiler, readFromPackage(bytes, 'package/lib/typescript.js'));
+  writeFileSync(compiler, readFromPackage(await fetchFile(pin, archive), 'package/lib/typescript.js'));
   return createRequire(import.meta.url)(compiler);
 }
 
@@ -126,7 +130,7 @@ export function buildSuite(typescript, source, target) {
 async function main() {
   const cache = join(root, '.cache', 'webgpu');
   mkdirSync(cache, { recursive: true });
-  const { specification, suite, header, typescript } = readPins();
+  const { specification, suite, header, unicode, typescript } = readPins();
   // The names carry the revision, so that nobody takes an old folder for a new pin.
   const folderOf = (name, { revision }) => join(cache, `${name}-${revision.slice(0, 12)}`);
 
@@ -134,6 +138,9 @@ async function main() {
     fetchRevision(pin, folderOf(name, pin));
     console.log(`${name} ${pin.revision.slice(0, 12)}: hash is right`);
   }
+
+  await fetchFile(unicode, join(cache, `unicode-${unicode.version}.txt`));
+  console.log(`Unicode ${unicode.version}: hash is right`);
 
   const compiler = await fetchTypeScript(typescript, cache);
   console.log(`TypeScript ${compiler.version}: hash is right`);

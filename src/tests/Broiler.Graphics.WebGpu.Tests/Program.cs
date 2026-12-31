@@ -26,6 +26,7 @@ internal static class Program
         NullAdapterTests.Register(tests);
         SampleTests.Register(tests);
         LifetimeTests.Register(tests);
+        WgslTokenTests.Register(tests);
 
         int failures = 0;
         string current = "";

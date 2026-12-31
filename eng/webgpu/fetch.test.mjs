@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
-import { buildSuite, fetchRevision, hashFolder, readFromPackage, readPins } from './fetch.mjs';
+import { buildSuite, fetchFile, fetchRevision, hashFolder, readFromPackage, readPins } from './fetch.mjs';
 
 function temporaryFolder(t) {
   const folder = mkdtempSync(join(tmpdir(), 'broiler-webgpu-test-'));
@@ -34,13 +35,16 @@ function commit(folder, files) {
 }
 
 test('every pin names a commit or a package, and its hash', () => {
-  const { specification, suite, header, typescript, ...others } = readPins();
+  const { specification, suite, header, unicode, typescript, ...others } = readPins();
   assert.deepEqual(others, {});
   for (const { url, revision, sha256 } of [specification, suite, header]) {
     assert.match(url, /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/);
     assert.match(revision, /^[0-9a-f]{40}$/);
     assert.match(sha256, /^[0-9a-f]{64}$/);
   }
+  assert.match(unicode.version, /^\d+\.\d+\.\d+$/);
+  assert.match(unicode.url, /^https:\/\/raw\.githubusercontent\.com\/unicode-org\/icu\/[0-9a-f]{40}\/[\w/]+\/DerivedCoreProperties\.txt$/);
+  assert.match(unicode.integrity, /^sha512-[\w+/]{86}==$/);
   assert.match(typescript.url, /^https:\/\/registry\.npmjs\.org\/typescript\/-\/typescript-\d+\.\d+\.\d+\.tgz$/);
   assert.match(typescript.integrity, /^sha512-[\w+/]{86}==$/);
 });
@@ -95,6 +99,26 @@ test('a revision with another hash is refused, and nothing of it stays', t => {
   assert.throws(() => fetchRevision(pin, target), /is not what is pinned/);
   assert.equal(existsSync(target), false);
   assert.equal(existsSync(`${target}.unchecked`), false);
+});
+
+test('a file is fetched once and checked every time, and one with another hash does not stay', async t => {
+  const folder = temporaryFolder(t);
+  const text = 'one\r\ntwo\n';
+  const pin = {
+    url: `data:text/plain;base64,${Buffer.from(text).toString('base64')}`,
+    integrity: `sha512-${createHash('sha512').update(text).digest('base64')}`,
+  };
+  const file = join(folder, 'file.txt');
+  assert.equal((await fetchFile(pin, file)).toString(), text);
+  assert.equal(readFileSync(file, 'utf8'), text);
+  // It is not fetched again: there is nowhere to fetch it from.
+  assert.equal((await fetchFile({ ...pin, url: 'https://example.invalid/' }, file)).toString(), text);
+
+  appendFileSync(file, ' ');
+  await assert.rejects(fetchFile(pin, file), /is not what is pinned/);
+  assert.equal(existsSync(file), false);
+  await assert.rejects(fetchFile({ ...pin, url: 'data:text/plain,other' }, file), /is not what is pinned/);
+  assert.equal(existsSync(file), false);
 });
 
 test('line ends arrive as they are in the repository, whatever git is set to on this machine', t => {

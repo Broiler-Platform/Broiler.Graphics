@@ -101,7 +101,7 @@ Upstream dependencies (`Broiler.Native.*`, `Broiler.Media.*`, `Broiler.Input.*`)
 The CI workflow runs on pushes to `main` and on pull requests:
 1. Matrix builds in `Release` configuration on `ubuntu-latest` and `windows-latest`.
 2. Runs Node.js unit tests for preview version calculation (`eng/resolve-preview-version.test.mjs`) and for the
-   script that fetches the WebGPU material (`eng/webgpu/fetch.test.mjs`).
+   scripts that fetch the WebGPU material and generate code from it (`eng/webgpu/*.test.mjs`).
 3. Runs the test suite via `eng/run-tests.sh Release`, on Linux with a software OpenGL driver and a virtual display.
 4. Publishes the WebGPU demo with NativeAOT and runs it.
 5. On `windows-latest`, runs `eng/pack.ps1` to produce and validate all 7 packages.

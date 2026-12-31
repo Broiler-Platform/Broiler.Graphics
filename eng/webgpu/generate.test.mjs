@@ -310,6 +310,6 @@ test('channels are counted by the name of a format', () => {
 });
 
 test('nothing is written if the specification has dropped something, or if two names would be one', () => {
-  assert.throws(() => writeFiles(specification, '0123456789abcdef'), /Expected one enum GPUAddressMode in the specification, and found 0\./);
+  assert.throws(() => writeFiles({ webgpu: specification }, { specification: { revision: '0123456789abcdef' } }), /Expected one enum GPUAddressMode in the specification, and found 0\./);
   assert.throws(() => writeEnum('GPUFruit', '', [['Apple', ','], ['Pear', ','], ['Apple', ',']]), /GPUFruit would have Apple twice\./);
 });
