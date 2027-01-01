@@ -209,9 +209,8 @@ internal static class WriterTests
             "void _main() {\n  for (mediump int _k = 0; _k < 9 + zero; _k++) {\n");
 
         string shader = WriteBody("for (int k = 0; k < 10000; k++) f += u;");
-        AssertContains(shader, "precision highp int;\nhighp int zero;\n");
-        AssertContains(shader, "void main() {\n  zero = int(gl_FragCoord.x);\n  zero = (zero * (zero + 1)) & 1;\n  _main();\n");
-        AssertContains(Write(GlslStage.Vertex, "uniform float u; void main() { for (int k = 0; k < 10000; k++) gl_Position.x += u; }"), "void main() {\n  zero = gl_VertexID;\n  zero = (zero * (zero + 1)) & 1;\n");
+        AssertContains(shader, "precision highp int;\nuniform highp int zero;\n");
+        AssertContains(Write(GlslStage.Vertex, "uniform float u; void main() { for (int k = 0; k < 10000; k++) gl_Position.x += u; }"), "precision highp int;\nuniform highp int zero;\n");
         AssertEx.IsFalse(WriteBody("for (int k = 0; k < 100; k++) f += u;").Contains("zero", StringComparison.Ordinal));
     }
 

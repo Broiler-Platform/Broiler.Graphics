@@ -18,7 +18,7 @@ public static class GlslFrontEnd
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(resources);
-        return GlslTranslation.Of(stage, source, extensions, resources, samplersAreHigh: false);
+        return GlslTranslation.Of(stage, source, extensions, resources, GlslLimits.Default, samplersAreHigh: false);
     }
 
     /// <summary>
@@ -48,14 +48,16 @@ public sealed class GlslTranslation
     private readonly string _source;
     private readonly GlslExtensions _extensions;
     private readonly GlslResources _resources;
+    private readonly GlslLimits _limits;
 
     private GlslTranslation(
-        GlslStage stage, string source, GlslExtensions extensions, GlslResources resources, string infoLog, string? driverSource, GlslInterface? shared)
+        GlslStage stage, string source, GlslExtensions extensions, GlslResources resources, GlslLimits limits, string infoLog, string? driverSource, GlslInterface? shared)
     {
         Stage = stage;
         _source = source;
         _extensions = extensions;
         _resources = resources;
+        _limits = limits;
         InfoLog = infoLog;
         DriverSource = driverSource;
         Interface = shared;
@@ -79,18 +81,17 @@ public sealed class GlslTranslation
     /// <summary>What <see cref="GlslLinker"/> needs. Null if there was an error.</summary>
     internal GlslInterface? Interface { get; }
 
-    internal static GlslTranslation Of(GlslStage stage, string source, GlslExtensions extensions, GlslResources resources, bool samplersAreHigh)
+    internal static GlslTranslation Of(GlslStage stage, string source, GlslExtensions extensions, GlslResources resources, GlslLimits limits, bool samplersAreHigh)
     {
-        GlslLimits limits = GlslLimits.Default;
         var diagnostics = new GlslDiagnostics(limits);
         GlslShader shader = GlslReader.Check(stage, source, extensions, resources, limits, diagnostics);
         string? written = diagnostics.HasErrors ? null : GlslWriter.Write(shader, resources, limits, diagnostics, samplersAreHigh);
         return new GlslTranslation(
-            stage, source, extensions, resources, diagnostics.ToLog(), written, written is null ? null : GlslInterface.Of(shader, resources));
+            stage, source, extensions, resources, limits, diagnostics.ToLog(), written, written is null ? null : GlslInterface.Of(shader, resources));
     }
 
     /// <summary>The same shader, with <c>highp</c> for every sampler.</summary>
-    internal GlslTranslation WithHighSamplers() => Of(Stage, _source, _extensions, _resources, samplersAreHigh: true);
+    internal GlslTranslation WithHighSamplers() => Of(Stage, _source, _extensions, _resources, _limits, samplersAreHigh: true);
 }
 
 /// <summary>What came of putting two shaders together.</summary>

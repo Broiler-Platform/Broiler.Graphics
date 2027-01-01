@@ -92,11 +92,11 @@ internal static class DriverTests
             }
 
             // The driver may do without some, and without the end of an array. It must not have others, except for
-            // the number of the vertex. The front end uses that to hide where a loop ends.
+            // the zero with which the front end hides where a loop ends.
             foreach ((IReadOnlyList<GlslActiveVariable> actual, IReadOnlyList<GlslActiveVariable> known) in new[] { (attributes, linked.Attributes), (uniforms, linked.Uniforms) })
             {
                 Dictionary<string, GlslActiveVariable> byName = known.ToDictionary(variable => variable.DriverName);
-                foreach (GlslActiveVariable variable in actual.Where(variable => variable.DriverName != "gl_VertexID"))
+                foreach (GlslActiveVariable variable in actual.Where(variable => variable.DriverName != "zero"))
                 {
                     if (!byName.TryGetValue(variable.DriverName, out GlslActiveVariable? own) || own.Type != variable.Type || own.Size < variable.Size)
                         wrong.Add($"{program.Name}: the driver has {variable}, and the front end {own}");
@@ -164,6 +164,9 @@ internal static class DriverTests
             ("float f(float x) { float s = 0.0; for (int i = 0; i < 40; i++) s += sin(x) * 0.0 + 1.0; return s; }",
                 "float n; for (int i = 0; i < 90; i++) n += f(one); float m; for (float x = 45.0; x > 0.0; x -= 0.5) m += f(x); int k; for (int i = 99; i != -1; i--) { if (i == 50) break; k += int(f(one)); }",
                 "n == 3600.0 && m == 3600.0 && k == 1960"),
+
+            // LLVM 20 got this wrong while the hidden end could differ from pixel to pixel.
+            ("", "highp int a = 5; for (int i = 0; i < 9999; i++) a = 99;", "2 * a != 0"),
 
             // Divisions of whole numbers, also where one of them is not known to be harmless.
             ("", "int a = int(one) * 7, b = int(one) * -2, c = 9; ivec3 d = ivec3(8, -8, a); c /= b; d /= ivec3(b, b - 1, 1);", "a / b == -3 && c == -4 && d == ivec3(-4, 2, 7) && -a / 2 == -3 && (a - 6) / -1 == -1"),

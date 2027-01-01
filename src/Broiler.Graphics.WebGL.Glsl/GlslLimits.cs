@@ -69,6 +69,12 @@ internal sealed record GlslLimits
     /// </summary>
     public long DriverWork { get; init; } = 1 << 20;
 
+    /// <summary>
+    /// Up to this much for all rounds together, a driver may repeat the body of a loop. This is more than
+    /// Mesa ever repeats of an ordinary shader. For longer loops, the writer hides where they end.
+    /// </summary>
+    public long Repetition { get; init; } = 1 << 15;
+
     /// <summary>Numbers in one uniform. How many of them the driver can take is checked when a program is linked.</summary>
     public long UniformComponents { get; init; } = 1 << 29;
 

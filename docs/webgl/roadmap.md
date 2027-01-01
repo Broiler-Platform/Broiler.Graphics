@@ -346,8 +346,9 @@ result is known. Three more checks were made once, by hand, on 2026-12-30:
   changes.
 
 **What random shaders found (M4-11).** The first long runs were made by hand, on 2026-12-31 and
-2027-01-01. About 320,000 random shaders went to the front end, and what it accepted went to Mesa.
-Chromium got 74,000 shaders and 62,000 pairs of them.
+2027-01-01. About 510,000 random shaders and programs went to the front end, and what it accepted
+went to Mesa. Chromium got 119,000 shaders and programs, and 99,000 pairs of shaders that may or may
+not fit together.
 
 - A few lines could keep the driver busy until all memory is used up. There is now a limit on the
   work that a shader makes, and a lower one for variables that are no uniforms. The heaviest
@@ -357,9 +358,13 @@ Chromium got 74,000 shaders and 62,000 pairs of them.
   end writes something else for them ([D-4](architecture.md#d-4-shaders-pass-a-front-end)). They are
   the first entries for the driver list of M11-3.
 - Mesa took half a minute for a shader with 60,000 structures that nothing used. They are left out now.
-- LLVM 20.1, the compiler of Mesa's software driver, crashed for 6 of about 90,000 large random
-  shaders and translated one wrongly. The front end cannot prevent that. `GALLIVM_PERF=nopt` in the
-  environment does, and it is another entry for M11-3. [Two files][faults] show both.
+- LLVM 20.1, the compiler of Mesa's software driver, crashed for 7 of about 150,000 random programs.
+  It does so with the page's own text as often as with ours, so the front end cannot prevent it.
+  `GALLIVM_PERF=nopt` in the environment does, and it is another entry for M11-3.
+- LLVM also gets `2 * a != 0` wrong after a loop that can take another number of rounds for each
+  pixel. Pages can only write such loops with WebGL 2. But the front end made some itself, where it
+  hides the end of a loop, and two drawings came out wrong. Now the end is the same for all pixels.
+  [Two files][faults] show both faults of LLVM.
 - The front end refused two things that the grammar or all browsers allow: `float[2] a;` in a
   structure, and `Light, a;` in a function, where `Light` is a structure. Both are corrected. To be
   sure about such details, a script changes one word of each recorded piece in every way and asks
@@ -388,9 +393,10 @@ stricter here:
   program gets new versions of both, with `highp` samplers.
 - What can never happen is left out: functions nobody calls, branches that a constant decides, and
   variables and structures without use. Pages see from that which attributes and uniforms are active.
-- The end of a long loop gets a zero added that no driver can see through, so none repeats the body
-  until the shader is too large. Arrays with eight elements or more get their zeros from a loop,
-  because drivers need much longer for a list of them.
+- The end of a long loop gets a uniform added that is always zero. The driver does not know that, so
+  it cannot repeat the body until the shader is too large. Pages are told one vector for uniforms
+  less than there is. Arrays with eight elements or more get their zeros from a loop, because
+  drivers need much longer for a list of them.
 - A division of whole numbers cannot overflow, and for Mesa's software driver the coordinates for a
   texture are clamped. Both would end the process otherwise.
 
@@ -571,7 +577,7 @@ without them, with the setting off by default.
 | --- | --- | --- | --- |
 | M11-1 | Fuzz three surfaces all the time: shaders, call sequences, sizes. Keep what they find. | M | Two weeks without a new finding |
 | M11-2 | Watch GPU time with a fence at the end of each turn. A context that goes over is lost, and its page gets no new one until it is loaded again. | L | A shader that never ends does not stop the application |
-| M11-3 | A list of known bad drivers and their remedies, as data. M4-11 has found the first three: two in Mesa and one in the LLVM behind it. | M | Every entry names driver, versions and the test that shows the fault |
+| M11-3 | A list of known bad drivers and their remedies, as data. M4-11 has found the first four: two in Mesa and two in the LLVM behind it. | M | Every entry names driver, versions and the test that shows the fault |
 | M11-4 | Speed: drop calls that change nothing, keep compiled programs per driver, compile in parallel. | L | Measured on the pages of M6-11 and M8-13, before and after |
 | M11-5 | Long runs: an hour of animation, 10,000 contexts, pausing and resuming on Android. | M | Memory and handles stay level |
 | M11-6 | Documents: a guide for hosts, limits, a support table, what happens on a PC without a graphics driver, and the statement about the driver inside the process. | M | A host can turn WebGL on by following the guide alone |
@@ -622,7 +628,7 @@ tests fail instead of skipping, and the new lanes use it too.
 | **R-2** | WA-6 does not start, and M9 waits. | No issue in progress when M5 is done | M9 is on no other milestone's path. Ship without it |
 | **R-3** | The VM's allowances stay as they are. | U-4 is open when M5 starts | Broiler.JS is the engine pages use, so M6 to M8 go on. WebGL on the VM stays a test |
 | **R-4** | The frame path crosses five repositories and stalls. | M6-5 is merged and M6-6 is not | Each step keeps the PNG route working until M6-9 removes it |
-| **R-5** | A driver bug becomes a hole in the application. | Fuzzing or a public report. **It has happened:** M4-11 found three, and the front end avoids two of them | Off by default until M11, limits and driver list there, a process of its own in L-3 |
+| **R-5** | A driver bug becomes a hole in the application. | Fuzzing or a public report. **It has happened:** M4-11 found four, and for WebGL 1 the front end avoids three of them | Off by default until M11, limits and driver list there, a process of its own in L-3 |
 | **R-6** | Conformance cannot be claimed: nobody runs real GPUs, or video (U-9) does not come. | Q-7 has no names when M6 ends | WebGL stays behind the setting. Everything else can be released |
 | **R-7** | Human review cannot follow. In Broiler.Native 878 of 1,008 units were waiting before M1, and it adds 174. | Generated files show up as unreviewed units | Q-4: review the generator, not its output |
 | **R-8** | Graphics drivers on Windows are missing, too old or too different. | M2-10 finds PCs that fail, or the suite fails on one maker's driver only | The driver list (M11-3) first. If that is not enough, reopen Q-3: an OpenGL ES library fits below the same table |

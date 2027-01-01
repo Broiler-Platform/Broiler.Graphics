@@ -170,7 +170,7 @@ jobs:
           PART: ${{ matrix.part }}
           CONTEXT: ${{ matrix.context }}
 
-      # There can be files without a failure, too: shaders that the compiler of the software driver fails for.
+      # There can be files without a failure, too: shaders that crash the compiler of the software driver.
       - name: Keep the findings
         if: always()
         uses: actions/upload-artifact@v7

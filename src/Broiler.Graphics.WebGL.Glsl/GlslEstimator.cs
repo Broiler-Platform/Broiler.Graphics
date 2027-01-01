@@ -34,12 +34,6 @@ internal sealed class GlslEstimator
     private const long Loop = 320;
     private const long ArrayElement = 12;
 
-    /// <summary>
-    /// Up to this much for all rounds together, a driver may repeat the body of a loop. This is more than
-    /// Mesa ever repeats of an ordinary shader.
-    /// </summary>
-    private const long LongestRepetition = 1 << 15;
-
     /// <summary>A few nested calls can ask for more than any number type holds, so nothing here grows any further.</summary>
     private const long Most = long.MaxValue / 4;
 
@@ -47,6 +41,7 @@ internal sealed class GlslEstimator
     private readonly GlslResources _resources;
     private readonly GlslDiagnostics _diagnostics;
     private readonly long _limit;
+    private readonly long _longestRepetition;
 
     /// <summary>The work of each function together with all that it calls.</summary>
     private readonly Dictionary<GlslFunction, long> _functions = [];
@@ -63,6 +58,7 @@ internal sealed class GlslEstimator
         _resources = resources;
         _diagnostics = diagnostics;
         _limit = limits.DriverWork;
+        _longestRepetition = limits.Repetition;
     }
 
     /// <summary>
@@ -175,7 +171,7 @@ internal sealed class GlslEstimator
         AddStatement(loop.Body);
 
         long one = _work, all = Product(one, RoundsOf(loop));
-        if (all > LongestRepetition)
+        if (all > _longestRepetition)
         {
             loop.HidesEnd = true;
             _shader.HidesEnds = true;

@@ -170,9 +170,9 @@ front end also keeps from it what would stall it or end the process:
   16 short functions that each call the one before twice, Mesa needs 20 seconds and 3 GB, and every
   further one doubles both. Chromium does not answer within a minute either, but there only its
   graphics process hangs. The front end estimates the work after it has left out what does nothing,
-  and refuses a shader that would take more than a few minutes. It counts every round of a short
-  loop. For a long one, it hides from the driver where the loop ends, so none can repeat the body
-  beyond what was counted.
+  and refuses a shader that could take more than a few minutes. It counts every round of a short
+  loop. At the end of a long one it adds a uniform that is always zero. The driver does not know
+  that, so it cannot repeat the body beyond what was counted.
 - **Numbers that end the process.** Random shaders have found two in Mesa 25.2.8. Its software
   driver reads from an accidental address if it can tell in advance that the coordinates for a
   texture are not a number, as in `texture2D(image, vec2(0.0 / 0.0))`. And the smallest whole number
@@ -181,10 +181,10 @@ front end also keeps from it what would stall it or end the process:
   Chromium with its own driver.
 
 What it cannot prevent is a fault in the compiler behind a driver. Mesa's software driver uses LLVM,
-and version 20.1 makes mistakes with a few large shaders. Of about 90,000 random ones, 6 made it
-crash, and one came out wrong. They have between 3,700 and 13,000 characters. None of more than
-8,000 shaders of the conformance suite and of five engines makes it crash. Only a process of its own
-protects from such faults (L-3 in the roadmap).
+and version 20.1 crashes for a few large shaders, for the page's own text as often as for ours. Of
+about 150,000 random programs, 7 did that. They have between 3,700 and 13,000 characters. None of
+more than 8,000 shaders of the conformance suite and of five engines makes it crash. Only a process
+of its own protects from such faults (L-3 in the roadmap).
 
 For WebGL 1 the front end exists. The core has limits on memory, and the front end has them on the
 work for the driver. There is none yet on the time that a drawing takes (M11-2), and the nightly

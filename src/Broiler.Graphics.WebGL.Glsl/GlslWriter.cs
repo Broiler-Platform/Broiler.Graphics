@@ -104,10 +104,10 @@ internal sealed partial class GlslWriter
 
         if (_shader.HidesEnds)
         {
-            // The product of a number and the next one is always even, but no driver knows that this is zero.
-            WriteLine("highp int zero;");
-            WriteStart($"zero = {(_shader.Stage == GlslStage.Vertex ? "gl_VertexID" : "int(gl_FragCoord.x)")};");
-            WriteStart("zero = (zero * (zero + 1)) & 1;");
+            // Nobody sets this one, so it is zero, and the driver does not know that. A number that comes from the
+            // place of the pixel would hide the end, too. But then the loops of two pixels could end at different
+            // times. That is harder to translate, and LLVM 20 makes mistakes with it.
+            WriteLine("uniform highp int zero;");
         }
 
         if (_shader.Stage == GlslStage.Vertex)

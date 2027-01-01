@@ -34,8 +34,9 @@ const ALLOWED = [
   { why: 'Chromium makes a mistake with one of the two. Mesa draws the same from both, and agrees with the other.', what: 'another colour', when: it => it.mesa && it.mesa[0] === it.mesa[1] && [it.theirs.page.colours, it.theirs.ours.colours].includes(it.mesa[0]) },
 ];
 
-// When it links, Chromium also mentions varyings that nothing reads. That alone is no error.
-const isRemark = line => line.startsWith('Invariances of varying');
+// When it links, Chromium also mentions how varyings differ that nothing reads, as in "Types of varying 'a' differ
+// between VERTEX and FRAGMENT shaders." That alone is no error. For those that are read, another line follows.
+const isRemark = line => /^[A-Z][\w -]*s of varying '.* differ between /.test(line);
 const firstError = log => (/^ERROR: .*$/m.exec(log)?.[0] ?? log.trim().split('\n').find((line, i, all) => !isRemark(line) || i === all.length - 1)).trim();
 
 /** Why a difference is all right, if it is. */
@@ -47,7 +48,7 @@ export function whyAllowed({ ours, theirs, difference, mesa }) {
 
 // ---- the two sides ------------------------------------------------------------------------------------------
 
-// Runs in the page. It gets questions of one kind and answers all of them.
+// Runs in the page. It gets questions of one kind and answers all of them. Those with "sets" are to be drawn.
 function answer(questions) {
   window.contexts ??= {};
   const open = (kind, extensions = []) => {
@@ -116,7 +117,7 @@ function answer(questions) {
   for (const it of questions) {
     // After it has lost a context, Chromium may give no other one for a while.
     try {
-      for (const kind of it.kind === 'Drawing' ? ['webgl', 'webgl2'] : ['webgl']) open(kind, it.extensions);
+      for (const kind of it.sets ? ['webgl', 'webgl2'] : ['webgl']) open(kind, it.extensions);
     } catch {
       return [...answers, { isLost: true }];
     }
@@ -193,12 +194,13 @@ async function openBroiler(app) {
 const SETS = [[1.5, [1, -2, 3], 2, 1], [-2.25, [0, 4, 0.5], 5, 0], [3, [-1, 1, 2], -3, 1]].map(([u, w, k, on]) =>
   ({ u, w, k, on, 'list[0]': [u, 1], 'list[1]': [-1, u], 'list[2]': [0.5, 7], image: 0, 'images[0]': 1, 'images[1]': 2 }));
 const BETWEEN = '\n//---- the fragment shader ----\n';
+const isDrawn = kind => kind === 'Drawing' || kind === 'Unset';
 
 // What differs, or null. "what" stays the same for a shorter shader that shows the same thing.
 function compare(kind, ours, theirs) {
   if (ours.exception) return { what: 'our side throws', details: ours.exception };
   if (theirs.isLost) return { what: 'Chromium loses the context', details: '' };
-  if (kind === 'Drawing') {
+  if (isDrawn(kind)) {
     if (!ours.accepted) return { what: `only our side refuses: ${general(firstError(ours.log))}`, details: ours.log };
     if (!theirs.page.colours) return { what: `only Chromium refuses: ${general(firstError(theirs.page.log))}`, details: theirs.page.log };
     if (!theirs.ours.colours) return { what: `Chromium refuses our output: ${general(firstError(theirs.ours.log))}`, details: theirs.ours.log };
@@ -227,7 +229,7 @@ async function ask(broiler, questions) {
     const { text, stage, extensions, accepted, vertex, fragment } = ours[i];
     if (it.kind === 'Words') return { kind: it.kind, text, stage, extensions };
     const [first, second = ''] = text.split(BETWEEN);
-    return { kind: it.kind, vertex: first, fragment: second, sets: SETS, ours: it.kind === 'Drawing' && accepted ? { vertex, fragment } : null };
+    return { kind: it.kind, vertex: first, fragment: second, ...isDrawn(it.kind) ? { sets: SETS, ours: accepted ? { vertex, fragment } : null } : {} };
   }));
   const results = questions.map((it, i) => ({ ours: ours[i], theirs: theirs[i], difference: compare(it.kind, ours[i], theirs[i]) }));
 

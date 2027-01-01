@@ -22,12 +22,12 @@ namespace Broiler.Graphics.WebGL.Glsl.Tests;
 /// there is one that shows the same.
 /// <para>
 /// A driver can crash, and then the process is gone. So all the work is done in a second process, which is
-/// started again after that. Mesa's software driver translates shaders with LLVM. Some of the large ones crash
-/// that, and very few come out wrong. The front end cannot do anything about it, so such a shader is kept, but it
-/// is no finding. These look at a file again, and shorten it with a process for each attempt:
+/// started again after that. Mesa's software driver translates shaders with LLVM, and a few of the large ones
+/// crash that, with the page's own text as well. The front end cannot do anything about it, so such a shader is
+/// kept, but it is no finding. These look at a file again, and shorten it with a process for each attempt:
 /// </para>
 /// <code>
-/// dotnet run -c Release -- fuzz --file findings/Drawing-7.txt [--context es] [--page]
+/// dotnet run -c Release -- fuzz --file findings/Drawing-7.txt [--context es] [--page|--ours]
 /// dotnet run -c Release -- fuzz --shorten findings/Drawing-7.txt [--context es]
 /// </code>
 /// </summary>
@@ -112,7 +112,7 @@ internal sealed partial class FuzzRun
         if (Option("reduce", "") is { Length: > 0 } finding)
             return run.Reduce(finding);
         if (Option("file", "") is { Length: > 0 } file)
-            return run.CheckFile(file, isPage: args.Contains("--page"));
+            return run.CheckFile(file, args.Contains("--page"), args.Contains("--ours"));
 
         FuzzKind? only = Enum.TryParse(kind, out FuzzKind one) ? one : null;
         long number = from;
@@ -133,7 +133,8 @@ internal sealed partial class FuzzRun
     {
         string current = Path.Combine(Directory.CreateDirectory(folder).FullName, "current.txt");
         File.Delete(current);
-        int findings = 0, faults = 0;
+        int findings = 0;
+        var crashes = new SortedDictionary<string, int>(StringComparer.Ordinal);
         long number = from;
 
         // A process that ends in a crash cannot say how much it has found before.
@@ -141,8 +142,6 @@ internal sealed partial class FuzzRun
         {
             if (line.StartsWith("FOUND ", StringComparison.Ordinal))
                 findings++;
-            if (line.StartsWith("LLVM ", StringComparison.Ordinal))
-                faults++;
             say(line);
         }
 
@@ -164,19 +163,30 @@ internal sealed partial class FuzzRun
             FuzzCase made = Load(current).Case;
             string kept = Path.Combine(folder, $"{(isDriversFault ? "driver-" : "")}{made.Kind}-{made.Number}.txt");
             File.Move(current, kept, overwrite: true);
-            say($"{(isDriversFault ? "LLVM has crashed" : "FOUND: the process has ended")}, exit code {code}, in {place}\n  {kept}");
-            (findings, faults) = isDriversFault ? (findings, faults + 1) : (findings + 1, faults);
             number = made.Number + 1;
+            if (!isDriversFault)
+            {
+                say($"FOUND: the process has ended, exit code {code}, in {place}\n  {kept}");
+                findings++;
+                continue;
+            }
+
+            // If only our text did it again and again, something in it would make LLVM fail, and could be avoided.
+            bool Crashes(string whose) => Start(null, ["--worker", "--file", kept, whose, "--context", context, "--out", folder]) > MostFindings;
+            string with = (Crashes("--ours"), Crashes("--page")) switch { (true, true) => "both texts", (true, false) => "only our text", (false, true) => "only the page's text", _ => "no text alone" };
+            crashes[with] = crashes.GetValueOrDefault(with) + 1;
+            say($"LLVM has crashed with {with}\n  {kept}");
         }
 
         // A few are normal. But if it were one shader after the other, this run would not have shown anything.
-        if (faults > Math.Max(MostFindings, (number - from) / 1000))
+        int all = crashes.Values.Sum();
+        if (all > Math.Max(MostFindings, (number - from) / 1000))
         {
-            say("FOUND: LLVM fails more often than for one in a thousand shaders");
+            say("FOUND: LLVM crashes more often than for one in a thousand shaders");
             findings++;
         }
 
-        say($"In all: {findings} findings, {faults} shaders where LLVM fails");
+        say($"In all: {findings} findings, {all} crashes of LLVM{string.Concat(crashes.Select(entry => $", {entry.Value} with {entry.Key}"))}");
         return findings;
     }
 
@@ -310,17 +320,10 @@ internal sealed partial class FuzzRun
 
     private void Report(FuzzCase made, Problem problem)
     {
+        _findings++;
         string file = Path.Combine(_folder, $"{made.Kind}-{made.Number}.txt"), shorter = file + ".short";
         File.WriteAllText(file, Describe(made, made.Text), Lenient);
-        if (problem.What == OtherColour && Start(null, ["--worker", "--file", file, "--context", _context, "--out", _folder], settings: NotOptimized) == 0)
-        {
-            string kept = Path.Combine(_folder, "driver-" + Path.GetFileName(file));
-            File.Move(file, kept, overwrite: true);
-            Console.WriteLine($"LLVM has made a mistake in {made.Kind} {made.Number}. Without its optimizations, both draw the same\n  {problem.Details}\n  {kept}");
-            return;
-        }
-
-        _findings++;
+        bool isLlvmWrong = problem.What == OtherColour && Start(null, ["--worker", "--file", file, "--context", _context, "--out", _folder], settings: NotOptimized) == 0;
 
         // With another time, it would be another question. And a shader without zeros has a twin that does not get shorter.
         bool canBeShorter = !problem.What.Contains("seconds", StringComparison.Ordinal) && made.Kind != FuzzKind.Unset
@@ -328,7 +331,8 @@ internal sealed partial class FuzzRun
         string shortest = canBeShorter ? File.ReadAllText(shorter) : $"{problem.What}\n{problem.Details}\n\n{Describe(made, made.Text)}";
         File.Delete(shorter);
         File.WriteAllText(file, $"{shortest}\n\n{Separator}: {problem.Details}\n{made.Text}\n", Lenient);
-        Console.WriteLine($"FOUND {made.Kind} {made.Number}: {problem.What}\n  {problem.Details.Split('\n')[0]}\n  {file}");
+        string hint = isLlvmWrong ? "\n  Without LLVM's optimizations, both draw the same. Something in our text makes LLVM go wrong" : "";
+        Console.WriteLine($"FOUND {made.Kind} {made.Number}: {problem.What}\n  {problem.Details.Split('\n')[0]}{hint}\n  {file}");
     }
 
     /// <summary>Shortens a shader that has a problem, and writes the result next to its file.</summary>
@@ -370,13 +374,14 @@ internal sealed partial class FuzzRun
     // ---- checks ------------------------------------------------------------------------------------
 
     /// <param name="isPage">Gives the driver what the page wrote, and nothing else.</param>
-    private int CheckFile(string file, bool isPage)
+    /// <param name="isOurs">Gives the driver what the front end writes, and nothing else.</param>
+    private int CheckFile(string file, bool isPage, bool isOurs)
     {
         FuzzCase saved = Load(file).Case;
         Interlocked.Exchange(ref _began, Stopwatch.GetTimestamp());
-        if (isPage)
+        if (isPage || isOurs)
         {
-            Console.WriteLine(DrawPage(saved));
+            Console.WriteLine(isPage ? DrawPage(saved) : DrawOurs(saved));
             return 0;
         }
 
@@ -420,8 +425,7 @@ internal sealed partial class FuzzRun
             return Driven(() => _driver.Compile(made.Stage, written));
 
         // Only a drawing makes a driver do all its work. The shader may not fit to the other one, or be too much for a program.
-        (string vertex, string fragment) = made.Stage == GlslStage.Fragment ? (Point, made.Text) : (made.Text, Black);
-        GlslProgram program = Link(vertex, fragment, made.Extensions);
+        GlslProgram program = Link(made);
         if (!program.IsLinked)
             return null;
         return Driven(() => _driver.Draw(program, []) is var answer && Color().IsMatch(answer) ? null : answer);
@@ -430,7 +434,7 @@ internal sealed partial class FuzzRun
     private Problem? CheckLinking(FuzzCase made, out bool isAccepted)
     {
         GlslProgram? program = null;
-        Problem? problem = Watched(() => program = Link(made.Text));
+        Problem? problem = Watched(() => program = HasBoth(made) ? Link(made) : null);
         isAccepted = program?.IsLinked ?? false;
         if (problem is not null || !isAccepted || _driver is null)
             return problem;
@@ -443,7 +447,7 @@ internal sealed partial class FuzzRun
         // The driver may do without some. It must not have others, except for the one that the writer may add.
         foreach ((IReadOnlyList<GlslActiveVariable> actual, IReadOnlyList<GlslActiveVariable> known) in new[] { (attributes, program!.Attributes), (uniforms, program.Uniforms) })
         {
-            foreach (GlslActiveVariable variable in actual.Where(variable => variable.DriverName != "gl_VertexID"))
+            foreach (GlslActiveVariable variable in actual.Where(variable => variable.DriverName != "zero"))
             {
                 if (!known.Any(own => own.DriverName == variable.DriverName && own.Type == variable.Type && own.Size >= variable.Size))
                     return new Problem("The driver has a variable that the front end does not know", variable.ToString());
@@ -456,17 +460,17 @@ internal sealed partial class FuzzRun
     private Problem? CheckDrawing(FuzzCase made, out bool isAccepted)
     {
         GlslProgram? program = null;
-        Problem? problem = Watched(() => program = Link(made.Text));
+        Problem? problem = Watched(() => program = HasBoth(made) ? Link(made) : null);
         isAccepted = program?.IsLinked ?? false;
         if (problem is not null || program is null)
             return problem;
         if (!isAccepted)
         {
-            (string vertex, string? fragment) = FuzzCase.Split(made.Text);
-            string messages = string.Concat(new[] { (GlslStage.Vertex, vertex), (GlslStage.Fragment, fragment!) }
-                .Select(shader => GlslFrontEnd.Translate(shader.Item1, shader.Item2, made.Extensions, FuzzCase.Resources).InfoLog)) + program.InfoLog;
+            (string vertex, string fragment) = PairOf(made);
+            string messages = made.Translate(GlslStage.Vertex, vertex, FuzzCase.Resources).InfoLog + made.Translate(GlslStage.Fragment, fragment, FuzzCase.Resources).InfoLog + program.InfoLog;
 
-            // A few of the longest ones go over the limit, which is lower here than for pages.
+            // The estimate takes the worst case. A driver can work out in advance what is constant, and a few of the
+            // longest programs go over the limit although that would leave little of them.
             if (messages.Contains("too much work for a driver", StringComparison.Ordinal))
                 return null;
             return new Problem("The front end refuses a program that is valid: " + Numbers().Replace(messages.Split('\n')[0], "…"), messages);
@@ -478,7 +482,7 @@ internal sealed partial class FuzzRun
         string ours = "", theirs = "";
         problem = Driven(() =>
         {
-            ours = _driver.Draw(program.VertexSource, program.FragmentSource, [.. RandomShader.Uniforms.Select(set => set.Select(uniform => ("_" + uniform.Name, uniform.Value)).ToArray())]);
+            ours = DrawOurs(made);
             return Color().IsMatch(ours) ? null : ours;
         });
         if (problem is not null || made.Kind == FuzzKind.Wild)
@@ -496,21 +500,35 @@ internal sealed partial class FuzzRun
     private string DrawPage(FuzzCase made)
     {
         static string Old(string source) => source.TrimStart().StartsWith("#version", StringComparison.Ordinal) ? source : "#version 100\n" + source;
-        (string first, string? second) = FuzzCase.Split(made.Text);
-        return second is not null ? _driver!.Draw(Old(first), Old(second), RandomShader.Uniforms)
-            : made.Stage == GlslStage.Fragment ? _driver!.Draw(Old(Point), Old(first), [[]])
-            : _driver!.Draw(Old(first), Old(Black), [[]]);
+        (string vertex, string fragment) = PairOf(made);
+        return _driver!.Draw(Old(vertex), Old(fragment), HasUniforms(made) ? RandomShader.Uniforms : [[]]);
     }
 
-    private static GlslProgram? Link(string text)
+    /// <summary>Draws what the front end writes.</summary>
+    private string DrawOurs(FuzzCase made)
     {
-        (string vertex, string? fragment) = FuzzCase.Split(text);
-        return fragment is null ? null : Link(vertex, fragment, GlslExtensions.None);
+        GlslProgram program = Link(made);
+        return !program.IsLinked ? program.InfoLog : _driver!.Draw(program.VertexSource, program.FragmentSource,
+            HasUniforms(made) ? [.. RandomShader.Uniforms.Select(set => set.Select(uniform => ("_" + uniform.Name, uniform.Value)).ToArray())] : [[]]);
     }
 
-    private static GlslProgram Link(string vertex, string fragment, GlslExtensions extensions) => GlslFrontEnd.Link(
-        GlslFrontEnd.Translate(GlslStage.Vertex, vertex, extensions, FuzzCase.Resources),
-        GlslFrontEnd.Translate(GlslStage.Fragment, fragment, extensions, FuzzCase.Resources), FuzzCase.Resources);
+    private static bool HasUniforms(FuzzCase made) => made.Kind is FuzzKind.Drawing or FuzzKind.Unset or FuzzKind.Wild;
+
+    /// <summary>Both shaders of a case. One that comes alone gets another half.</summary>
+    private static (string Vertex, string Fragment) PairOf(FuzzCase made)
+    {
+        (string first, string? second) = FuzzCase.Split(made.Text);
+        return second is not null ? (first, second) : made.Stage == GlslStage.Fragment ? (Point, first) : (first, Black);
+    }
+
+    /// <summary>While a program gets shorter, it can lose one of its shaders.</summary>
+    private static bool HasBoth(FuzzCase made) => FuzzCase.Split(made.Text).Fragment is not null;
+
+    private static GlslProgram Link(FuzzCase made)
+    {
+        (string vertex, string fragment) = PairOf(made);
+        return GlslFrontEnd.Link(made.Translate(GlslStage.Vertex, vertex, FuzzCase.Resources), made.Translate(GlslStage.Fragment, fragment, FuzzCase.Resources), FuzzCase.Resources);
+    }
 
     /// <summary>Lets the front end work, and looks at the time and the memory that it takes.</summary>
     private static Problem? Watched(Action work)

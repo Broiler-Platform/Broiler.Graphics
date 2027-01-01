@@ -8,6 +8,10 @@ namespace Broiler.Graphics.WebGL.Glsl;
 /// What the graphics driver can take. Shaders read these numbers as <c>gl_MaxVertexAttribs</c> and so on,
 /// and pages as <c>MAX_VERTEX_ATTRIBS</c>. The defaults are what every implementation of OpenGL ES 2.0 has
 /// at least.
+/// <para>
+/// What the front end writes can have a uniform of its own. So the numbers of vectors for uniforms have to be one
+/// less than the driver has.
+/// </para>
 /// </summary>
 public sealed record GlslResources
 {

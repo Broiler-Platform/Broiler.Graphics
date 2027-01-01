@@ -50,7 +50,7 @@ internal static class FuzzAnswers
             {
                 answer = Answer(made);
                 if (root.TryGetProperty("draws", out _) && OpenGlDriver.IsAvailable)
-                    answer["mesa"] = Draw(made.Text);
+                    answer["mesa"] = Draw(made);
             }
             catch (Exception exception)
             {
@@ -66,14 +66,13 @@ internal static class FuzzAnswers
         return 0;
     }
 
-    private static JsonArray Draw(string text)
+    private static JsonArray Draw(FuzzCase made)
     {
         // An old shader draws into every buffer of the driver, and a new one only into the first.
         static JsonNode First(string colors) => string.Join(' ', colors.Split(" | ").Select(color => color.Split(' ')[0]));
         OpenGlDriver driver = OpenGlDriver.Open(isDesktop: false);
-        (string vertex, string? fragment) = FuzzCase.Split(text);
-        GlslTranslation Translate(GlslStage stage, string source) => GlslFrontEnd.Translate(stage, source, GlslExtensions.None, FuzzCase.Resources);
-        GlslProgram program = GlslFrontEnd.Link(Translate(GlslStage.Vertex, vertex), Translate(GlslStage.Fragment, fragment!), FuzzCase.Resources);
+        (string vertex, string? fragment) = FuzzCase.Split(made.Text);
+        GlslProgram program = GlslFrontEnd.Link(made.Translate(GlslStage.Vertex, vertex, FuzzCase.Resources), made.Translate(GlslStage.Fragment, fragment!, FuzzCase.Resources), FuzzCase.Resources);
         string page = driver.Draw("#version 100\n" + vertex, "#version 100\n" + fragment, RandomShader.Uniforms);
         string ours = driver.Draw(program.VertexSource, program.FragmentSource, [.. RandomShader.Uniforms.Select(set => set.Select(uniform => ("_" + uniform.Name, uniform.Value)).ToArray())]);
         driver.Forget();
@@ -83,7 +82,7 @@ internal static class FuzzAnswers
     private static JsonObject Answer(FuzzCase made)
     {
         // Chromium gets the same shaders as a driver that needs no special care.
-        GlslTranslation Translate(GlslStage stage, string source) => GlslFrontEnd.Translate(stage, source, made.Extensions, Reading.ChromiumResources);
+        GlslTranslation Translate(GlslStage stage, string source) => made.Translate(stage, source, Reading.ChromiumResources);
         if (made.Kind is not (FuzzKind.Drawing or FuzzKind.Unset or FuzzKind.Wild or FuzzKind.Linking))
         {
             GlslTranslation shader = Translate(made.Stage, made.Text);

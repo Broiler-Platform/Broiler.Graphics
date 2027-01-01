@@ -72,12 +72,14 @@ internal sealed record WebGLLimits
         var shaders = new GlslResources
         {
             VertexAttribs = vertexAttributes,
-            VertexUniformVectors = Ask(GL_MAX_VERTEX_UNIFORM_VECTORS),
+
+            // One vector is for the front end.
+            VertexUniformVectors = Ask(GL_MAX_VERTEX_UNIFORM_VECTORS) - 1,
             VaryingVectors = Ask(GL_MAX_VARYING_VECTORS),
             VertexTextureImageUnits = Ask(GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS),
             CombinedTextureImageUnits = Ask(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS),
             TextureImageUnits = Ask(GL_MAX_TEXTURE_IMAGE_UNITS),
-            FragmentUniformVectors = Ask(GL_MAX_FRAGMENT_UNIFORM_VECTORS),
+            FragmentUniformVectors = Ask(GL_MAX_FRAGMENT_UNIFORM_VECTORS) - 1,
             DrawBuffers = Math.Min(Ask(GL_MAX_DRAW_BUFFERS), Ask(GL_MAX_COLOR_ATTACHMENTS)),
 
             // Mesa's software driver has this name, also when another driver uses it.

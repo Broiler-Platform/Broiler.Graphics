@@ -19,7 +19,10 @@ internal enum FuzzKind
     /// <summary>A random program that is valid and draws one point.</summary>
     Drawing,
 
-    /// <summary>The same, but some variables are read before they have been set, and have to be zero.</summary>
+    /// <summary>
+    /// The same, but some variables are read before they have been set, and have to be zero. And every loop hides
+    /// its end from the driver, which usually only long ones do.
+    /// </summary>
     Unset,
 
     /// <summary>The same, but short, and full of numbers that are infinite or no numbers at all.</summary>
@@ -51,7 +54,12 @@ internal sealed record FuzzCase(FuzzKind Kind, long Number, GlslStage Stage, Gls
     private static readonly Lazy<string[]> RecordedTexts = new(() => [.. Recorded.Value.SelectMany(list => list).Select(shader => shader.Source).Where(source => source.Length < 3000)]);
 
     /// <summary>What the driver of the tests can take. It is the one that needs a clamp for coordinates.</summary>
-    public static GlslResources Resources { get; } = Reading.ChromiumResources with { ClampsCoordinates = true };
+    public static GlslResources Resources { get; } = Reading.ChromiumResources with
+    {
+        VertexUniformVectors = Reading.ChromiumResources.VertexUniformVectors - 1,
+        FragmentUniformVectors = Reading.ChromiumResources.FragmentUniformVectors - 1,
+        ClampsCoordinates = true,
+    };
 
     public static FuzzCase Make(FuzzKind kind, long number)
     {
@@ -78,6 +86,10 @@ internal sealed record FuzzCase(FuzzKind Kind, long Number, GlslStage Stage, Gls
             _ => Grow(source, random),
         });
     }
+
+    /// <summary>Gives a shader of this case to the front end.</summary>
+    public GlslTranslation Translate(GlslStage stage, string source, GlslResources resources) => GlslTranslation.Of(
+        stage, source, Extensions, resources, Kind == FuzzKind.Unset ? GlslLimits.Default with { Repetition = 0 } : GlslLimits.Default, samplersAreHigh: false);
 
     /// <summary>For a program that leaves variables unset: the same one with the zeros that it relies on.</summary>
     public FuzzCase WithZeros()

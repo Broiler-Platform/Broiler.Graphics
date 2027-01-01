@@ -23,7 +23,7 @@ first few hundred of them.
 | Characters, Pieces | Text with little sense | There is an answer |
 | Linking | Two random shaders | The driver links what the front end links, with no other variables. Chromium agrees about both |
 | Drawing | A valid program | The page's text and ours draw the same, on Mesa and in Chromium |
-| Unset | A program that reads variables before it sets them | They are zero, so it draws the same as with the zeros written out |
+| Unset | A program that reads variables before it sets them. Here, every loop hides its end from the driver, not only long ones | They are zero, so it draws the same as with the zeros written out |
 | Wild | A short program that divides by zero and reads textures at infinity | The process survives |
 | Grown, Large | A shader that is as much as the front end allows, or a little more | The front end needs less than 5 seconds and 1 GB, the driver less than 30 seconds at an eighth of the limit |
 
@@ -68,7 +68,7 @@ dotnet run --project src/tests/Broiler.Graphics.WebGL.Glsl.Tests -c Release --no
 node compare.mjs --kinds Drawing --from 6000950 --count 1
 ```
 
-Then there are four possibilities:
+Then there are five possibilities:
 
 - **The front end is wrong.** Correct it, and keep the shortened shader as a test, or in the
   [corpus](../Corpus/README.md) if it is a question for Chromium.
@@ -78,11 +78,13 @@ Then there are four possibilities:
   corpus has the reasons.
 - **The generator is wrong**, because its shader has no single right result. The language leaves open what
   comes out if one expression changes a variable and uses it as well, for example.
+- **LLVM is wrong.** Mesa's software driver translates shaders with it. If both texts draw the same as soon as LLVM
+  does not optimize (`GALLIVM_PERF=nopt`), the run says so. It is still a finding, because something in our text
+  brings LLVM to its mistake. That is how the hidden ends of loops became the same for all pixels.
 
-Mesa's software driver translates shaders with LLVM, and version 20 of that makes mistakes with a few of the
-large ones. It can crash. Then the run goes on in a new process, and says in which library it happened. Or it
-draws something else, but not if `GALLIVM_PERF=nopt` tells it not to optimize. The run tries that for each other
-colour. In both cases the file is called `driver-…` and is no finding.
+LLVM can also crash. Then the run goes on in a new process, and says whether our text has done it, the page's, or
+both. Both do it equally often, so the file is called `driver-…` and is no finding. If it was only ours night
+after night, that would be worth a look.
 
 A crash cannot be shortened on the spot, but this does it, with a process for each attempt:
 
@@ -93,12 +95,13 @@ dotnet run --project src/tests/Broiler.Graphics.WebGL.Glsl.Tests -c Release --no
 ## Mistakes of drivers
 
 A number means another shader as soon as somebody changes the generator. So a shader that shows a mistake of a
-driver is kept in `Faults`. The list of drivers (M11-3) will need them.
+driver is kept in `Faults`. The list of drivers (M11-3) will need them. Both are from Mesa 25.2.8 with
+LLVM 20.1.2, and `GALLIVM_PERF=nopt` in the environment helps against both.
 
-| File | Driver | What happens | What helps |
-| --- | --- | --- | --- |
-| `llvm-crash.txt` | Mesa 25.2.8 with LLVM 20.1.2 | LLVM crashes, also with the page's own text | `GALLIVM_PERF=nopt` |
-| `llvm-wrong-colour.txt` | The same | Our text draws something else than the page's. In Chromium, both draw what Mesa draws from the page's | `GALLIVM_PERF=nopt` |
+| File | What happens |
+| --- | --- |
+| `llvm-crash.txt` | LLVM crashes, with the page's own text as well |
+| `llvm-wrong-colour.frag` | A comparison with zero goes wrong after a loop that takes another number of rounds for each pixel. Pages can only write such a loop with WebGL 2 |
 
 ```sh
 dotnet run --project src/tests/Broiler.Graphics.WebGL.Glsl.Tests -c Release --no-build -- fuzz --file src/tests/Broiler.Graphics.WebGL.Glsl.Tests/Fuzzing/Faults/llvm-crash.txt

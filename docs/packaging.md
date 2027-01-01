@@ -117,8 +117,8 @@ input:
    repeat one of them.
 3. It gives hundreds of thousands of random shaders to the front end, to a software driver and to Chromium. It
    fails if one of them crashes something, takes too long, or gives another result than it should, and uploads
-   the shortened shaders as the `shader-findings-*` workflow artifacts. Those named `driver-*` show a mistake in
-   the compiler that the software driver uses, and do not make it fail. The
+   the shortened shaders as the `shader-findings-*` workflow artifacts. Those named `driver-*` crash the
+   compiler that the software driver uses, and do not make it fail. The
    [README of the random shaders](../src/tests/Broiler.Graphics.WebGL.Glsl.Tests/Fuzzing/README.md) has the
    rest.
 

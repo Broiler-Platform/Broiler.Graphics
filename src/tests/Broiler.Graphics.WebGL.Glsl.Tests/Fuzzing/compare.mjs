@@ -3,8 +3,9 @@
 //   Words    recorded shaders with a few other words. Both sides accept them, or neither does
 //   Linking  pairs of shaders. Both sides link them, with the same active attributes and uniforms, or neither does
 //   Drawing  programs that are valid. The page's text in WebGL 1 and ours in WebGL 2 give the same colour
+//   Unset    the same for programs that read variables before they set them, and with other loops in our text
 //
-//   node compare.mjs [--from 1] [--count 2000] [--minutes 60] [--kinds Words,Linking,Drawing] [--out folder] [--most 10]
+//   node compare.mjs [--from 1] [--count 2000] [--minutes 60] [--kinds Words,Linking,Drawing,Unset] [--out folder] [--most 10]
 //
 // both-sides.mjs says what it needs. A number always stands for the same shader. The exit code is 1 if there is a
 // difference that nothing explains. What it finds is shortened and goes to the folder, one file each.
@@ -16,7 +17,7 @@ import { openBothSides, summarize, whyAllowed } from './both-sides.mjs';
 const { values: options } = parseArgs({
   options: {
     from: { type: 'string', default: '1' }, count: { type: 'string', default: '2000' }, minutes: { type: 'string', default: '60' },
-    kinds: { type: 'string', default: 'Words,Linking,Drawing' }, out: { type: 'string' }, most: { type: 'string', default: '10' }, app: { type: 'string' },
+    kinds: { type: 'string', default: 'Words,Linking,Drawing,Unset' }, out: { type: 'string' }, most: { type: 'string', default: '10' }, app: { type: 'string' },
   },
 });
 const { ask, close } = await openBothSides(options.app);
@@ -45,14 +46,15 @@ async function shorten(question, text, what) {
   return text;
 }
 
+// How many numbers there are for each one that is tried. A drawing takes much longer than the others.
+const STEPS = { Words: 1, Linking: 1, Drawing: 10, Unset: 10 };
 const kinds = options.kinds.split(','), from = Number(options.from), count = Number(options.count), end = Date.now() + Number(options.minutes) * 60_000;
 const totals = new Map(), explained = new Map();
 let found = 0;
 for (let first = from; first < from + count && found < Number(options.most) && Date.now() < end; first += 100) {
   for (const kind of kinds) {
-    // A drawing takes much longer than the others.
     const questions = [];
-    for (let number = first; number < Math.min(first + 100, from + count); number++) if (kind !== 'Drawing' || number % 5 === 0) questions.push({ kind, number });
+    for (let number = first; number < Math.min(first + 100, from + count); number++) if (number % STEPS[kind] === 0) questions.push({ kind, number });
     for (const [i, it] of (await ask(questions)).entries()) {
       const total = totals.get(kind) ?? { all: 0, accepted: 0 };
       totals.set(kind, { all: total.all + 1, accepted: total.accepted + (it.ours.accepted ? 1 : 0) });
