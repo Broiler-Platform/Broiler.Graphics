@@ -90,7 +90,7 @@ internal static class FunctionModel
     private static bool IsTrue(string sentence, Dictionary<string, string> values) => sentence switch
     {
         "I is a vector if and only if T is a vector" => values["I"].StartsWith("vec") == values["T"].StartsWith("vec"),
-        "T can only be abstract if I is also abstract and vice versa" => values["I"].Contains("Abstract") == values["T"].Contains("Abstract"),
+        "I can only be abstract if T is also abstract" => !values["I"].Contains("Abstract") || values["T"].Contains("Abstract"),
         _ when sentence.StartsWith("T is not S") => values["T"] != values["S"],
         _ => true,
     };

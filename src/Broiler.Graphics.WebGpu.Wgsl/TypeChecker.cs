@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using Broiler.Graphics.WebGpu.Wgsl.Constants;
 using Broiler.Graphics.WebGpu.Wgsl.Functions;
 using Broiler.Graphics.WebGpu.Wgsl.Syntax;
 using Broiler.Graphics.WebGpu.Wgsl.Types;
@@ -8,23 +9,23 @@ namespace Broiler.Graphics.WebGpu.Wgsl;
 
 /// <summary>
 /// Finds the type of every value in a module. It chooses between the versions of functions and signs, and checks that each part of a module gets what fits there.
+/// As soon as it knows the type of an expression, the <see cref="Evaluator"/> finds the value, because the types of others can depend on that.
 /// </summary>
 /// <remarks>What has no type because something is wrong with it is null here. Whatever uses it then is not checked, so that one mistake makes one problem.</remarks>
 internal sealed partial class TypeChecker
 {
     private readonly Extensions _extensions;
     private readonly ProblemList _problems;
+    private readonly Evaluator _evaluator;
 
     // Each function that the module has called so far.
     private readonly Dictionary<string, Signature[]> _signatures = [];
-
-    // The whole numbers that names stand for. The sizes of arrays need them.
-    private readonly Dictionary<Declaration, long> _integers = [];
 
     private TypeChecker(Extensions extensions, ProblemList problems)
     {
         _extensions = extensions;
         _problems = problems;
+        _evaluator = new Evaluator(problems);
     }
 
     /// <param name="order">Everything that the module declares outside of functions, behind all that it needs.</param>
@@ -103,8 +104,6 @@ internal sealed partial class TypeChecker
             VariableKind.Override => Phase.Pipeline,
             _ => isGlobal ? Phase.Pipeline : Phase.Run,
         });
-        if (FindInteger(variable.Initializer, type) is { } integer)
-            _integers[variable] = integer;
     }
 
     /// <summary>Checks that a const, an override or a let can have its type.</summary>
@@ -267,6 +266,8 @@ internal sealed partial class TypeChecker
     {
         CheckCondition(assertion.Condition);
         CheckPhase(assertion.Condition, Phase.Module);
+        if (assertion.Condition.Value is ScalarConstant { Kind: Scalars.Bool, IsTrue: false })
+            _problems.Add(assertion.Condition, "This assertion is false.");
     }
 
     private void CheckSelectors(SwitchStatement choice)
@@ -306,7 +307,11 @@ internal sealed partial class TypeChecker
             return;
         if (assignment.Sign is not { } sign)
             Convert(assignment.Value, target);
-        else if (ApplyOperator(assignment, sign, Operators.FindBinary(sign), [assignment.Target, assignment.Value]) is { } result && !Conversion.IsPossible(result, target))
+        else if (ApplyOperator(assignment, sign, Operators.FindBinary(sign), [assignment.Target, assignment.Value]) is not { } result)
+            return;
+        else if (Conversion.IsPossible(result, target))
+            _evaluator.Apply(assignment, sign, assignment.Target, assignment.Value, result);
+        else
             _problems.Add(assignment, $"The result of this has the type {Quote(result)}, and it has to be {Quote(target)}.");
     }
 
@@ -369,7 +374,7 @@ internal sealed partial class TypeChecker
         if (expression.TargetType is not { } source)
             return;
         if (Conversion.IsPossible(source, target))
-            expression.TargetType = target;
+            _evaluator.Convert(expression, target);
         else
             _problems.Add(expression, $"This has the type {Quote(source)}, and it has to be {Quote(target)}.");
     }
@@ -382,21 +387,11 @@ internal sealed partial class TypeChecker
 
         // The message is about the part that is known too late. In the end, this is a name or a call.
         Expression part = expression;
-        while (FindLatePart(part, latest) is { } late)
+        while (part.GetParts().FirstOrDefault(part => part.Phase > latest) is { } late)
             part = late;
         string name = part is CallExpression call ? $"The result of {ProblemList.Quote(call.Callee.Name.Text)}" : ProblemList.Quote(((NameExpression)part).Name.Text);
         _problems.Add(part, latest == Phase.Module ? $"{name} is not known when the module is created, and that is necessary here." : $"{name} is known only while the shader runs, and that is too late here.");
     }
-
-    private static Expression? FindLatePart(Expression expression, Phase latest) => (expression switch
-    {
-        CallExpression call => call.Arguments,
-        UnaryExpression unary => [unary.Operand],
-        BinaryExpression binary => [binary.Left, binary.Right],
-        IndexExpression index => [index.Container, index.Index],
-        MemberExpression member => [member.Container],
-        _ => (Expression[])[],
-    }).FirstOrDefault(part => part.Phase > latest);
 
     /// <summary>Shows a type in a message. Some have a long name, and the end of it can be what matters.</summary>
     private static string Quote(WgslType type) => ProblemList.Quote(type.ToString(), 100);

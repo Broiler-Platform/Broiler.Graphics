@@ -383,6 +383,7 @@ export function writeFunctions({ wgsl }, pins, needed = readPredeclared(wgsl).Fu
   if (missing) throw new Error(`There is no signature for ${missing}.`);
 
   const writeAttributes = attributes => ['const', 'must_use'].filter(name => attributes.includes(name)).map(toIdentifier).join(' | ') || 'None';
+  const writeLimit = ({ argument, least, most, isConstant }) => `new(${argument}, ${least}, ${most}${isConstant ? ', IsConstant: true' : ''})`;
   const writeOverload = ({ variables, template, parameters, result }) => {
     const last = [result && toPattern(result), template && `${result ? '' : 'Template: '}${toPattern(template)}`].filter(text => text);
     return `new([${variables.map(toSet).join(', ')}], [${parameters.map(toPattern).join(', ')}]${last.map(text => `, ${text}`).join('')})`;
@@ -402,10 +403,10 @@ ${names.map(name => `        "${name}" => Get${capitalize(name)}(),`).join('\n')
 ${names.map(name => `
     private static Signature[] Get${capitalize(name)}() =>
     [
-${signatures.filter(signature => signature.name === name).map(({ text, where, attributes, extension, constants, overloads }) => `        new(${writeAttributes(attributes)}, "${text}", "${where.join('; ')}",
+${signatures.filter(signature => signature.name === name).map(({ text, where, attributes, extension, limits, overloads }) => `        new(${writeAttributes(attributes)}, "${text}", "${where.join('; ')}",
         [
 ${overloads.map(overload => `            ${writeOverload(overload)},`).join('\n')}
-        ]${extension ? `, Extensions.${toIdentifier(extension)}` : ''}${constants.length > 0 ? `, Constants: [${constants.join(', ')}]` : ''}),`).join('\n')}
+        ]${extension ? `, Extensions.${toIdentifier(extension)}` : ''}${limits.length > 0 ? `, Limits: [${limits.map(writeLimit).join(', ')}]` : ''}),`).join('\n')}
     ];`).join('\n')}
 }`;
 }

@@ -410,7 +410,10 @@ internal static class WgslTypeTests
     private static void SizesAreNumbers()
     {
         // All these are 6. Whoever writes a size like this gets the same type.
-        string[] sizes = ["6", "6i", "6u", "0x6", "six", "2 * 3", "7 - 1", "1 + 5u", "13 / 2", "20 % 7", "-(-6)", "u32(6)", "i32(6u)", "(six)", "six * two / two", "(two + 1) * 2"];
+        string[] sizes =
+        [
+            "6", "6i", "6u", "0x6", "six", "2 * 3", "1 + 5u", "-(-6)", "u32(6)", "(six)", "six * two / two", "vec2(6).x", "max(5, 6)", "i32(6.9)", "select(1, 6, six == 6)", "countLeadingZeros(0x3ffffffi)",
+        ];
         foreach (string size in sizes)
         {
             (Module module, _) = FindTypes($"const six = 6; const two = 2i; const a = array<f32, {size}>();");
@@ -433,14 +436,11 @@ internal static class WgslTypeTests
             ("alias a = array<i32, «1.5»>;", "A size has to be a whole number, and not 'AbstractFloat'."), ("alias a = array<i32, «true»>;", "A size has to be a whole number, and not 'bool'."), ("alias a = array<i32, «vec2(1)»>;", "A size has to be a whole number, and not 'vec2<AbstractInt>'."),
             ("alias a = array<i32, «i32»>;", "'i32' is a type, and there has to be a value here."), ("fn f(a : i32) { var b : array<i32, «a»>; }", "'a' is known only while the shader runs, and that is too late here."),
             ("alias a = buffer<«6»>;", "The size of a buffer has to be a multiple of 4."), ("enable f16; alias a = buffer<«5»>;", "The size of a buffer has to be a multiple of 2."),
+            ("alias a = array<i32, «5000000000»>;", "5000000000 does not fit into 'i32'."), ("alias a = array<i32, 1 / «0»>; var<private> b : a = 1;", "A whole number cannot be divided by 0."),
         ];
         foreach ((string marked, string message) in samples)
             CheckProblems(marked, message);
         CheckProblems("enable f16; alias a = buffer<6>; alias b = buffer;");
-
-        // Until all constants can be calculated, a size that is made in another way is not known. Then nothing is said about it.
-        foreach (string size in new[] { "vec2(6).x", "max(5, 6)", "i32(6.0)", "9223372036854775807 + 1", "1 / 0", "u32(-1)", "4294967296 * 4294967296", "(-9223372036854775807 - 1) / -1", "-(-9223372036854775807 - 1)" })
-            CheckProblems($"const a = array<f32, {size}>(); var<private> b : array<i32, 6> = a;");
 
         // There is a limit to how many types can be in each other, because whoever goes through a type needs one. An alias makes it easy to have many.
         string nested = string.Concat(Enumerable.Range(1, 254).Select(i => $"alias a{i} = array<a{i - 1}, 1>; "));

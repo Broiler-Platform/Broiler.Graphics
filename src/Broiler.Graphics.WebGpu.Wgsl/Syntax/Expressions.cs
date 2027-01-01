@@ -1,4 +1,6 @@
 using System;
+using Broiler.Graphics.WebGpu.Wgsl.Constants;
+using Broiler.Graphics.WebGpu.Wgsl.Functions;
 using Broiler.Graphics.WebGpu.Wgsl.Types;
 
 namespace Broiler.Graphics.WebGpu.Wgsl.Syntax;
@@ -9,6 +11,9 @@ internal abstract class Expression(int start, int end, int height) : SyntaxNode(
 {
     /// <summary>How many expressions are in each other here. Whoever goes through them with a method that calls itself needs so many calls.</summary>
     public int Height { get; } = height;
+
+    /// <summary>The expressions whose values this one needs for its own.</summary>
+    public virtual Expression[] GetParts() => [];
 
     /// <summary>Whether there are parentheses around it. They matter only for the size of an array, which is another one then.</summary>
     public bool HasParentheses { get; set; }
@@ -25,6 +30,13 @@ internal abstract class Expression(int start, int end, int height) : SyntaxNode(
 
     /// <summary>When its value is known.</summary>
     public Phase Phase { get; set; }
+
+    /// <summary>
+    /// Its value with the type <see cref="TargetType"/>, if that is known when the module is created. The <see cref="Evaluator"/> finds it. It is also null if
+    /// something is wrong with it, and if nobody needs it, such as that of <c>a</c> in <c>false &amp;&amp; a</c>. The parts of an expression that has a value do
+    /// not keep theirs.
+    /// </summary>
+    public Constant? Value { get; set; }
 
     protected static int FindHeight(Expression[] expressions)
     {
@@ -62,6 +74,11 @@ internal sealed class CallExpression(NameExpression callee, Expression[] argumen
     public NameExpression Callee { get; } = callee;
 
     public Expression[] Arguments { get; } = arguments;
+
+    public override Expression[] GetParts() => Arguments;
+
+    /// <summary>Which version of a built-in function this calls. It is null for functions of the module, and if this only makes a value of a type.</summary>
+    public Signature? Signature { get; set; }
 }
 
 /// <summary><c>-a</c>, <c>!a</c>, <c>~a</c>, <c>*a</c> or <c>&amp;a</c>.</summary>
@@ -70,6 +87,8 @@ internal sealed class UnaryExpression(TokenKind sign, Expression operand, int st
     public TokenKind Sign { get; } = sign;
 
     public Expression Operand { get; } = operand;
+
+    public override Expression[] GetParts() => [Operand];
 }
 
 /// <summary>Two values with a sign between them.</summary>
@@ -81,6 +100,8 @@ internal sealed class BinaryExpression(TokenKind sign, Expression left, Expressi
     public Expression Left { get; } = left;
 
     public Expression Right { get; } = right;
+
+    public override Expression[] GetParts() => [Left, Right];
 }
 
 /// <summary><c>a[i]</c></summary>
@@ -90,6 +111,8 @@ internal sealed class IndexExpression(Expression container, Expression index, in
     public Expression Container { get; } = container;
 
     public Expression Index { get; } = index;
+
+    public override Expression[] GetParts() => [Container, Index];
 }
 
 /// <summary><c>a.b</c>, which is a member of a structure, or some components of a vector.</summary>
@@ -98,4 +121,6 @@ internal sealed class MemberExpression(Expression container, Name member, int st
     public Expression Container { get; } = container;
 
     public Name Member { get; } = member;
+
+    public override Expression[] GetParts() => [Container];
 }

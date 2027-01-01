@@ -394,11 +394,22 @@ others wait for the next cards.
 
 *M2 · L · Broiler.Graphics · needs WG-S04*
 
+**Status:** Done on 2027-01-01. All signs are calculated, all 81 functions that the specification marks for
+this, and everything that makes a value of a type. Each step of a formula has to fit into its type, and not
+only the result, because browsers do it in this way. The suite says for 179,191 constant expressions what
+their value can be, and all of them have such a value. None of the 217,089 modules in its validation tests
+that are meant to be right has a problem with a value. Of those that are meant to be wrong, 167,458 have a
+problem now. Chromium was a second judge, for 46,000 calculations with the numbers at the edges of each type
+and for 700,000 random modules. What is left of the differences is explained: a remainder is exact here, a
+name that is known only later keeps an expression from being constant, and limits for the size of arrays
+belong to WG-S07. In two places, the suite and the browsers agree on something else than the specification,
+and the compiler follows them: `f32(5000000000)` is right, and so is `ldexp(1e300, -5i)`.
+
 - **Work:** Evaluate constant expressions with the precision of each type (64-bit for abstract floats,
   32-bit, 16-bit) and with the errors the specification asks for, such as a result that overflows or is not
-  finite. Check what depends on a value: an index, the size of an array, or the `offset` of a texture
-  function. So far, WG-S04 calculates only with whole numbers, and only for sizes. About a size that is made
-  in another way, such as `max(a, b)`, nothing is known yet, and nothing is said.
+  finite. Check what depends on a value: an index, the size of an array, the `offset` of a texture function,
+  or a `const_assert`. Some values are wrong even if the others are known only later, such as a divisor that
+  is zero.
 - **Accept:** Tables for each operator and function at the edges of its range. Later, the
   constant-evaluation cases in `shader,execution,expression`.
 
@@ -409,8 +420,8 @@ others wait for the next cards.
 *M2 · M · Broiler.Graphics · needs WG-S05*
 
 - **Work:** Behaviour analysis (does every path return, can this loop end), where `break`, `continue` and
-  `return` can be, `switch` and its `default`, `continuing`, `must_use`, `const_assert`, and the check that
-  two pointers do not reach the same memory.
+  `return` can be, `switch` and its `default`, `continuing`, `must_use`, and the check that two pointers do
+  not reach the same memory.
 - **Accept:** The specification's examples for behaviours, and a test for each rule.
 
 <a id="wg-s07"></a>
@@ -419,10 +430,10 @@ others wait for the next cards.
 
 *M2 · M · Broiler.Graphics · needs WG-S05*
 
-- **Work:** Alignment, sizes and offsets, with the extra constraints of uniform buffers. Which variables and
-  functions each shader stage can use. Entry points: inputs and outputs, built-in values, interpolation,
-  workgroup size, binding numbers used twice. Attributes: which values they can have, which go together, and
-  which need an extension.
+- **Work:** Alignment, sizes and offsets, with the extra constraints of uniform buffers. Whether a view of a
+  buffer fits into it, and how large an array can be. Which variables and functions each shader stage can
+  use. Entry points: inputs and outputs, built-in values, interpolation, workgroup size, binding numbers used
+  twice. Attributes: which values they can have, which go together, and which need an extension.
 - **Accept:** Layouts match the specification's worked examples byte for byte. A test for each rule.
 
 <a id="wg-s08"></a>

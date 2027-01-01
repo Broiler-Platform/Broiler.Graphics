@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using Broiler.Graphics.WebGpu.Wgsl.Constants;
 using Broiler.Graphics.WebGpu.Wgsl.Syntax;
 using Broiler.Graphics.WebGpu.Wgsl.Types;
 
@@ -222,7 +223,12 @@ internal sealed partial class TypeChecker
     /// <returns>The number, or null if something is wrong with it.</returns>
     private Count? ReadCount(Expression expression)
     {
-        if (VisitValue(expression) is not { } type)
+        // A type depends on this value. So somebody needs it even where nobody needs any other.
+        bool wasSkipping = _evaluator.IsSkipping;
+        _evaluator.IsSkipping = false;
+        WgslType? type = VisitValue(expression);
+        _evaluator.IsSkipping = wasSkipping;
+        if (type is null)
             return null;
         if (type is not ScalarType { Kind: Scalars.AbstractInt or Scalars.I32 or Scalars.U32 })
         {
@@ -230,13 +236,13 @@ internal sealed partial class TypeChecker
             return null;
         }
 
-        expression.TargetType = Conversion.MakeConcrete(type);
+        _evaluator.Convert(expression, Conversion.MakeConcrete(type));
         CheckPhase(expression, Phase.Pipeline);
         switch (expression.Phase)
         {
-            case Phase.Module when FindInteger(expression, type) is { } value:
-                if (value > 0)
-                    return new Count(value, null);
+            case Phase.Module when expression.Value is ScalarConstant value:
+                if (value.Integer > 0)
+                    return new Count(value.Integer, null);
                 _problems.Add(expression, $"A size has to be at least 1, and not {value}.");
                 return null;
             case Phase.Pipeline:
@@ -345,50 +351,5 @@ internal sealed partial class TypeChecker
             return true;
         _problems.Add(place, $"{ProblemList.Quote(name)} needs 'enable {ExtensionTable.All.First(extension => extension.Extension == needed).Name};'.");
         return false;
-    }
-
-    /// <summary>Finds the value of a whole number that is known when the module is created, as far as it is made of other whole numbers.</summary>
-    /// <param name="type">The type that the value gets.</param>
-    /// <returns>The value, or null if this method cannot find it, or if it does not fit its type.</returns>
-    private long? FindInteger(Expression expression, WgslType? type)
-    {
-        if (expression.Phase != Phase.Module || type is not ScalarType { Kind: var kind })
-            return null;
-        long? value = expression switch
-        {
-            LiteralExpression { Type: ScalarType { Kind: Scalars.AbstractInt or Scalars.I32 or Scalars.U32 } } literal => literal.Token.Integer,
-            NameExpression { Declaration: { } declaration } when _integers.TryGetValue(declaration, out long known) => known,
-            UnaryExpression { Sign: TokenKind.Minus } unary when FindInteger(unary.Operand, unary.Type) is { } operand and not long.MinValue => -operand,
-            CallExpression { Callee.Name.Text: "i32" or "u32", Arguments: [var argument] } => FindInteger(argument, argument.Type),
-            BinaryExpression binary when FindInteger(binary.Left, binary.Type) is { } left && FindInteger(binary.Right, binary.Type) is { } right => Calculate(binary.Sign, left, right),
-            _ => null,
-        };
-        return kind switch
-        {
-            Scalars.AbstractInt => value,
-            Scalars.I32 when value is >= int.MinValue and <= int.MaxValue => value,
-            Scalars.U32 when value is >= 0 and <= uint.MaxValue => value,
-            _ => null,
-        };
-    }
-
-    private static long? Calculate(TokenKind sign, long left, long right)
-    {
-        try
-        {
-            return sign switch
-            {
-                TokenKind.Plus => checked(left + right),
-                TokenKind.Minus => checked(left - right),
-                TokenKind.Star => checked(left * right),
-                TokenKind.ForwardSlash => left / right,
-                TokenKind.Modulo => left % right,
-                _ => null,
-            };
-        }
-        catch (ArithmeticException)
-        {
-            return null;
-        }
     }
 }

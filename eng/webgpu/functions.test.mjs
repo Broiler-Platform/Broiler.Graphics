@@ -124,8 +124,13 @@ Text Macro: FLOATSCALAR [=AbstractFloat=], [=f16=], or [=f32=]
 
 <table class='data'>
   <tr><td>\`component\`<td>
-  The \`component\` expression [=shader-creation error|must=] be a [=const-expression=] (e.g. \`1\`).<br>
+  <br>When provided, the \`component\` expression [=shader-creation error|must=] be a [=const-expression=] (e.g. \`1\`).<br>
+  Its value must be at least 0 and at most 3.
+  Values outside of this range will result in a [=shader-creation error=].
+  <tr><td>\`offset\`<td>
   The \`offset\` expression [=shader-creation error|must=] be a [=const-expression=] (e.g. \`vec2<i32>(1, 2)\`).<br>
+  Each \`offset\` component [=shader-creation error|must=] be at least \`-8\` and at most \`7\`. Values outside
+  of this range will result in a [=shader-creation error=].
 </table>
 
 ## Atomic Built-in Functions ## {#atomic-builtin-functions}
@@ -173,6 +178,36 @@ fn atomicStoreMin(atomic_ptr: ptr<storage, atomic<vec2<u32>>, read_write>,
   <tr><td>Description <td>Something.
 </table>
 
+### \`subgroupBroadcast\` ### {#subgroupbroadcast-builtin}
+<table class='data builtin'>
+  <tr><td>Overload <td><xmp highlight=wgsl>@must_use fn subgroupBroadcast(e : u32, id : I) -> u32</xmp>
+  <tr><td>Preconditions <td>\`I\` is [=u32=] or [=i32=]
+  <tr><td>Description <td>Something about \`id\`.
+
+    \`id\` [=shader-creation error|must=] be a [=const-expression=] in the range [0, 128).
+</table>
+
+### \`subgroupShuffle\` ### {#subgroupshuffle-builtin}
+<table class='data builtin'>
+  <tr><td>Overload <td><xmp highlight=wgsl>@must_use fn subgroupShuffle(e : u32, id : u32, delta : u32, offset : i32) -> u32</xmp>
+  <tr><td>Description
+    <td>If \`id\` is outside the range [0, 64), then:
+    * It is a [=shader-creation error=] if \`id\` is a [=const-expression=].
+
+    If \`delta\` is greater than 127, then:
+    * It is a [=shader-creation error=] if \`delta\` is a [=const-expression=].
+
+    If \`I\` is i32, then:
+    * It is a [=shader-creation error=] if \`offset\` is a [=const-expression=] < 0.
+</table>
+
+### \`f32\` ### {#f32-builtin}
+<table class='data builtin'>
+  <tr><td>Overload <td><xmp highlight=wgsl>@const @must_use fn f32(e : T) -> f32</xmp>
+  <tr><td>Parameterization <td>\`T\` is a [=type/concrete=] [=scalar=] type
+  <tr><td>Description <td>Something.
+</table>
+
 # Grammar # {#grammar}
 `;
 
@@ -198,7 +233,8 @@ test('a variable stands only for a scalar type in the end, and choices that have
 
 test('sentences about two variables drop overloads, or split them', () => {
   assert.deepEqual(show('ldexp'), [[
-    '(AbstractFloat AbstractInt) AbstractFloat', '(f32 i32) f32', '(vecN<AbstractFloat> vecN<AbstractInt>) vecN<AbstractFloat>', '(vecN<f32> vecN<i32>) vecN<f32>',
+    '(AbstractFloat $1) AbstractFloat AbstractInt/i32', '(f32 i32) f32',
+    '(vecN<AbstractFloat> vecN<$1>) vecN<AbstractFloat> AbstractInt/i32', '(vecN<f32> vecN<i32>) vecN<f32>',
   ]]);
   assert.deepEqual(show('bitcast'), [['<i32>($1) i32 u32/f32', '<u32>($1) u32 i32/f32', '<f32>($1) f32 i32/u32']]);
 });
@@ -214,18 +250,33 @@ test('textures and pointers keep what matters about them', () => {
 
 test('a signature has its text, its sentences, and what is special about it', () => {
   const find = name => readSignatures(chapter).filter(signature => signature.name === name);
-  assert.deepEqual(find('clamp').map(({ text, where, attributes, extension, constants }) => ({ text, where, attributes, extension, constants })), [{
-    text: 'clamp(e: T, low: T) -> T', where: ['S is AbstractInt, AbstractFloat, i32, u32, f32, or f16', 'T is S or vecN<S>'], attributes: ['const', 'must_use'], extension: null, constants: [],
+  assert.deepEqual(find('clamp').map(({ text, where, attributes, extension, limits }) => ({ text, where, attributes, extension, limits })), [{
+    text: 'clamp(e: T, low: T) -> T', where: ['S is AbstractInt, AbstractFloat, i32, u32, f32, or f16', 'T is S or vecN<S>'], attributes: ['const', 'must_use'], extension: null, limits: [],
   }]);
   // Sentences about variables that a signature does not have are left out.
   assert.deepEqual(find('vec2').map(({ where }) => where), [['T is a concrete scalar', 'S is scalar'], ['S is scalar']]);
-  assert.deepEqual(find('textureGather').map(({ constants }) => constants), [[0], [1]]);
   assert.deepEqual(find('textureGather').map(({ where }) => where.at(-1)), ['T is texture_2d<ST>, texture_3d<ST>, or texture_depth_2d', 'CF depends on the storage texel format F']);
   assert.deepEqual(find('mat2x3').map(({ text }) => text), ['mat2x3(e1: T, ..., e6: T) -> mat2x3<T>']);
   assert.deepEqual(['subgroupAdd', 'atomicStoreMin', 'atomicExchange'].map(name => find(name)[0].extension), ['subgroups', 'atomic_vec2u_min_max', null]);
   // The one for arrays has any number of parameters, and the compiler looks after it itself.
   assert.deepEqual([...new Set(readSignatures(chapter).map(({ name }) => name))],
-    ['vec2', 'mat2x3', 'clamp', 'ldexp', 'bitcast', 'frexp', 'textureGather', 'atomicExchange', 'atomicStoreMin', 'workgroupUniformLoad', 'subgroupAdd']);
+    ['vec2', 'mat2x3', 'clamp', 'ldexp', 'bitcast', 'frexp', 'textureGather', 'atomicExchange', 'atomicStoreMin', 'workgroupUniformLoad', 'subgroupAdd', 'subgroupBroadcast', 'subgroupShuffle', 'f32']);
+});
+
+test('limits say which values an argument can have, for the versions that have it', () => {
+  const find = name => readSignatures(chapter).filter(signature => signature.name === name).map(({ limits }) => limits);
+  assert.deepEqual(find('textureGather'), [[{ argument: 0, name: 'component', least: 0, most: 3, isConstant: true }], [{ argument: 1, name: 'offset', least: -8, most: 7, isConstant: true }]]);
+  assert.deepEqual(find('subgroupBroadcast'), [[{ argument: 1, name: 'id', least: 0, most: 127, isConstant: true }]]);
+  assert.deepEqual(find('subgroupShuffle'), [[
+    { argument: 1, name: 'id', least: 0, most: 63, isConstant: false }, { argument: 2, name: 'delta', least: 0, most: 127, isConstant: false },
+    { argument: 3, name: 'offset', least: 0, most: 4294967295, isConstant: false },
+  ]]);
+  assert.throws(() => readSignatures(change('in the range [0, 128)', 'of some kind')), /Nobody knows which values these arguments can have: .*id must be a const-expression of some kind/);
+});
+
+test('a correction is an error as soon as nobody needs it', () => {
+  assert.deepEqual(show('f32'), [['($1) f32 bool/AbstractInt/AbstractFloat/i32/u32/f32/f16']]);
+  assert.throws(() => readSignatures(change('[=type/concrete=] [=scalar=] type', '[=scalar=] type')), /does not say any more about f32: T is a concrete scalar type/);
 });
 
 test('whatever the specification says in other words is an error', () => {
@@ -241,7 +292,7 @@ test('whatever the specification says in other words is an error', () => {
 });
 
 test('the table for the compiler has the names of its types, and every function that there is', () => {
-  const names = ['clamp', 'ldexp', 'bitcast', 'frexp', 'textureGather', 'atomicExchange', 'atomicStoreMin', 'workgroupUniformLoad', 'subgroupAdd'];
+  const names = ['clamp', 'ldexp', 'bitcast', 'frexp', 'textureGather', 'atomicExchange', 'atomicStoreMin', 'workgroupUniformLoad', 'subgroupAdd', 'subgroupBroadcast', 'subgroupShuffle', 'f32'];
   const text = writeFunctions({ wgsl: chapter }, null, names);
   for (const line of [
     '        "atomicStoreMin" => GetAtomicStoreMin(),',
@@ -253,7 +304,8 @@ test('the table for the compiler has the names of its types, and every function 
     '            new([Scalars.I32 | Scalars.U32], [Pointer(AddressSpace.Storage | AddressSpace.Workgroup, Atomic(T1)), T1], Result(ResultKind.CompareExchange, T1)),',
     '        new(None, "atomicStoreMin(atomic_ptr: ptr<storage, atomic<vec2<u32>>, read_write>, v: vec2<u32>)", "",',
     '            new([], [Pointer(AddressSpace.Storage, Atomic(Vec(2, U32))), Vec(2, U32)]),',
-    '        ], Extensions.AtomicVec2uMinMax),', '        ], Constants: [1]),', '        ], Extensions.Subgroups),',
+    '        ], Extensions.AtomicVec2uMinMax),', '        ], Extensions.Subgroups),',
+    '        ], Limits: [new(1, -8, 7, IsConstant: true)]),', '        ], Extensions.Subgroups, Limits: [new(1, 0, 63), new(2, 0, 127), new(3, 0, 4294967295)]),',
   ]) assert.ok(text.includes(`${line}\n`), `${line}\n${text}`);
   assert.throws(() => writeFunctions({ wgsl: chapter }, null, [...names, 'abs']), /There is no signature for abs\./);
 });

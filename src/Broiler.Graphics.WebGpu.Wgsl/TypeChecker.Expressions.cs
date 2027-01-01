@@ -1,4 +1,5 @@
 using System.Linq;
+using Broiler.Graphics.WebGpu.Wgsl.Constants;
 using Broiler.Graphics.WebGpu.Wgsl.Functions;
 using Broiler.Graphics.WebGpu.Wgsl.Syntax;
 using Broiler.Graphics.WebGpu.Wgsl.Types;
@@ -33,6 +34,8 @@ internal sealed partial class TypeChecker
             MemberExpression member => VisitMember(member),
             _ => null,
         };
+        if (expression.Type is not null)
+            _evaluator.Evaluate(expression);
         return expression.Type;
     }
 
@@ -116,7 +119,10 @@ internal sealed partial class TypeChecker
     private WgslType? VisitBinary(BinaryExpression binary)
     {
         VisitValue(binary.Left);
+        bool wasSkipping = _evaluator.IsSkipping;
+        _evaluator.IsSkipping |= Evaluator.IsDecided(binary.Sign, binary.Left);
         VisitValue(binary.Right);
+        _evaluator.IsSkipping = wasSkipping;
         binary.Phase = FindPhase([binary.Left, binary.Right]);
         return ApplyOperator(binary, binary.Sign, Operators.FindBinary(binary.Sign), [binary.Left, binary.Right]);
     }
@@ -144,7 +150,7 @@ internal sealed partial class TypeChecker
 
         Choice? choice = OverloadResolver.Choose(signatures, template, types, FindPossible(arguments));
         for (int i = 0; choice is not null && i < arguments.Length; i++)
-            arguments[i].TargetType = choice.Parameters[i];
+            _evaluator.Convert(arguments[i], choice.Parameters[i]);
         return choice;
     }
 
@@ -178,7 +184,7 @@ internal sealed partial class TypeChecker
         index.Phase = FindPhase([index.Container, index.Index]);
         if (position is ScalarType { Kind: Scalars.AbstractInt or Scalars.I32 or Scalars.U32 })
         {
-            index.Index.TargetType = Conversion.MakeConcrete(position);
+            _evaluator.Convert(index.Index, Conversion.MakeConcrete(position));
         }
         else if (position is not null)
         {
@@ -197,7 +203,7 @@ internal sealed partial class TypeChecker
             case var value:
                 // Which number it is shows only later, and then it needs a type of its own.
                 if (index.Index.Phase != Phase.Module)
-                    index.Container.TargetType = value = Conversion.MakeConcrete(value);
+                    _evaluator.Convert(index.Container, value = Conversion.MakeConcrete(value));
                 return FindElement(index, value);
         }
     }
@@ -209,7 +215,7 @@ internal sealed partial class TypeChecker
             case VectorType vector:
                 return new ScalarType(vector.Component);
             case MatrixType matrix:
-                return matrix.Column;
+                return matrix.GetPart(0);
             case ArrayType array:
                 return array.Element;
             default:
@@ -261,10 +267,10 @@ internal sealed partial class TypeChecker
 
     private WgslType? FindMember(MemberExpression member, WgslType container)
     {
-        WgslType? type = container.FindMember(member.Member.Text);
-        if (type is null)
-            _problems.Add(member.Member, $"{Quote(container)} has no {ProblemList.Quote(member.Member.Text)}.");
-        return type;
+        if (container.FindMember(member.Member.Text) is { } number)
+            return container.GetPart(number);
+        _problems.Add(member.Member, $"{Quote(container)} has no {ProblemList.Quote(member.Member.Text)}.");
+        return null;
     }
 
     /// <summary>Finds which components of a vector the letters behind a point stand for.</summary>

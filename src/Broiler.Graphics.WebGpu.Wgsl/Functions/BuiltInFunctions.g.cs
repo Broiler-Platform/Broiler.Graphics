@@ -210,9 +210,9 @@ internal static class BuiltInFunctions
 
     private static Signature[] GetF32() =>
     [
-        new(Const | MustUse, "f32(e: T) -> f32", "T is a concrete scalar type",
+        new(Const | MustUse, "f32(e: T) -> f32", "T is a scalar type",
         [
-            new([Scalars.Bool | Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [T1], F32),
+            new([Scalars.All], [T1], F32),
         ]),
     ];
 
@@ -1065,11 +1065,11 @@ internal static class BuiltInFunctions
 
     private static Signature[] GetLdexp() =>
     [
-        new(Const | MustUse, "ldexp(e1: T, e2: I) -> T", "S is AbstractFloat, f32, or f16; T is S or vecN<S>; I is AbstractInt, i32, vecN<AbstractInt>, or vecN<i32>; I is a vector if and only if T is a vector; T can only be abstract if I is also abstract and vice versa",
+        new(Const | MustUse, "ldexp(e1: T, e2: I) -> T", "S is AbstractFloat, f32, or f16; T is S or vecN<S>; I is AbstractInt, i32, vecN<AbstractInt>, or vecN<i32>; I is a vector if and only if T is a vector; I can only be abstract if T is also abstract",
         [
-            new([], [AbstractFloat, AbstractInt], AbstractFloat),
+            new([Scalars.AbstractInt | Scalars.I32], [AbstractFloat, T1], AbstractFloat),
             new([Scalars.F32 | Scalars.F16], [T1, I32], T1),
-            new([], [Vec(N, AbstractFloat), Vec(N, AbstractInt)], Vec(N, AbstractFloat)),
+            new([Scalars.AbstractInt | Scalars.I32], [Vec(N, AbstractFloat), Vec(N, T1)], Vec(N, AbstractFloat)),
             new([Scalars.F32 | Scalars.F16], [Vec(N, T1), Vec(N, I32)], Vec(N, T1)),
         ]),
     ];
@@ -1462,27 +1462,27 @@ internal static class BuiltInFunctions
         new(MustUse, "textureGather(component: C, t: texture_2d<ST>, s: sampler, coords: vec2<f32>) -> vec4<ST>", "C is i32 or u32; ST is i32, u32, or f32",
         [
             new([Scalars.I32 | Scalars.U32, Scalars.I32 | Scalars.U32 | Scalars.F32], [T1, Texture("texture_2d", T2), Sampler, Vec(2, F32)], Vec(4, T2)),
-        ], Constants: [0]),
+        ], Limits: [new(0, 0, 3, IsConstant: true)]),
         new(MustUse, "textureGather(component: C, t: texture_2d<ST>, s: sampler, coords: vec2<f32>, offset: vec2<i32>) -> vec4<ST>", "C is i32 or u32; ST is i32, u32, or f32",
         [
             new([Scalars.I32 | Scalars.U32, Scalars.I32 | Scalars.U32 | Scalars.F32], [T1, Texture("texture_2d", T2), Sampler, Vec(2, F32), Vec(2, I32)], Vec(4, T2)),
-        ], Constants: [0, 4]),
+        ], Limits: [new(0, 0, 3, IsConstant: true), new(4, -8, 7, IsConstant: true)]),
         new(MustUse, "textureGather(component: C, t: texture_2d_array<ST>, s: sampler, coords: vec2<f32>, array_index: A) -> vec4<ST>", "C is i32 or u32; A is i32 or u32; ST is i32, u32, or f32",
         [
             new([Scalars.I32 | Scalars.U32, Scalars.I32 | Scalars.U32 | Scalars.F32, Scalars.I32 | Scalars.U32], [T1, Texture("texture_2d_array", T2), Sampler, Vec(2, F32), T3], Vec(4, T2)),
-        ], Constants: [0]),
+        ], Limits: [new(0, 0, 3, IsConstant: true)]),
         new(MustUse, "textureGather(component: C, t: texture_2d_array<ST>, s: sampler, coords: vec2<f32>, array_index: A, offset: vec2<i32>) -> vec4<ST>", "C is i32 or u32; A is i32 or u32; ST is i32, u32, or f32",
         [
             new([Scalars.I32 | Scalars.U32, Scalars.I32 | Scalars.U32 | Scalars.F32, Scalars.I32 | Scalars.U32], [T1, Texture("texture_2d_array", T2), Sampler, Vec(2, F32), T3, Vec(2, I32)], Vec(4, T2)),
-        ], Constants: [0, 5]),
+        ], Limits: [new(0, 0, 3, IsConstant: true), new(5, -8, 7, IsConstant: true)]),
         new(MustUse, "textureGather(component: C, t: texture_cube<ST>, s: sampler, coords: vec3<f32>) -> vec4<ST>", "C is i32 or u32; ST is i32, u32, or f32",
         [
             new([Scalars.I32 | Scalars.U32, Scalars.I32 | Scalars.U32 | Scalars.F32], [T1, Texture("texture_cube", T2), Sampler, Vec(3, F32)], Vec(4, T2)),
-        ], Constants: [0]),
+        ], Limits: [new(0, 0, 3, IsConstant: true)]),
         new(MustUse, "textureGather(component: C, t: texture_cube_array<ST>, s: sampler, coords: vec3<f32>, array_index: A) -> vec4<ST>", "C is i32 or u32; A is i32 or u32; ST is i32, u32, or f32",
         [
             new([Scalars.I32 | Scalars.U32, Scalars.I32 | Scalars.U32 | Scalars.F32, Scalars.I32 | Scalars.U32], [T1, Texture("texture_cube_array", T2), Sampler, Vec(3, F32), T3], Vec(4, T2)),
-        ], Constants: [0]),
+        ], Limits: [new(0, 0, 3, IsConstant: true)]),
         new(MustUse, "textureGather(t: texture_depth_2d, s: sampler, coords: vec2<f32>) -> vec4<f32>", "",
         [
             new([], [Texture("texture_depth_2d"), Sampler, Vec(2, F32)], Vec(4, F32)),
@@ -1490,7 +1490,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureGather(t: texture_depth_2d, s: sampler, coords: vec2<f32>, offset: vec2<i32>) -> vec4<f32>", "",
         [
             new([], [Texture("texture_depth_2d"), Sampler, Vec(2, F32), Vec(2, I32)], Vec(4, F32)),
-        ], Constants: [3]),
+        ], Limits: [new(3, -8, 7, IsConstant: true)]),
         new(MustUse, "textureGather(t: texture_depth_cube, s: sampler, coords: vec3<f32>) -> vec4<f32>", "",
         [
             new([], [Texture("texture_depth_cube"), Sampler, Vec(3, F32)], Vec(4, F32)),
@@ -1502,7 +1502,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureGather(t: texture_depth_2d_array, s: sampler, coords: vec2<f32>, array_index: A, offset: vec2<i32>) -> vec4<f32>", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_depth_2d_array"), Sampler, Vec(2, F32), T1, Vec(2, I32)], Vec(4, F32)),
-        ], Constants: [4]),
+        ], Limits: [new(4, -8, 7, IsConstant: true)]),
         new(MustUse, "textureGather(t: texture_depth_cube_array, s: sampler, coords: vec3<f32>, array_index: A) -> vec4<f32>", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_depth_cube_array"), Sampler, Vec(3, F32), T1], Vec(4, F32)),
@@ -1518,7 +1518,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureGatherCompare(t: texture_depth_2d, s: sampler_comparison, coords: vec2<f32>, depth_ref: f32, offset: vec2<i32>) -> vec4<f32>", "",
         [
             new([], [Texture("texture_depth_2d"), ComparisonSampler, Vec(2, F32), F32, Vec(2, I32)], Vec(4, F32)),
-        ], Constants: [4]),
+        ], Limits: [new(4, -8, 7, IsConstant: true)]),
         new(MustUse, "textureGatherCompare(t: texture_depth_2d_array, s: sampler_comparison, coords: vec2<f32>, array_index: A, depth_ref: f32) -> vec4<f32>", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_depth_2d_array"), ComparisonSampler, Vec(2, F32), T1, F32], Vec(4, F32)),
@@ -1526,7 +1526,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureGatherCompare(t: texture_depth_2d_array, s: sampler_comparison, coords: vec2<f32>, array_index: A, depth_ref: f32, offset: vec2<i32>) -> vec4<f32>", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_depth_2d_array"), ComparisonSampler, Vec(2, F32), T1, F32, Vec(2, I32)], Vec(4, F32)),
-        ], Constants: [5]),
+        ], Limits: [new(5, -8, 7, IsConstant: true)]),
         new(MustUse, "textureGatherCompare(t: texture_depth_cube, s: sampler_comparison, coords: vec3<f32>, depth_ref: f32) -> vec4<f32>", "",
         [
             new([], [Texture("texture_depth_cube"), ComparisonSampler, Vec(3, F32), F32], Vec(4, F32)),
@@ -1644,7 +1644,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureSample(t: texture_2d<f32>, s: sampler, coords: vec2<f32>, offset: vec2<i32>) -> vec4<f32>", "",
         [
             new([], [Texture("texture_2d", F32), Sampler, Vec(2, F32), Vec(2, I32)], Vec(4, F32)),
-        ], Constants: [3]),
+        ], Limits: [new(3, -8, 7, IsConstant: true)]),
         new(MustUse, "textureSample(t: texture_2d_array<f32>, s: sampler, coords: vec2<f32>, array_index: A) -> vec4<f32>", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_2d_array", F32), Sampler, Vec(2, F32), T1], Vec(4, F32)),
@@ -1652,7 +1652,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureSample(t: texture_2d_array<f32>, s: sampler, coords: vec2<f32>, array_index: A, offset: vec2<i32>) -> vec4<f32>", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_2d_array", F32), Sampler, Vec(2, F32), T1, Vec(2, I32)], Vec(4, F32)),
-        ], Constants: [4]),
+        ], Limits: [new(4, -8, 7, IsConstant: true)]),
         new(MustUse, "textureSample(t: T, s: sampler, coords: vec3<f32>) -> vec4<f32>", "T is texture_3d<f32> or texture_cube<f32>",
         [
             new([], [Texture("texture_3d", F32), Sampler, Vec(3, F32)], Vec(4, F32)),
@@ -1661,7 +1661,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureSample(t: texture_3d<f32>, s: sampler, coords: vec3<f32>, offset: vec3<i32>) -> vec4<f32>", "",
         [
             new([], [Texture("texture_3d", F32), Sampler, Vec(3, F32), Vec(3, I32)], Vec(4, F32)),
-        ], Constants: [3]),
+        ], Limits: [new(3, -8, 7, IsConstant: true)]),
         new(MustUse, "textureSample(t: texture_cube_array<f32>, s: sampler, coords: vec3<f32>, array_index: A) -> vec4<f32>", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_cube_array", F32), Sampler, Vec(3, F32), T1], Vec(4, F32)),
@@ -1673,7 +1673,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureSample(t: texture_depth_2d, s: sampler, coords: vec2<f32>, offset: vec2<i32>) -> f32", "",
         [
             new([], [Texture("texture_depth_2d"), Sampler, Vec(2, F32), Vec(2, I32)], F32),
-        ], Constants: [3]),
+        ], Limits: [new(3, -8, 7, IsConstant: true)]),
         new(MustUse, "textureSample(t: texture_depth_2d_array, s: sampler, coords: vec2<f32>, array_index: A) -> f32", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_depth_2d_array"), Sampler, Vec(2, F32), T1], F32),
@@ -1681,7 +1681,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureSample(t: texture_depth_2d_array, s: sampler, coords: vec2<f32>, array_index: A, offset: vec2<i32>) -> f32", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_depth_2d_array"), Sampler, Vec(2, F32), T1, Vec(2, I32)], F32),
-        ], Constants: [4]),
+        ], Limits: [new(4, -8, 7, IsConstant: true)]),
         new(MustUse, "textureSample(t: texture_depth_cube, s: sampler, coords: vec3<f32>) -> f32", "",
         [
             new([], [Texture("texture_depth_cube"), Sampler, Vec(3, F32)], F32),
@@ -1701,7 +1701,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureSampleBias(t: texture_2d<f32>, s: sampler, coords: vec2<f32>, bias: f32, offset: vec2<i32>) -> vec4<f32>", "",
         [
             new([], [Texture("texture_2d", F32), Sampler, Vec(2, F32), F32, Vec(2, I32)], Vec(4, F32)),
-        ], Constants: [4]),
+        ], Limits: [new(4, -8, 7, IsConstant: true)]),
         new(MustUse, "textureSampleBias(t: texture_2d_array<f32>, s: sampler, coords: vec2<f32>, array_index: A, bias: f32) -> vec4<f32>", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_2d_array", F32), Sampler, Vec(2, F32), T1, F32], Vec(4, F32)),
@@ -1709,7 +1709,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureSampleBias(t: texture_2d_array<f32>, s: sampler, coords: vec2<f32>, array_index: A, bias: f32, offset: vec2<i32>) -> vec4<f32>", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_2d_array", F32), Sampler, Vec(2, F32), T1, F32, Vec(2, I32)], Vec(4, F32)),
-        ], Constants: [5]),
+        ], Limits: [new(5, -8, 7, IsConstant: true)]),
         new(MustUse, "textureSampleBias(t: T, s: sampler, coords: vec3<f32>, bias: f32) -> vec4<f32>", "T is texture_3d<f32> or texture_cube<f32>",
         [
             new([], [Texture("texture_3d", F32), Sampler, Vec(3, F32), F32], Vec(4, F32)),
@@ -1718,7 +1718,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureSampleBias(t: texture_3d<f32>, s: sampler, coords: vec3<f32>, bias: f32, offset: vec3<i32>) -> vec4<f32>", "",
         [
             new([], [Texture("texture_3d", F32), Sampler, Vec(3, F32), F32, Vec(3, I32)], Vec(4, F32)),
-        ], Constants: [4]),
+        ], Limits: [new(4, -8, 7, IsConstant: true)]),
         new(MustUse, "textureSampleBias(t: texture_cube_array<f32>, s: sampler, coords: vec3<f32>, array_index: A, bias: f32) -> vec4<f32>", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_cube_array", F32), Sampler, Vec(3, F32), T1, F32], Vec(4, F32)),
@@ -1734,7 +1734,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureSampleCompare(t: texture_depth_2d, s: sampler_comparison, coords: vec2<f32>, depth_ref: f32, offset: vec2<i32>) -> f32", "",
         [
             new([], [Texture("texture_depth_2d"), ComparisonSampler, Vec(2, F32), F32, Vec(2, I32)], F32),
-        ], Constants: [4]),
+        ], Limits: [new(4, -8, 7, IsConstant: true)]),
         new(MustUse, "textureSampleCompare(t: texture_depth_2d_array, s: sampler_comparison, coords: vec2<f32>, array_index: A, depth_ref: f32) -> f32", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_depth_2d_array"), ComparisonSampler, Vec(2, F32), T1, F32], F32),
@@ -1742,7 +1742,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureSampleCompare(t: texture_depth_2d_array, s: sampler_comparison, coords: vec2<f32>, array_index: A, depth_ref: f32, offset: vec2<i32>) -> f32", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_depth_2d_array"), ComparisonSampler, Vec(2, F32), T1, F32, Vec(2, I32)], F32),
-        ], Constants: [5]),
+        ], Limits: [new(5, -8, 7, IsConstant: true)]),
         new(MustUse, "textureSampleCompare(t: texture_depth_cube, s: sampler_comparison, coords: vec3<f32>, depth_ref: f32) -> f32", "",
         [
             new([], [Texture("texture_depth_cube"), ComparisonSampler, Vec(3, F32), F32], F32),
@@ -1762,7 +1762,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureSampleCompareLevel(t: texture_depth_2d, s: sampler_comparison, coords: vec2<f32>, depth_ref: f32, offset: vec2<i32>) -> f32", "",
         [
             new([], [Texture("texture_depth_2d"), ComparisonSampler, Vec(2, F32), F32, Vec(2, I32)], F32),
-        ], Constants: [4]),
+        ], Limits: [new(4, -8, 7, IsConstant: true)]),
         new(MustUse, "textureSampleCompareLevel(t: texture_depth_2d_array, s: sampler_comparison, coords: vec2<f32>, array_index: A, depth_ref: f32) -> f32", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_depth_2d_array"), ComparisonSampler, Vec(2, F32), T1, F32], F32),
@@ -1770,7 +1770,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureSampleCompareLevel(t: texture_depth_2d_array, s: sampler_comparison, coords: vec2<f32>, array_index: A, depth_ref: f32, offset: vec2<i32>) -> f32", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_depth_2d_array"), ComparisonSampler, Vec(2, F32), T1, F32, Vec(2, I32)], F32),
-        ], Constants: [5]),
+        ], Limits: [new(5, -8, 7, IsConstant: true)]),
         new(MustUse, "textureSampleCompareLevel(t: texture_depth_cube, s: sampler_comparison, coords: vec3<f32>, depth_ref: f32) -> f32", "",
         [
             new([], [Texture("texture_depth_cube"), ComparisonSampler, Vec(3, F32), F32], F32),
@@ -1790,7 +1790,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureSampleGrad(t: texture_2d<f32>, s: sampler, coords: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>, offset: vec2<i32>) -> vec4<f32>", "",
         [
             new([], [Texture("texture_2d", F32), Sampler, Vec(2, F32), Vec(2, F32), Vec(2, F32), Vec(2, I32)], Vec(4, F32)),
-        ], Constants: [5]),
+        ], Limits: [new(5, -8, 7, IsConstant: true)]),
         new(MustUse, "textureSampleGrad(t: texture_2d_array<f32>, s: sampler, coords: vec2<f32>, array_index: A, ddx: vec2<f32>, ddy: vec2<f32>) -> vec4<f32>", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_2d_array", F32), Sampler, Vec(2, F32), T1, Vec(2, F32), Vec(2, F32)], Vec(4, F32)),
@@ -1798,7 +1798,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureSampleGrad(t: texture_2d_array<f32>, s: sampler, coords: vec2<f32>, array_index: A, ddx: vec2<f32>, ddy: vec2<f32>, offset: vec2<i32>) -> vec4<f32>", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_2d_array", F32), Sampler, Vec(2, F32), T1, Vec(2, F32), Vec(2, F32), Vec(2, I32)], Vec(4, F32)),
-        ], Constants: [6]),
+        ], Limits: [new(6, -8, 7, IsConstant: true)]),
         new(MustUse, "textureSampleGrad(t: T, s: sampler, coords: vec3<f32>, ddx: vec3<f32>, ddy: vec3<f32>) -> vec4<f32>", "T is texture_3d<f32> or texture_cube<f32>",
         [
             new([], [Texture("texture_3d", F32), Sampler, Vec(3, F32), Vec(3, F32), Vec(3, F32)], Vec(4, F32)),
@@ -1807,7 +1807,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureSampleGrad(t: texture_3d<f32>, s: sampler, coords: vec3<f32>, ddx: vec3<f32>, ddy: vec3<f32>, offset: vec3<i32>) -> vec4<f32>", "",
         [
             new([], [Texture("texture_3d", F32), Sampler, Vec(3, F32), Vec(3, F32), Vec(3, F32), Vec(3, I32)], Vec(4, F32)),
-        ], Constants: [5]),
+        ], Limits: [new(5, -8, 7, IsConstant: true)]),
         new(MustUse, "textureSampleGrad(t: texture_cube_array<f32>, s: sampler, coords: vec3<f32>, array_index: A, ddx: vec3<f32>, ddy: vec3<f32>) -> vec4<f32>", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_cube_array", F32), Sampler, Vec(3, F32), T1, Vec(3, F32), Vec(3, F32)], Vec(4, F32)),
@@ -1827,7 +1827,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureSampleLevel(t: texture_2d<f32>, s: sampler, coords: vec2<f32>, level: f32, offset: vec2<i32>) -> vec4<f32>", "",
         [
             new([], [Texture("texture_2d", F32), Sampler, Vec(2, F32), F32, Vec(2, I32)], Vec(4, F32)),
-        ], Constants: [4]),
+        ], Limits: [new(4, -8, 7, IsConstant: true)]),
         new(MustUse, "textureSampleLevel(t: texture_2d_array<f32>, s: sampler, coords: vec2<f32>, array_index: A, level: f32) -> vec4<f32>", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_2d_array", F32), Sampler, Vec(2, F32), T1, F32], Vec(4, F32)),
@@ -1835,7 +1835,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureSampleLevel(t: texture_2d_array<f32>, s: sampler, coords: vec2<f32>, array_index: A, level: f32, offset: vec2<i32>) -> vec4<f32>", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_2d_array", F32), Sampler, Vec(2, F32), T1, F32, Vec(2, I32)], Vec(4, F32)),
-        ], Constants: [5]),
+        ], Limits: [new(5, -8, 7, IsConstant: true)]),
         new(MustUse, "textureSampleLevel(t: T, s: sampler, coords: vec3<f32>, level: f32) -> vec4<f32>", "T is texture_3d<f32> or texture_cube<f32>",
         [
             new([], [Texture("texture_3d", F32), Sampler, Vec(3, F32), F32], Vec(4, F32)),
@@ -1844,7 +1844,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureSampleLevel(t: texture_3d<f32>, s: sampler, coords: vec3<f32>, level: f32, offset: vec3<i32>) -> vec4<f32>", "",
         [
             new([], [Texture("texture_3d", F32), Sampler, Vec(3, F32), F32, Vec(3, I32)], Vec(4, F32)),
-        ], Constants: [4]),
+        ], Limits: [new(4, -8, 7, IsConstant: true)]),
         new(MustUse, "textureSampleLevel(t: texture_cube_array<f32>, s: sampler, coords: vec3<f32>, array_index: A, level: f32) -> vec4<f32>", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_cube_array", F32), Sampler, Vec(3, F32), T1, F32], Vec(4, F32)),
@@ -1856,7 +1856,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureSampleLevel(t: texture_depth_2d, s: sampler, coords: vec2<f32>, level: L, offset: vec2<i32>) -> f32", "L is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_depth_2d"), Sampler, Vec(2, F32), T1, Vec(2, I32)], F32),
-        ], Constants: [4]),
+        ], Limits: [new(4, -8, 7, IsConstant: true)]),
         new(MustUse, "textureSampleLevel(t: texture_depth_2d_array, s: sampler, coords: vec2<f32>, array_index: A, level: L) -> f32", "A is i32 or u32; L is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32, Scalars.I32 | Scalars.U32], [Texture("texture_depth_2d_array"), Sampler, Vec(2, F32), T1, T2], F32),
@@ -1864,7 +1864,7 @@ internal static class BuiltInFunctions
         new(MustUse, "textureSampleLevel(t: texture_depth_2d_array, s: sampler, coords: vec2<f32>, array_index: A, level: L, offset: vec2<i32>) -> f32", "A is i32 or u32; L is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32, Scalars.I32 | Scalars.U32], [Texture("texture_depth_2d_array"), Sampler, Vec(2, F32), T1, T2, Vec(2, I32)], F32),
-        ], Constants: [5]),
+        ], Limits: [new(5, -8, 7, IsConstant: true)]),
         new(MustUse, "textureSampleLevel(t: texture_depth_cube, s: sampler, coords: vec3<f32>, level: L) -> f32", "L is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_depth_cube"), Sampler, Vec(3, F32), T1], F32),
@@ -2238,7 +2238,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16, Scalars.I32 | Scalars.U32], [T1, T2], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16, Scalars.I32 | Scalars.U32], [Vec(N, T1), T2], Vec(N, T1)),
-        ], Extensions.Subgroups, Constants: [1]),
+        ], Extensions.Subgroups, Limits: [new(1, 0, 127, IsConstant: true)]),
     ];
 
     private static Signature[] GetSubgroupBroadcastFirst() =>
@@ -2318,7 +2318,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16, Scalars.I32 | Scalars.U32], [T1, T2], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16, Scalars.I32 | Scalars.U32], [Vec(N, T1), T2], Vec(N, T1)),
-        ], Extensions.Subgroups),
+        ], Extensions.Subgroups, Limits: [new(1, 0, 127)]),
     ];
 
     private static Signature[] GetSubgroupShuffleDown() =>
@@ -2327,7 +2327,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [T1, U32], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [Vec(N, T1), U32], Vec(N, T1)),
-        ], Extensions.Subgroups),
+        ], Extensions.Subgroups, Limits: [new(1, 0, 127)]),
     ];
 
     private static Signature[] GetSubgroupShuffleUp() =>
@@ -2336,7 +2336,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [T1, U32], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [Vec(N, T1), U32], Vec(N, T1)),
-        ], Extensions.Subgroups),
+        ], Extensions.Subgroups, Limits: [new(1, 0, 127)]),
     ];
 
     private static Signature[] GetSubgroupShuffleXor() =>
@@ -2345,7 +2345,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [T1, U32], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [Vec(N, T1), U32], Vec(N, T1)),
-        ], Extensions.Subgroups),
+        ], Extensions.Subgroups, Limits: [new(1, 0, 127)]),
     ];
 
     private static Signature[] GetSubgroupXor() =>
@@ -2363,7 +2363,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16, Scalars.I32 | Scalars.U32], [T1, T2], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16, Scalars.I32 | Scalars.U32], [Vec(N, T1), T2], Vec(N, T1)),
-        ], Extensions.Subgroups, Constants: [1]),
+        ], Extensions.Subgroups, Limits: [new(1, 0, 3, IsConstant: true)]),
     ];
 
     private static Signature[] GetQuadSwapDiagonal() =>
@@ -2398,11 +2398,11 @@ internal static class BuiltInFunctions
         new(MustUse, "bufferView<T>(p: ptr<AS, buffer, AM>, offset: I) -> ptr<AS, T, AM>", "AS is one of storage, uniform, or workgroup; AM is a valid access mode for AS; T is a host-shareable type; T must not be or contain an atomic or buffer type; T must satisfy the address space layout constraints for AS; I is u32 or i32",
         [
             new([Scalars.I32 | Scalars.U32], [Pointer(AddressSpace.Storage | AddressSpace.Uniform | AddressSpace.Workgroup, Buffer), T1], Pointer(AddressSpace.Storage | AddressSpace.Uniform | AddressSpace.Workgroup, Any), Any),
-        ]),
+        ], Limits: [new(1, 0, 4294967295)]),
         new(MustUse, "bufferView<T>(p: ptr<AS, buffer<N>, AM>, offset: I) -> ptr<AS, T, AM>", "AS is one of storage, uniform, or workgroup; AM is a valid access mode for AS; T is a host-shareable type; T must not be or contain an atomic or buffer type; T must satisfy the address space layout constraints for AS; I is u32 or i32",
         [
             new([Scalars.I32 | Scalars.U32], [Pointer(AddressSpace.Storage | AddressSpace.Uniform | AddressSpace.Workgroup, Buffer), T1], Pointer(AddressSpace.Storage | AddressSpace.Uniform | AddressSpace.Workgroup, Any), Any),
-        ]),
+        ], Limits: [new(1, 0, 4294967295)]),
     ];
 
     private static Signature[] GetBufferArrayView() =>
@@ -2410,11 +2410,11 @@ internal static class BuiltInFunctions
         new(MustUse, "bufferArrayView<T>(p: ptr<AS, buffer, AM>, offset: OI, size: SI) -> ptr<AS, T, AM>", "AS is one of storage, uniform, or workgroup; AM is a valid access mode for AS; T is a host-shareable type without a fixed footprint; T must not be nor contain an atomic or buffer type; T must satisfy the address space layout constraints for AS; OI is u32 or i32; SI is u32 or i32",
         [
             new([Scalars.I32 | Scalars.U32, Scalars.I32 | Scalars.U32], [Pointer(AddressSpace.Storage | AddressSpace.Uniform | AddressSpace.Workgroup, Buffer), T1, T2], Pointer(AddressSpace.Storage | AddressSpace.Uniform | AddressSpace.Workgroup, Any), Any),
-        ]),
+        ], Limits: [new(1, 0, 4294967295), new(2, 0, 4294967295)]),
         new(MustUse, "bufferArrayView<T>(p: ptr<AS, buffer<N>, AM>, offset: OI, size: SI) -> ptr<AS, T, AM>", "AS is one of storage, uniform, or workgroup; AM is a valid access mode for AS; T is a host-shareable type without a fixed footprint; T must not be nor contain an atomic or buffer type; T must satisfy the address space layout constraints for AS; OI is u32 or i32; SI is u32 or i32",
         [
             new([Scalars.I32 | Scalars.U32, Scalars.I32 | Scalars.U32], [Pointer(AddressSpace.Storage | AddressSpace.Uniform | AddressSpace.Workgroup, Buffer), T1, T2], Pointer(AddressSpace.Storage | AddressSpace.Uniform | AddressSpace.Workgroup, Any), Any),
-        ]),
+        ], Limits: [new(1, 0, 4294967295), new(2, 0, 4294967295)]),
     ];
 
     private static Signature[] GetBufferLength() =>

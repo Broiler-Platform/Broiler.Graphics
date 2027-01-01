@@ -111,9 +111,11 @@ internal static class WgslFunctionTests
         var expected = new List<(FunctionVersion? Version, bool IsTooLate)>();
         foreach ((string template, string[] types) in calls)
         {
-            (string Text, bool IsConstant)[] arguments = [.. types.Select(writer.Write)];
+            // Almost all functions have a result if each number is 1. This is about types, and not about values.
+            bool startsWithZero = name is "atanh" or "smoothstep";
+            (string Text, bool IsConstant)[] arguments = [.. types.Select((type, i) => writer.Write(type, i == 0 && startsWithZero ? '0' : '1'))];
             FunctionVersion? version = FunctionModel.Choose(versions, template, types, arguments.All(argument => argument.IsConstant));
-            expected.Add((version, version?.Signature.Constants?.Any(index => !arguments[index].IsConstant) ?? false));
+            expected.Add((version, version?.Signature.Limits?.Any(limit => limit.IsConstant && !arguments[limit.Argument].IsConstant) ?? false));
             texts.Add($"{(version is { Result: not "" } ? "_ = " : "")}{name}{(template == "" ? "" : $"<{template}>")}({string.Join(", ", arguments.Select(argument => argument.Text))});");
         }
 
@@ -261,7 +263,7 @@ internal static class WgslFunctionTests
     private static void CheckSigns(string sign, FunctionVersion[] versions, string[][] operands, bool areConstant)
     {
         var writer = new ValueWriter(areConstant);
-        (string Text, bool IsConstant)[][] values = [.. operands.Select(types => types.Select(writer.Write).ToArray())];
+        (string Text, bool IsConstant)[][] values = [.. operands.Select(types => types.Select(type => writer.Write(type)).ToArray())];
         string[] texts = [.. values.Select(value => value.Length == 1 ? $"_ = {sign}{value[0].Text};" : $"_ = {value[0].Text} {sign} {value[1].Text};")];
         (Module module, IReadOnlyList<Problem> problems) = WgslTypeTests.FindTypes(writer.WriteFunction(texts));
         for (int i = 0; i < operands.Length; i++)
@@ -284,9 +286,10 @@ internal static class WgslFunctionTests
     {
         public List<string> Parameters { get; } = [];
 
-        public (string Text, bool IsConstant) Write(string type)
+        /// <param name="digit">What each number is in it, if it is a constant.</param>
+        public (string Text, bool IsConstant) Write(string type, char digit = '1')
         {
-            if ((areConstant || type.Contains("Abstract")) && WriteConstant(type) is { } constant)
+            if ((areConstant || type.Contains("Abstract")) && WriteConstant(type, digit) is { } constant)
                 return (constant, true);
             int index = Parameters.FindIndex(parameter => parameter.EndsWith($": {type}"));
             if (index < 0)
@@ -302,17 +305,17 @@ internal static class WgslFunctionTests
             $"enable f16; enable subgroups; enable atomic_vec2u_min_max; fn test({string.Join(", ", Parameters)}) {{\n{string.Join("\n", statements)}\n}}";
 
         /// <returns>A value, or null if there is none that is known when the module is created.</returns>
-        private static string? WriteConstant(string type) => type switch
+        private static string? WriteConstant(string type, char digit) => type switch
         {
             "bool" => "true",
-            "AbstractInt" => "1",
-            "AbstractFloat" => "1.0",
-            "i32" => "1i",
-            "u32" => "1u",
-            "f32" => "1f",
-            "f16" => "1h",
-            _ when type.StartsWith("vec") => $"{type[..4]}({WriteConstant(type[5..^1])})",
-            _ when type.StartsWith("mat") => $"{type[..6]}({string.Join(", ", Enumerable.Repeat(WriteConstant(type[7..^1]), (type[3] - '0') * (type[5] - '0')))})",
+            "AbstractInt" => $"{digit}",
+            "AbstractFloat" => $"{digit}.0",
+            "i32" => $"{digit}i",
+            "u32" => $"{digit}u",
+            "f32" => $"{digit}f",
+            "f16" => $"{digit}h",
+            _ when type.StartsWith("vec") => $"{type[..4]}({WriteConstant(type[5..^1], digit)})",
+            _ when type.StartsWith("mat") => $"{type[..6]}({string.Join(", ", Enumerable.Repeat(WriteConstant(type[7..^1], digit), (type[3] - '0') * (type[5] - '0')))})",
             _ when type.StartsWith("array<") && type.Contains(", ") => $"{type}()",
             _ => null,
         };

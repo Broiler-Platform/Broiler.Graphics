@@ -65,7 +65,7 @@ internal sealed partial class TypeChecker
             if (argument.TargetType is not { } source || parameter.ResolvedType is not { } target)
                 continue;
             if (Conversion.IsPossibleInCall(source, target))
-                argument.TargetType = target;
+                _evaluator.Convert(argument, target);
             else
                 _problems.Add(argument, $"{ProblemList.Quote(parameter.Name.Text)} has to be {Quote(target)}, and this is {Quote(source)}.");
         }
@@ -102,8 +102,13 @@ internal sealed partial class TypeChecker
             return null;
         }
 
-        foreach (int constant in signature.Constants ?? [])
-            CheckPhase(call.Arguments[constant], Phase.Module);
+        call.Signature = signature;
+        foreach (Limit limit in signature.Limits ?? [])
+        {
+            if (limit.IsConstant)
+                CheckPhase(call.Arguments[limit.Argument], Phase.Module);
+        }
+
         if ((signature.Attributes & FunctionAttributes.Const) == 0)
             call.Phase = Phase.Run;
         return choice;
@@ -196,7 +201,7 @@ internal sealed partial class TypeChecker
         }
 
         foreach (Expression argument in call.Arguments)
-            argument.TargetType = element;
+            _evaluator.Convert(argument, element);
         return CheckDepth(call.Callee, new ArrayType(element, new Count(types.Length, null)));
     }
 }

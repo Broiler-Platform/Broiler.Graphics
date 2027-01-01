@@ -35,8 +35,8 @@ const phrases = {
 // Sentences about two variables. They drop some of the overloads that there would be without them, or split one into several.
 const rules = {
   'I is a vector if and only if T is a vector': ({ forms, sets }) => forms.I.includes('<') === forms.T.includes('<') ? [sets] : [],
-  'T can only be abstract if I is also abstract and vice versa': ({ sets }) =>
-    [isAbstract, isConcrete].map(keep => Object.fromEntries(Object.entries(sets).map(([name, set]) => [name, set.filter(keep)]))),
+  'I can only be abstract if T is also abstract': ({ sets }) =>
+    [{ ...sets, S: sets.S.filter(isAbstract) }, { ...sets, S: sets.S.filter(isConcrete), I: sets.I.filter(isConcrete) }],
   'T is not S and is i32, u32, or f32': ({ sets }) => sets.T.map(one => ({ ...sets, T: [one], S: sets.S.filter(other => other !== one) })),
 };
 
@@ -49,6 +49,14 @@ const others = [
 
 // The specification says this once for all functions in its section on atomics. One function in another section needs it as well.
 const aboutAtomics = ['AS is one of storage or workgroup', 'T is u32 or i32'];
+
+// Where the conformance suite and the browsers agree on something else than the specification.
+const corrections = {
+  // A whole number without a type of its own would become an i32 before, and f32(5000000000) would be an error.
+  f32: { 'T is a concrete scalar type': 'T is a scalar type' },
+  // The first argument would become an f32 if the second one is an i32, and ldexp(1e300, -5i) would be an error.
+  ldexp: { 'T can only be abstract if I is also abstract and vice versa': 'I can only be abstract if T is also abstract' },
+};
 
 // What a module has to enable before it can use a function, by the section that describes it.
 const extensions = {
@@ -70,17 +78,41 @@ export function readSignatures(specification) {
   for (const [, level, heading, section] of chapter.matchAll(/^(#+) (.*?) \1 \{#[^\n]*\n(.*?)(?=^#+ |(?![^]))/gms)) {
     path.splice(level.length - 1, path.length, heading);
     const extension = path.map(heading => extensions[heading]).find(name => name) ?? null;
-    const constants = [...section.matchAll(/`(\w+)` (?:expression )?\[=shader-creation error\|must=\] be a \[=const-expression=\]/g)].map(([, name]) => name);
+    const limits = readLimits(section);
     for (const { code, sentences } of readVersions(section, macros)) {
       for (const [text] of code.replace(/\s+/g, ' ').matchAll(/(?:@\w+ )*\bfn .*?(?=(?: @\w+)* fn |$)/g)) {
         const [, attributes, name] = text.match(/^((?:@\w+ )*)fn (\w+)/);
         // These stand for any type, for structures and for arrays, which have no overloads that one could list.
         if (['T', 'S', 'array'].includes(name)) continue;
-        signatures.push({ name, attributes: attributes.match(/\w+/g) ?? [], extension, ...readSignature(text.trim(), sentences, constants) });
+        signatures.push({ name, attributes: attributes.match(/\w+/g) ?? [], extension, ...readSignature(text.trim(), correct(name, sentences), limits) });
       }
     }
   }
   return signatures;
+}
+
+// A correction that nobody needs any more is an error.
+function correct(name, sentences) {
+  for (const [from, to] of Object.entries(corrections[name] ?? {})) {
+    if (!sentences.includes(from)) throw new Error(`The specification does not say any more about ${name}: ${from}`);
+    sentences = sentences.map(sentence => sentence === from ? to : sentence);
+  }
+  return sentences;
+}
+
+// Which values an argument can have, and whether it has to be constant. The specification has a few sentences for this, and uses them again and again.
+function readLimits(section) {
+  const text = removeMarkup(section).replace(/<\/?[a-z][^>]*>/g, ' ').replace(/\s+/g, ' '), limits = new Map();
+  const read = (pattern, make) => [...text.matchAll(pattern)].forEach(([, name, ...numbers]) => limits.set(name, { name, isConstant: false, ...make(...numbers.map(Number)) }));
+  read(/(\w+) expression must be a const-expression \(e\.g\. .*?\)\. (?:Its value|Each \1 component) must be at least (-?\d+) and at most (-?\d+)\./g, (least, most) => ({ least, most, isConstant: true }));
+  read(/(\w+) must be a const-expression in the range \[(\d+), (\d+)\)/g, (least, end) => ({ least, most: end - 1, isConstant: true }));
+  read(/If (\w+) is outside the range \[(\d+), (\d+)\), then/g, (least, end) => ({ least, most: end - 1 }));
+  read(/If (\w+) is greater than (\d+), then/g, most => ({ least: 0, most }));
+  read(/if (\w+) is a const-expression < 0/g, () => ({ least: 0, most: 0xffffffff }));
+  if ([...limits.values()].filter(({ isConstant }) => isConstant).length !== [...text.matchAll(/must be a const-expression/g)].length) {
+    throw new Error(`Nobody knows which values these arguments can have: ${text.match(/[^.]*must be a const-expression.*/)[0].slice(0, 200)}`);
+  }
+  return limits;
 }
 
 // The code with the signatures in a section, and what the specification says about the variables in it. There are tables with one description, tables with a
@@ -100,15 +132,16 @@ function* readVersions(section, macros) {
 
 // What a cell says, without its markup and its notes.
 function readSentences(cell, macros) {
-  const text = cell.replace(/\[([A-Z]+)\]/g, (_, name) => macros[name] ?? name)
-    .replace(/\[=([^\]]*)=\]|\[\[#([^\]]*)\]\]/g, (_, term, section) => (term ?? section).split(/[|/]\s*/).at(-1))
-    .replace(/<\/?var[^>]*>|[`|]/g, '').replaceAll('&lt;', '<').replaceAll('&gt;', '>');
+  const text = removeMarkup(cell.replace(/\[([A-Z]+)\]/g, (_, name) => macros[name] ?? name)).replaceAll('&lt;', '<').replaceAll('&gt;', '>');
   return text.split(/<br>|\n\s*\n/).map(part => part.replace(/\s+/g, ' ').replace(/^ |\.? $|\.$|\. \[See .*$/g, '').replace(/^access mode /, '').replace(/^([^,]*), or /, '$1 or '))
     .filter(sentence => sentence && !sentence.startsWith('Note: '));
 }
 
-// The names of parameters that can only be constant are those of any version. Not every version has all of them.
-function readSignature(text, sentences, constants) {
+// Keeps the words of links and of variables.
+const removeMarkup = text => text.replace(/\[=([^\]]*)=\]|\[\[#([^\]]*)\]\]/g, (_, term, section) => (term ?? section).split(/[|/]\s*/).at(-1)).replace(/<\/?var[^>]*>|[`|]/g, '');
+
+// The limits are for the parameters of all versions. Not every version has each of them.
+function readSignature(text, sentences, limits) {
   const [, name, template = '', list, result = ''] = text.match(/fn (\w+)(?:<(.*?)>)?\((.*?)\) ?(?:-> (.*))?$/) ?? [];
   if (!name) throw new Error(`This is no signature: ${text}`);
   // Some lists are written as e1: T, ..., e6: T.
@@ -138,8 +171,8 @@ function readSignature(text, sentences, constants) {
   }
 
   const tidy = text => text.trim().replace(/,(?=\S)/g, ', ').replaceAll(' : ', ': ');
-  const places = parameters.flatMap(([name], index) => constants.includes(name) ? [index] : []);
-  return { constants: places, where, overloads, text: `${name}${template && `<${template}>`}(${tidy(list)})${result && ` -> ${tidy(result)}`}` };
+  const own = parameters.flatMap(([name], argument) => limits.has(name) ? [{ argument, ...limits.get(name) }] : []);
+  return { limits: own, where, overloads, text: `${name}${template && `<${template}>`}(${tidy(list)})${result && ` -> ${tidy(result)}`}` };
 }
 
 // Puts choices in the place of variables, until only those are left that stand for scalar types.

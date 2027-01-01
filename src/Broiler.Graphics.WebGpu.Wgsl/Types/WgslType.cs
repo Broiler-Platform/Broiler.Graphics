@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 
 namespace Broiler.Graphics.WebGpu.Wgsl.Types;
 
@@ -42,8 +43,14 @@ internal abstract record WgslType
     /// <summary>The same type made of another scalar type.</summary>
     public virtual WgslType With(Scalars scalar) => this;
 
-    /// <summary>The type of the member that has this name, or null if there is none.</summary>
-    public virtual WgslType? FindMember(string name) => null;
+    /// <summary>How many parts it has: components, columns, elements or members. It is null if that is not known when the module is created.</summary>
+    public virtual long? PartCount => 0;
+
+    /// <summary>The type of the part with this number.</summary>
+    public virtual WgslType GetPart(int index) => throw new InvalidOperationException($"'{this}' has no parts.");
+
+    /// <summary>The number of the member that has this name, or null if there is none.</summary>
+    public virtual int? FindMember(string name) => null;
 
     public abstract override string ToString();
 
@@ -58,6 +65,12 @@ internal abstract record WgslType
 internal sealed record ScalarType(Scalars Kind) : WgslType
 {
     public static readonly ScalarType Bool = new(Scalars.Bool);
+
+    // Every constant needs one of these, and there can be very many constants.
+    private static readonly ScalarType[] Known = [.. Enumerable.Range(0, 7).Select(i => new ScalarType((Scalars)(1 << i)))];
+
+    /// <summary>Always gives the same one for a scalar type.</summary>
+    public static ScalarType Get(Scalars kind) => Known[BitOperations.Log2((uint)kind)];
 
     public override Scalars Scalar => Kind;
 
@@ -84,6 +97,10 @@ internal sealed record VectorType(int Size, Scalars Component) : WgslType
 
     public override int Depth => 1;
 
+    public override long? PartCount => Size;
+
+    public override WgslType GetPart(int index) => ScalarType.Get(Component);
+
     public override WgslType With(Scalars scalar) => this with { Component = scalar };
 
     public override string ToString() => $"vec{Size}<{GetName(Component)}>";
@@ -91,8 +108,6 @@ internal sealed record VectorType(int Size, Scalars Component) : WgslType
 
 internal sealed record MatrixType(int Columns, int Rows, Scalars Component) : WgslType
 {
-    public VectorType Column => new(Rows, Component);
-
     public override Scalars Scalar => Component;
 
     public override bool IsConstructible => true;
@@ -102,6 +117,10 @@ internal sealed record MatrixType(int Columns, int Rows, Scalars Component) : Wg
     public override Phase? Footprint => Phase.Module;
 
     public override int Depth => 2;
+
+    public override long? PartCount => Columns;
+
+    public override WgslType GetPart(int index) => new VectorType(Rows, Component);
 
     public override WgslType With(Scalars scalar) => this with { Component = scalar };
 
@@ -135,6 +154,10 @@ internal sealed record ArrayType(WgslType Element, Count? Count) : WgslType
 
     public override int Depth => 1 + Element.Depth;
 
+    public override long? PartCount => Count is { Phase: Phase.Module, Value: var value } ? value : null;
+
+    public override WgslType GetPart(int index) => Element;
+
     public override WgslType With(Scalars scalar) => this with { Element = Element.With(scalar) };
 
     public override string ToString() => Count is { } count ? $"array<{Element}, {count}>" : $"array<{Element}>";
@@ -143,14 +166,14 @@ internal sealed record ArrayType(WgslType Element, Count? Count) : WgslType
 /// <summary>A structure that a module declares. Its name is enough to tell it from others. In messages, a very long name is cut.</summary>
 internal sealed record StructType : WgslType
 {
-    private readonly Dictionary<string, WgslType> _types = [];
+    private readonly Dictionary<string, int> _numbers = [];
 
     public StructType(string name, (string Name, WgslType Type)[] members)
     {
         Name = name;
         Members = members;
-        foreach ((string member, WgslType type) in members)
-            _types.TryAdd(member, type);
+        for (int i = 0; i < members.Length; i++)
+            _numbers.TryAdd(members[i].Name, i);
 
         // Structures can be in each other in very many ways. So each one looks only at its own members, and only once.
         IsConstructible = members.All(member => member.Type.IsConstructible);
@@ -174,7 +197,11 @@ internal sealed record StructType : WgslType
 
     public override int Depth { get; }
 
-    public override WgslType? FindMember(string name) => _types.GetValueOrDefault(name);
+    public override long? PartCount => Members.Length;
+
+    public override WgslType GetPart(int index) => Members[index].Type;
+
+    public override int? FindMember(string name) => _numbers.TryGetValue(name, out int number) ? number : null;
 
     public bool Equals(StructType? other) => Name == other?.Name;
 
@@ -202,13 +229,21 @@ internal sealed record ResultType(ResultKind Kind, WgslType Value) : WgslType
 
     public override int Depth => 1 + Value.Depth;
 
+    public override long? PartCount => 2;
+
+    public override WgslType GetPart(int index) => (Kind, index) switch
+    {
+        (ResultKind.Frexp, 1) => Value.With(IsAbstract ? Scalars.AbstractInt : Scalars.I32),
+        (ResultKind.CompareExchange, 1) => ScalarType.Bool,
+        _ => Value,
+    };
+
     public override WgslType With(Scalars scalar) => this with { Value = Value.With(scalar) };
 
-    public override WgslType? FindMember(string name) => (Kind, name) switch
+    public override int? FindMember(string name) => (Kind, name) switch
     {
-        (ResultKind.Frexp or ResultKind.Modf, "fract") or (ResultKind.Modf, "whole") or (ResultKind.CompareExchange, "old_value") => Value,
-        (ResultKind.Frexp, "exp") => Value.With(IsAbstract ? Scalars.AbstractInt : Scalars.I32),
-        (ResultKind.CompareExchange, "exchanged") => ScalarType.Bool,
+        (ResultKind.Frexp or ResultKind.Modf, "fract") or (ResultKind.CompareExchange, "old_value") => 0,
+        (ResultKind.Frexp, "exp") or (ResultKind.Modf, "whole") or (ResultKind.CompareExchange, "exchanged") => 1,
         _ => null,
     };
 
