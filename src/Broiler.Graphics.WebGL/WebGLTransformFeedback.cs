@@ -1,5 +1,5 @@
+using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace Broiler.Graphics.WebGL;
 
@@ -34,7 +34,7 @@ internal sealed class Capture(uint name, int buffers)
     public long VerticesLeft { get; set; }
 
     /// <summary>The buffers that it has had since the beginning. The page can delete them, and then they are in no place any more.</summary>
-    private WebGLBuffer[] _held = [];
+    private readonly WebGLBuffer?[] _held = new WebGLBuffer?[buffers];
 
     private readonly List<WebGLBuffer> _deleted = [];
 
@@ -49,33 +49,49 @@ internal sealed class Capture(uint name, int buffers)
         Filled = filled;
         VerticesLeft = room;
         program.Captures++;
-        _held = [.. Buffers.Select(range => range.Buffer).OfType<WebGLBuffer>().Distinct()];
-        foreach (WebGLBuffer buffer in _held)
-            buffer.Captures++;
+
+        // None of them is in two places, because the caller has refused that.
+        for (int i = 0; i < _held.Length; i++)
+        {
+            _held[i] = Buffers[i].Buffer;
+            if (_held[i] is { } buffer)
+                buffer.Captures++;
+        }
     }
 
     /// <summary>Whether the driver has to have a buffer until the end, although the page deletes it now.</summary>
     public bool Keeps(WebGLBuffer buffer)
     {
-        if (!_held.Contains(buffer))
+        if (Array.IndexOf(_held, buffer) < 0)
             return false;
 
         _deleted.Add(buffer);
         return true;
     }
 
-    /// <returns>The buffers that the page has deleted in the meantime.</returns>
-    public IReadOnlyList<WebGLBuffer> End()
+    /// <summary>The buffers are free again. Those that the page has deleted in the meantime can go now.</summary>
+    public void End()
     {
         if (Program is { } program)
             program.Captures--;
         Program = null;
         IsPaused = false;
-        foreach (WebGLBuffer buffer in _held)
-            buffer.Captures--;
-        WebGLBuffer[] deleted = [.. _deleted];
-        _held = [];
-        _deleted.Clear();
-        return deleted;
+        for (int i = 0; i < _held.Length; i++)
+        {
+            if (_held[i] is { } buffer)
+                buffer.Captures--;
+            _held[i] = null;
+        }
+    }
+
+    /// <summary>One of the buffers that the page has deleted since the beginning, or null if there is none left.</summary>
+    public WebGLBuffer? TakeDeleted()
+    {
+        if (_deleted.Count == 0)
+            return null;
+
+        WebGLBuffer last = _deleted[^1];
+        _deleted.RemoveAt(_deleted.Count - 1);
+        return last;
     }
 }

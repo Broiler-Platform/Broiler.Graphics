@@ -19,6 +19,8 @@ internal static class SurfaceTests
         WebGLDevices.Add(tests, "surface: the drawing buffer is empty after the picture was shown", EmptyAfterwards);
         WebGLDevices.Add(tests, "surface: or not, if the page wants to keep it", KeptAfterwards);
         WebGLDevices.Add(tests, "surface: whatever the page has bound and set", WhateverIsBound);
+        WebGLDevices.Add(tests, "surface: emptied for a page that only reads from it", EmptyForReading);
+        WebGLDevices.Add(tests, "surface: formats of WebGL 2", OtherFormats);
         WebGLDevices.Add(tests, "surface: smooth edges", SmoothEdges);
         WebGLDevices.Add(tests, "surface: on another thread", AnotherThread);
         WebGLDevices.Add(tests, "surface: a script waits for the painter", ScriptWaits);
@@ -258,6 +260,88 @@ internal static class SurfaceTests
         gl.DrawArrays(GL_TRIANGLES, 0, 3);
         Check.Equal("255,0,0,255 0,0,0,0", $"{Pixel(gl, 0, 0)} {Pixel(gl, 1, 0)}", "pixels with a draw buffer, inside and outside of the box");
         Check.Errors(gl);
+    }
+
+    /// <summary>In WebGL 2, a page can read from the drawing buffer while it draws into a framebuffer of its own, and that one stays as it is.</summary>
+    private static void EmptyForReading(WebGLDevice device)
+    {
+        foreach (bool isSmooth in new[] { false, true })
+        {
+            using WebGL2Context gl = device.CreateWebGL2Context(8, 8, new WebGLContextAttributes { Antialias = isSmooth });
+            WebGLFramebuffer own;
+            using (WebGLTurn.Enter())
+            {
+                own = gl.CreateFramebuffer();
+                gl.BindFramebuffer(GL_FRAMEBUFFER, own);
+                gl.BindRenderbuffer(GL_RENDERBUFFER, gl.CreateRenderbuffer());
+                gl.RenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, 8, 8);
+                gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, (WebGLRenderbuffer)gl.GetParameter(GL_RENDERBUFFER_BINDING).AsObject);
+            }
+
+            foreach ((string what, Action<WebGL2Context> read, string expected) in new (string, Action<WebGL2Context>, string)[]
+            {
+                ("readPixels", gl => Check.Equal("0,0,0,0", Pixel(gl, 1, 1), "pixel of the drawing buffer"), "0,255,0,255"),
+                ("copyTexImage2D", gl =>
+                {
+                    gl.BindTexture(GL_TEXTURE_2D, gl.CreateTexture());
+                    gl.CopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 0, 0, 8, 8, 0);
+                }, "0,255,0,255"),
+                ("blitFramebuffer", gl => gl.BlitFramebuffer(0, 0, 8, 8, 0, 0, 8, 8, GL_COLOR_BUFFER_BIT, GL_NEAREST), "0,0,0,0"),
+            })
+            {
+                using (WebGLTurn.Enter())
+                {
+                    gl.BindFramebuffer(GL_FRAMEBUFFER, own);
+                    gl.ClearColor(0, 1, 0, 1);
+                    gl.Clear(GL_COLOR_BUFFER_BIT);
+                    gl.BindFramebuffer(GL_FRAMEBUFFER, null);
+                    gl.ClearColor(1, 0, 0, 1);
+                    gl.Clear(GL_COLOR_BUFFER_BIT);
+                    gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, own);
+                }
+
+                var picture = new byte[256];
+                Check.That(gl.Surface.TryCopyFrame(8, 8, picture, 32) && picture is [255, 0, 0, 255, ..], "a red picture");
+                using WebGLTurn turn = WebGLTurn.Enter();
+                read(gl);
+                gl.BindFramebuffer(GL_READ_FRAMEBUFFER, own);
+                Check.Equal(expected, Pixel(gl, 1, 1), $"pixel of the page's framebuffer after {what}");
+                Check.Errors(gl);
+            }
+        }
+    }
+
+    /// <summary>
+    /// A page writes linear numbers into a drawing buffer with sRGB, and the encoded ones are shown. Floating-point numbers are
+    /// shown as they are, as far as a screen can.
+    /// </summary>
+    private static void OtherFormats(WebGLDevice device)
+    {
+        foreach (bool isSmooth in new[] { false, true })
+        {
+            using WebGL2Context gl = device.CreateWebGL2Context(8, 8, new WebGLContextAttributes { Antialias = isSmooth });
+            foreach ((uint format, float[] color, string expected) in new (uint, float[], string)[]
+            {
+                (GL_RGBA8, [0.5f, 0.25f, 0, 1], "128 64 0 255"), (GL_SRGB8_ALPHA8, [0.5f, 0.25f, 0, 1], "188 137 0 255"), (GL_SRGB8_ALPHA8, [0.25f, 0, 0.25f, 0.5f], "137 0 137 128"),
+                (GL_RGBA16F, [0.5f, 0.25f, 0, 1], "128 64 0 255"), (GL_RGBA16F, [7, -3, 1, 2], "255 0 255 255"), (GL_RGBA8, [1, 0, 0, 1], "255 0 0 255"),
+            })
+            {
+                using (WebGLTurn.Enter())
+                {
+                    gl.GetExtension("EXT_color_buffer_float");
+                    gl.DrawingBufferStorage(format, 3, 2);
+                    gl.ClearColor(color[0], color[1], color[2], color[3]);
+                    gl.Clear(GL_COLOR_BUFFER_BIT);
+                    Check.Errors(gl);
+                }
+
+                var picture = new byte[24];
+                Check.Equal((3, 2), (gl.Surface.PixelWidth, gl.Surface.PixelHeight), "size");
+                Check.That(gl.Surface.TryCopyFrame(3, 2, picture, 12), "a picture");
+                Check.That(picture.Chunk(4).All(pixel => pixel.AsSpan().SequenceEqual(picture.AsSpan(0, 4))), "the same colour everywhere");
+                Check.Equal(expected, string.Join(' ', picture[..4]), $"picture of [{string.Join(", ", color)}] with format 0x{format:X}{(isSmooth ? " and smooth edges" : "")}");
+            }
+        }
     }
 
     private static void SmoothEdges(WebGLDevice device)

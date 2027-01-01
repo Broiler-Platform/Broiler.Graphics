@@ -32,11 +32,13 @@ const PLACE_FOR_DEPTH_ASKED = /^gl\.getFramebufferAttachmentParameter\(36160, (3
 // If the pixels cannot be read, there is an error in place of the picture.
 const isError = picture => picture?.length === 1;
 
-// Whether the calls of a step have the same answers, apart from some that only the other side refuses.
-function isStricter(step) {
+// Whether the calls of a step have the same answers, apart from some where the difference is harmless. Most steps have one.
+function isSameBut(step, isHarmless) {
   const theirs = step.chromium[1].split(';'), ours = step.ours[1].split(';');
-  return theirs.length === ours.length && theirs.every((it, i) => it === ours[i] || it === ours[i].replace(' INVALID_OPERATION', ''));
+  return theirs.length === ours.length && theirs.every((it, i) => it === ours[i] || isHarmless(it, ours[i]));
 }
+const isStricter = step => isSameBut(step, (theirs, ours) => theirs === ours.replace(' INVALID_OPERATION', ''));
+const hasOtherErrors = step => isSameBut(step, (theirs, ours) => /^ +INVALID_\w+$/.test(theirs) && /^ +INVALID_\w+$/.test(ours));
 
 // WebGL leaves these open, or the other side does not keep to it. After such a step the two contexts are no
 // longer in the same state, so the rest of the sequence is not compared, unless "goesOn" says that nothing else
@@ -146,9 +148,13 @@ const ALLOWED = [
   },
   {
     why: 'Several things are wrong, and WebGL does not say which one counts:',
-    when: step => isWebGL2 && /^ INVALID_\w+$/.test(step.chromium[1]) && /^ INVALID_\w+$/.test(step.ours[1]),
+    when: step => isWebGL2 && hasOtherErrors(step) && step.chromium[1] !== step.ours[1],
     goesOn: true,
     isListed: true,
+  },
+  {
+    why: 'Chromium overlooks textures with three dimensions when it deletes one, and the texture stays bound.',
+    when: step => step.hasDeletedTexture && step.reasons.some(it => it.includes('No texture is bound to the target')),
   },
   {
     why: 'The drawing buffer has one draw buffer. Chromium gives the same answer for the others.',
@@ -235,12 +241,13 @@ const explained = new Map();
 // The first step whose answers differ, or null. "allowed" says that something on the list explains it.
 function findDifference(theirs, ours) {
   if (theirs.exception || ours.exception) return { index: -1, chromium: ['', theirs.exception ?? '', null], ours: ['', ours.exception ?? '', null], reasons: [], allowed: null };
-  let usesDiscard = false, usesFloats = false, hasThreeFloats = false, hasRefusedPlace = false, hasRefusedStorage = false, hasRefusedPointer = false, hasLaterLevel = false, isMoved = false;
+  let usesDiscard = false, usesFloats = false, hasThreeFloats = false, hasDeletedTexture = false, hasRefusedPlace = false, hasRefusedStorage = false, hasRefusedPointer = false, hasLaterLevel = false, isMoved = false;
   for (let index = 0; index < theirs.trace.length; index++) {
     const a = theirs.trace[index], b = ours.trace[index];
     if (!a && !b) continue;
     usesDiscard ||= a[0].includes('discard');
     usesFloats ||= a[0].includes('OES_texture_float') || a[0].includes('OES_texture_half_float');
+    hasDeletedTexture ||= a[0].includes('gl.deleteTexture(textures');
     hasThreeFloats ||= /gl\.texImage2D\(\d+, -?\d+, 6407, .*6407, (5126|36193)/.test(a[0]);
     hasRefusedPlace ||= /^gl\.framebuffer/.test(a[0]) && b[1].includes('INVALID');
     hasRefusedStorage ||= /^gl\.renderbufferStorage/.test(a[0]) && b[1].includes('INVALID');
@@ -253,7 +260,7 @@ function findDifference(theirs, ours) {
       isMoved ||= hasMovedEdges(a[2], b[2]);
       if (isMoved) { moved++; continue; }
     }
-    const step = { index, chromium: a, ours: b, reasons: ours.reasons[index] ?? [], usesDiscard, usesFloats, hasThreeFloats, hasRefusedPlace, hasRefusedStorage, hasRefusedPointer, hasLaterLevel };
+    const step = { index, chromium: a, ours: b, reasons: ours.reasons[index] ?? [], usesDiscard, usesFloats, hasThreeFloats, hasDeletedTexture, hasRefusedPlace, hasRefusedStorage, hasRefusedPointer, hasLaterLevel };
     const allowed = ALLOWED.find(it => it.when(step));
     if (allowed?.isListed) {
       const what = `${allowed.why} ${a[0].slice(0, a[0].indexOf('('))}, ${a[1].trim()} there and ${b[1].trim()} here`;

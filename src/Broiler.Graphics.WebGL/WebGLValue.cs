@@ -1,4 +1,7 @@
 using System;
+using System.Collections;
+using System.Globalization;
+using System.Linq;
 
 namespace Broiler.Graphics.WebGL;
 
@@ -102,6 +105,16 @@ public readonly record struct WebGLValue
     internal static WebGLValue List(params ReadOnlySpan<uint> values) => new(WebGLValueKind.UnsignedIntegers, 0, values.ToArray());
 
     internal static WebGLValue List(params ReadOnlySpan<float> values) => new(WebGLValueKind.Floats, 0, values.ToArray());
+
+    /// <summary>The value for people, such as <c>null</c>, <c>36064</c> or <c>[0, 0, 300, 150]</c>.</summary>
+    public override string ToString() => Kind switch
+    {
+        WebGLValueKind.Null => "null",
+        WebGLValueKind.Boolean => _number != 0 ? "true" : "false",
+        WebGLValueKind.Number => _number.ToString(CultureInfo.InvariantCulture),
+        WebGLValueKind.String or WebGLValueKind.Object => _reference!.ToString()!,
+        _ => $"[{string.Join(", ", ((IEnumerable)_reference!).Cast<object>().Select(value => value is bool isTrue ? isTrue ? "true" : "false" : Convert.ToString(value, CultureInfo.InvariantCulture)))}]",
+    };
 
     private T As<T>(WebGLValueKind wanted) => Kind == wanted ? (T)_reference! : throw Mismatch(wanted);
 

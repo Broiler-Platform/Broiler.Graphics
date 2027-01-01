@@ -99,11 +99,13 @@
   Player.prototype.tolerance = function () { return 8; };
   Player.prototype.isVolume = function (target) { return target === this.gl.TEXTURE_3D || target === this.gl.TEXTURE_2D_ARRAY; };
   Player.prototype.depth = function () { return this.chance.pick([1, 2, 2, 3, 4, 4]); };
-  // Chromium forgets which colours are drawn into if something about a framebuffer changes. This says it once more, and
-  // changes nothing here.
+  // Chromium ends its whole process if it has to multiply texels of these types with their alpha. And it forgets which
+  // colours are drawn into if something about a framebuffer changes, so this says it once more.
   var call = Player.prototype.gl_;
   Player.prototype.gl_ = function (name) {
-    var answer = call.apply(this, arguments), gl = this.gl, list = [], i;
+    var gl = this.gl, list = [], i, answer;
+    if (/^tex(Sub)?Image2D/.test(name) && [gl.BYTE, gl.SHORT, gl.INT, gl.UNSIGNED_INT].indexOf(arguments[8]) >= 0) gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    answer = call.apply(this, arguments);
     if (!/^(framebuffer(Texture|Renderbuffer)|renderbufferStorage|(copyT|t)ex(Image|Storage)|delete(Texture|Renderbuffer)|getExtension)/.test(name)) return answer;
     for (i = 0; i < 8; i++) list.push(gl.getParameter(gl.DRAW_BUFFER0 + i));
     gl.drawBuffers(gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING) === null ? [list[0]] : list);

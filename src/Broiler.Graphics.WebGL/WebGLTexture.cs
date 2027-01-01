@@ -124,7 +124,11 @@ public sealed class WebGLTexture : WebGLObject
 
     internal void SetImage(int side, int level, TextureImage image)
     {
-        _images[(side * _levels) + level] = image;
+        ref TextureImage at = ref _images[(side * _levels) + level];
+        if (at == image)
+            return;
+
+        at = image;
         Changed();
     }
 

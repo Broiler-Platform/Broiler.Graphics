@@ -18,6 +18,8 @@ internal static class BudgetTests
     {
         WebGLDevices.Add(tests, "budget: counts what the page has asked for", Counts);
         WebGLDevices.Add(tests, "budget: counts every buffer behind a drawing buffer", CountsDrawingBuffers);
+        WebGLDevices.Add(tests, "budget: counts what WebGL 2 adds", CountsWebGL2);
+        WebGLDevices.Add(tests, "budget: too much in WebGL 2 is an error, too", TooMuchOfWebGL2);
         WebGLDevices.Add(tests, "budget: exactly enough is enough", ExactlyEnough);
         WebGLDevices.Add(tests, "budget: too much is an error, and nothing changes", TooMuch);
         WebGLDevices.Add(tests, "budget: what is refused takes nothing", Refused);
@@ -105,6 +107,114 @@ internal static class BudgetTests
         {
             using WebGLContext gl = device.CreateContext(10, 3, new WebGLContextAttributes { Depth = depth, Stencil = stencil, Antialias = isSmooth, Alpha = false });
             Check.Equal(10 * 3 * (long)bytes, gl.BytesInUse, $"memory with depth {depth}, stencil {stencil} and smooth edges {isSmooth}");
+        }
+    }
+
+    private static void CountsWebGL2(WebGLDevice device)
+    {
+        using WebGL2Context gl = device.CreateWebGL2Context();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        long before = gl.BytesInUse;
+        gl.GetExtension("WEBGL_compressed_texture_s3tc");
+        gl.GetExtension("EXT_color_buffer_float");
+        foreach ((string what, uint target, Action make, long bytes) in new (string, uint, Action, long)[]
+        {
+            ("four levels at once", GL_TEXTURE_2D, () => gl.TexStorage2D(GL_TEXTURE_2D, 4, GL_RGBA8, 8, 8), (64 + 16 + 4 + 1) * 4),
+            ("a cube", GL_TEXTURE_CUBE_MAP, () => gl.TexStorage2D(GL_TEXTURE_CUBE_MAP, 2, GL_RG8, 4, 4), 6 * (16 + 4) * 2),
+            ("slices, which become fewer with each level", GL_TEXTURE_3D, () => gl.TexStorage3D(GL_TEXTURE_3D, 3, GL_R8, 4, 4, 4), 64 + 8 + 1),
+            ("layers, which do not", GL_TEXTURE_2D_ARRAY, () => gl.TexStorage3D(GL_TEXTURE_2D_ARRAY, 2, GL_R32F, 4, 4, 5), (80 + 20) * 4),
+            ("blocks", GL_TEXTURE_2D_ARRAY, () => gl.TexStorage3D(GL_TEXTURE_2D_ARRAY, 4, 0x83F3, 8, 8, 2), 2 * (64 + 16 + 16 + 16)),
+            ("an image with slices and its smaller versions", GL_TEXTURE_3D, () =>
+            {
+                gl.TexImage3D(GL_TEXTURE_3D, 0, GL_RGBA8, 4, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, (IWebGLClientMemory?)null);
+                gl.GenerateMipmap(GL_TEXTURE_3D);
+            }, (64 + 8 + 1) * 4),
+        })
+        {
+            WebGLTexture texture = gl.CreateTexture();
+            gl.BindTexture(target, texture);
+            make();
+            Expect(bytes, what);
+            gl.DeleteTexture(texture);
+            Expect(0, $"nothing after {what}");
+        }
+
+        gl.BindRenderbuffer(GL_RENDERBUFFER, gl.CreateRenderbuffer());
+        gl.RenderbufferStorageMultisample(GL_RENDERBUFFER, 4, GL_RGBA8, 10, 10);
+        Expect(1600, "four samples");
+        gl.RenderbufferStorageMultisample(GL_RENDERBUFFER, 0, GL_RGBA16F, 10, 10);
+        Expect(800, "no samples, but more bits");
+        gl.DeleteRenderbuffer((WebGLRenderbuffer)gl.GetParameter(GL_RENDERBUFFER_BINDING).AsObject);
+
+        // A buffer counts once, in however many places it is.
+        WebGLBuffer buffer = gl.CreateBuffer();
+        gl.BindBufferBase(GL_UNIFORM_BUFFER, 2, buffer);
+        gl.BindBuffer(GL_COPY_READ_BUFFER, buffer);
+        gl.BufferData(GL_COPY_READ_BUFFER, 100, GL_STATIC_READ);
+        Expect(100, "a buffer");
+        gl.DeleteBuffer(buffer);
+        Expect(0, "no buffer");
+        gl.CreateSampler();
+        gl.CreateQuery();
+        gl.FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        Expect(0, "objects without memory");
+
+        // Half of the eight bytes for each pixel are the depth.
+        gl.DrawingBufferStorage(GL_RGBA16F, 8, 8);
+        Expect(8 * 8 * 4, "a drawing buffer with more bits");
+        gl.DrawingBufferStorage(GL_SRGB8_ALPHA8, 8, 8);
+        Expect(0, "a drawing buffer in sRGB");
+        Check.Errors(gl);
+
+        void Expect(long bytes, string what) => Check.Equal(before + bytes, gl.BytesInUse, $"memory for {what}");
+    }
+
+    private static void TooMuchOfWebGL2(WebGLDevice real)
+    {
+        StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device, new WebGLDeviceOptions { ShaderTrust = WebGLShaderTrust.HostAuthored, MaxBytesPerContext = 300_000 });
+        using (device)
+        using (WebGL2Context gl = device.CreateWebGL2Context())
+        {
+            using WebGLTurn turn = WebGLTurn.Enter();
+            gl.GetExtension("EXT_color_buffer_float");
+            long before = gl.BytesInUse;
+
+            // The budget says no, and then the driver does.
+            foreach (bool isDriver in new[] { false, true })
+            {
+                driver.IsOutOfMemory = isDriver;
+                int side = isDriver ? 4 : 64;
+                gl.BindTexture(GL_TEXTURE_3D, gl.CreateTexture());
+                gl.TexStorage3D(GL_TEXTURE_3D, 1, GL_RGBA8, side, side, side);
+                Check.Errors(gl, GL_OUT_OF_MEMORY);
+                gl.TexImage3D(GL_TEXTURE_3D, 0, GL_RGBA8, side, side, side, 0, GL_RGBA, GL_UNSIGNED_BYTE, (IWebGLClientMemory?)null);
+                Check.Errors(gl, GL_OUT_OF_MEMORY);
+                gl.BindRenderbuffer(GL_RENDERBUFFER, gl.CreateRenderbuffer());
+                gl.RenderbufferStorageMultisample(GL_RENDERBUFFER, 4, GL_RGBA8, side * 4, side * 4);
+                Check.Errors(gl, GL_OUT_OF_MEMORY);
+                gl.BindBuffer(GL_UNIFORM_BUFFER, gl.CreateBuffer());
+                gl.BufferData(GL_UNIFORM_BUFFER, isDriver ? 16 : 1_000_000, GL_STATIC_DRAW);
+                Check.Errors(gl, GL_OUT_OF_MEMORY);
+                Check.Equal(before, gl.BytesInUse, "memory after all of that");
+
+                // The texture can still get storage that fits.
+                driver.IsOutOfMemory = false;
+                Check.Equal(false, gl.GetTexParameter(GL_TEXTURE_3D, GL_TEXTURE_IMMUTABLE_FORMAT).AsBoolean, "fixed storage");
+                gl.TexStorage3D(GL_TEXTURE_3D, 1, GL_RGBA8, 4, 4, 4);
+                Check.Errors(gl);
+                Check.Equal(before + 256, gl.BytesInUse, "memory of the texture");
+                gl.DeleteTexture((WebGLTexture)gl.GetParameter(GL_TEXTURE_BINDING_3D).AsObject);
+            }
+
+            // The old drawing buffer stays, with its size and its format.
+            gl.DrawingBufferStorage(GL_RGBA16F, 200, 200);
+            Check.Errors(gl, GL_OUT_OF_MEMORY);
+            Check.Equal((8, 8, GL_RGBA8), (gl.DrawingBufferWidth, gl.DrawingBufferHeight, gl.DrawingBufferFormat), "the old drawing buffer");
+            Check.Equal(before, gl.BytesInUse, "memory in the end");
+            gl.ClearColor(0, 1, 0, 1);
+            gl.Clear(GL_COLOR_BUFFER_BIT);
+            Check.Equal("0,255,0,255", Pixel(gl, 7, 7), "pixel of the old drawing buffer");
+            Check.Errors(gl);
         }
     }
 

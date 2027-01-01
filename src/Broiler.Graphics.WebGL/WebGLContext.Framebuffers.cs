@@ -13,7 +13,7 @@ public partial class WebGLContext
     /// </summary>
     private int _imageVersion;
 
-    private Predicate<ImageFormat>? _canBeDrawnInto;
+    private Predicate<ImageFormat>? _isColor;
 
     /// <summary>
     /// <c>bindFramebuffer</c>. Null means the drawing buffer. In WebGL 2, a page can draw into one and read from another.
@@ -313,7 +313,7 @@ public partial class WebGLContext
     /// <summary>Whether everything goes where the page has said. The framebuffer is one of the two that are bound.</summary>
     private uint GetStatus(WebGLFramebuffer? framebuffer) => framebuffer is null
         ? GL_FRAMEBUFFER_COMPLETE
-        : framebuffer.GetStatus(_imageVersion, _gl, framebuffer == _state.Framebuffer ? GL_DRAW_FRAMEBUFFER : GL_READ_FRAMEBUFFER, _canBeDrawnInto ??= CanBeDrawnInto);
+        : framebuffer.GetStatus(_imageVersion, _gl, framebuffer == _state.Framebuffer ? GL_DRAW_FRAMEBUFFER : GL_READ_FRAMEBUFFER, _isColor ??= format => !format.IsDepth && CanBeDrawnInto(format));
 
     /// <summary>Whether the page can draw into images of this kind.</summary>
     internal bool CanBeDrawnInto(ImageFormat format) => format.CanDraw(_extensions);

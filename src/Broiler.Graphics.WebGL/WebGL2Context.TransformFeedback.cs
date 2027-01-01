@@ -111,8 +111,15 @@ public sealed partial class WebGL2Context
             return;
         }
 
+        End(_state.Capture);
+    }
+
+    /// <summary>Ends transform feedback for the object that is bound in the driver, and deletes the buffers that were waiting for that.</summary>
+    private void End(Capture capture)
+    {
         _gl.EndTransformFeedback();
-        foreach (WebGLBuffer buffer in _state.Capture.End())
+        capture.End();
+        while (capture.TakeDeleted() is { } buffer)
             Delete(buffer);
     }
 
@@ -123,9 +130,7 @@ public sealed partial class WebGL2Context
 
         LeaveCapture();
         _gl.BindTransformFeedback(GL_TRANSFORM_FEEDBACK, transformFeedback.Name);
-        _gl.EndTransformFeedback();
-        foreach (WebGLBuffer buffer in transformFeedback.Capture.End())
-            Delete(buffer);
+        End(transformFeedback.Capture);
         ReturnToCapture();
     }
 

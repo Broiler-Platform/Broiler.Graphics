@@ -24,6 +24,7 @@ internal static class DrawingTests
         WebGLDevices.Add(tests, "draw: the stencil test goes on when the framebuffer is deleted", StencilAfterDeleting);
         WebGLDevices.Add(tests, "draw: lines are as wide as the driver can draw them", WideLines);
         WebGLDevices.Add(tests, "draw: calls with numbers allocate nothing", AllocatesNothing);
+        WebGLDevices.Add(tests, "draw: and neither do those of WebGL 2", NoGarbageInWebGL2);
         WebGLDevices.Add(tests, "draw: a driver that refuses something is noticed", NoticesTheDriver);
         tests.Add(("draw: the greatest index of any range", GreatestIndex));
     }
@@ -294,6 +295,12 @@ internal static class DrawingTests
                 gl.GetError();
             }),
         ];
+        ExpectNoGarbage(calls);
+        Check.Errors(gl);
+    }
+
+    private static void ExpectNoGarbage(ReadOnlySpan<(string Name, Action Call)> calls)
+    {
         foreach ((string name, Action call) in calls)
         {
             for (int i = 0; i < 50; i++)
@@ -303,7 +310,125 @@ internal static class DrawingTests
                 call();
             Check.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before, $"bytes for {name}");
         }
+    }
 
+    /// <summary>The same for what WebGL 2 adds. Only fences are objects that a page needs anew for each picture.</summary>
+    private static void NoGarbageInWebGL2(WebGLDevice device)
+    {
+        using WebGL2Context gl = device.CreateWebGL2Context();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        WebGLProgram program = Prepare(gl, """
+            #version 300 es
+            layout(location = 0) in vec4 position; layout(location = 1) in ivec2 whole; layout(std140) uniform Place { vec4 shift; }; out vec4 taken; void main() { gl_Position = position + shift + vec4(whole, 0, 0); taken = position; }
+            """, """
+            #version 300 es
+            precision highp float; uniform uvec3 tally; uniform mat2x3 turn; uniform highp sampler2DArray layers; layout(location = 0) out vec4 first; layout(location = 1) out vec4 second;
+            void main() { first = texture(layers, vec3(0)) + vec4(tally, 1); second = vec4(turn[0], 1); }
+            """);
+        gl.TransformFeedbackVaryings(program, ["taken"], GL_INTERLEAVED_ATTRIBS);
+        gl.LinkProgram(program);
+        gl.UseProgram(program);
+        WebGLUniformLocation tally = gl.GetUniformLocation(program, "tally")!, turned = gl.GetUniformLocation(program, "turn")!;
+        WebGLBuffer uniforms = gl.CreateBuffer(), captured = gl.CreateBuffer(), indices = gl.CreateBuffer();
+        gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices);
+        gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, [0, 1, 2], GL_STATIC_DRAW);
+        gl.BindBufferBase(GL_UNIFORM_BUFFER, 0, uniforms);
+        gl.BufferData(GL_UNIFORM_BUFFER, 1024, GL_DYNAMIC_DRAW);
+        WebGLTransformFeedback feedback = gl.CreateTransformFeedback();
+        gl.BindTransformFeedback(GL_TRANSFORM_FEEDBACK, feedback);
+        gl.BindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, captured);
+        gl.BufferData(GL_TRANSFORM_FEEDBACK_BUFFER, 1024, GL_DYNAMIC_COPY);
+        WebGLTexture layers = gl.CreateTexture();
+        gl.BindTexture(GL_TEXTURE_2D_ARRAY, layers);
+        gl.TexStorage3D(GL_TEXTURE_2D_ARRAY, 2, GL_RGBA8, 8, 8, 4);
+        WebGLSampler sampler = gl.CreateSampler();
+        WebGLQuery query = gl.CreateQuery();
+        WebGLVertexArray array = gl.CreateVertexArray();
+        WebGLTexture target = gl.CreateTexture(), changing = gl.CreateTexture();
+        gl.BindTexture(GL_TEXTURE_2D_ARRAY, target);
+        gl.TexStorage3D(GL_TEXTURE_2D_ARRAY, 1, GL_RGBA8, 8, 8, 2);
+        gl.BindTexture(GL_TEXTURE_2D_ARRAY, layers);
+        WebGLFramebuffer many = gl.CreateFramebuffer();
+        gl.BindFramebuffer(GL_FRAMEBUFFER, many);
+        gl.FramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, target, 0, 0);
+        gl.FramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + 1, target, 0, 1);
+        uint[] both = [GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT0 + 1], colors = [GL_COLOR_ATTACHMENT0];
+        gl.DrawBuffers(both);
+        float[] matrix = [1, 0, 0, 0, 1, 0], color = [0, 0, 0, 0];
+        uint[] numbers = [1, 2, 3];
+        var texel = new byte[16];
+        var memory = new Memory(new byte[16]);
+        Check.Errors(gl);
+        ExpectNoGarbage(
+        [
+            ("binding", () =>
+            {
+                gl.BindVertexArray(array);
+                gl.BindVertexArray(null);
+                gl.BindBufferBase(GL_UNIFORM_BUFFER, 0, uniforms);
+                gl.BindBufferRange(GL_UNIFORM_BUFFER, 0, uniforms, 0, 16);
+                gl.BindSampler(0, sampler);
+                gl.SamplerParameteri(sampler, GL_TEXTURE_MIN_FILTER, (int)GL_NEAREST);
+                gl.BindTransformFeedback(GL_TRANSFORM_FEEDBACK, null);
+                gl.BindTransformFeedback(GL_TRANSFORM_FEEDBACK, feedback);
+                gl.VertexAttribDivisor(1, 0);
+                gl.VertexAttribI4i(1, 0, 0, 0, 0);
+                gl.PixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+            }),
+            ("uniforms", () =>
+            {
+                gl.Uniform3ui(tally, 1, 2, 3);
+                gl.Uniform3uiv(tally, numbers);
+                gl.UniformMatrix2x3fv(turned, false, matrix);
+                gl.BufferSubData(GL_UNIFORM_BUFFER, 0, texel);
+            }),
+            ("buffers", () =>
+            {
+                gl.BindBuffer(GL_COPY_READ_BUFFER, uniforms);
+                gl.BindBuffer(GL_COPY_WRITE_BUFFER, uniforms);
+                gl.CopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, 512, 16);
+                gl.GetBufferSubData(GL_COPY_READ_BUFFER, 0, memory);
+            }),
+            ("texels", () =>
+            {
+                gl.TexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, 1, 2, 2, 1, GL_RGBA, GL_UNSIGNED_BYTE, texel);
+                gl.CopyTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, 1, 0, 0, 2, 2);
+                gl.GenerateMipmap(GL_TEXTURE_2D_ARRAY);
+            }),
+            ("other images, after which the framebuffer has to be looked at again", () =>
+            {
+                gl.BindTexture(GL_TEXTURE_2D, changing);
+                gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, texel);
+                gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 2, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, texel);
+                gl.CheckFramebufferStatus(GL_FRAMEBUFFER);
+            }),
+            ("drawing", () =>
+            {
+                gl.BindFramebuffer(GL_FRAMEBUFFER, many);
+                gl.DrawBuffers(both);
+                gl.ClearBufferfv(GL_COLOR, 1, color);
+                gl.DrawArraysInstanced(GL_TRIANGLES, 0, 3, 2);
+                gl.DrawRangeElements(GL_TRIANGLES, 0, 2, 3, GL_UNSIGNED_BYTE, 0);
+                gl.InvalidateFramebuffer(GL_FRAMEBUFFER, colors);
+                gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, null);
+                gl.ReadBuffer(GL_COLOR_ATTACHMENT0 + 1);
+                gl.BlitFramebuffer(0, 0, 8, 8, 0, 0, 8, 8, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                gl.BlitFramebuffer(-1, 0, 8, 8, 0, 0, 8, 8, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+                gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, many);
+            }),
+            ("queries and transform feedback", () =>
+            {
+                gl.BeginQuery(GL_ANY_SAMPLES_PASSED, query);
+                gl.BeginTransformFeedback(GL_TRIANGLES);
+                gl.DrawArrays(GL_TRIANGLES, 0, 3);
+                gl.PauseTransformFeedback();
+                gl.ResumeTransformFeedback();
+                gl.EndTransformFeedback();
+                gl.EndQuery(GL_ANY_SAMPLES_PASSED);
+                gl.EndTask();
+                gl.GetQueryParameter(query, GL_QUERY_RESULT_AVAILABLE);
+            }),
+        ]);
         Check.Errors(gl);
     }
 

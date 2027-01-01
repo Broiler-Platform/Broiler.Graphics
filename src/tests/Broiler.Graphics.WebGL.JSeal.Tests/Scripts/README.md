@@ -2,14 +2,15 @@
 
 | File | Contents |
 | --- | --- |
-| `cases/<topic>.js` | Small scripts with a name each. Together they have a success and every error of every operation, and what WebGL changes about OpenGL ES. The tests run them on both JavaScript engines and on both kinds of OpenGL context |
-| `cases/<topic>.json` | Chromium's answers |
+| `cases/<topic>.js` | Small scripts with a name each. Together they have a success and every error of every operation, and what WebGL changes about OpenGL ES. The tests run them on both JavaScript engines, on both kinds of OpenGL context and for both versions of WebGL |
+| `cases/<topic>.json`, `cases/<topic>.webgl2.json` | Chromium's answers for WebGL 1 and for WebGL 2. `null` stands for a case that needs something that only WebGL 1 has |
+| `cases/webgl2/` | The same for what WebGL 2 adds. `rules.js` has one case for each part of section 6 of its specification |
 | `cases/helpers.js` | What the cases share |
 | `images.json` | Small images that the cases use, as PNG files in base64 |
 | `events.js`, `events.json` | What happens to canvases and their contexts over time, in steps, and Chromium's answers |
 | `page.js` | The few things of a document that canvases need, for an engine that has none |
-| `shape.js`, `interface.json` | Describes every interface, down to the flags of each property, and what Chromium has |
-| `random.js` | Random calls. The same seed always gives the same sequence |
+| `shape.js`, `interface.json` | Describes every interface of both versions, down to the flags of each property, and what Chromium has |
+| `random.js`, `random.webgl2.js` | Random calls. The same seed always gives the same sequence. The second file adds the words of WebGL 2 |
 | `triangle.png`, `cubes.png` | Chromium's pictures of the scripts of the [demo](../../../demos/Broiler.Graphics.WebGL.Demo) |
 | `chromium.mjs` | A page of Chromium with the functions that the scripts expect |
 | `record.mjs` | Asks Chromium and writes its answers, `interface.json` and the pictures anew |
@@ -43,8 +44,10 @@ Every night, a workflow compares new sequences. It keeps those that differ, and 
 look at one again, build the tests in the `Release` configuration and run this:
 
 ```sh
-node compare.mjs --from 208180063 --count 1 --engine broiler-js --kind DesktopOpenGL
+node compare.mjs --webgl 2 --from 208180063 --count 1 --engine broiler-js --kind DesktopOpenGL
 ```
 
 `compare.mjs` has a list of the differences that are fine, with the reason for each. After such a step the two
-sides may be in different states, so the rest of the sequence is not compared.
+sides may be in different states, so the rest of the sequence is not compared. Some mistakes of Chromium would
+end most sequences that way: for example, it forgets which colours are drawn into when something about a
+framebuffer changes. There, `random.webgl2.js` brings Chromium back into order, and says why.

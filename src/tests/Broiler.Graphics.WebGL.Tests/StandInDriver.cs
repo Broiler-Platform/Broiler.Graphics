@@ -46,6 +46,15 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
     private delegate void TexImage2D(uint target, int level, int internalFormat, int width, int height, int border, uint format, uint type, nint pixels);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void TexImage3D(uint target, int level, int internalFormat, int width, int height, int depth, int border, uint format, uint type, nint pixels);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void TexStorage2D(uint target, int levels, uint internalFormat, int width, int height);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void TexStorage3D(uint target, int levels, uint internalFormat, int width, int height, int depth);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void BufferData(uint target, nint size, nint data, uint usage);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
@@ -254,6 +263,39 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
                 else
                     command(target, level, internalFormat, width, height, border, format, type, pixels);
             }),
+            "glTexImage3D" => Replace<TexImage3D>(address, command => (target, level, internalFormat, width, height, depth, border, format, type, pixels) =>
+            {
+                if (IsOutOfMemory)
+                    _error = OutOfMemory;
+                else if (LeavesDirt && pixels == 0)
+                    Soil(16L * (width + 1) * height * depth, dirt => command(target, level, internalFormat, width, height, depth, border, format, type, dirt));
+                else
+                    command(target, level, internalFormat, width, height, depth, border, format, type, pixels);
+            }),
+            "glTexStorage2D" => Replace<TexStorage2D>(address, command => (target, levels, internalFormat, width, height) =>
+            {
+                if (IsOutOfMemory)
+                {
+                    _error = OutOfMemory;
+                    return;
+                }
+
+                command(target, levels, internalFormat, width, height);
+                if (LeavesDirt)
+                    SoilStorage(target, levels, internalFormat, width, height, 1);
+            }),
+            "glTexStorage3D" => Replace<TexStorage3D>(address, command => (target, levels, internalFormat, width, height, depth) =>
+            {
+                if (IsOutOfMemory)
+                {
+                    _error = OutOfMemory;
+                    return;
+                }
+
+                command(target, levels, internalFormat, width, height, depth);
+                if (LeavesDirt)
+                    SoilStorage(target, levels, internalFormat, width, height, depth);
+            }),
             "glBufferData" => Replace<BufferData>(address, command => (target, size, data, usage) =>
             {
                 if (IsOutOfMemory)
@@ -324,15 +366,19 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
         };
     }
 
+    private GlesFunctions Driver => _commands ??= GlesFunctions.LoadCurrentContext(real!.GetProcAddress);
+
     /// <summary>Hands out memory that is full of something.</summary>
-    private static void Soil(long size, Action<nint> use)
+    private void Soil(long size, Action<nint> use)
     {
+        var some = new byte[Math.Clamp(size, 1, 1 << 16)];
+        some.AsSpan().Fill(0xAB);
         nint dirt = Marshal.AllocHGlobal((nint)Math.Max(size, 1));
         try
         {
-            for (int i = 0; i < size; i++)
-                Marshal.WriteByte(dirt, i, 0xAB);
-            use(dirt);
+            for (long done = 0; done < size; done += some.Length)
+                Marshal.Copy(some, 0, dirt + (nint)done, (int)Math.Min(some.Length, size - done));
+            WithoutGaps(() => use(dirt));
         }
         finally
         {
@@ -340,10 +386,53 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
         }
     }
 
+    /// <summary>What the core has said about gaps between rows does not count for the work of this driver.</summary>
+    private void WithoutGaps(Action body)
+    {
+        uint[] names = [GL_UNPACK_ALIGNMENT, GL_UNPACK_ROW_LENGTH, GL_UNPACK_IMAGE_HEIGHT, GL_UNPACK_SKIP_ROWS, GL_UNPACK_SKIP_PIXELS, GL_UNPACK_SKIP_IMAGES];
+        int[] before = [.. names.Select(name =>
+        {
+            Span<int> value = [0];
+            Driver.GetIntegerv(name, value);
+            return value[0];
+        })];
+        foreach (uint name in names)
+            Driver.PixelStorei(name, name == GL_UNPACK_ALIGNMENT ? 1 : 0);
+        body();
+        foreach ((uint name, int value) in names.Zip(before))
+            Driver.PixelStorei(name, value);
+    }
+
+    /// <summary>Puts something into all levels of a texture with fixed storage.</summary>
+    private void SoilStorage(uint target, int levels, uint storage, int width, int height, int depth) => WithoutGaps(() =>
+    {
+        ImageFormat format = ImageFormat.All(isWebGL2: true).First(format => format.IsSized && format.Storage == storage);
+        TexelLayout layout = format.Layouts[0];
+        bool isDeep = target is GL_TEXTURE_3D or GL_TEXTURE_2D_ARRAY;
+        for (int level = 0; level < levels; level++)
+        {
+            (int w, int h, int d) = (Math.Max(width >> level, 1), Math.Max(height >> level, 1), target == GL_TEXTURE_3D ? Math.Max(depth >> level, 1) : depth);
+            var dirt = new byte[format.IsCompressed ? format.SizeOf(w, h, d) : (long)w * h * d * layout.DriverByteLength];
+            dirt.AsSpan().Fill(0xAB);
+            for (uint i = 0; i < (target == GL_TEXTURE_CUBE_MAP ? 6u : 1); i++)
+            {
+                uint side = target == GL_TEXTURE_CUBE_MAP ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + i : target;
+                if (format.IsCompressed && isDeep)
+                    Driver.CompressedTexSubImage3D(side, level, 0, 0, 0, w, h, d, storage, dirt);
+                else if (format.IsCompressed)
+                    Driver.CompressedTexSubImage2D(side, level, 0, 0, w, h, storage, dirt);
+                else if (isDeep)
+                    Driver.TexSubImage3D(side, level, 0, 0, 0, w, h, d, layout.DriverFormat, layout.DriverType, dirt);
+                else
+                    Driver.TexSubImage2D(side, level, 0, 0, w, h, layout.DriverFormat, layout.DriverType, dirt);
+            }
+        }
+    });
+
     /// <summary>Puts something into the renderbuffer that is bound.</summary>
     private void SoilRenderbuffer(uint format)
     {
-        GlesFunctions gl = _commands ??= GlesFunctions.LoadCurrentContext(real!.GetProcAddress);
+        GlesFunctions gl = Driver;
         Span<int> renderbuffer = [0], bound = [0], depthMask = [0], stencilMask = [0], colorMask = [0, 0, 0, 0];
         gl.GetIntegerv(GL_RENDERBUFFER_BINDING, renderbuffer);
         gl.GetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, bound);
@@ -360,10 +449,20 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
         Span<uint> framebuffer = [0];
         gl.GenFramebuffers(framebuffer);
         gl.BindFramebuffer(GL_FRAMEBUFFER, framebuffer[0]);
-        bool isDepth = format is GL_DEPTH_COMPONENT16 or GL_DEPTH_COMPONENT24 or GL_DEPTH24_STENCIL8;
-        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, !isDepth ? GL_COLOR_ATTACHMENT0 : format == GL_DEPTH24_STENCIL8 ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, (uint)renderbuffer[0]);
-        if (isDepth)
+        uint place = format switch
+        {
+            GL_DEPTH_COMPONENT16 or GL_DEPTH_COMPONENT24 or GL_DEPTH_COMPONENT32F => GL_DEPTH_ATTACHMENT,
+            GL_DEPTH24_STENCIL8 or GL_DEPTH32F_STENCIL8 => GL_DEPTH_STENCIL_ATTACHMENT,
+            _ => GL_COLOR_ATTACHMENT0,
+        };
+        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, place, GL_RENDERBUFFER, (uint)renderbuffer[0]);
+        NumberKind kind = ImageFormat.All(isWebGL2: true).FirstOrDefault(found => found.Storage == format)?.Kind ?? NumberKind.Float;
+        if (place != GL_COLOR_ATTACHMENT0)
             gl.ClearBufferfi(GL_DEPTH_STENCIL, 0, 0.1f, 0xAB);
+        else if (kind == NumberKind.Signed)
+            gl.ClearBufferiv(GL_COLOR, 0, [-7, 7, 7, 7]);
+        else if (kind == NumberKind.Unsigned)
+            gl.ClearBufferuiv(GL_COLOR, 0, [7, 7, 7, 7]);
         else
             gl.ClearBufferfv(GL_COLOR, 0, [0.7f, 0.7f, 0.7f, 0.7f]);
         gl.DeleteFramebuffers(framebuffer);

@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       count:
-        description: How many random sequences of calls each job compares
+        description: How many random sequences of calls each job compares, for each version of WebGL
         type: string
         default: '2400'
       minutes:
@@ -86,7 +86,11 @@ jobs:
         working-directory: src/tests/Broiler.Graphics.WebGL.JSeal.Tests/Scripts
         run: |
           from=$(( $(date -u +%s) / 86400 * 10000 + PART * 2500 ))
-          node compare.mjs --from "$from" --count "$COUNT" --engine "$ENGINE" --kind "$KIND" --out "$RUNNER_TEMP/differences"
+          result=0
+          for version in 1 2; do
+            node compare.mjs --webgl "$version" --from "$from" --count "$COUNT" --engine "$ENGINE" --kind "$KIND" --out "$RUNNER_TEMP/differences" || result=1
+          done
+          exit "$result"
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
           PART: ${{ matrix.part }}

@@ -188,13 +188,13 @@ public sealed class WebGLFramebuffer : WebGLObject
     /// </summary>
     /// <param name="version">Changes whenever an image of the context does.</param>
     /// <param name="target">The target at which the driver has the framebuffer.</param>
-    /// <param name="canDraw">Whether the context can draw into a format.</param>
-    internal uint GetStatus(int version, GlesFunctions gl, uint target, Predicate<ImageFormat> canDraw)
+    /// <param name="isColor">Whether the context can draw colours into a format.</param>
+    internal uint GetStatus(int version, GlesFunctions gl, uint target, Predicate<ImageFormat> isColor)
     {
         if (_version != version)
         {
             _version = version;
-            _status = _isWebGL2 ? FindStatus(canDraw) : FindStatusForWebGL1();
+            _status = _isWebGL2 ? FindStatus(isColor) : FindStatusForWebGL1();
             if (_status == GL_FRAMEBUFFER_COMPLETE && gl.CheckFramebufferStatus(target) != GL_FRAMEBUFFER_COMPLETE)
                 _status = GL_FRAMEBUFFER_UNSUPPORTED;
         }
@@ -203,7 +203,7 @@ public sealed class WebGLFramebuffer : WebGLObject
     }
 
     /// <summary>The rules of OpenGL ES 3.0 (4.4.4), and those that WebGL 2 adds (6.27, 6.34).</summary>
-    private uint FindStatus(Predicate<ImageFormat> canDraw)
+    private uint FindStatus(Predicate<ImageFormat> isColor)
     {
         Attachment first = FindFirst();
         if (first.IsEmpty)
@@ -213,7 +213,7 @@ public sealed class WebGLFramebuffer : WebGLObject
         bool isSameSize = true, isOnce = true;
         for (int i = 0; i < Colors.Length; i++)
         {
-            if (Check(Colors[i], format => !format.IsDepth && canDraw(format)) is var status and not GL_FRAMEBUFFER_COMPLETE)
+            if (Check(Colors[i], isColor) is var status and not GL_FRAMEBUFFER_COMPLETE)
                 return status;
             for (int j = 0; j < i && !Colors[i].IsEmpty; j++)
                 isOnce &= Colors[j] != Colors[i];

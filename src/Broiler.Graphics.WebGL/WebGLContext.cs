@@ -437,11 +437,19 @@ public partial class WebGLContext : IDisposable, IBCurrentContextOwner
             return;
 
         _wasPresented = false;
-        if (!Attributes.PreserveDrawingBuffer)
-            ClearDrawingBuffer();
+        if (Attributes.PreserveDrawingBuffer)
+            return;
+
+        // In WebGL 2, a page can read from the drawing buffer while it draws into something else.
+        bool isForReading = _state.Framebuffer is not null;
+        if (isForReading)
+            _gl.BindFramebuffer(GL_FRAMEBUFFER, _drawingBuffer.Framebuffer);
+        ClearDrawingBuffer();
+        if (isForReading)
+            BindCurrentFramebuffer();
     }
 
-    /// <summary>Empties the drawing buffer, which is bound in the driver.</summary>
+    /// <summary>Empties the drawing buffer, which is bound in the driver for drawing.</summary>
     private void ClearDrawingBuffer()
     {
         if (_state.DrawBuffer == GL_NONE)

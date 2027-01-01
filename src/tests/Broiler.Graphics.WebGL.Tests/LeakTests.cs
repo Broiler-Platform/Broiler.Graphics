@@ -48,11 +48,21 @@ internal static class LeakTests
     /// </summary>
     private static void CreateContexts(WebGLDevice device) => Parallel.For(0, ContextsInRound, new ParallelOptions { MaxDegreeOfParallelism = 4 }, i =>
     {
-        using WebGLContext gl = device.CreateContext(256, 160, new WebGLContextAttributes { Stencil = true });
-        if (i % 5 != 0)
+        bool isWebGL2 = i % 2 == 0;
+        bool draws = i % 5 == 0;
+        var attributes = new WebGLContextAttributes { Stencil = true, Antialias = !isWebGL2 || !draws };
+        using WebGLContext gl = isWebGL2 ? device.CreateWebGL2Context(256, 160, attributes) : device.CreateContext(256, 160, attributes);
+        if (!draws)
             return;
 
         using WebGLTurn turn = WebGLTurn.Enter();
+        if (isWebGL2)
+        {
+            // It leaves a query, transform feedback and all kinds of objects behind.
+            PlayWebGL2((WebGL2Context)gl);
+            return;
+        }
+
         WebGLProgram program = Prepare(gl);
         Fill(gl, program, 0, 0, 256, 160, 0, 1, 0);
         Check.Equal("0,255,0,255", Pixel(gl, 200, 100), $"pixel of context {i}");

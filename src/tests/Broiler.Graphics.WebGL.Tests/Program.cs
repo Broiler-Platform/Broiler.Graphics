@@ -22,6 +22,7 @@ internal static class Program
         OperationTests.Register(tests);
         DrawingTests.Register(tests);
         TextureTests.Register(tests);
+        WebGL2Tests.Register(tests);
         ExtensionTests.Register(tests);
         CompilationTests.Register(tests);
         MemoryTests.Register(tests);

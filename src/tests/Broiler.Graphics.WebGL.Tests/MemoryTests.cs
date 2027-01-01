@@ -14,6 +14,8 @@ namespace Broiler.Graphics.WebGL.Tests;
 /// </summary>
 internal static class MemoryTests
 {
+    private const string FullVertex = "#version 300 es\nlayout(location = 0) in vec4 position; void main() { gl_Position = position; }";
+
     private static readonly WebGLDeviceOptions s_options = new() { ShaderTrust = WebGLShaderTrust.HostAuthored };
 
     public static void Register(List<(string Name, Action Body)> tests)
@@ -25,6 +27,12 @@ internal static class MemoryTests
         WebGLDevices.Add(tests, "memory: a large depth texture starts with the greatest depth everywhere", device => WithDirt(device, LargeDepthTexture));
         WebGLDevices.Add(tests, "memory: a new renderbuffer is empty", device => WithDirt(device, NewRenderbuffer));
         WebGLDevices.Add(tests, "memory: what a copy leaves out is empty", device => WithDirt(device, CopyFromOutside));
+        WebGLDevices.Add(tests, "memory: a new texture of WebGL 2 is empty, whatever its format and its kind", device => WithDirt(device, NewTexturesOfWebGL2));
+        WebGLDevices.Add(tests, "memory: every level of a large texture with slices or layers is empty", device => WithDirt(device, LargeVolume));
+        WebGLDevices.Add(tests, "memory: new compressed blocks are zeros", device => WithDirt(device, NewBlocks));
+        WebGLDevices.Add(tests, "memory: a new renderbuffer of WebGL 2 is empty, with and without samples", device => WithDirt(device, NewRenderbuffersOfWebGL2));
+        WebGLDevices.Add(tests, "memory: a new buffer is full of zeros at every target", device => WithDirt(device, NewBuffersOfWebGL2));
+        WebGLDevices.Add(tests, "memory: a drawing buffer in another format is empty", device => WithDirt(device, NewDrawingBufferStorage));
         WebGLDevices.Add(tests, "memory: part of a buffer, in several steps", PartInSteps);
         WebGLDevices.Add(tests, "memory: indices of a large buffer, in several steps", IndicesInSteps);
         WebGLDevices.Add(tests, "memory: shaders do not stay in the driver", NoShadersLeft);
@@ -247,6 +255,285 @@ internal static class MemoryTests
         gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
         Check.Equal("0,0,0,0 255,255,255,255 0,0,0,0", $"{Pixel(gl, 1, 0)} {Pixel(gl, 2, 2)} {Pixel(gl, 2, 3)}", "texels beside, inside and above the drawing buffer");
         Check.Errors(gl);
+    }
+
+    // ---- WebGL 2 ---------------------------------------------------------------------------------------------------
+
+    private static void NewTexturesOfWebGL2(WebGLDevice device)
+    {
+        using WebGL2Context gl = device.CreateWebGL2Context();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        foreach (string name in gl.GetSupportedExtensions()!)
+            gl.GetExtension(name);
+        int count = 0;
+        foreach (IGrouping<NumberKind, ImageFormat> formats in ImageFormat.All(isWebGL2: true).Where(format => !format.IsCompressed).GroupBy(format => format.Kind))
+        {
+            string prefix = formats.Key switch { NumberKind.Signed => "i", NumberKind.Unsigned => "u", _ => "" };
+            foreach ((uint target, string sampler, string place) in new[] { (GL_TEXTURE_2D, "2D", "ivec2(4, 2)"), (GL_TEXTURE_2D_ARRAY, "2DArray", "ivec3(4, 2, 2)"), (GL_TEXTURE_3D, "3D", "ivec3(4, 2, 2)"), (GL_TEXTURE_CUBE_MAP, "Cube", "") })
+            {
+                string type = $"{prefix}sampler{sampler}";
+                string texel = place.Length > 0 ? $"texelFetch(image, {place}, 0)" : "texture(image, vec3(0.9, 0.9, -1))";
+                WebGLProgram program = Prepare(gl, FullVertex,
+                    $"#version 300 es\nprecision highp float; precision highp int; uniform highp {type} image; uniform vec4 expected; out vec4 color; void main() {{ color = vec4({texel}) == expected ? vec4(0, 1, 0, 1) : vec4(1, 0, 0, 1); }}");
+                WebGLUniformLocation expected = gl.GetUniformLocation(program, "expected")!;
+                foreach (ImageFormat format in formats.Where(format => !format.IsDepth || target != GL_TEXTURE_3D))
+                {
+                    TexelLayout layout = format.Layouts[0];
+                    gl.Uniform4f(expected, format.IsDepth ? 1 : 0, 0, 0, layout.HasAlpha ? 0 : 1);
+                    foreach (bool isFixed in format.IsSized ? new[] { false, true } : [false])
+                    {
+                        gl.BindTexture(target, gl.CreateTexture());
+                        foreach (uint name in new[] { GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER })
+                            gl.TexParameteri(target, name, (int)GL_NEAREST);
+                        Create(target, format, layout, isFixed);
+                        gl.DrawArrays(GL_TRIANGLES, 0, 3);
+                        Check.Equal("0,255,0,255", Pixel(gl, 1, 1), $"whether a texel with format 0x{format.Name:X} and type 0x{layout.Type:X} at 0x{target:X} is empty{(isFixed ? ", with fixed storage" : "")}");
+                        Check.Errors(gl);
+                        count++;
+                    }
+                }
+            }
+        }
+
+        Check.That(count > 400, $"more textures than {count}");
+
+        void Create(uint target, ImageFormat format, TexelLayout layout, bool isFixed)
+        {
+            bool isVolume = target is GL_TEXTURE_3D or GL_TEXTURE_2D_ARRAY;
+            if (isFixed && isVolume)
+                gl.TexStorage3D(target, 2, format.Name, 5, 3, 3);
+            else if (isFixed)
+                gl.TexStorage2D(target, 2, format.Name, 5, target == GL_TEXTURE_CUBE_MAP ? 5 : 3);
+            else if (isVolume)
+                gl.TexImage3D(target, 0, format.Name, 5, 3, 3, 0, layout.Format, layout.Type, (IWebGLClientMemory?)null);
+            else if (target == GL_TEXTURE_2D)
+                gl.TexImage2D(target, 0, format.Name, 5, 3, 0, layout.Format, layout.Type);
+            else
+            {
+                for (uint i = 0; i < 6; i++)
+                    gl.TexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, format.Name, 5, 5, 0, layout.Format, layout.Type);
+            }
+        }
+    }
+
+    /// <summary>The steps of 1 MiB end in the middle of a row, of a slice and of a few small ones.</summary>
+    private static void LargeVolume(WebGLDevice device)
+    {
+        using WebGL2Context gl = device.CreateWebGL2Context();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+        foreach ((uint target, uint format, int levels, int width, int height, int depth) in new[]
+        {
+            (GL_TEXTURE_3D, GL_RGBA8, 5, 300, 200, 40), (GL_TEXTURE_2D_ARRAY, GL_R8, 3, 1023, 17, 90), (GL_TEXTURE_2D_ARRAY, GL_RGBA8, 1, 1025, 513, 3), (GL_TEXTURE_3D, GL_RGB8, 9, 7, 3, 256),
+        })
+        {
+            WebGLTexture texture = gl.CreateTexture();
+            gl.BindTexture(target, texture);
+            gl.TexStorage3D(target, levels, format, width, height, depth);
+            for (int level = 0; level < levels; level++)
+            {
+                (int w, int h, int d) = (Math.Max(width >> level, 1), Math.Max(height >> level, 1), target == GL_TEXTURE_3D ? Math.Max(depth >> level, 1) : depth);
+                var pixels = new byte[w * h * 4];
+                for (int layer = 0; layer < d; layer++)
+                {
+                    gl.FramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, texture, level, layer);
+                    pixels.AsSpan().Fill(1);
+                    gl.ReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                    bool isEmpty = format == GL_RGBA8 ? !pixels.AsSpan().ContainsAnyExcept((byte)0) : !MemoryMarshal.Cast<byte, uint>(pixels.AsSpan()).ContainsAnyExcept(0xFF000000);
+                    Check.That(isEmpty, $"{w}x{h} empty texels in layer {layer} of level {level} with format 0x{format:X}");
+                }
+            }
+
+            Check.Errors(gl);
+            gl.DeleteTexture(texture);
+        }
+    }
+
+    /// <summary>WebGL 2.0, 6.47. What zeros look like depends on the format, so this compares with a texture that has got some.</summary>
+    private static void NewBlocks(WebGLDevice device)
+    {
+        using WebGL2Context gl = device.CreateWebGL2Context();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        foreach (string name in gl.GetSupportedExtensions()!)
+            gl.GetExtension(name);
+        uint[] names = gl.GetParameter(GL_COMPRESSED_TEXTURE_FORMATS).AsUnsignedIntegers;
+        int count = 0;
+        foreach ((uint target, string sampler, string place) in new[] { (GL_TEXTURE_2D, "2D", "at"), (GL_TEXTURE_2D_ARRAY, "2DArray", "vec3(at, 1)"), (GL_TEXTURE_3D, "3D", "vec3(at, 0.5)") })
+        {
+            Prepare(gl, FullVertex, $"#version 300 es\nprecision highp float; uniform highp sampler{sampler} image; out vec4 color; void main() {{ vec2 at = gl_FragCoord.xy / 8.0; color = textureLod(image, {place}, step(0.5, at.x)); }}");
+            foreach (ImageFormat format in ImageFormat.All(isWebGL2: true).Where(format => format.IsCompressed && names.Contains(format.Name) && (target != GL_TEXTURE_3D || format.CanBeDeep)))
+            {
+                // Each level has to consist of whole blocks here, so that a part of one never matters.
+                (int width, int height) = (format.BlockWidth * 4, format.BlockHeight * 6);
+                string[] pictures = new string[2];
+                for (int i = 0; i < 2; i++)
+                {
+                    gl.BindTexture(target, gl.CreateTexture());
+                    gl.TexParameteri(target, GL_TEXTURE_MIN_FILTER, (int)GL_NEAREST_MIPMAP_NEAREST);
+                    gl.TexParameteri(target, GL_TEXTURE_MAG_FILTER, (int)GL_NEAREST);
+                    if (target == GL_TEXTURE_2D)
+                        gl.TexStorage2D(target, 2, format.Name, width, height);
+                    else
+                        gl.TexStorage3D(target, 2, format.Name, width, height, 2);
+                    for (int level = 0; i == 1 && level < 2; level++)
+                    {
+                        (int w, int h, int d) = (width >> level, height >> level, target == GL_TEXTURE_3D ? 2 >> level : 2);
+                        if (target == GL_TEXTURE_2D)
+                            gl.CompressedTexSubImage2D(target, level, 0, 0, w, h, format.Name, new byte[format.SizeOf(w, h)]);
+                        else
+                            gl.CompressedTexSubImage3D(target, level, 0, 0, 0, w, h, d, format.Name, new Memory(new byte[format.SizeOf(w, h, d)]), 0);
+                    }
+
+                    gl.ClearColor(0.3f, 0.3f, 0.3f, 0.3f);
+                    gl.Clear(GL_COLOR_BUFFER_BIT);
+                    gl.DrawArrays(GL_TRIANGLES, 0, 3);
+                    Check.Errors(gl);
+                    var pixels = new byte[256];
+                    gl.ReadPixels(0, 0, 8, 8, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                    pictures[i] = Convert.ToHexString(pixels);
+                }
+
+                Check.Equal(pictures[1], pictures[0], $"picture of new blocks with format 0x{format.Name:X} at 0x{target:X}");
+                count++;
+            }
+        }
+
+        Check.That(count > 20, $"more textures than {count}");
+    }
+
+    private static void NewRenderbuffersOfWebGL2(WebGLDevice device)
+    {
+        using WebGL2Context gl = device.CreateWebGL2Context();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        gl.GetExtension("EXT_color_buffer_float");
+        gl.Scissor(0, 0, 1, 1);
+        gl.ClearColor(1, 1, 1, 1);
+        int count = 0;
+        foreach (ImageFormat format in ImageFormat.All(isWebGL2: true).Where(format => format.IsSized && !format.IsDepth && !format.IsCompressed && format.Needs == WebGLExtensions.None && gl.CanBeDrawnInto(format)))
+        {
+            foreach (int samples in format.Kind == NumberKind.Float ? new[] { 0, 4 } : [0])
+            {
+                // What the page has set is for its own draws, and not for this.
+                gl.ColorMask(false, false, false, false);
+                gl.Enable(GL_SCISSOR_TEST);
+                gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+                Attach(format.Name, samples);
+                gl.Disable(GL_SCISSOR_TEST);
+                Check.Equal(GL_FRAMEBUFFER_COMPLETE, gl.CheckFramebufferStatus(GL_FRAMEBUFFER), $"status with format 0x{format.Name:X}");
+                if (samples > 0)
+                {
+                    gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, gl.CreateFramebuffer());
+                    Attach(format.Name, 0);
+                    gl.BlitFramebuffer(0, 0, 8, 8, 0, 0, 8, 8, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                    gl.BindFramebuffer(GL_READ_FRAMEBUFFER, gl.GetParameter(GL_DRAW_FRAMEBUFFER_BINDING).AsObject as WebGLFramebuffer);
+                }
+
+                (uint layout, uint type) = format.UsualReadFormat;
+                var numbers = new byte[8 * 8 * TexelLayout.SizeOf(layout, type)];
+                gl.ReadPixels(0, 0, 8, 8, layout, type, numbers);
+                Check.Errors(gl);
+                bool isEmpty = true;
+                for (int i = 0; i < 8 * 8 * 4; i++)
+                {
+                    int size = numbers.Length / (8 * 8 * 4);
+                    isEmpty &= (i % 4 == 3 && format.Bits.Alpha == 0) || !numbers.AsSpan(i * size, size).ContainsAnyExcept((byte)0);
+                }
+
+                Check.That(isEmpty, $"nothing in a renderbuffer with format 0x{format.Name:X} and {samples} samples");
+                count++;
+            }
+        }
+
+        Check.That(count > 30, $"more renderbuffers than {count}");
+
+        // Depth 1 and stencil 0 in every sample
+        gl.ColorMask(true, true, true, true);
+        WebGLProgram program = Prepare(gl);
+        gl.StencilFunc(GL_EQUAL, 0, 0xFF);
+        gl.DepthRange(0.9f, 0.9f);
+        foreach ((uint format, uint place) in new[]
+        {
+            (GL_DEPTH_COMPONENT16, GL_DEPTH_ATTACHMENT), (GL_DEPTH_COMPONENT24, GL_DEPTH_ATTACHMENT), (GL_DEPTH_COMPONENT32F, GL_DEPTH_ATTACHMENT), (GL_STENCIL_INDEX8, GL_STENCIL_ATTACHMENT),
+            (GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL_ATTACHMENT), (GL_DEPTH32F_STENCIL8, GL_DEPTH_STENCIL_ATTACHMENT),
+        })
+        {
+            foreach (int samples in new[] { 0, 4 })
+            {
+                gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+                Attach(GL_RGBA8, samples);
+                gl.DepthMask(false);
+                gl.StencilMask(0);
+                Attach(format, samples, place);
+                gl.DepthMask(true);
+                gl.StencilMask(uint.MaxValue);
+                gl.Enable(GL_DEPTH_TEST);
+                gl.Enable(GL_STENCIL_TEST);
+                Fill(gl, program, 0, 0, 8, 8, 1, 1, 1);
+                gl.Disable(GL_DEPTH_TEST);
+                gl.Disable(GL_STENCIL_TEST);
+                gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, null);
+                gl.Clear(GL_COLOR_BUFFER_BIT);
+                gl.BlitFramebuffer(0, 0, 8, 8, 0, 0, 8, 8, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                gl.BindFramebuffer(GL_FRAMEBUFFER, null);
+                Check.Equal("255,255,255,255", Pixel(gl, 3, 3), $"what is drawn at depth 0.9 and stencil 0 with format 0x{format:X} and {samples} samples");
+                Check.Errors(gl);
+            }
+        }
+
+        void Attach(uint format, int samples, uint place = GL_COLOR_ATTACHMENT0)
+        {
+            WebGLRenderbuffer renderbuffer = gl.CreateRenderbuffer();
+            gl.BindRenderbuffer(GL_RENDERBUFFER, renderbuffer);
+            gl.RenderbufferStorageMultisample(GL_RENDERBUFFER, samples, format, 8, 8);
+            gl.FramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, place, GL_RENDERBUFFER, renderbuffer);
+        }
+    }
+
+    private static void NewBuffersOfWebGL2(WebGLDevice device)
+    {
+        using WebGL2Context gl = device.CreateWebGL2Context();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        foreach (uint target in new[]
+        {
+            GL_ARRAY_BUFFER, GL_ELEMENT_ARRAY_BUFFER, GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, GL_PIXEL_PACK_BUFFER, GL_PIXEL_UNPACK_BUFFER, GL_UNIFORM_BUFFER, GL_TRANSFORM_FEEDBACK_BUFFER,
+        })
+        {
+            gl.BindBuffer(target, gl.CreateBuffer());
+            foreach (int size in new[] { 7, (1 << 20) + 3 })
+            {
+                gl.BufferData(target, size, GL_STATIC_DRAW);
+                var bytes = new byte[size];
+                bytes.AsSpan().Fill(1);
+                gl.GetBufferSubData(target, 0, new Memory(bytes));
+                Check.That(!bytes.AsSpan().ContainsAnyExcept((byte)0), $"{size} zeros at 0x{target:X}");
+                Check.Errors(gl);
+            }
+
+            gl.BindBuffer(target, null);
+        }
+    }
+
+    private static void NewDrawingBufferStorage(WebGLDevice device)
+    {
+        foreach (bool isSmooth in new[] { false, true })
+        {
+            using WebGL2Context gl = device.CreateWebGL2Context(8, 8, new WebGLContextAttributes { Antialias = isSmooth });
+            using WebGLTurn turn = WebGLTurn.Enter();
+            gl.GetExtension("EXT_color_buffer_float");
+            foreach (uint format in new[] { GL_SRGB8_ALPHA8, GL_RGBA16F, GL_RGBA8 })
+            {
+                gl.DrawingBufferStorage(format, 9, 7);
+                Check.Errors(gl);
+                var pixels = new byte[9 * 7 * 16];
+                pixels.AsSpan().Fill(1);
+                if (format == GL_RGBA16F)
+                    gl.ReadPixels(0, 0, 9, 7, GL_RGBA, GL_FLOAT, pixels);
+                else
+                    gl.ReadPixels(0, 0, 9, 7, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                Check.Errors(gl);
+                Check.That(!pixels.AsSpan(0, 9 * 7 * (format == GL_RGBA16F ? 16 : 4)).ContainsAnyExcept((byte)0), $"an empty drawing buffer with format 0x{format:X}");
+            }
+        }
     }
 
     /// <summary>

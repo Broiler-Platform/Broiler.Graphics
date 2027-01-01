@@ -23,6 +23,7 @@ internal static class LossTests
         WebGLDevices.Add(tests, "loss: a page gives its context up and wants it back", ByPage);
         WebGLDevices.Add(tests, "loss: a page does not have to ask for what the driver has taken", ByItself);
         WebGLDevices.Add(tests, "loss: a context that is restored starts from the beginning", FromTheBeginning);
+        WebGLDevices.Add(tests, "loss: and so does one for WebGL 2", FromTheBeginningInWebGL2);
         WebGLDevices.Add(tests, "loss: another size in between", AnotherSize);
         WebGLDevices.Add(tests, "loss: the driver has no context to restore", NothingToRestore);
         WebGLDevices.Add(tests, "loss: the other contexts stay", OthersStay);
@@ -320,6 +321,59 @@ internal static class LossTests
         gl.BindFramebuffer(GL_FRAMEBUFFER, null);
         UseOwnObjects(gl);
         Check.Errors(gl);
+    }
+
+    /// <summary>
+    /// Everything that a page can ask for is as at the beginning, and everything that it can do gives the same as the first
+    /// time. That is more than the state of the core: it also has to know in which state the new context of the driver is.
+    /// </summary>
+    private static void FromTheBeginningInWebGL2(WebGLDevice device)
+    {
+        using WebGL2Context gl = device.CreateWebGL2Context();
+        string first, state;
+        long memory = gl.BytesInUse;
+        using (WebGLTurn.Enter())
+            (state, first) = (StateOf(gl), PlayWebGL2(gl));
+
+        // Three vertices twice, both colours beside each other, two triangles, and samples that have passed
+        Check.That(first.StartsWith("0 1 2 1 2 3 | 100 001 000 000 011 110 000 000 /", StringComparison.Ordinal) && first.EndsWith($" | 2 1 {GL_SIGNALED}", StringComparison.Ordinal), $"another scene than {first}");
+        for (int i = 0; i < 2; i++)
+        {
+            using (WebGLTurn.Enter())
+            {
+                Check.That(StateOf(gl) != state, "another state than at the beginning");
+                gl.GetExtension("WEBGL_lose_context");
+                gl.LoseContext();
+                Check.Errors(gl, ContextLost);
+            }
+
+            Check.That(gl.TryRestore(out string diagnostic), diagnostic);
+            Check.Equal(memory, gl.BytesInUse, "memory in the new life");
+            using (WebGLTurn.Enter())
+            {
+                Check.Equal(state, StateOf(gl), "state at the beginning of the new life");
+                AskDriverAlways(true, () => Check.Equal(first, PlayWebGL2(gl), "what comes out in the new life"));
+            }
+        }
+    }
+
+    /// <summary>All parameters that there are, and what they are.</summary>
+    private static string StateOf(WebGL2Context gl)
+    {
+        var result = new List<string>();
+        for (uint name = 1; name <= ushort.MaxValue; name++)
+        {
+            WebGLValue value = gl.GetParameter(name);
+            if (gl.GetError() == 0)
+                result.Add($"0x{name:X} {value}");
+        }
+
+        for (uint i = 0; i < 4; i++)
+            result.Add($"place {i}: {gl.GetIndexedParameter(GL_UNIFORM_BUFFER_BINDING, i)} {gl.GetIndexedParameter(GL_TRANSFORM_FEEDBACK_BUFFER_BINDING, i)} {gl.GetVertexAttrib(i, GL_CURRENT_VERTEX_ATTRIB)} {gl.GetVertexAttrib(i, GL_VERTEX_ATTRIB_ARRAY_ENABLED)}");
+        foreach (uint target in new[] { GL_ANY_SAMPLES_PASSED, GL_ANY_SAMPLES_PASSED_CONSERVATIVE, GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN })
+            result.Add($"query 0x{target:X}: {gl.GetQuery(target, GL_CURRENT_QUERY)}");
+        Check.That(result.Count > 150, $"more parameters than {result.Count}");
+        return string.Join('\n', result);
     }
 
     /// <summary>

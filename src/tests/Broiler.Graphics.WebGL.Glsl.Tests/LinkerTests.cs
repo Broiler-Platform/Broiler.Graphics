@@ -176,6 +176,10 @@ internal static class LinkerTests
             ("uniform B { float a; } b[2];", "uniform B { highp float a; } b[3];", "0", "uniform block 'B' is of type 'B[2]' in the vertex shader and 'B[3]' in the fragment shader"),
             ("uniform B { float a; };", "uniform B { float a; };", "0", "uniform block 'B.a' is highp in the vertex shader and mediump in the fragment shader"),
             ("uniform B { mat2 a; };", "uniform B { layout(row_major) highp mat2 a; };", "0", "uniform block 'B.a' is row_major in only one of the shaders"),
+
+            // Chromium only compares this for matrices. It counts for everything in a block (WebGL 2.0, 6.28).
+            ("uniform B { layout(row_major) float a; };", "uniform B { highp float a; };", "0", "uniform block 'B.a' is row_major in only one of the shaders"),
+            ("uniform B { layout(row_major) vec2 a; };", "uniform B { layout(column_major) highp vec2 a; };", "0", "uniform block 'B.a' is row_major in only one of the shaders"),
             ("uniform B { float a; };", "uniform B { highp float a, b; };", "0", "uniform block 'B' has 1 fields in the vertex shader and 2 in the fragment shader"),
             ("uniform B { float a; };", "uniform highp float a;", "a", "uniform 'a' is in block 'B' in the vertex shader and in no block in the fragment shader"),
             ("uniform B { float a; };", "uniform C { highp float a; };", "a", "uniform 'a' is in block 'B' in the vertex shader and in block 'C' in the fragment shader"),

@@ -2,6 +2,7 @@ using Broiler.Graphics.Rendering;
 using Broiler.Graphics.Tests.Shared;
 using Broiler.Graphics.WebGL.Tests;
 using Broiler.JSeal;
+using Broiler.Native.OpenGLES;
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -21,6 +22,7 @@ internal static class LifetimeTests
             WebGLDevices.Add(tests, $"lifetime: {engine} gives back the object that the page has created", device => SameObjects(engine, device));
             WebGLDevices.Add(tests, $"lifetime: {engine} keeps what a page has written on an object", device => KeepsProperties(engine, device));
             WebGLDevices.Add(tests, $"lifetime: {engine} deletes what nobody has any more", device => DeletesObjects(engine, device));
+            WebGLDevices.Add(tests, $"lifetime: {engine} does both for the objects of WebGL 2", device => ObjectsOfWebGL2(engine, device));
             WebGLDevices.Add(tests, $"lifetime: {engine} lets canvases go with their contexts", device => DropsCanvases(engine, device));
             WebGLDevices.Add(tests, $"lifetime: {engine} lets a canvas go whose picture somebody still has", device => KeepsPicture(engine, device));
             WebGLDevices.Add(tests, $"lifetime: {engine} does not wait for a graphics card for ever", device => StopsWaiting(engine, device));
@@ -134,6 +136,94 @@ internal static class LifetimeTests
         }
 
         Check.Equal((90L << 20, "10"), (before - gl.BytesInUse, page.Run("keep.filter(function (it) { return gl.isBuffer(it); }).length")), "bytes that came back, and buffers that the page has kept");
+    }
+
+    private static void ObjectsOfWebGL2(string engine, WebGLDevice device)
+    {
+        using var page = new TestPage(engine, device);
+        Check.Equal("", page.Run("""
+            var gl = newCanvas(4, 4).getContext("webgl2"), wrong = [];
+            function same(name, a, b) { if (a !== b || a === null || a === undefined) wrong.push(name); }
+            var buffer = gl.createBuffer(), texture = gl.createTexture(), framebuffer = gl.createFramebuffer(), sampler = gl.createSampler(), query = gl.createQuery(), array = gl.createVertexArray(), feedback = gl.createTransformFeedback();
+            ["COPY_READ_BUFFER", "COPY_WRITE_BUFFER", "PIXEL_PACK_BUFFER", "PIXEL_UNPACK_BUFFER", "UNIFORM_BUFFER", "TRANSFORM_FEEDBACK_BUFFER"].forEach(function (name) {
+              gl.bindBuffer(gl[name], buffer);
+              same(name, gl.getParameter(gl[name + "_BINDING"] || gl[name]), buffer);
+              gl.bindBuffer(gl[name], null);
+            });
+            gl.bindBufferRange(gl.UNIFORM_BUFFER, 3, buffer, 0, 16);
+            gl.bindTexture(gl.TEXTURE_3D, texture);
+            gl.texStorage3D(gl.TEXTURE_3D, 1, gl.RGBA8, 2, 2, 2);
+            gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, framebuffer);
+            gl.framebufferTextureLayer(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT3, texture, 0, 1);
+            gl.bindSampler(5, sampler);
+            gl.activeTexture(gl.TEXTURE5);
+            gl.beginQuery(gl.ANY_SAMPLES_PASSED, query);
+            gl.bindVertexArray(array);
+            gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, feedback);
+            gl.activeTexture(gl.TEXTURE0);
+            same("indexed buffer", gl.getIndexedParameter(gl.UNIFORM_BUFFER_BINDING, 3), buffer);
+            same("texture with slices", gl.getParameter(gl.TEXTURE_BINDING_3D), texture);
+            same("framebuffer", gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), framebuffer);
+            same("slice", gl.getFramebufferAttachmentParameter(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT3, gl.FRAMEBUFFER_ATTACHMENT_OBJECT_NAME), texture);
+            gl.activeTexture(gl.TEXTURE5);
+            same("sampler", gl.getParameter(gl.SAMPLER_BINDING), sampler);
+            same("query", gl.getQuery(gl.ANY_SAMPLES_PASSED, gl.CURRENT_QUERY), query);
+            same("vertex array", gl.getParameter(gl.VERTEX_ARRAY_BINDING), array);
+            same("transform feedback", gl.getParameter(gl.TRANSFORM_FEEDBACK_BINDING), feedback);
+            gl.endQuery(gl.ANY_SAMPLES_PASSED);
+            wrong.concat(gl.getError() || []).join()
+            """), "what is not the same");
+
+        // All kinds, each bound at least once so that the driver knows it
+        Check.That(page.Binding.TryGetContext(page.Realm.GetProperty(page.Realm.Global, "gl"), out WebGLContext? gl), "the context");
+        string before = InDriver();
+        page.Run("""
+            var keep = [];
+            (function () {
+              for (var i = 0; i < 20; i++) {
+                var all = [gl.createSampler(), gl.createQuery(), gl.createVertexArray(), gl.createTransformFeedback(), gl.createBuffer(), gl.createTexture(), gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)];
+                gl.beginQuery(gl.ANY_SAMPLES_PASSED, all[1]);
+                gl.endQuery(gl.ANY_SAMPLES_PASSED);
+                gl.bindVertexArray(all[2]);
+                gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, all[3]);
+                gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, all[4]);
+                gl.bindTexture(gl.TEXTURE_2D_ARRAY, all[5]);
+                if (i % 10 === 0) keep.push(all);
+              }
+              gl.bindVertexArray(null);
+              gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
+              gl.bindBuffer(gl.TRANSFORM_FEEDBACK_BUFFER, null);
+              gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+            })();
+            """);
+        string[] counts = [.. before.Split(' ')];
+        string expected = string.Join(' ', Array.ConvertAll(counts, count => (int.Parse(count) + 2).ToString()));
+        for (int i = 0; i < 10 && InDriver() != expected; i++)
+        {
+            Collect();
+            page.Run("gl.flush()");
+        }
+
+        Check.Equal(expected, InDriver(), "samplers, queries, vertex arrays, transform feedback objects, buffers and textures in the driver");
+        Check.Equal("2 true 0", page.Run("""
+            keep.length + " " + keep.every(function (all) { return gl.isSampler(all[0]) && gl.isQuery(all[1]) && gl.isVertexArray(all[2]) && gl.isTransformFeedback(all[3]) && gl.isBuffer(all[4]) && gl.isTexture(all[5]) && gl.isSync(all[6]); }) + " " + gl.getError()
+            """), "what the page has kept");
+
+        string InDriver()
+        {
+            using WebGLTurn turn = WebGLTurn.Enter();
+            gl!.Flush();
+            GlesFunctions driver = device.Functions;
+            return string.Join(' ', Count(driver.IsSampler), Count(driver.IsQuery), Count(driver.IsVertexArray), Count(driver.IsTransformFeedback), Count(driver.IsBuffer), Count(driver.IsTexture));
+        }
+
+        static int Count(Func<uint, bool> isThere)
+        {
+            int count = 0;
+            for (uint name = 1; name < 200; name++)
+                count += isThere(name) ? 1 : 0;
+            return count;
+        }
     }
 
     /// <summary>

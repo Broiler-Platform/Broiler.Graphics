@@ -28,6 +28,7 @@ internal static class CheckerTests
         tests.Add(("checker: messages about functions", MessagesAboutFunctions));
         tests.Add(("checker: messages about what WebGL 1 forbids", MessagesAboutWebGL));
         tests.Add(("checker: messages about extensions", MessagesAboutExtensions));
+        tests.Add(("checker: WebGL 2 where Chromium differs", WebGL2WhereChromiumDiffers));
         tests.Add(("checker: the two shaders that a driver let through are refused", ShadersOfTheProbeAreRefused));
         tests.Add(("checker: one mistake leads to one message", OneMistakeOneMessage));
         tests.Add(("checker: messages come in the order of the text", MessagesAreInOrder));
@@ -363,6 +364,28 @@ internal static class CheckerTests
         AssertEx.AreEqual("int", Last("struct Light { int a; }; Light(1).a").Type.ToString());
         AssertEx.AreEqual("vec3", Last("{ struct Light { int a; }; } light.position").Type.ToString());
         AssertEx.AreEqual("int", Last("{ { int i = 1; { float i = 1.0; } } } i").Type.ToString());
+    }
+
+    /// <summary>
+    /// The recorded shaders leave these out. A directive can stand anywhere in a shader in the old language, also in WebGL 2
+    /// (6.24), and structures can be chosen from as long as they hold no arrays (6.26). Chromium refuses both.
+    /// </summary>
+    private static void WebGL2WhereChromiumDiffers()
+    {
+        const string head = "#version 300 es\nprecision mediump float; out vec4 o; struct S { float a; }; struct T { float a[2]; }; void f() { } ";
+        foreach ((string source, string subject) in new[]
+        {
+            ("precision mediump float;\n#extension GL_ANGLE_multi_draw : enable\nvoid main() { }", ""),
+            ("#version 300 es\nprecision mediump float;\n#extension GL_ANGLE_multi_draw : enable\nvoid main() { }", "GL_ANGLE_multi_draw"),
+            (head + "void main() { S x, y; S z = o.x > 0.0 ? x : y; o = vec4(z.a); }", ""),
+            (head + "void main() { T x, y; T z = o.x > 0.0 ? x : y; o = vec4(z.a[0]); }", "?:"),
+            (head + "void main() { float x[2], y[2]; float z[2] = o.x > 0.0 ? x : y; }", "?:"),
+            (head + "void main() { o.x > 0.0 ? f() : f(); }", "?:"),
+        })
+        {
+            GlslDiagnostic? error = Reading.FirstError(Reading.Check(GlslStage.Fragment, source, GlslExtensions.MultiDraw, isWebGL2: true).Diagnostics);
+            AssertEx.AreEqual(subject, error?.Subject ?? "", $"{Reading.Quote(source)} gave {error}");
+        }
     }
 
     private static void ResourcesAreConstants()
