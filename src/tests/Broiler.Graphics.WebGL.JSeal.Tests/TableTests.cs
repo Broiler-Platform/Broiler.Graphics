@@ -72,8 +72,15 @@ internal static class TableTests
         })()
         """;
 
+    /// <summary>
+    /// The cases run on both kinds of context elsewhere, with the same answers. So one kind is enough for so many calls.
+    /// </summary>
     public static void Register(List<(string Name, Action Body)> tests) =>
-        WebGLDevices.Add(tests, "table: every operation has a case for success and one for each error", HasNoGaps);
+        tests.Add(("table: every operation has a case for success and one for each error", () =>
+        {
+            if (WebGLDevices.Get(WebGLDevices.Kinds[0]) is { } device)
+                HasNoGaps(device);
+        }));
 
     private static void HasNoGaps(WebGLDevice device)
     {

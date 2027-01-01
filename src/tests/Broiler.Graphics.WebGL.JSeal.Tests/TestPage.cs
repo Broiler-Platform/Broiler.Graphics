@@ -65,11 +65,12 @@ internal sealed class TestPage : IWebGLScriptHost, IDisposable
     }
 
     /// <summary>Runs everything that waits, and what that brings with it. Time passes as fast as one likes.</summary>
+    /// <param name="most">How many tasks at most.</param>
     /// <returns>How many tasks there were.</returns>
-    public int RunTasks()
+    public int RunTasks(int most = int.MaxValue)
     {
         int count = 0;
-        while (TakeTask(out (Action Task, TimeSpan Delay) next))
+        while (count < most && TakeTask(out (Action Task, TimeSpan Delay) next))
         {
             count++;
             Waited += next.Delay;

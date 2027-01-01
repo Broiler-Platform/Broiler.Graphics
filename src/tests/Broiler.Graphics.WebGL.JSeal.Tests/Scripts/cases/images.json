@@ -225,6 +225,11 @@
    "srgb-linear 0,0,0,0 ok 51,102,153,153 | ok near",
    "display-p3-linear 0,0,0,0 ok 51,102,153,153 | ok near"
   ],
+  "another colour space while a framebuffer of the page is bound": [
+   "its own 51,102,153,255 ok",
+   "the other 0,0,0,0 ok",
+   "ok"
+  ],
   "texImage2D: the sides of a cube from images": [
    "ok",
    "ok",

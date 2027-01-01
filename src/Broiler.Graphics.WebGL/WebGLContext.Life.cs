@@ -150,10 +150,11 @@ public sealed partial class WebGLContext
             context.Dispose();
     }
 
-    /// <summary>There is room for the context again, or the page wants it back.</summary>
+    /// <summary>The page wants the context back, and there is room for it.</summary>
     internal void RequestRestoring()
     {
-        if (!IsContextLost || _isDisposed || !_canBeRestored)
+        // Somebody on another thread can have disposed of it a moment ago.
+        if (_isDisposed)
             return;
 
         _isToBeRestored = true;

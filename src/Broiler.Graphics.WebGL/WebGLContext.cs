@@ -388,11 +388,12 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
     }
 
     /// <summary>
-    /// Empties a drawing buffer with new memory. That holds whatever another program has left in it, which is
-    /// none of the page's business.
+    /// Empties the drawing buffer, whatever framebuffer the page has bound. New memory holds what another program has left
+    /// in it, which is none of the page's business.
     /// </summary>
     private void StartDrawingBuffer()
     {
+        _gl.BindFramebuffer(GL_FRAMEBUFFER, _drawingBuffer.Framebuffer);
         ClearDrawingBuffer();
         _wasPresented = false;
         _gl.BindRenderbuffer(GL_RENDERBUFFER, _state.Renderbuffer?.Name ?? 0);

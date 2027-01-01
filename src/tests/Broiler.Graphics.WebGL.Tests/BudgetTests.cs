@@ -23,6 +23,7 @@ internal static class BudgetTests
         WebGLDevices.Add(tests, "budget: what is refused takes nothing", Refused);
         WebGLDevices.Add(tests, "budget: a framebuffer keeps the memory of what is deleted", Held);
         WebGLDevices.Add(tests, "budget: what is forgotten makes room", MakesRoom);
+        WebGLDevices.Add(tests, "budget: and so does a whole context", ContextMakesRoom);
         WebGLDevices.Add(tests, "budget: contexts share it", Shared);
         WebGLDevices.Add(tests, "budget: a drawing buffer becomes smaller", SmallerDrawingBuffer);
         WebGLDevices.Add(tests, "budget: too many contexts", TooManyContexts);
@@ -279,6 +280,42 @@ internal static class BudgetTests
         }
     }
 
+    /// <summary>
+    /// A context that nobody has must not cost somebody else a context or memory, even if no turn has ended since it was
+    /// forgotten.
+    /// </summary>
+    private static void ContextMakesRoom(WebGLDevice device)
+    {
+        var budget = new WebGLBudget(maxBytes: 1_000_000, maxContexts: 2);
+        using WebGLContext kept = Create(device, budget);
+        ForgetContext(device, budget);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        using (Create(device, budget))
+            Check.That(!kept.IsContextLost, "that the older context stays");
+
+        ForgetContext(device, budget);
+        using WebGLTurn turn = WebGLTurn.Enter();
+        kept.BindBuffer(GL_ARRAY_BUFFER, kept.CreateBuffer());
+        kept.BufferData(GL_ARRAY_BUFFER, 900_000, GL_STATIC_DRAW);
+        Check.Errors(kept);
+    }
+
+    private static WebGLContext Create(WebGLDevice device, WebGLBudget budget)
+    {
+        Check.That(device.TryCreateContext(new WebGLContextAttributes(), 8, 8, out WebGLContext? gl, out string diagnostic, budget), diagnostic);
+        return gl!;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ForgetContext(WebGLDevice device, WebGLBudget budget)
+    {
+        WebGLContext gl = Create(device, budget);
+        using WebGLTurn turn = WebGLTurn.Enter();
+        gl.BindBuffer(GL_ARRAY_BUFFER, gl.CreateBuffer());
+        gl.BufferData(GL_ARRAY_BUFFER, 500_000, GL_STATIC_DRAW);
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void ForgetTexture(WebGLContext gl)
     {
@@ -405,13 +442,13 @@ internal static class BudgetTests
         var contexts = new List<WebGLContext>();
         foreach (string name in new[] { "a", "b", "c", "d", "e", "f" })
         {
-            Check.That(device.TryCreateContext(new WebGLContextAttributes(), 8, 8, out WebGLContext? gl, out string diagnostic, budget), diagnostic);
-            gl!.RestoringRequested += () => events.Add(name);
+            WebGLContext gl = Create(device, budget);
+            gl.RestoringRequested += () => events.Add(name);
             contexts.Add(gl);
         }
 
-        // Nobody wants "a" back.
-        foreach (int i in new[] { 3, 2, 1, 3 })
+        // To say it twice changes nothing.
+        foreach (int i in new[] { 3, 3, 2, 1, 0 })
             contexts[i].AllowRestoring();
         Expect("", "no room yet");
         contexts[4].Dispose();
@@ -428,12 +465,24 @@ internal static class BudgetTests
         Check.That(contexts[3].TryRestore(out string why) && contexts[2].TryRestore(out why), why);
         Expect("", "two contexts again");
 
-        // One that is gone does not wait any more.
+        // One that is gone does not wait any more, and is not in the way of the next one.
         contexts[1].Dispose();
+        Expect("", "no room yet");
         contexts[2].Dispose();
-        Expect("", "nobody waits");
+        Expect("a", "the last one");
         foreach (WebGLContext gl in contexts)
             gl.Dispose();
+
+        // A host can also restore one without being asked, and then that one does not wait any more either.
+        budget = new WebGLBudget(maxBytes: long.MaxValue, maxContexts: 2);
+        using WebGLContext first = Create(device, budget), second = Create(device, budget), third = Create(device, budget), fourth = Create(device, budget);
+        first.RestoringRequested += () => events.Add("first");
+        second.RestoringRequested += () => events.Add("second");
+        first.AllowRestoring();
+        second.AllowRestoring();
+        Check.That(first.TryRestore(out why) && third.IsContextLost, why);
+        fourth.Dispose();
+        Expect("second", "the one that still waits");
 
         void Expect(string names, string what)
         {

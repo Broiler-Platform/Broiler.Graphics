@@ -87,12 +87,13 @@ public sealed partial class WebGLBinding : IDisposable
 
     /// <summary>
     /// The object with which a script draws into a context that the host has created, and that it will dispose of itself.
-    /// The answer is the same object every time. For the canvas of a page, there is <see cref="GetContext"/>.
+    /// The answer is the same object every time. For the canvas of a page, there is <see cref="GetContext"/>, and this
+    /// answers with the same object, too.
     /// </summary>
     public JsValue Wrap(WebGLContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return ToJs(context);
+        return OwnerOf(context)?.Object ?? ToJs(context);
     }
 
     /// <summary>The context behind an object of the page, or false if there is none.</summary>

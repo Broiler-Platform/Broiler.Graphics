@@ -19,6 +19,7 @@ internal static class InterfaceTests
             WebGLDevices.Add(tests, $"interface: {engine} says which attributes the context has", device => SaysAttributes(engine, device));
             WebGLDevices.Add(tests, $"interface: {engine} converts arguments first, whatever that does", device => ConvertsFirst(engine, device));
             WebGLDevices.Add(tests, $"interface: {engine} says which argument is wrong", device => NamesArguments(engine, device));
+            WebGLDevices.Add(tests, $"interface: {engine} knows an object by the label that the page has given it", device => KnowsLabels(engine, device));
             WebGLDevices.Add(tests, $"interface: {engine} says that shared memory is not supported yet", device => RefusesSharedMemory(engine, device));
             WebGLDevices.Add(tests, $"interface: {engine} leaves no context current", device => LeavesNothingCurrent(engine, device));
         }
@@ -156,6 +157,25 @@ internal static class InterfaceTests
             TypeError: Failed to execute 'texImage2D' on 'WebGLRenderingContext': parameter 6 is no image, no canvas and no ImageData.
             TypeError: Failed to execute 'texSubImage2D' on 'WebGLRenderingContext': parameter 7 is no image, no canvas and no ImageData.
             """.ReplaceLineEndings("\n"), answer, "messages");
+    }
+
+    /// <summary>This attribute is newer than the Chromium that answers the other questions.</summary>
+    private static void KnowsLabels(string engine, WebGLDevice device)
+    {
+        using var host = new ScriptHost(engine, device);
+        var messages = new List<string>();
+        host.ErrorRecorded += messages.Add;
+        Check.Equal("|water|5|null|half \uFFFD.|TypeError|half \uFFFD.", host.Realm.ToJsString(host.Realm.EvaluateHostScript("""
+            var gl = newContext(), it = gl.createBuffer(), log = [it.label];
+            ["water", 5, null, "half \ud83d."].forEach(function (value) { it.label = value; log.push(it.label); });
+            try { it.label = Symbol(); } catch (error) { log.push(error.name); }
+            log.push(it.label);
+            it.label = "water";
+            gl.deleteBuffer(it);
+            gl.bindBuffer(gl.ARRAY_BUFFER, it);
+            log.join("|")
+            """, "label.js")), "labels");
+        Check.Equal("INVALID_OPERATION: bindBuffer: The object 'water' is deleted.", string.Join(" | ", messages), "message");
     }
 
     /// <summary>

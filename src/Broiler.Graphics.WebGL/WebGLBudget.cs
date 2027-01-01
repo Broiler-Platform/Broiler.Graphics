@@ -66,6 +66,7 @@ public sealed class WebGLBudget
             WebGLContext? oldest = null;
             lock (_lock)
             {
+                _waiting.Remove(context.Reference);
                 if (_contexts.Count < MaxContexts)
                 {
                     _contexts.Add(context.Reference);

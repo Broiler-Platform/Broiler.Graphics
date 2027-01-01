@@ -136,7 +136,7 @@ Object.keys(GOOD).forEach(function (label) { cases["arguments: " + label] = func
 // so there is another test for it, in ConversionTests.cs.
 var LISTS = {
   "array": function () { return [1, 2, 3, 4]; }, "halves": function () { return [1.5, -1.5, 2.9, -0.5]; }, "texts": function () { return ["1", " 2 ", "0x3", ""]; }, "others": function () { return [null, undefined, true, [4]]; },
-  "objects": function () { return [{ valueOf: function () { return 1; } }, { toString: function () { return "2"; } }, {}, new Date(4)]; }, "too large": function () { return [4294967297, -4294967297, 1e300, Infinity]; },
+  "objects": function () { return [{ valueOf: function () { return 1; } }, { toString: function () { return "2"; } }, {}, new Date(4)]; }, "too large": function () { return [4294967297, -4294967297, 1e300, Infinity]; }, "with a sign": function () { return [2147483648, 4294967295, -2147483649, 4294967296.5]; },
   "holes": function () { var it = [1, , 3]; it.length = 4; return it; }, "symbol": function () { return [1, 2, 3, Symbol()]; }, "bigint": function () { return [1, 2, 3, BigInt(4)]; },
   "exact floats": function () { return new Float32Array([1, 2, 3, 4.5]); }, "exact integers": function () { return new Int32Array([1, 2, 3, -4]); }, "doubles": function () { return new Float64Array([1, 2, 3, 4.5]); }, "bytes": function () { return new Uint8ClampedArray([1, 2, 3, 400]); },
   "part": function () { return new Float32Array([0, 1, 2, 3, 4, 5]).subarray(1, 5); }, "detached": function () { var it = new Float32Array(4); structuredCloneOf(it.buffer); return it; }, "buffer": function () { return new ArrayBuffer(16); }, "view": function () { return new DataView(new ArrayBuffer(16)); },

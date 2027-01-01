@@ -78,8 +78,10 @@ public sealed partial class WebGLBinding
     }
 
     /// <summary><c>canvas</c>. A context that the host has created by itself has none.</summary>
-    private JsValue CanvasOf(WebGLContext context) =>
-        _owners.TryGetValue(context, out WeakReference<CanvasContext>? weak) && weak.TryGetTarget(out CanvasContext? it) ? it.Canvas : JsValue.Null;
+    private JsValue CanvasOf(WebGLContext context) => OwnerOf(context)?.Canvas ?? JsValue.Null;
+
+    private CanvasContext? OwnerOf(WebGLContext context) =>
+        _owners.TryGetValue(context, out WeakReference<CanvasContext>? weak) && weak.TryGetTarget(out CanvasContext? it) ? it : null;
 
     /// <summary>
     /// A canvas and its context. A page that has one of them has both: the tables lead from the object of each to here, and
@@ -102,7 +104,10 @@ public sealed partial class WebGLBinding
 
     // ---- events ------------------------------------------------------------------------------------
 
-    /// <summary>The context knows who listens to it. That must not keep the canvas, nor the page.</summary>
+    /// <summary>
+    /// The context knows who listens to it, and somebody who paints can have it for longer than the page. That must not keep
+    /// the canvas, nor the page.
+    /// </summary>
     private void Watch(CanvasContext canvas)
     {
         var weak = new WeakReference<CanvasContext>(canvas);
@@ -111,14 +116,20 @@ public sealed partial class WebGLBinding
         canvas.Context.RestoringRequested += () => Later(weak, static it => it.Binding.Restore(it));
     }
 
+    /// <summary>
+    /// Does something in a task of its own. An event that is due keeps its canvas until then. To wait for a graphics card
+    /// does not, because that can take for ever.
+    /// </summary>
     private static void Later(WeakReference<CanvasContext> canvas, Action<CanvasContext> action, TimeSpan delay = default)
     {
-        if (!canvas.TryGetTarget(out CanvasContext? it) || it.Binding._isDisposed)
+        if (!canvas.TryGetTarget(out CanvasContext? owner) || owner.Binding._isDisposed)
             return;
 
-        it.Binding.Host!.QueueTask(() =>
+        CanvasContext? kept = delay == TimeSpan.Zero ? owner : null;
+        owner.Binding.Host!.QueueTask(() =>
         {
-            if (!it.Binding._isDisposed && it.Context.IsContextLost)
+            CanvasContext? it = kept;
+            if ((it is not null || canvas.TryGetTarget(out it)) && !it.Binding._isDisposed)
                 action(it);
         }, delay);
     }

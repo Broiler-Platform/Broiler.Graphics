@@ -275,11 +275,15 @@ internal static class TurnTests
             Collect();
             WebGLTurn.Enter().Dispose();
             Check.Equal((1, 1), (driver.Contexts, device.ContextCount), "contexts after the turn");
+        }
 
-            // The device finds all others, whether the garbage collector has found them or not.
+        // A device takes all others with it, whether the garbage collector has found them or not.
+        foreach (bool isFound in new[] { false, true })
+        {
+            driver = StandInDriver.Before(real, out device);
             Forget(device);
-            Collect();
-            Forget(device);
+            if (isFound)
+                Collect();
             device.Dispose();
             Check.Equal((0, 0), (driver.Contexts, device.ContextCount), "contexts after the device has gone");
             WebGLTurn.Enter().Dispose();

@@ -1,11 +1,13 @@
 # WebGL layer: roadmap
 
-**Status: proposal, with four pieces built.** WebGL 1 is complete in C# and for scripts, on both
+**Status: proposal, with five pieces built.** WebGL 1 is complete in C# and for scripts, on both
 JavaScript engines and on both kinds of OpenGL context ([M2](#m2-one-triangle-through-every-layer),
 [M3](#m3-the-webgl-1-core)): all 137 operations and 17 extensions, with the errors that Chromium
 gives. The shader front end ([M4](#m4-the-glsl-es-front-end)) checks shaders and writes them for the
 driver, and random shaders have been through it. Both still have to show that they hold for a week
-of nights. All of it stands on the OpenGL ES bindings
+of nights. Scripts have the whole interface, with images, canvases and events
+([M5](#m5-webgl-1-for-javascript)). Two of its tasks wait for an efficient way to a script's buffers,
+which Broiler.JSeal has to open (U-3). All of it stands on the OpenGL ES bindings
 ([M1](#m1-opengl-es-bindings-in-broilernative)), which are written, on a branch of Broiler.Native.
 Until that is merged and published, this repository cannot restore its packages, and no nightly run
 can begin. What nobody has tried yet is a Windows PC with a graphics driver.
@@ -129,6 +131,7 @@ it is done.
 | **U-7** | Broiler.VM and Broiler.JSeal | Tell the host that a turn is about to end, on the turn's own thread. | A context bound in one turn can be bound in the next on any driver | Release after every call, about 0.7 µs each |
 | **U-8** | Broiler.HtmlBridge | Give `requestAnimationFrame` callbacks the frame's time instead of 0. | The value fits `performance.now()` and is the same for all callbacks of a frame | Time-based animations stand still |
 | **U-9** | Broiler.HtmlBridge and Broiler.Media | A `<video>` that plays and gives its current frame as pixels: H.264, or VP8 and VP9. Today `canPlayType` answers no, and the only video player runs on Windows and draws straight into a window. | `texture-npot-video.html` and `video-rotation.html` pass. Every other page that uses video skips itself without a codec | WebGL cannot be called conformant, so it stays off by default |
+| **U-10** | Broiler.JS | Let go of realms. Two static tables hold objects of every realm for good: the prototypes of iterators (`JSGenerator`, `JSRegExpStringIterator`) and the cache for reading properties. One `for…of` is enough. | A realm that is disposed of leaves the memory, whatever its scripts did | Every page whose scripts do that stays in memory, with or without WebGL |
 
 ## Milestones
 
@@ -142,7 +145,7 @@ it is done.
 | M0-2 | Add the probes behind the measurements as `Broiler.Graphics.WebGL.Diagnostic`. The suffix keeps a project from being packed. | M | One command prints the tables and writes JSON |
 | M0-3 | Pin every outside source by revision and SHA-256: interface definitions, `gl.xml`, the conformance suite. Chromium is pinned through the version of Playwright. | S | A script fetches them, checks them, and fails on a wrong hash. For `gl.xml` that is **done** (M1) |
 | M0-4 | Write the decision record in Broiler.Native for a generated package that serves several platforms (Q-4). | S | Accepted there, next to ADR 0001. It is **written**, as ADR 0002 |
-| M0-5 | File U-1 to U-9 where they belong, and point FP-09 at this plan. | S | The table above links to the issues |
+| M0-5 | File U-1 to U-10 where they belong, and point FP-09 at this plan. | S | The table above links to the issues |
 | M0-6 | Have a person read the [security table](architecture.md#security). | S | Reviewer, date and changes are recorded |
 
 **Exit gate:** M1 and M2 have no open decision, and the probes have run on one Linux and one Windows
@@ -290,10 +293,9 @@ One peculiarity of Mesa stays: it does not draw into a texture if a later level 
 one and is one texel wide or high. `checkFramebufferStatus` answers `FRAMEBUFFER_UNSUPPORTED` then. The
 specification allows such a framebuffer, but such a level is of no use to a page.
 
-**What it leaves to later milestones:** textures take memory, but no images yet (M5-6). There are no
-events for a lost context, only for the host (M5-7). Nobody paints the live surface yet (M6-1). A
-shader that never ends keeps the graphics card busy (M11-2). On the VM, a page still has a limit for
-its whole life (U-4).
+**What it leaves to later milestones:** nobody paints the live surface yet (M6-1). A shader that
+never ends keeps the graphics card busy (M11-2). On the VM, a page still has a limit for its whole
+life (U-4). Images and the events of a lost context came with M5.
 
 **Exit gate:** M3-15 has no gaps. The nightly comparison has had no unexplained difference for seven
 nights. Calls with only numbers allocate nothing once warm. **The first and the last hold**, and a test
@@ -422,25 +424,49 @@ run can begin before the bindings are published.
 **Goal:** the interface a page expects, on both engines, tested without a browser.
 
 **Order:** M5-1 to M5-3 first. M5-4 waits for U-3, and M5-11 for M5-4. The rest can go on side by
-side.
+side. **Done are all tasks but these two.**
 
 | ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
 | --- | --- | --- | --- |
-| M5-1 | Generate names, lengths, overloads and constants from the pinned interface definition. The bodies are written by hand. | L | A definition without a body does not compile |
-| M5-2 | WebIDL conversions: numbers, nullable objects, sequences, dictionaries. | M | What throws and what is a GL error follows the definition |
-| M5-3 | Identity and lifetime (D-9). | M | `gl.getParameter(gl.ARRAY_BUFFER_BINDING) === buffer`; dropped objects are deleted in a later turn |
+| M5-1 | Generate names, lengths, overloads and constants from the pinned interface definition. The bodies are written by hand. | L | **Done.** A definition without a body does not compile. What scripts find equals the definition and Chromium, down to the flags of each property |
+| M5-2 | WebIDL conversions: numbers, nullable objects, sequences, dictionaries. | M | **Done.** What throws and what is a GL error follows the definition. Every operation was called with 22 odd values in place of every argument |
+| M5-3 | Identity and lifetime (D-9). | M | **Done.** `gl.getParameter(gl.ARRAY_BUFFER_BINDING) === buffer`; dropped objects, and dropped canvases with their contexts, are deleted in a later turn |
 | M5-4 | Buffers through U-3, for the operations that take a buffer or a list, and for `readPixels`. | M | The cost follows the range |
-| M5-5 | Arrays that WebGL returns, built with constructors taken before page code runs. | S | A page that replaces `Float32Array` changes nothing |
-| M5-6 | Images in `texImage2D` and `texSubImage2D`, through the host interface: `ImageData`, `<img>`, `<canvas>`. Video and `ImageBitmap` are refused by name until the bridge has them. | M | An image that is not origin-clean is a `SecurityError` |
-| M5-7 | Context attributes, and the lost, restored and creation-error events. | M | Preventing the default decides whether a context is restored |
-| M5-8 | Installing on demand. Both interfaces together have 1,712 constant properties. On the VM, the 594 of WebGL 1 already take 90 ms. | S | A page that never uses WebGL pays for none of them |
-| M5-9 | Several realms, and disposal in any order. | M | Frames that go away take their contexts along |
-| M5-10 | One shared test suite for both providers. | M | A difference between engines is listed or fixed |
+| M5-5 | Arrays that WebGL returns, built with constructors taken before page code runs. | S | **Done.** A page that replaces `Float32Array` changes nothing, and neither does one that replaces every function it can reach |
+| M5-6 | Images in `texImage2D` and `texSubImage2D`, through the host interface: `ImageData`, `<img>`, `<canvas>`. Video and `ImageBitmap` are refused by name until the bridge has them. | M | **Done.** An image that is not origin-clean is a `SecurityError`. Colour spaces came along |
+| M5-7 | Context attributes, and the lost, restored and creation-error events. | M | **Done.** Preventing the default decides whether a context is restored |
+| M5-8 | Installing on demand. Both interfaces together have 1,712 constant properties. | S | **Done.** A page that never uses WebGL pays 0.15 ms on Broiler.JS and at most 1 ms on the VM. Before, it was more than 100 ms |
+| M5-9 | Several realms, and disposal in any order. | M | **Done.** Frames that go away take their contexts along |
+| M5-10 | One shared test suite for both providers. | M | **Done.** A difference between engines is listed below |
 | M5-11 | A runner for conformance pages without a browser: a small script supplies the few members of `document` and `window` that the suite's harness uses. | L | The first floor is recorded, and it may only rise |
+
+**How it came out.** The bodies did not have to be written by hand: each is one call of the core,
+and the definition says enough to write it. The generator knows a handful of exceptions.
+`WebGLContextEvent` is the only interface that is still written by hand, because it inherits from
+the document's `Event`.
+
+**Where Chromium 159 does not do what the specifications say**, the binding follows these:
+
+- An array with an iterator of its own is read through that iterator.
+- Of a step of an iterator, `done` is read first, and `value` only if there is one.
+- A character outside of ASCII in the name of a uniform is an error, whatever its lower eight bits say.
+- With `UNPACK_COLORSPACE_CONVERSION_WEBGL` set to `NONE`, images are not converted, not even to
+  `unpackColorSpace`.
+
+**Where the engines differ:**
+
+- Broiler.JS keeps a realm in memory as soon as one of its scripts calls a method of a prototype or
+  walks through an array, with or without WebGL (U-10). The VM does not.
+- On the VM, a list without an end stops the realm, because it uses up what a realm may do in its life
+  (U-4). On Broiler.JS, the page gets a `RangeError` after 16 million numbers.
+
+**What it leaves to later milestones:** a context has a canvas only if the host says what a canvas
+is, and the browser does not yet (M6). `SharedArrayBuffer` is refused by name, because nobody can
+copy out of one before U-3.
 
 **Exit gate:** the interface equals the definition. The test of U-4 (10 minutes, 2,000 calls and 8 MB
 a turn) passes on both engines. 64 bytes from a 16 MiB buffer cost at most twice as much as from a
-1 KiB buffer.
+1 KiB buffer. **The first holds.** The other two need U-3 and U-4.
 
 ### M6. The browser, behind a setting
 
@@ -454,7 +480,7 @@ can start now, and the WebRTC roadmap in the Broiler repository needs the same t
 | --- | --- | --- | --- | --- |
 | M6-1 | `ILiveSurface` (D-10), with an implementation over a bitmap. | Graphics | M | A surface says when it has a new frame, and nothing repaints without one |
 | M6-2 | Images whose pixels can be replaced, on every renderer. | Graphics | M | A new frame needs no new image handle |
-| M6-3 | The host supplies WebGL contexts through `DomBridgeSessionOptions`, as it supplies the layout view. A canvas has one kind of context. Pixels of images and whether they are origin-clean come from `ICanvasHost.ImageSource`, which exists. | HtmlBridge | M | Without a supplier, everything is as today |
+| M6-3 | The host supplies WebGL contexts through `DomBridgeSessionOptions`, as it supplies the layout view. The bridge implements `IWebGLScriptHost` (M5-7) and keeps the object of a canvas for as long as the canvas is in the document. A canvas has one kind of context. Pixels of images and whether they are origin-clean come from `ICanvasHost.ImageSource`, which exists. | HtmlBridge | M | Without a supplier, everything is as today |
 | M6-4 | `toDataURL`, `drawImage` and resizing for a canvas with WebGL. | HtmlBridge | M | In the task that drew, they see the picture. Later they see a cleared buffer, unless it is preserved |
 | M6-5 | The render projection carries the surface's identity for hosts that ask for it. Others keep getting the PNG until M6-9. | HtmlBridge | S | For such a host, two frames of one page give the same document |
 | M6-6 | The canvas box paints from its surface, in the CPU renderer and in the render list. | Layout, HTML | M | Size, fit, clipping and opacity work as for an image |

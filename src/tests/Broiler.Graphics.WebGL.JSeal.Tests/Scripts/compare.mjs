@@ -12,6 +12,7 @@ import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { openPage } from './chromium.mjs';
 
 const { values: options } = parseArgs({
   options: {
@@ -102,6 +103,11 @@ const ALLOWED = [
     goesOn: true,
   },
   {
+    why: 'Several things are wrong, and WebGL does not say which one counts. In Chromium, it is an image that is not there.',
+    when: step => /image\((empty|loading)\)/.test(step.chromium[0]) && step.chromium[1] === ' INVALID_VALUE' && /^ INVALID_(ENUM|OPERATION)$/.test(step.ours[1]),
+    goesOn: true,
+  },
+  {
     why: 'Mesa cannot draw into a texture if a later level is one texel wide or high and does not fit the first one.',
     when: step => step.hasLaterLevel && (/INVALID_FRAMEBUFFER_OPERATION|36061/.test(step.ours[1]) || (step.chromium[2] && !step.ours[2])),
   },
@@ -119,24 +125,7 @@ const source = readFileSync(new URL('random.js', here), 'utf8');
 
 async function openChromium() {
   const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
-  const page = await browser.newPage();
-  await page.setContent('<!DOCTYPE html>');
-  await page.addScriptTag({
-    content: `
-      var contexts = [];
-      function newContext(attributes, width, height) {
-        var canvas = document.createElement("canvas");
-        canvas.width = width || 8;
-        canvas.height = height || 8;
-        var gl = canvas.getContext("webgl", attributes);
-        contexts.push(gl);
-        return gl;
-      }
-      function releaseContexts() {
-        contexts.forEach(function (gl) { gl.getExtension("WEBGL_lose_context").loseContext(); });
-        contexts = [];
-      }`,
-  });
+  const page = await openPage(browser);
   await page.addScriptTag({ content: source });
   return {
     play: requests => page.evaluate(requests => requests.map(it => {

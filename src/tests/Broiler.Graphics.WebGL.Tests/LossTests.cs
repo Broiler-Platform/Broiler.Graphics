@@ -78,18 +78,21 @@ internal static class LossTests
 
     /// <summary>
     /// The host may do something with the context as soon as it hears of the loss, and wait for another thread that
-    /// does so too.
+    /// does so too. Another context can have waited for the place.
     /// </summary>
     private static void WhilePainting(WebGLDevice real)
     {
         StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device);
         using (device)
-        using (WebGLContext gl = device.CreateContext())
         {
             if (!device.IsRobust)
                 return;
 
+            var budget = new WebGLBudget(maxBytes: long.MaxValue, maxContexts: 1);
             var events = new List<string>();
+            using WebGLContext waiting = Create(), gl = Create();
+            waiting.AllowRestoring();
+            waiting.RestoringRequested += () => events.Add("room for another one");
             gl.Lost += () =>
             {
                 var other = new Thread(() =>
@@ -104,7 +107,7 @@ internal static class LossTests
             driver.WhileReading = () => driver.ResetStatus = GuiltyContextReset;
             var picture = new byte[256];
             Check.That(gl.Surface.TryCopyFrame(8, 8, picture, 32), "a last picture");
-            Check.Equal("lost True, in time", string.Join(", ", events), "events");
+            Check.Equal("lost True, in time, room for another one", string.Join(", ", events), "events");
             Check.That(!gl.Surface.TryCopyFrame(8, 8, picture, 32), "no picture any more");
             Check.Equal((0, 0), (gl.Surface.PixelWidth, gl.Surface.PixelHeight), "size without a picture");
 
@@ -112,7 +115,13 @@ internal static class LossTests
             driver.WhileReading = null;
             Check.That(gl.TryRestore(out string diagnostic), diagnostic);
             Check.That(gl.Surface.TryCopyFrame(8, 8, picture, 32), "a picture again");
-            Check.Equal("lost True, in time", string.Join(", ", events), "events, and no others");
+            Check.Equal("lost True, in time, room for another one", string.Join(", ", events), "events, and no others");
+
+            WebGLContext Create()
+            {
+                Check.That(device.TryCreateContext(new WebGLContextAttributes(), 8, 8, out WebGLContext? it, out string problem, budget), problem);
+                return it!;
+            }
         }
     }
 
@@ -159,12 +168,14 @@ internal static class LossTests
 
         // What the page has said about one loss does not count for the next one.
         gl.AllowRestoring();
+        gl.RestoreContext();
+        Check.Equal("lost wanted lost wanted", string.Join(' ', events), "events");
         Check.That(gl.TryRestore(out diagnostic), diagnostic);
         using (WebGLTurn.Enter())
             gl.LoseContext();
         gl.RestoreContext();
         Check.Errors(gl, ContextLost, GL_INVALID_OPERATION);
-        Check.Equal("lost wanted lost lost", string.Join(' ', events), "events");
+        Check.Equal("lost wanted lost wanted lost", string.Join(' ', events), "events");
     }
 
     /// <summary>

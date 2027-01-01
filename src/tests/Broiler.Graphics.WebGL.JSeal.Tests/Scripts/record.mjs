@@ -8,6 +8,7 @@
 
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { openPage } from './chromium.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const here = new URL('./', import.meta.url);
@@ -17,52 +18,8 @@ const only = process.argv[2];
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const version = browser.version();
 
-// The pictures of images.json as <img>, and others that are of no use. They are there before the cases begin.
-const images = JSON.parse(read('images.json'));
-async function loadImages(page) {
-  await page.route('http://foreign.example/colours.png', route => route.fulfill({ contentType: 'image/png', body: Buffer.from(images.colours, 'base64') }));
-  await page.route('http://foreign.example/loading.png', () => {});
-  await page.evaluate(async images => {
-    window.images = { empty: new Image() };
-    const load = (name, source) => {
-      const it = window.images[name] = new Image();
-      return new Promise(done => { it.onload = it.onerror = done; it.src = source; if (name === 'loading') done(); });
-    };
-    await Promise.all([...Object.entries(images).map(([name, data]) => load(name, `data:image/png;base64,${data}`)), load('broken', 'data:image/png;base64,AAAA'),
-      load('foreign', 'http://foreign.example/colours.png'), load('loading', 'http://foreign.example/loading.png')]);
-  }, images);
-}
-
 async function record(topic) {
-  const page = await browser.newPage();
-  await page.setContent('<!DOCTYPE html>');
-  await loadImages(page);
-  await page.addScriptTag({
-    content: `
-      var contexts = [];
-      function newContext(attributes, width, height) {
-        var canvas = document.createElement("canvas");
-        canvas.width = width === undefined ? 8 : width;
-        canvas.height = height === undefined ? 8 : height;
-        var gl = canvas.getContext("webgl", Object.assign({ antialias: false, stencil: true, preserveDrawingBuffer: true }, attributes));
-        contexts.push(gl);
-        return gl;
-      }
-      function image(name) { return window.images[name]; }
-      function imageData(width, height, bytes) { return new ImageData(new Uint8ClampedArray(bytes), width, height); }
-      function paint(width, height, bytes) {
-        var canvas = Object.assign(document.createElement("canvas"), { width: width, height: height });
-        var context = canvas.getContext("2d");
-        if (width * height > 0) context.putImageData(imageData(width, height, bytes), 0, 0);
-        return canvas;
-      }
-      function outside(gl) { var error = gl.getError(); return error === gl.NO_ERROR ? "allowed" : "error " + error; }
-      // Chromium allows only a few contexts at a time.
-      function releaseContexts() {
-        contexts.forEach(function (gl) { var it = gl.getExtension("WEBGL_lose_context"); if (it) it.loseContext(); });
-        contexts = [];
-      }`,
-  });
+  const page = await openPage(browser);
   await page.addScriptTag({ content: read('cases/helpers.js') });
   await page.addScriptTag({ content: read(`cases/${topic}.js`) });
   const answers = {};

@@ -1,3 +1,4 @@
+using Broiler.Graphics.Imaging;
 using Broiler.Graphics.Tests.Shared;
 using System;
 using System.Collections.Generic;
@@ -264,13 +265,19 @@ internal static class TextureTests
         WebGLTexture texture = gl.CreateTexture();
         gl.BindTexture(GL_TEXTURE_2D, texture);
         var source = new Rows(Width);
-        foreach (bool isFlipped in new[] { false, true })
+        var rgba = new byte[Width * Height * 4];
+        source.CopyTo(0, rgba);
+        using var picture = new BBitmap(Width, Height, rgba, takeOwnership: true);
+        foreach ((bool isFlipped, bool isPicture) in new[] { (false, false), (true, false), (false, true), (true, true) })
         {
             source.Copies = 0;
             gl.PixelStorei(0x9240, isFlipped ? 1 : 0);
-            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, Width, Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, source);
+            if (isPicture)
+                gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, GL_RGBA, GL_UNSIGNED_BYTE, picture);
+            else
+                gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, Width, Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, source);
             Check.Errors(gl);
-            Check.Equal(2, source.Copies, "parts");
+            Check.Equal(isPicture ? 0 : 2, source.Copies, "parts");
             gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
             gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
             foreach (int row in new[] { 0, 1, 104, 105, 2000, 3994, 3995, 3996, 4098, 4099 })

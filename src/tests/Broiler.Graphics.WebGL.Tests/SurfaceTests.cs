@@ -82,9 +82,10 @@ internal static class SurfaceTests
             (WebGLColorSpace.DisplayP3Linear, "110,171,207,255 207,187,114,255", "83,129,153,153 153,141,86,153"),
         })
         {
-            foreach ((float alpha, string expected) in new[] { (1, full), (0.6f, multiplied) })
+            string straight = string.Join(' ', full.Split(' ').Select(colour => colour[..^3] + "153"));
+            foreach ((float alpha, bool isMultiplied, string expected) in new[] { (1, true, full), (0.6f, true, multiplied), (0.6f, false, straight) })
             {
-                using WebGLContext gl = device.CreateContext(2, 1);
+                using WebGLContext gl = device.CreateContext(2, 1, new WebGLContextAttributes { PremultipliedAlpha = isMultiplied });
                 using (WebGLTurn.Enter())
                 {
                     FillCorner(gl);

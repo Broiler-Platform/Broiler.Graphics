@@ -567,7 +567,7 @@ public sealed partial class WebGLContext
     {
         SetUnpackAlignment(1);
         (int width, int height) = (picture.Width, picture.Height);
-        int step = Math.Clamp(LongestCopy / (width * BytesPerPixel), 1, height);
+        int step = Math.Clamp(LongestCopy / (width * Math.Max(BytesPerPixel, format.ByteLength)), 1, height);
         byte[] pixels = ArrayPool<byte>.Shared.Rent(step * width * BytesPerPixel);
         byte[] texels = ArrayPool<byte>.Shared.Rent(step * width * format.ByteLength);
         try

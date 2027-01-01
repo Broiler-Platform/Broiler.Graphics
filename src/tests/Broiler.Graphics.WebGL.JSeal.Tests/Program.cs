@@ -15,11 +15,11 @@ internal static class Program
 {
     private static int Main(string[] args)
     {
+        BImageCodecs.Use(new MediaCodecCatalog(ManagedImageCodecs.CreateCodecs()));
+
         // For Scripts/compare.mjs
         if (args is ["--play", var engine, var kind])
             return RandomPlayer.Run(engine, Enum.Parse<WebGLNativeApi>(kind));
-
-        BImageCodecs.Use(new MediaCodecCatalog(ManagedImageCodecs.CreateCodecs()));
 
         var tests = new List<(string Name, Action Body)>();
         PackageTests.Register(tests);

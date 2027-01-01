@@ -139,6 +139,24 @@ Object.assign(cases, {
       return result;
     }, []);
   },
+  "another colour space while a framebuffer of the page is bound": function (gl) {
+    var own = texture(gl, 4, 4), result = [];
+    gl.clearColor(0, 1, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    var it = framebuffer(gl, own);
+    gl.clearColor(0.2, 0.4, 0.6, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.drawingBufferColorSpace = "display-p3";
+    result.push("its own " + pixel(gl, 1, 1).join() + " " + error(gl));
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    result.push("the other " + pixel(gl, 1, 1).join() + " " + error(gl));
+
+    // Without an attachment, nobody can clear it.
+    gl.bindFramebuffer(gl.FRAMEBUFFER, it);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+    gl.drawingBufferColorSpace = "srgb";
+    return result.concat(error(gl));
+  },
   "texImage2D: the sides of a cube from images": function (gl) {
     var it = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_CUBE_MAP, it);

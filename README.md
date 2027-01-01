@@ -190,8 +190,11 @@ using (WebGLTurn.Enter())
 using BBitmap picture = gl.CopyDrawingBuffer();
 ```
 
-This is an early preview. It has all operations of WebGL 1 and 17 extensions, but images cannot become
-textures yet, only typed arrays. The [roadmap](docs/webgl/roadmap.md) says what comes next.
+If the application implements `IWebGLScriptHost`, its scripts also get contexts with `getContext`, the events
+of a canvas, and images as textures.
+
+This is an early preview. It has all operations of WebGL 1 and 17 extensions. The
+[roadmap](docs/webgl/roadmap.md) says what comes next.
 
 ## Packages
 
@@ -245,6 +248,7 @@ Vulkan device, and evdev diagnostics. See the [roadmap](docs/roadmap.md#linux-ba
 ```text
 src/                     runtime assemblies, one directory per package
 src/tests/               self-hosted test runner executables
+src/generators/          programs that write some of the source code (never packaged)
 src/demos/               Windows, Linux and WebGL demo applications (never packaged)
 eng/                     packaging scripts, test runners, and metadata
 docs/                    roadmap, packaging, and CI/CD documentation

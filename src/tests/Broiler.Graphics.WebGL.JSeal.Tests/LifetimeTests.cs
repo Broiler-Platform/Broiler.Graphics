@@ -1,7 +1,10 @@
+using Broiler.Graphics.Rendering;
 using Broiler.Graphics.Tests.Shared;
 using Broiler.Graphics.WebGL.Tests;
+using Broiler.JSeal;
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 
 namespace Broiler.Graphics.WebGL.JSeal.Tests;
 
@@ -19,6 +22,8 @@ internal static class LifetimeTests
             WebGLDevices.Add(tests, $"lifetime: {engine} keeps what a page has written on an object", device => KeepsProperties(engine, device));
             WebGLDevices.Add(tests, $"lifetime: {engine} deletes what nobody has any more", device => DeletesObjects(engine, device));
             WebGLDevices.Add(tests, $"lifetime: {engine} lets canvases go with their contexts", device => DropsCanvases(engine, device));
+            WebGLDevices.Add(tests, $"lifetime: {engine} lets a canvas go whose picture somebody still has", device => KeepsPicture(engine, device));
+            WebGLDevices.Add(tests, $"lifetime: {engine} does not wait for a graphics card for ever", device => StopsWaiting(engine, device));
         }
     }
 
@@ -53,6 +58,10 @@ internal static class LifetimeTests
             same("context", gl.canvas.getContext("webgl"), gl);
             wrong.concat(gl.getError() || []).join()
             """), "what is not the same");
+
+        // The host gets and gives the same one, too.
+        JsValue context = page.Realm.GetProperty(page.Realm.Global, "gl");
+        Check.That(page.Binding.TryGetContext(context, out WebGLContext? gl) && page.Binding.Wrap(gl) == context, "the object of the page");
     }
 
     /// <summary>
@@ -167,6 +176,61 @@ internal static class LifetimeTests
 
             Check.Equal(0, driver.Contexts, "contexts after the page has gone");
         }
+    }
+
+    /// <summary>A painter needs the context for its picture, but nothing else of the page.</summary>
+    private static void KeepsPicture(string engine, WebGLDevice real)
+    {
+        StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device);
+        using (device)
+        using (var page = new TestPage(engine, device))
+        {
+            (WeakReference canvas, ILiveSurface surface) = Paint(page);
+            for (int i = 0; i < 10 && canvas.IsAlive; i++)
+            {
+                Collect();
+                page.Run("0");
+            }
+
+            var picture = new byte[4];
+            Check.That(surface.TryCopyFrame(1, 1, picture, 4), "the picture");
+            Check.Equal((false, 1, "0 255 0 255"), (canvas.IsAlive, driver.Contexts, string.Join(' ', picture)), "the canvas, contexts and the picture");
+        }
+    }
+
+    /// <summary>As long as the page has the canvas, somebody tries to get its context back. After that, nobody does.</summary>
+    private static void StopsWaiting(string engine, WebGLDevice real)
+    {
+        StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device);
+        using (device)
+        using (var page = new TestPage(engine, device))
+        {
+            page.Run("var canvas = newCanvas(1, 1), gl = canvas.getContext('webgl'); canvas.addEventListener('webglcontextlost', function (event) { event.preventDefault(); });");
+            driver.RefusesThread = driver.RefusesContexts = true;
+            page.Run("gl.clear(gl.COLOR_BUFFER_BIT)");
+
+            // The event and the first attempt come at once. Then it waits twice as long each time, and a minute at most.
+            Check.Equal((20, 1.0 + 2 + 4 + 8 + 16 + 32 + (12 * 60)), (page.RunTasks(20), page.Waited.TotalSeconds), "tasks, and the seconds between them");
+            page.Run("canvas = gl = null");
+            for (int i = 0; i < 10; i++)
+            {
+                Collect();
+                if (page.RunTasks(1) == 0)
+                    return;
+            }
+
+            throw new InvalidOperationException("Somebody still waits for the graphics card.");
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (WeakReference Canvas, ILiveSurface Surface) Paint(TestPage page)
+    {
+        page.Run("var canvas = newCanvas(1, 1), gl = canvas.getContext('webgl'); gl.clearColor(0, 1, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);");
+        JsValue canvas = page.Realm.GetProperty(page.Realm.Global, "canvas");
+        Check.That(page.Binding.TryGetContext(page.Realm.GetProperty(page.Realm.Global, "gl"), out WebGLContext? gl), "the context");
+        page.Run("canvas = gl = null");
+        return (new WeakReference(canvas.ObjectIdentity), gl!.Surface);
     }
 
     /// <summary>Lets the garbage collector do all of its work, finalizers included.</summary>

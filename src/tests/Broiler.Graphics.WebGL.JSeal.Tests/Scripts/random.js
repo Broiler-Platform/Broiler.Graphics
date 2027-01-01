@@ -2,7 +2,8 @@
 // the binding, and looks for differences.
 //
 // play(seed, count, skipped, options) makes a context with newContext(attributes) and takes the steps 0 to
-// count - 1, except for the skipped ones. What a step does depends on the seed and on its number, and not on the
+// count - 1, except for the skipped ones. Images come from image(name), imageData(width, height, bytes) and paint(width,
+// height, bytes), as in cases/images.js. What a step does depends on the seed and on its number, and not on the
 // steps before it. So a sequence that shows a difference can be shortened by leaving out steps.
 //
 // The answer is a list with an entry for each step: [what was called, what came back and which errors, pixels].
@@ -104,6 +105,7 @@ var play = (function () {
     // Objects have fixed places, so that leaving out a step does not move the others.
     this.buffers = []; this.textures = []; this.framebuffers = []; this.renderbuffers = []; this.programs = []; this.shaders = []; this.locations = []; this.arrays = [];
     this.extensions = {};
+    this.source = null;
     // Whether both sides have to come to the same pixels.
     this.isExact = true;
   }
@@ -142,6 +144,7 @@ var play = (function () {
   Player.prototype.show = function (value, name, index) {
     if (VERTEX.indexOf(value) >= 0) return "VERTEX[" + VERTEX.indexOf(value) + "]";
     if (FRAGMENT.indexOf(value) >= 0) return "FRAGMENT[" + FRAGMENT.indexOf(value) + "]" + (value.indexOf("discard") >= 0 ? " that only discards" : "");
+    if (this.source && value === this.source.it) return this.source.text;
     if (value === null || value === undefined || typeof value === "boolean" || typeof value === "string") return JSON.stringify(value === undefined ? "undefined" : value);
     if (typeof value === "number") return Object.is(value, -0) ? "0" : Math.abs(value) < 1e9 && value !== Math.floor(value) ? String(Math.round(value * 1e4) / 1e4) : String(value);
     var kinds = ["buffers", "textures", "framebuffers", "renderbuffers", "programs", "shaders", "locations", "arrays"];
@@ -217,6 +220,19 @@ var play = (function () {
       for (i = 0; i < count; i++) list[i] = chance.below(65536);
     }
     return list;
+  };
+  // An <img>, an ImageData or a canvas. The canvas is opaque, because it multiplies its pixels with alpha and back.
+  Player.prototype.image = function () {
+    var chance = this.chance, width = chance.pick([1, 2, 2, 4, 4, 4, 8, 3, 5]), height = chance.once(3) ? chance.pick([1, 2, 4, 3]) : width, isOpaque = chance.once(2), bytes = [], name;
+    if (chance.once(3)) {
+      name = chance.once(8) ? chance.pick(["broken", "loading", "empty"]) : chance.pick(["colours", "colours", "opaque", "grey", "greyAlpha", "palette", "wide"]);
+      this.source = { it: image(name), text: "image(" + name + ")" };
+    } else {
+      var one = [chance.below(6) * 51, chance.below(6) * 51, chance.below(6) * 51], isPlain = chance.once(2);
+      for (var i = 0; i < width * height; i++) bytes.push(isPlain ? one[0] : chance.below(256), isPlain ? one[1] : chance.below(256), isPlain ? one[2] : chance.below(256), isOpaque ? 255 : chance.pick([255, 204, 102, 0]));
+      this.source = { it: (isOpaque ? paint : imageData)(width, height, bytes), text: (isOpaque ? "paint(" : "imageData(") + width + ", " + height + ", [" + bytes.slice(0, 16).join() + (bytes.length > 16 ? ",..." : "") + "])" };
+    }
+    return this.source.it;
   };
   Player.prototype.formatAndType = function () {
     var gl = this.gl, chance = this.chance;
@@ -418,6 +434,9 @@ var play = (function () {
       // Chromium does nothing for a copy without pixels, and the old image stays. It should be one without pixels then.
       if (width !== 0 && height !== 0) this.gl_("copyTexImage2D", target, level, format, x, y, width, height, chance.once(30) ? 1 : 0);
     }],
+    [14, function (chance) { var pair = this.formatAndType(); this.gl_("texImage2D", this.target(), chance.pick([0, 0, 0, 1, 2, -1]), chance.once(30) ? this.name(COLOUR_FORMATS) : pair[0], pair[0], pair[1], this.image()); }],
+    [10, function (chance) { var pair = this.formatAndType(); this.gl_("texSubImage2D", this.target(), chance.pick([0, 0, 0, 1, -1]), this.small(), this.small(), pair[0], pair[1], this.image()); }],
+    [3, function (chance) { var name = chance.pick(["unpackColorSpace", "unpackColorSpace", "drawingBufferColorSpace"]), value = chance.pick(["srgb", "srgb", "display-p3", "srgb-linear"]); this.calls.push("gl." + name + " = " + value); this.gl[name] = value; this.answers.push(this.gl[name]); this.hasDrawn = name[0] === "d"; }],
     [10, function (chance) { this.gl_("copyTexSubImage2D", this.target(), chance.pick([0, 0, 0, 1, -1]), this.small(), this.small(), this.small(), this.small(), this.side(), this.side()); }],
     [6, function (chance) { var side = chance.pick([4, 4, 8, 5, 2]), format = chance.pick([0x83F0, 0x83F1, 0x83F2, 0x83F3]), size = Math.ceil(side / 4) * Math.ceil(side / 4) * (format < 0x83F2 ? 8 : 16), list = new Uint8Array(chance.once(9) ? 5 : size), i; for (i = 0; i < list.length; i++) list[i] = i % 8 < 4 ? chance.below(256) : 0; this.gl_("compressedTexImage2D", this.target(), chance.pick([0, 0, 0, 1]), format, side, side, 0, list); }],
     [4, function (chance) { var format = chance.pick([0x83F0, 0x83F1, 0x83F2, 0x83F3]); this.gl_("compressedTexSubImage2D", this.target(), 0, chance.pick([0, 0, 4, 1]), chance.pick([0, 4]), 4, 4, format, new Uint8Array(chance.once(9) ? 5 : format < 0x83F2 ? 8 : 16)); }],

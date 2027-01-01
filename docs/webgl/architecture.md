@@ -1,8 +1,9 @@
 # WebGL layer: architecture
 
 **Status: proposal, with WebGL 1 in the code.** The shader front end and the core are complete for
-WebGL 1, and scripts reach all of it except for images. D-1, D-3 and D-4 are decided. The other
-decisions below are recommendations until the owner takes them. The [roadmap](roadmap.md) plans the
+WebGL 1, and scripts on both engines find the whole interface, with images, canvases and events. Their
+buffers still take a slow way (U-3). D-1, D-3 and D-4 are decided. The other decisions below are
+recommendations until the owner takes them. The [roadmap](roadmap.md) plans the
 work. Statements about other repositories were read on 2026-12-30 at the revisions in
 [Sources](#sources), and the numbers in [Measurements](#measurements) were taken that day, unless they
 say otherwise.
@@ -246,6 +247,11 @@ What the context still uses, such as a bound texture, it holds strongly.
 The garbage collector does not know that a small object stands for a large texture. If a page runs out
 of memory, the core therefore lets it collect garbage before it says no.
 
+A whole context ends the same way, when nobody has the canvas or the context any more. What is bound in
+it belongs to the page, and often leads back to the context: many libraries write `buffer.gl = gl`. So
+the device and the budget know every context, but hold none. Otherwise, a canvas that a page drops
+would stay until the page goes, and a page that nobody disposes of would stay for good.
+
 ### D-10. A frame reaches the page as a live surface, not as document content
 
 Today's route costs 483 ms for one 1280x720 frame in PNG encoding and decoding alone, before the
@@ -381,17 +387,18 @@ public sealed class WebGLContext : IDisposable
     public void BindBuffer(uint target, WebGLBuffer? buffer);
     public void BufferData(uint target, ReadOnlySpan<byte> data, uint usage);
     public void BufferData(uint target, IWebGLClientMemory? data, uint usage);
+    public void TexImage2D(uint target, int level, uint internalFormat, uint format, uint type, BBitmap? picture);
     public void DrawArrays(uint mode, int first, int count);
     // … one method per WebGL operation. An invalid call records a GL error and changes nothing else.
 
     // For the host:
     public ILiveSurface Surface { get; }           // the picture, for whoever paints the page
     public void Resize(int width, int height);     // when the canvas changes
-    public BBitmap CopyDrawingBuffer();            // top row first, straight alpha
+    public BBitmap CopyDrawingBuffer();            // top row first, straight alpha, sRGB
 
     public event Action? Lost;                     // webglcontextlost
     public void AllowRestoring();                  // the page has prevented the default
-    public event Action? RestoringRequested;       // the page has called restoreContext
+    public event Action? RestoringRequested;       // the page has asked for it, or there is room
     public bool TryRestore(out string diagnostic); // then webglcontextrestored
 }
 
@@ -418,10 +425,17 @@ can be restored without looking at what the old one had. Extensions are flags. W
 looks at the flag, and until the page has asked for the extension, its constants are like any other
 wrong number.
 
-A budget counts what the page has asked for: buffers, textures, renderbuffers and the drawing buffer.
-A driver needs more than that for itself, and the budget does not know how much. Going over gives the
-page `OUT_OF_MEMORY`, before the driver hears of it. With one context too many, the one that was not
-used for the longest time is lost, as in browsers.
+A budget counts what the page has asked for: buffers, textures, renderbuffers and the drawing
+buffer. A driver needs more than that for itself, and the budget does not know how much. Going over
+gives the page `OUT_OF_MEMORY`, before the driver hears of it. With one context too many, the one
+that was not used for the longest time is lost, as in browsers. If its page wants it back, it waits
+until another one goes. If it came back at once, two canvases would take the place from each other
+forever.
+
+**Pictures as textures** are converted to the format that the page wants. A page can also choose the
+colour space, both for that and for its drawing buffer: sRGB or Display P3, each also linear.
+Everything that Broiler paints is sRGB, so the picture of a context is converted on its way to the
+screen.
 
 A context has *lives*. Losing it destroys everything in the driver at once. Restoring starts a new
 life with a new drawing buffer, and objects of an earlier life are refused, because their numbers mean
@@ -479,38 +493,73 @@ what can never happen, and what the rest names is active.
 ```csharp
 namespace Broiler.Graphics.WebGL.JSeal;
 
-public sealed class WebGLBinding                   // one for each realm
+public sealed class WebGLBinding : IDisposable     // one for each realm
 {
-    public static WebGLBinding Install(IJsRealm realm);        // before the first script of the page
-    public JsValue Wrap(WebGLContext context);                 // what getContext("webgl") answers
+    // Before the first script of the page. Without a host, scripts get contexts only through Wrap.
+    public static WebGLBinding Install(IJsRealm realm, IWebGLScriptHost? host = null);
+
+    // canvas.getContext("webgl", options): the same object every time, or null
+    public JsValue GetContext(JsValue canvas, string type, JsValue options);
+
+    public JsValue Wrap(WebGLContext context);     // for a context that the host has created itself
     public bool TryGetContext(JsValue value, out WebGLContext? context);
+    public void Dispose();                         // when the page goes, before or after its realm
 }
 ```
 
 It defines the interface objects and constants, checks the receiver, and converts the arguments by the
 rules of Web IDL. All rules of WebGL itself are in the core.
 
+**The interfaces come from Khronos.** `src/generators/Broiler.Graphics.WebGL.JSeal.Generator` reads the
+pinned definition of WebGL and its extensions, and writes names, constants, lengths, overloads and the
+conversion of every argument. Each body is one call of the core, so the code does not compile if the
+core lacks something. A test compares what scripts find with the definition and with Chromium.
+
+**They cost nothing until somebody asks.** In place of each interface object, there is a getter on the
+global object. The first look makes the interface and puts an ordinary property there. Until then,
+`Object.getOwnPropertyDescriptor` shows the getter, and that is the only trace.
+
+**The page cannot get in between.** It can replace `Float32Array`, `Object.defineProperty` or any other
+function. What the binding needs of the engine it takes while it installs. It runs no script of its
+own for that, because Broiler.JS would compile each one anew for every realm.
+
+**It reads lists as Web IDL says**, with the iterator that the page has given them. Chromium reads
+arrays by their indices, whatever the iterator.
+
 ### JavaScript host seam
 
-This part does not exist yet. The binding will need a few things only a document knows:
+The binding needs a few things that only a document knows:
 
 ```csharp
 namespace Broiler.Graphics.WebGL.JSeal;
 
 public interface IWebGLScriptHost
 {
-    // Pixels of an image, canvas, video, ImageData or ImageBitmap, and whether they are origin-clean.
-    bool TryGetImageSource(IJsRealm realm, JsValue value, out WebGLImageSource source);
+    // The context for a canvas, or the reason for a log why there is none. The page does not get to see it.
+    bool TryCreateContext(JsValue canvas, WebGLContextAttributes attributes,
+        out WebGLContext? context, out string diagnostic);
 
-    // Fires webglcontextlost or webglcontextrestored at the canvas. True if the page prevented the default.
+    // The pixels of an image, a canvas or an ImageData, and whether they are origin-clean.
+    bool TryGetImage(JsValue value, out WebGLImage? image);
+
+    // Fires a WebGLContextEvent at the canvas. True if the page prevented the default.
     bool DispatchContextEvent(JsValue canvas, string type, string statusMessage);
 
-    void QueueTask(Action task);
+    // A task of its own on the thread of the page. Any thread may call this.
+    void QueueTask(Action task, TimeSpan delay);
 }
 ```
 
-HtmlBridge implements it for pages. A host without a DOM can implement it in a few lines and give its
-scripts WebGL without a browser.
+HtmlBridge will implement it for pages (M6). A host without a DOM can implement it in a few lines and
+give its scripts WebGL without a browser. `TestPage.cs`, which the tests use, is such a host.
+
+The object of a canvas has to live as long as the canvas is in the document. The binding knows the
+canvas by this object, and with a new one the canvas would get a second context.
+
+**When a context is lost**, the page gets `webglcontextlost`. If it prevents the default, the context
+comes back: after `restoreContext` if the page gave it up itself, and otherwise as soon as there is
+room for it. If the driver cannot give one yet, as after a reset of the graphics card, the binding
+tries again after one second, then two, and so on up to a minute.
 
 ### Buffer views in JSeal
 
@@ -661,7 +710,7 @@ a test that shows it.
 | Using up all memory | A budget for each page and a limit for each context | Unit tests that go over, for every kind of object |
 | Shaders that stall the driver or end the process | Only checked and rewritten source reaches it, without the numbers that Mesa cannot take; limits on size, nesting, count and work ([D-4](#d-4-shaders-pass-a-front-end)) | Shader corpus, new random shaders every night |
 | Objects of another context | The object table knows each object's context | Unit tests per object type |
-| Pixels of another origin | The host says whether an image is origin-clean; otherwise `SecurityError` | Browser tests with a second origin |
+| Pixels of another origin | The host says whether an image is origin-clean; otherwise `SecurityError` | Cases with such an image; browser tests with a second origin (M6) |
 | Draws that never end | Reset notification, which exists; a watch on GPU time, which does not (M11-2) | Hang tests on a software driver |
 | A planted `opengl32.dll` or `libEGL.dll` | Windows' library comes from the system folder only, any other from an absolute folder that the application names | A test that puts decoys on the search path |
 | Recognising users by their GPU | Renderer strings are masked unless the host allows them | Unit test of the default |
@@ -724,23 +773,27 @@ host to grant at most 2^40 fuel. At one unit per byte that is 37 minutes of 1920
 | ES renders into a texture of the desktop GL context through `EGLImage` | exact |
 | PNG encode, base64 and decode of one frame, 640x360 and 1280x720 | 131 and 483 ms |
 
-**The layer as it is now**, measured on 2026-12-31 on the same kind of machine, with warm code. The
-short times differ from run to run, because .NET compiles the code anew:
+**The layer as it is now**, measured on 2027-01-01 on a slower machine of the same kind, with warm
+code. The short times differ from run to run, because .NET compiles the code anew:
 
 | | broiler-js, in a turn of the host | broiler-js, without one | broiler-vm |
 | --- | --- | --- | --- |
-| `gl.clear(0)` | 160 to 450 ns | 0.9 to 1.4 µs | 1.5 to 2.0 µs |
-| `gl.drawArrays(4, 0, 0)` | 170 to 320 ns | 0.9 to 1.2 µs | 1.5 to 2.0 µs |
-| `gl.uniform4f(null, 1, 0, 0, 1)` | 210 to 350 ns | 0.9 to 1.6 µs | 1.8 to 2.5 µs |
-| `gl.uniformMatrix4fv` with a `Float32Array` | 21 µs | 22 µs | 30 µs |
-| `gl.texSubImage2D` with 256x256 texels | 0.15 ms | | 6.6 ms |
-| Installing the binding in a realm | 100 ms | | 110 ms |
+| `gl.drawArrays(4, 0, 0)` | 0.3 to 0.5 µs | 1.2 to 1.5 µs | 1.3 to 1.8 µs |
+| `gl.uniform4f(null, 1, 0, 0, 1)` | 0.5 to 0.6 µs | 1.3 to 1.7 µs | 1.6 to 2.3 µs |
+| `gl.uniformMatrix4fv` with a `Float32Array` | 2 µs | 4 µs | 7 to 15 µs |
+| … with an array of 16 numbers | 4 µs | 3 µs | 7 to 12 µs |
+| `gl.texSubImage2D` with 256x256 texels | 0.05 to 0.1 ms | | 5 to 6 ms |
+| … with an image of that size | 0.2 to 0.35 ms | | 0.2 to 0.3 ms |
+| Installing the binding in a realm | 0.15 ms | | 0.5 to 1 ms |
+| The first look at `WebGLRenderingContext` | 3 ms | | 1 ms |
 
-The first three calls take 10 to 30 ns from C#, the driver included. Everything that takes a buffer
-goes through the interim buffer reader, and that is slow until U-3 replaces it. On the VM, fewer than
-50 uploads of 1 MiB end the realm (U-4). On Broiler.JS, 40 of the 100 ms to install go into compiling
-the script of the interim reader. On the VM, most of the time goes into defining 594 constants, one
-after the other (M5-8).
+The binding before M5 took 120 to 140 ms to install on this machine, and 50 µs for every operation
+with a buffer or a view. Most of that went into scripts of its own, which are gone.
+
+The first two calls take 10 to 30 ns from C#, the driver included. Everything that takes a buffer
+still goes through the interim buffer reader. It copies the whole buffer, so 64 bytes out of a large
+one remain slow until U-3 replaces it. On the VM, fewer than 50 uploads of 1 MiB end the realm
+(U-4).
 
 **WebAssembly:** a module that imports `env.glClear` is refused with `InvalidArtifact` and
 `UnknownFeature`. So are modules with an imported memory, bulk memory or sign extension. Modules
