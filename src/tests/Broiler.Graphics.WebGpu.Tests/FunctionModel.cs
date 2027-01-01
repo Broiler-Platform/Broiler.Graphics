@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using Broiler.Graphics.WebGpu.Wgsl.Functions;
 
@@ -17,6 +18,13 @@ internal sealed record FunctionVersion(Signature Signature, string Template, str
 /// </summary>
 internal static class FunctionModel
 {
+    /// <summary>Everything that has versions in the specification: all built-in functions, and the types that make a value of others.</summary>
+    public static readonly (string Name, Signature[] Signatures)[] All =
+    [
+        .. typeof(BuiltInFunctions).GetMethods(BindingFlags.NonPublic | BindingFlags.Static).Where(method => method.ReturnType == typeof(Signature[]))
+            .Select(method => (Signature[])method.Invoke(null, null)!).Select(signatures => (Regex.Match(signatures[0].Text, @"^\w+").Value, signatures)),
+    ];
+
     private static readonly string[] Numbers = ["AbstractInt", "AbstractFloat", "i32", "u32", "f32", "f16"];
 
     // What the specification says in other words than with a list of types. Where there is no end to what it can be, these are samples.

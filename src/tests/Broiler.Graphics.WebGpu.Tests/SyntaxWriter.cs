@@ -34,8 +34,9 @@ internal static class SyntaxWriter
         MemberExpression member => $"{Write(member.Container)}.{member.Member.Text}",
 
         Statement statement => WriteAttributes(statement.Attributes) + WriteStatement(statement),
-        SwitchClause { Selectors: [null] } clause => $"default {Write(clause.Body)}",
-        SwitchClause clause => $"case {string.Join(", ", clause.Selectors.Select(selector => selector is null ? "default" : Write(selector)))} {Write(clause.Body)}",
+        SwitchClause { Selectors: [{ Value: null }] } clause => $"default {Write(clause.Body)}",
+        SwitchClause clause => $"case {WriteList(clause.Selectors)} {Write(clause.Body)}",
+        SwitchSelector selector => selector.Value is null ? "default" : Write(selector.Value),
         ContinuingClause clause => $"continuing {WriteAttributes(clause.Body.Attributes)}{WriteBlock(clause.Body.Statements,
             clause.BreakCondition is null ? "" : $"break if {Write(clause.BreakCondition)}; ")}",
 

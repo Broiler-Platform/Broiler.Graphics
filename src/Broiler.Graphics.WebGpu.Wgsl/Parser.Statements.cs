@@ -157,15 +157,15 @@ internal sealed partial class Parser
     private SwitchClause ReadSwitchClause()
     {
         int start = Current.Start;
-        var selectors = new List<Expression?>();
-        if (TryTake(TokenKind.Default))
+        var selectors = new List<SwitchSelector>();
+        if (Kind == TokenKind.Default)
         {
-            selectors.Add(null);
+            selectors.Add(ReadSelector());
         }
         else if (TryTake(TokenKind.Case))
         {
             do
-                selectors.Add(TryTake(TokenKind.Default) ? null : ReadExpression());
+                selectors.Add(ReadSelector());
             while (TryTake(TokenKind.Comma) && Kind is not (TokenKind.Colon or TokenKind.BraceLeft or TokenKind.Attr));
         }
         else
@@ -175,6 +175,13 @@ internal sealed partial class Parser
 
         TryTake(TokenKind.Colon);
         return new SwitchClause([.. selectors], ReadBlock(), start, _end);
+    }
+
+    private SwitchSelector ReadSelector()
+    {
+        int start = Current.Start;
+        Expression? value = TryTake(TokenKind.Default) ? null : ReadExpression();
+        return new SwitchSelector(value, start, _end);
     }
 
     private LoopStatement ReadLoop(int start, SyntaxAttribute[] attributes)

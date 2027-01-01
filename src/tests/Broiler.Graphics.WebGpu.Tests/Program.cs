@@ -32,6 +32,8 @@ internal static class Program
         WgslFunctionTests.Register(tests);
         WgslTypeTests.Register(tests);
         WgslValueTests.Register(tests);
+        WgslFlowTests.Register(tests);
+        WgslPointerTests.Register(tests);
 
         int failures = 0;
         string current = "";

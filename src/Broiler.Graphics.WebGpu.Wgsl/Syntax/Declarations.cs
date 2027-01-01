@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Broiler.Graphics.WebGpu.Wgsl.Types;
 
@@ -61,6 +62,12 @@ internal sealed class FunctionDeclaration(
     public NameExpression? ReturnType { get; } = returnType;
 
     public BlockStatement Body { get; } = body;
+
+    /// <summary>Whether a pipeline can begin with it.</summary>
+    public bool IsEntryPoint { get; } = Array.Exists(attributes, attribute => attribute.Kind is AttributeKind.Vertex or AttributeKind.Fragment or AttributeKind.Compute);
+
+    /// <summary>Whether a call that does nothing with its result is a mistake.</summary>
+    public bool IsMustUse { get; } = Array.Exists(attributes, attribute => attribute.Kind == AttributeKind.MustUse);
 }
 
 internal sealed class Parameter(SyntaxAttribute[] attributes, Name name, NameExpression type, int start, int end) : Declaration(name, start, end)

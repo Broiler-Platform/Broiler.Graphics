@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Broiler.Graphics.WebGpu.Wgsl.Constants;
@@ -60,6 +61,12 @@ internal sealed partial class TypeChecker
     private void Visit(FunctionDeclaration function)
     {
         Visit(function.Attributes);
+        if (function.IsMustUse && function.ReturnType is null)
+        {
+            SyntaxAttribute place = Array.Find(function.Attributes, attribute => attribute.Kind == AttributeKind.MustUse)!;
+            _problems.Add(place, $"{ProblemList.Quote(function.Name.Text)} returns nothing that could be used.");
+        }
+
         foreach (Parameter parameter in function.Parameters)
         {
             Visit(parameter.Attributes);
@@ -252,6 +259,7 @@ internal sealed partial class TypeChecker
                 break;
             case CallStatement { Call: var call }:
                 call.Type = VisitCall(call, needsResult: false);
+                CheckDropped(call);
                 break;
             case ReturnStatement result:
                 Visit(result, function);
@@ -270,12 +278,24 @@ internal sealed partial class TypeChecker
             _problems.Add(assertion.Condition, "This assertion is false.");
     }
 
+    /// <summary>Checks that the numbers of a <c>switch</c> have the same type, and that each one leads to exactly one of its parts.</summary>
     private void CheckSelectors(SwitchStatement choice)
     {
-        Expression[] selectors = [.. choice.Clauses.SelectMany(clause => clause.Selectors).OfType<Expression>()];
-        CheckIntegers([choice.Selector, .. selectors]);
-        foreach (Expression selector in selectors)
-            CheckPhase(selector, Phase.Module);
+        ILookup<bool, SwitchSelector> selectors = choice.Clauses.SelectMany(clause => clause.Selectors).ToLookup(selector => selector.Value is null);
+        Expression[] values = [.. selectors[false].Select(selector => selector.Value!)];
+        CheckIntegers([choice.Selector, .. values]);
+        var known = new HashSet<long>();
+        foreach (Expression value in values)
+        {
+            CheckPhase(value, Phase.Module);
+            if (value.TargetType == choice.Selector.TargetType && value.Value is ScalarConstant number && !known.Add(number.Integer))
+                _problems.Add(value, $"There is another 'case' for {number} already.");
+        }
+
+        if (!selectors[true].Any())
+            _problems.Add(choice, "A 'switch' needs a 'default'.");
+        foreach (SwitchSelector other in selectors[true].Skip(1))
+            _problems.Add(other, "There is another 'default' already.");
     }
 
     private void Visit(ReturnStatement result, FunctionDeclaration function)

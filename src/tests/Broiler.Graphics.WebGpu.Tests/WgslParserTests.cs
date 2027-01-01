@@ -283,6 +283,7 @@ internal static class WgslParserTests
                 Expression => ("const_assert ", ";"),
                 Statement or VariableDeclaration { Attributes: [], Kind: not VariableKind.Override } => ("fn f() { ", "; }"),
                 SwitchClause => ("fn f() { switch a { ", " } }"),
+                SwitchSelector => ("fn f() { switch a { case ", " { } } }"),
                 ContinuingClause => ("fn f() { loop { ", " } }"),
                 Parameter => ("fn f(", ") { }"),
                 StructMember => ("struct a { ", " }"),

@@ -60,10 +60,8 @@ internal static class WgslFunctionTests
     /// <summary>Every function, and for each of its versions all combinations of types.</summary>
     private static IEnumerable<(string Name, FunctionVersion[] Versions)> FindFunctions()
     {
-        foreach (var method in typeof(BuiltInFunctions).GetMethods(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).Where(method => method.ReturnType == typeof(Signature[])))
+        foreach ((string name, Signature[] signatures) in FunctionModel.All)
         {
-            var signatures = (Signature[])method.Invoke(null, null)!;
-            string name = Regex.Match(signatures[0].Text, @"^\w+").Value;
             FunctionVersion[] versions = [.. signatures.SelectMany(FunctionModel.Expand)];
             // Every type has a zero value, such as vec2<f32>(). The specification says that once for all of them.
             if (Predeclared.Find(name) != PredeclaredKind.Function)

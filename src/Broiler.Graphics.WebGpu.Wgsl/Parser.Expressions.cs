@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Broiler.Graphics.WebGpu.Wgsl.Syntax;
 
 namespace Broiler.Graphics.WebGpu.Wgsl;

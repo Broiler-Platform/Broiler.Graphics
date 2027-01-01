@@ -257,9 +257,7 @@ internal static class WgslValueTests
 
         // No function is missing here.
         string[] used = [.. Functions.Select(line => Regex.Match(line, @"^\w+").Value)];
-        string[] known = [.. typeof(BuiltInFunctions).GetMethods(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).Where(method => method.ReturnType == typeof(Signature[]))
-            .Select(method => ((Signature[])method.Invoke(null, null)!)[0]).Where(signature => (signature.Attributes & FunctionAttributes.Const) != 0).Select(signature => Regex.Match(signature.Text, @"^\w+").Value)
-            .Where(name => Predeclared.Find(name) == PredeclaredKind.Function)];
+        string[] known = [.. FunctionModel.All.Where(function => (function.Signatures[0].Attributes & FunctionAttributes.Const) != 0).Select(function => function.Name).Where(name => Predeclared.Find(name) == PredeclaredKind.Function)];
         Check.Equal("", string.Join(" ", known.Except(used)), "The functions without a result in this test");
         Check.Equal(known.Length, used.Distinct().Count(), "How many functions there are");
 

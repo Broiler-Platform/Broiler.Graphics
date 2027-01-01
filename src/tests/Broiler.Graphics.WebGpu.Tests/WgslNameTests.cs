@@ -30,6 +30,7 @@ internal static class WgslNameTests
         tests.Add(("every name in a module is looked up, wherever it is", EveryNameIsLookedUp));
         tests.Add(("nothing can be declared twice in one scope, and the message tells where the first one is", RepeatedNamesAreProblems));
         tests.Add(("no name that is declared begins with two underscores", UnderscoresAreProblems));
+        tests.Add(("no continue leads past a declaration that the end of its loop needs", JumpsLeaveNothingOut));
         tests.Add(("nothing can depend on itself, over whatever it goes", CyclesAreProblems));
         tests.Add(("a declaration comes behind all that it needs", DeclarationsAreSorted));
         tests.Add(("in any module, the rules of the specification find the same", RulesFindTheSame));
@@ -284,6 +285,42 @@ internal static class WgslNameTests
         Resolve("const _a = 1; const a__ = 1; const a__b = 1; const _0 = 1; const _a__ = 1;", out _);
     }
 
+    private static void JumpsLeaveNothingOut()
+    {
+        static string Describe(string name) => $"This leads past the declaration of '{name}', and the part behind 'continuing' needs that.";
+        string[] samples =
+        [
+            "«continue»; let x = 1; continuing { _ = x; }", "«continue»; var x = 1; continuing { x = 2; }", "«continue»; var x = 1; continuing { let y = &x; }", "«continue»; let x = true; continuing { break if x; }", "«continue»; const x = 1; continuing { const_assert x == 1; }",
+            "«continue»; const x = 1; continuing { var y : array<i32, x>; }", "«continue»; const x = 1; continuing { _ = array<i32, x>(); }", "«continue»; let x = 1; continuing { g(x); }",
+            // A continue can be in other statements, but not in a loop of its own.
+            "if true { «continue»; } let x = 1; continuing { _ = x; }", "if true { } else { { «continue»; } } let x = 1; continuing { _ = x; }", "switch 1 { default { «continue»; } } let x = 1; continuing { _ = x; }",
+            // A name can be used anywhere in this part, also in another loop.
+            "«continue»; let x = 1; continuing { if true { } else { _ = x; } }", "«continue»; let x = true; continuing { loop { break; continuing { break if x; } } }", "«continue»; let x = 1; continuing { for (var i = x; ; ) { } }", "«continue»; let x = true; continuing { while x { } }",
+            // One problem is enough. The first continue leads past the most.
+            "if true { «continue»; } let x = 1; continue; continuing { _ = x; _ = x; }", "«continue»; let y = 1; continue; let x = 2; continuing { _ = x + y; }", "let y = 1; _ = y; «continue»; let x = 2; continuing { _ = y; _ = x; }",
+            // This one is never reached, and that does not matter.
+            "break; «continue»; let x = 1; continuing { _ = x; }",
+        ];
+        foreach (string marked in samples)
+            CheckProblems($"fn g(i : i32) {{ }} fn f() {{ loop {{ {marked} }} }}", Describe("x"));
+
+        string[] others =
+        [
+            "continue; let x = 1; continuing { }", "let x = 1; continue; continuing { _ = x; }", "let x = 1; if true { continue; } let y = x; continuing { _ = x; }", "let x = 1; continuing { _ = x; }", "continue; let x = 1;",
+            // This leads to the next round of another loop.
+            "loop { continue; } let x = 1; continuing { _ = x; }", "while true { continue; } let x = 1; continuing { _ = x; }", "for (; ; ) { if true { continue; } } let x = 1; continuing { _ = x; }", "loop { break; continuing { continue; } } let x = 1; continuing { _ = x; }",
+            // And here, the name stands for something else.
+            "continue; let x = 1; continuing { let x = 2; _ = x; }", "continue; { let p = 1; } continuing { _ = p; }", "continue; let x = 1; continuing { for (var x = 1; x < 2; x++) { _ = x; } }",
+        ];
+        foreach (string body in others)
+            CheckProblems($"fn f(p : i32) {{ loop {{ {body} }} }}");
+
+        // Every loop is looked at for itself.
+        CheckProblems("fn f() { loop { «continue»; let x = 1; loop { «continue»; let y = x; continuing { _ = y + x; } } continuing { loop { «continue»; let z = x; continuing { _ = x + z; } } } } loop { «continue»; let x = 1; continuing { _ = x; } } }",
+            Describe("x"), Describe("y"), Describe("z"), Describe("x"));
+        CheckProblems("fn f() { loop { let x = 1; loop { continue; let y = 1; continuing { _ = x; } } continuing { _ = x; } } }");
+    }
+
     private static void CyclesAreProblems()
     {
         // From each kind of declaration to each other kind, and to itself.
@@ -376,7 +413,7 @@ internal static class WgslNameTests
     private static void RulesFindTheSame()
     {
         var random = new Random(1);
-        int found = 0, repeated = 0, unknown = 0, cycles = 0, sorted = 0;
+        int found = 0, repeated = 0, unknown = 0, cycles = 0, sorted = 0, skipped = 0;
         for (int i = 0; i < 3000; i++)
         {
             string source = string.Join("\n", Enumerable.Range(0, random.Next(1, 6)).Select(_ => WriteDeclaration()));
@@ -416,6 +453,19 @@ internal static class WgslNameTests
                 }
             }
 
+            // The first continue that leads to the end of a loop cannot lead past what this needs.
+            Statement[] loops = [.. WgslParserTests.FindParts(module.Declarations).OfType<Statement>().Where(statement => statement is LoopStatement or ForStatement)];
+            foreach (LoopStatement loop in loops.OfType<LoopStatement>())
+            {
+                int first = WgslParserTests.FindParts(loop.Body).OfType<ContinueStatement>().Where(jump => loops.Where(other => other.Start < jump.Start && jump.End < other.End).MaxBy(other => other.Start) == loop)
+                    .Select(jump => jump.Start).Append(int.MaxValue).Min();
+                if (WgslParserTests.FindParts(loop.Continuing!).OfType<NameExpression>().Any(name => name.Declaration?.Start > first && loop.Body.Statements.OfType<DeclarationStatement>().Any(statement => statement.Declaration == name.Declaration)))
+                {
+                    expected.Add($"{first}: This leads");
+                    skipped++;
+                }
+            }
+
             string[] others = [.. problems.Where(problem => !problem.Message.Contains("depend on itself")).Select(problem => $"{problem.Start}: {problem.Message[..problem.Message.IndexOf(" ", 10, StringComparison.Ordinal)]}")];
             Check.Equal(string.Join("\n", expected.Order()), string.Join("\n", others.Order()), $"What is wrong with \"{source}\"");
 
@@ -441,7 +491,7 @@ internal static class WgslNameTests
             }
         }
 
-        Check.True(found > 10_000 && repeated > 1000 && unknown > 500 && cycles > 500 && sorted > 500, $"There was enough of everything: {found} names, {repeated} repeated, {unknown} unknown, {cycles} cycles, {sorted} orders.");
+        Check.True(found > 10_000 && repeated > 1000 && unknown > 500 && cycles > 500 && sorted > 500 && skipped > 20, $"There was enough of everything: {found} names, {repeated} repeated, {unknown} unknown, {cycles} cycles, {sorted} orders, {skipped} skipped.");
 
         string Name() => random.Next(8) == 0 ? "i32" : ((char)('a' + random.Next(5))).ToString();
 
@@ -455,15 +505,16 @@ internal static class WgslNameTests
 
         string WriteStatements(int depth) => string.Concat(Enumerable.Range(0, random.Next(4)).Select(_ => WriteStatement(depth) + " "));
 
-        string WriteStatement(int depth) => random.Next(depth > 0 ? 9 : 4) switch
+        string WriteStatement(int depth) => random.Next(depth > 0 ? 11 : 5) switch
         {
             0 or 1 => $"let {Name()} = {Name()};",
             2 => $"var {Name()} : {Name()};",
             3 => $"_ = {Name()} + {Name()};",
-            4 => $"{{ {WriteStatements(depth - 1)}}}",
-            5 => $"if {Name()} {{ {WriteStatements(depth - 1)}}} else {{ {WriteStatements(depth - 1)}}}",
-            6 => $"loop {{ {WriteStatements(depth - 1)}continuing {{ {WriteStatements(depth - 1)}break if {Name()}; }} }}",
-            7 => $"for (var {Name()} = {Name()}; {Name()}; {Name()}++) {{ {WriteStatements(depth - 1)}}}",
+            4 => "continue;",
+            5 => $"{{ {WriteStatements(depth - 1)}}}",
+            6 => $"if {Name()} {{ {WriteStatements(depth - 1)}}} else {{ {WriteStatements(depth - 1)}}}",
+            7 or 8 => $"loop {{ {WriteStatements(depth - 1)}continuing {{ {WriteStatements(depth - 1)}break if {Name()}; }} }}",
+            9 => $"for (var {Name()} = {Name()}; {Name()}; {Name()}++) {{ {WriteStatements(depth - 1)}}}",
             _ => $"switch {Name()} {{ case {Name()} {{ {WriteStatements(depth - 1)}}} default {{ {WriteStatements(depth - 1)}}} }}",
         };
     }
@@ -483,6 +534,9 @@ internal static class WgslNameTests
             ($"fn f() {{ {Write(count, _ => "a();")} }}", 1), ($"const a = 1; const b = c({Write(count, _ => "a, ")}); fn c() {{ }}", 0),
             // To tell where the first one is takes the whole way from the beginning.
             (new string('\n', 1 << 18) + Write(count, _ => "const a = 1;"), ProblemList.Most), (new string('\n', 1 << 18) + Write(count, i => $"const a{i} = a{i ^ 1};"), ProblemList.Most),
+            // Every jump leads past all of these.
+            ($"fn f() {{ loop {{ {Write(count, _ => "if true { continue; }")} {Write(count, i => $"let a{i} = 1;")} continuing {{ {Write(count, i => $"_ = a{i};")} }} }} }}", 1),
+            ($"fn f() {{ loop {{ {Write(count, i => $"let a{i} = 1; if true {{ continue; }}")} continuing {{ {Write(count, i => $"_ = a{i};")} }} }} }}", 1),
             // Every function needs all others.
             (Write(300, i => $"fn f{i}() {{ {Write(300, j => $"f{j}(); ")} }}"), ProblemList.Most), (Write(300, i => $"fn f{i}() {{ {Write(i, j => $"f{j}(); ")} }}"), 0),
         ];

@@ -14,12 +14,13 @@ and samplers ([WG-C07](roadmap.webgpu.slices.md#wg-c07)), layouts and bind group
 ([WG-C10](roadmap.webgpu.slices.md#wg-c10)), the queue ([WG-C12](roadmap.webgpu.slices.md#wg-c12)), the
 adapter without a GPU ([WG-C13](roadmap.webgpu.slices.md#wg-c13)), and the way by which results reach the
 host ([WG-C14](roadmap.webgpu.slices.md#wg-c14)). Of the shader compiler, which is
-[M2](#m2-wgsl-understood), there are the first five steps: from the source of a module to its tokens
+[M2](#m2-wgsl-understood), there are the first six steps: from the source of a module to its tokens
 ([WG-S01](roadmap.webgpu.slices.md#wg-s01)), on to its syntax tree
 ([WG-S02](roadmap.webgpu.slices.md#wg-s02)), to what the names in it stand for
 ([WG-S03](roadmap.webgpu.slices.md#wg-s03)), to the types of all values
-([WG-S04](roadmap.webgpu.slices.md#wg-s04)), and to the values of constants
-([WG-S05](roadmap.webgpu.slices.md#wg-s05)). Two [decisions](#decisions-to-take) have been taken, on where
+([WG-S04](roadmap.webgpu.slices.md#wg-s04)), to the values of constants
+([WG-S05](roadmap.webgpu.slices.md#wg-s05)), and to the rules for statements and functions
+([WG-S06](roadmap.webgpu.slices.md#wg-s06)). Two [decisions](#decisions-to-take) have been taken, on where
 the code lives and on the revision of the specification. The others are open, and no person has reviewed the
 plan. It was drafted with AI assistance, after reading the repositories it names and measuring what it
 relies on ([Appendix A](#appendix-a-measurements)).
@@ -668,8 +669,9 @@ The first four help Broiler even if WebGPU is never finished.
 21. **[WG-S03](roadmap.webgpu.slices.md#wg-s03)**: names and declarations in WGSL. Done.
 22. **[WG-S04](roadmap.webgpu.slices.md#wg-s04)**: types, conversions and overloads in WGSL. Done.
 23. **[WG-S05](roadmap.webgpu.slices.md#wg-s05)**: the values of constants in WGSL. Done.
-24. **[WG-S06](roadmap.webgpu.slices.md#wg-s06)**: the rules for statements and functions, and from there on the
-    other cards of the compiler in their order. The core waits for them.
+24. **[WG-S06](roadmap.webgpu.slices.md#wg-s06)**: the rules for statements and functions in WGSL. Done.
+25. **[WG-S07](roadmap.webgpu.slices.md#wg-s07)**: memory layout and entry points, and from there on the other
+    cards of the compiler in their order. The core waits for them.
 
 ## Work in other repositories
 

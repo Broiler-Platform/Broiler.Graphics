@@ -419,6 +419,21 @@ and the compiler follows them: `f32(5000000000)` is right, and so is `ldexp(1e30
 
 *M2 · M · Broiler.Graphics · needs WG-S05*
 
+**Status:** Done on 2027-01-01. For each statement, the compiler knows where it can lead to, and later cards
+need that as well. From it follows whether a loop can end and whether a function returns something on every
+way. It also checks where the statements that jump can be, that a `switch` has one part for each number and
+one `default`, that no `continue` leads past a declaration that the end of its loop needs, that a result is
+used if it has to be, and that nothing calls an entry point. A function cannot get two pointers to the same
+memory if it writes there, or a pointer to a variable that it also uses by its name. By the text of the
+specification, this is so even for a second pointer that the function never uses. But the suite and the
+browsers let it, and the compiler follows them. The suite also knows a language feature that lifts the whole
+rule, `unrestricted_aliasing`. The specification does not have it at the pinned revision, and neither does
+the compiler. None of the 213,644 modules in the suite's validation tests that are meant to be right has a
+problem with these rules. Of those that are meant to be wrong, 178,820 have a problem now. The others belong
+to later cards: 43,958 are about uniformity (WG-S08), and 4,077 about layouts, stages, entry points and
+their attributes (WG-S07). Chromium was a second judge again, for 600,000 random modules. It refuses the
+same ones, except for some with a wrong entry point, which are for WG-S07 as well.
+
 - **Work:** Behaviour analysis (does every path return, can this loop end), where `break`, `continue` and
   `return` can be, `switch` and its `default`, `continuing`, `must_use`, and the check that two pointers do
   not reach the same memory.

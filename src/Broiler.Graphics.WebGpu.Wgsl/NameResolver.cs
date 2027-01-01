@@ -25,6 +25,10 @@ internal sealed class NameResolver
     // What nothing stands for. One problem for all places in the same declaration is enough.
     private readonly HashSet<string> _unknown = [];
 
+    // The first continue of the innermost loop, and all those that have a problem already. One is enough for each.
+    private ContinueStatement? _continue;
+    private readonly HashSet<ContinueStatement> _reported = [];
+
     private Global? _current;
 
     private NameResolver(string source, ProblemList problems)
@@ -172,25 +176,14 @@ internal sealed class NameResolver
                 Visit(choice.Selector);
                 foreach (SwitchClause clause in choice.Clauses)
                 {
-                    foreach (Expression? selector in clause.Selectors)
-                        Visit(selector);
+                    foreach (SwitchSelector selector in clause.Selectors)
+                        Visit(selector.Value);
                     Visit(clause.Body);
                 }
 
                 break;
             case LoopStatement loop:
-                // What the body declares is known at its end as well, behind continuing.
-                Enter();
-                Visit(loop.Body.Statements);
-                if (loop.Continuing is { } continuing)
-                {
-                    Enter();
-                    Visit(continuing.Body.Statements);
-                    Visit(continuing.BreakCondition);
-                    Leave();
-                }
-
-                Leave();
+                Visit(loop);
                 break;
             case ForStatement loop:
                 // By the specification, the body cannot declare the name of its head again. But browsers let it, and the conformance suite wants it so.
@@ -198,12 +191,15 @@ internal sealed class NameResolver
                 Visit(loop.Initializer);
                 Visit(loop.Condition);
                 Visit(loop.Update);
-                Visit(loop.Body);
+                VisitRound(loop.Body);
                 Leave();
                 break;
             case WhileStatement loop:
                 Visit(loop.Condition);
-                Visit(loop.Body);
+                VisitRound(loop.Body);
+                break;
+            case ContinueStatement jump:
+                _continue ??= jump;
                 break;
             case ReturnStatement result:
                 Visit(result.Value);
@@ -212,6 +208,44 @@ internal sealed class NameResolver
                 Visit(assertion.Condition);
                 break;
         }
+    }
+
+    private void Visit(LoopStatement loop)
+    {
+        // What the body declares is known at its end as well, behind continuing.
+        Enter();
+        ContinueStatement? first = VisitRound(loop.Body.Statements);
+        if (loop.Continuing is { } continuing)
+        {
+            // But a continue leads there at once. What comes behind it in the body has no value then.
+            foreach (string name in _names.TakeWhile(name => _locals[name].Declaration.Start > first?.Start))
+                _locals[name].Skip = first;
+            Enter();
+            VisitRound(continuing.Body.Statements);
+            Visit(continuing.BreakCondition);
+            Leave();
+        }
+
+        Leave();
+    }
+
+    private void VisitRound(BlockStatement body)
+    {
+        Enter();
+        VisitRound(body.Statements);
+        Leave();
+    }
+
+    /// <summary>Goes through what each round of a loop does.</summary>
+    /// <returns>The first <c>continue</c> that leads to the next round of this loop, and not to that of another one.</returns>
+    private ContinueStatement? VisitRound(Statement[] statements)
+    {
+        ContinueStatement? outer = _continue;
+        _continue = null;
+        Visit(statements);
+        ContinueStatement? first = _continue;
+        _continue = outer;
+        return first;
     }
 
     private void Visit(Expression[] expressions)
@@ -256,6 +290,8 @@ internal sealed class NameResolver
         if (_locals.TryGetValue(name, out Local? local))
         {
             expression.Declaration = local.Declaration;
+            if (local.Skip is { } skip && _reported.Add(skip))
+                _problems.Add(skip, $"This leads past the declaration of {ProblemList.Quote(name)}, and the part behind 'continuing' needs that.");
         }
         else if (_globals.TryGetValue(name, out Global? global))
         {
@@ -395,7 +431,11 @@ internal sealed class NameResolver
     /// <summary>A declaration in a function.</summary>
     /// <param name="Depth">How many scopes there are around it.</param>
     /// <param name="Hidden">What has the same name further out, and is known again behind this scope.</param>
-    private sealed record Local(Declaration Declaration, int Depth, Local? Hidden);
+    private sealed record Local(Declaration Declaration, int Depth, Local? Hidden)
+    {
+        /// <summary>What leads past it to the end of its loop, if this is where the names are looked up now.</summary>
+        public ContinueStatement? Skip { get; set; }
+    }
 
     /// <summary>A declaration outside of functions.</summary>
     private sealed class Global(Declaration declaration)

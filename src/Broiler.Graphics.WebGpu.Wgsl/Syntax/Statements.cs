@@ -1,10 +1,34 @@
+using System;
+
 namespace Broiler.Graphics.WebGpu.Wgsl.Syntax;
+
+/// <summary>Where a statement can lead to. The specification calls this its behavior. It can have more than one of these.</summary>
+[Flags]
+internal enum Behavior
+{
+    None = 0,
+
+    /// <summary>To what comes behind it.</summary>
+    Next = 1 << 0,
+
+    /// <summary>Out of the function.</summary>
+    Return = 1 << 1,
+
+    /// <summary>Out of the innermost loop or <c>switch</c>.</summary>
+    Break = 1 << 2,
+
+    /// <summary>To the next round of the innermost loop.</summary>
+    Continue = 1 << 3,
+}
 
 /// <summary>A step in a function.</summary>
 /// <param name="attributes">What stands in front of it. Only statements that have others in them can have attributes, and these only change how findings are reported.</param>
 internal abstract class Statement(int start, int end, SyntaxAttribute[]? attributes = null) : SyntaxNode(start, end)
 {
     public SyntaxAttribute[] Attributes { get; } = attributes ?? [];
+
+    /// <summary>Where it can lead to. The <see cref="FlowChecker"/> finds it. It stays null if something is wrong with it, or with a statement in it.</summary>
+    public Behavior? Behavior { get; set; }
 }
 
 /// <summary>Statements in braces. The body of a function is one as well.</summary>
@@ -68,12 +92,19 @@ internal sealed class SwitchStatement(SyntaxAttribute[] attributes, Expression s
 }
 
 /// <summary><c>case 1, 2 { }</c> or <c>default { }</c></summary>
-/// <param name="selectors">What it is for. A null stands for <c>default</c>.</param>
-internal sealed class SwitchClause(Expression?[] selectors, BlockStatement body, int start, int end) : SyntaxNode(start, end)
+/// <param name="selectors">What it is for.</param>
+internal sealed class SwitchClause(SwitchSelector[] selectors, BlockStatement body, int start, int end) : SyntaxNode(start, end)
 {
-    public Expression?[] Selectors { get; } = selectors;
+    public SwitchSelector[] Selectors { get; } = selectors;
 
     public BlockStatement Body { get; } = body;
+}
+
+/// <summary>What a part of a <c>switch</c> is for.</summary>
+/// <param name="value">The number, or null for <c>default</c>.</param>
+internal sealed class SwitchSelector(Expression? value, int start, int end) : SyntaxNode(start, end)
+{
+    public Expression? Value { get; } = value;
 }
 
 /// <param name="body">What is in the braces, except for the part behind <c>continuing</c>.</param>

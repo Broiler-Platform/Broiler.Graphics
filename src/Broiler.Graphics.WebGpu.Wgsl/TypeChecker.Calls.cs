@@ -18,6 +18,9 @@ internal sealed partial class TypeChecker
         string name = callee.Name.Text;
         switch (callee.Declaration)
         {
+            case FunctionDeclaration { IsEntryPoint: true }:
+                _problems.Add(callee, $"{ProblemList.Quote(name)} is an entry point. So only a pipeline can call it.");
+                return null;
             case FunctionDeclaration function:
                 call.Phase = Phase.Run;
                 CallFunction(call, function);
@@ -51,6 +54,22 @@ internal sealed partial class TypeChecker
                 _problems.Add(callee, $"{ProblemList.Quote(name)} is {Describe(kind)}, and cannot be called.");
                 return null;
         }
+    }
+
+    /// <summary>Checks a call that is a statement by itself. Nothing is done with its result then.</summary>
+    private void CheckDropped(CallExpression call)
+    {
+        string name = ProblemList.Quote(call.Callee.Name.Text);
+        string? problem = call switch
+        {
+            // It returns nothing, or something else is wrong with it.
+            { Type: null } => null,
+            { Callee.Declaration: FunctionDeclaration function } => function.IsMustUse ? $"Something has to be done with the result of {name}. It is declared with '@must_use'." : null,
+            { Signature: { } signature } => (signature.Attributes & FunctionAttributes.MustUse) != 0 ? $"Something has to be done with the result of {name}." : null,
+            _ => "This only makes a value, and nothing is done with it.",
+        };
+        if (problem is not null)
+            _problems.Add(call, problem);
     }
 
     private void AddMissingResult(CallExpression call) => _problems.Add(call, $"{ProblemList.Quote(call.Callee.Name.Text)} returns nothing, and there has to be a value here.");
