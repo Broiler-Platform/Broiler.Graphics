@@ -6,21 +6,25 @@
 //   Unset    the same for programs that read variables before they set them, and with other loops in our text
 //
 //   node compare.mjs [--from 1] [--count 2000] [--minutes 60] [--kinds Words,Linking,Drawing,Unset] [--out folder] [--most 10]
+//   node compare.mjs --judge findings [--out folder]
+//
+// The second one is for what the run with a driver (FuzzRun.cs) is unsure about. There, Mesa has drawn one thing from
+// the page's text and another from ours. If ours is what Chromium draws, all is well.
 //
 // both-sides.mjs says what it needs. A number always stands for the same shader. The exit code is 1 if there is a
 // difference that nothing explains. What it finds is shortened and goes to the folder, one file each.
 
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { openBothSides, summarize, whyAllowed } from './both-sides.mjs';
 
 const { values: options } = parseArgs({
   options: {
     from: { type: 'string', default: '1' }, count: { type: 'string', default: '2000' }, minutes: { type: 'string', default: '60' },
-    kinds: { type: 'string', default: 'Words,Linking,Drawing,Unset' }, out: { type: 'string' }, most: { type: 'string', default: '10' }, app: { type: 'string' },
+    kinds: { type: 'string', default: 'Words,Linking,Drawing,Unset' }, out: { type: 'string' }, most: { type: 'string', default: '10' }, app: { type: 'string' }, judge: { type: 'string' },
   },
 });
-const { ask, close } = await openBothSides(options.app);
+const { ask, close } = await openBothSides(options.app, !options.judge);
 
 // Leaves out lines, then statements and then words, for as long as the same thing differs.
 async function shorten(question, text, what) {
@@ -46,40 +50,54 @@ async function shorten(question, text, what) {
   return text;
 }
 
-// How many numbers there are for each one that is tried. A drawing takes much longer than the others.
-const STEPS = { Words: 1, Linking: 1, Drawing: 10, Unset: 10 };
-const kinds = options.kinds.split(','), from = Number(options.from), count = Number(options.count), end = Date.now() + Number(options.minutes) * 60_000;
 const totals = new Map(), explained = new Map();
 let found = 0;
-for (let first = from; first < from + count && found < Number(options.most) && Date.now() < end; first += 100) {
-  for (const kind of kinds) {
-    const questions = [];
-    for (let number = first; number < Math.min(first + 100, from + count); number++) if (number % STEPS[kind] === 0) questions.push({ kind, number });
-    for (const [i, it] of (await ask(questions)).entries()) {
-      const total = totals.get(kind) ?? { all: 0, accepted: 0 };
-      totals.set(kind, { all: total.all + 1, accepted: total.accepted + (it.ours.accepted ? 1 : 0) });
-      if (!it.difference) continue;
-      const why = whyAllowed(it);
-      if (why) {
-        explained.set(why, (explained.get(why) ?? 0) + 1);
-        continue;
-      }
 
-      found++;
-      const short = await shorten(questions[i], it.ours.text, it.difference.what);
-      const [last] = await ask([{ ...questions[i], text: short }]);
-      const difference = last.difference ?? it.difference;
-      const report = `${kind} ${questions[i].number}: ${difference.what}\n${difference.details}\n-------- ${it.ours.stage} ${it.ours.extensions.join(' ')}\n${short}\n`;
-      console.log(report);
-      if (options.out) {
-        mkdirSync(options.out, { recursive: true });
-        writeFileSync(`${options.out}/${kind}-${questions[i].number}.txt`, `${report}\n======== before it was shortened\n${it.ours.text}\n`);
-      }
+// Asks both sides, and writes down what nothing explains.
+async function look(questions) {
+  for (const [i, it] of (await ask(questions)).entries()) {
+    const { kind, number } = questions[i], total = totals.get(kind) ?? { all: 0, accepted: 0 };
+    totals.set(kind, { all: total.all + 1, accepted: total.accepted + (it.ours.accepted ? 1 : 0) });
+    if (!it.difference) continue;
+    const why = whyAllowed(it);
+    if (why) {
+      explained.set(why, (explained.get(why) ?? 0) + 1);
+      continue;
+    }
+
+    found++;
+    const short = await shorten(questions[i], it.ours.text, it.difference.what);
+    const [last] = await ask([{ ...questions[i], text: short }]);
+    const difference = last.difference ?? it.difference;
+    const report = `${kind} ${number}: ${difference.what}\n${difference.details}\n-------- ${it.ours.stage} ${it.ours.extensions.join(' ')}\n${short}\n`;
+    console.log(report);
+    if (options.out) {
+      mkdirSync(options.out, { recursive: true });
+      writeFileSync(`${options.out}/${kind}-${number}.txt`, `${report}\n======== before it was shortened\n${it.ours.text}\n`);
     }
   }
 }
 
-console.log(`From ${from} on: ${[...totals].map(([kind, it]) => `${it.all} ${kind} (${it.accepted} accepted)`).join(', ')}, ${found} differences that nothing explains.`);
+if (options.judge) {
+  for (const name of readdirSync(options.judge, { recursive: true }).filter(name => /unsure-[^/]*$/.test(name))) {
+    const [, kind, number, text] = /^-------- (\w+) (\d+) .*\n([^]*)$/.exec(readFileSync(`${options.judge}/${name}`, 'utf8')), before = found;
+    await look([{ kind, number: Number(number), text, draws: true }]);
+    if (found === before) console.log(`${kind} ${number}: Mesa is wrong about the page's text, and right about ours.`);
+  }
+} else {
+  // How many numbers there are for each one that is tried. A drawing takes much longer than the others.
+  const STEPS = { Words: 1, Linking: 1, Drawing: 10, Unset: 10 };
+  const from = Number(options.from), to = from + Number(options.count), end = Date.now() + Number(options.minutes) * 60_000;
+  for (let first = from; first < to && found < Number(options.most) && Date.now() < end; first += 100) {
+    for (const kind of options.kinds.split(',')) {
+      const questions = [];
+      for (let number = first; number < Math.min(first + 100, to); number++) if (number % STEPS[kind] === 0) questions.push({ kind, number });
+      await look(questions);
+    }
+  }
+}
+
+console.log(`${options.judge ? 'Judged' : `From ${options.from} on`}: ${[...totals].map(([kind, it]) => `${it.all} ${kind} (${it.accepted} accepted)`).join(', ') || 'nothing'}, ${found} differences that nothing explains.`);
 const isUseful = summarize(explained, [...totals.values()].reduce((sum, it) => sum + it.all, 0));
 await close();
 process.exitCode = found > 0 || !isUseful ? 1 : 0;

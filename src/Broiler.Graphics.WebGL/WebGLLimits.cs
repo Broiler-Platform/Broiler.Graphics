@@ -18,6 +18,12 @@ internal sealed record WebGLLimits
     /// </summary>
     private const int LongestSide = 1 << 15;
 
+    /// <summary>
+    /// Mesa needs ten seconds for a shader that uses so many uniforms, and minutes for four times as many. Browsers
+    /// offer no more on most computers.
+    /// </summary>
+    private const int MostUniformVectors = 1024;
+
     /// <summary>More than this many samples cost a lot and show little. Browsers use four, too.</summary>
     private const int MostSamples = 4;
 
@@ -74,12 +80,12 @@ internal sealed record WebGLLimits
             VertexAttribs = vertexAttributes,
 
             // One vector is for the front end.
-            VertexUniformVectors = Ask(GL_MAX_VERTEX_UNIFORM_VECTORS) - 1,
+            VertexUniformVectors = Math.Min(Ask(GL_MAX_VERTEX_UNIFORM_VECTORS) - 1, MostUniformVectors),
             VaryingVectors = Ask(GL_MAX_VARYING_VECTORS),
             VertexTextureImageUnits = Ask(GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS),
             CombinedTextureImageUnits = Ask(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS),
             TextureImageUnits = Ask(GL_MAX_TEXTURE_IMAGE_UNITS),
-            FragmentUniformVectors = Ask(GL_MAX_FRAGMENT_UNIFORM_VECTORS) - 1,
+            FragmentUniformVectors = Math.Min(Ask(GL_MAX_FRAGMENT_UNIFORM_VECTORS) - 1, MostUniformVectors),
             DrawBuffers = Math.Min(Ask(GL_MAX_DRAW_BUFFERS), Ask(GL_MAX_COLOR_ATTACHMENTS)),
 
             // Mesa's software driver has this name, also when another driver uses it.

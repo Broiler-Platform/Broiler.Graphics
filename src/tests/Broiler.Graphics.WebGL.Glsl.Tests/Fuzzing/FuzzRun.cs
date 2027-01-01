@@ -13,8 +13,9 @@ namespace Broiler.Graphics.WebGL.Glsl.Tests;
 
 /// <summary>
 /// The long run with random shaders that a nightly job makes (roadmap M4-11). Nothing may crash the front end,
-/// or keep it or the driver busy. The driver has to take whatever the front end accepts, and it has to draw the
-/// same from the page's shader and from ours.
+/// or keep it or the driver busy. The driver has to take whatever the front end accepts. If it draws something
+/// else from ours than from the page's own text, one of the two is wrong, and only Chromium can say which one
+/// (<c>compare.mjs --judge</c>).
 /// <code>
 /// dotnet run -c Release -- fuzz [--from 1] [--count 1000000] [--minutes 1] [--context es|desktop|none] [--kind Words] [--out folder]
 /// </code>
@@ -52,9 +53,6 @@ internal sealed partial class FuzzRun
     /// </summary>
     private static readonly (string, string) AllZero = ("glsl_zero_init", "true");
 
-    /// <summary>Keeps LLVM from optimizing shaders. That is where its mistakes are.</summary>
-    private static readonly (string, string) NotOptimized = ("GALLIVM_PERF", "nopt");
-
     private const string OtherColour = "The driver draws something else from our shader";
 
     /// <summary>The order in which the kinds take turns. A drawing takes the longest.</summary>
@@ -75,6 +73,7 @@ internal sealed partial class FuzzRun
     private readonly Dictionary<(FuzzKind, bool IsAccepted), int> _counts = [];
     private readonly string _currentFile;
     private int _findings;
+    private int _unsure;
 
     /// <summary>When the current case began, for the thread that watches.</summary>
     private long _began;
@@ -133,7 +132,7 @@ internal sealed partial class FuzzRun
     {
         string current = Path.Combine(Directory.CreateDirectory(folder).FullName, "current.txt");
         File.Delete(current);
-        int findings = 0;
+        int findings = 0, unsure = 0;
         var crashes = new SortedDictionary<string, int>(StringComparer.Ordinal);
         long number = from;
 
@@ -142,6 +141,8 @@ internal sealed partial class FuzzRun
         {
             if (line.StartsWith("FOUND ", StringComparison.Ordinal))
                 findings++;
+            if (line.StartsWith("UNSURE ", StringComparison.Ordinal))
+                unsure++;
             say(line);
         }
 
@@ -188,7 +189,7 @@ internal sealed partial class FuzzRun
             findings++;
         }
 
-        say($"In all: {findings} findings, {all} crashes of LLVM{string.Concat(crashes.Select(entry => $", {entry.Value} for {entry.Key}"))}");
+        say($"In all: {findings} findings, {unsure} drawings that Chromium has to judge, {all} crashes of LLVM{string.Concat(crashes.Select(entry => $", {entry.Value} for {entry.Key}"))}");
         return findings;
     }
 
@@ -322,10 +323,17 @@ internal sealed partial class FuzzRun
 
     private void Report(FuzzCase made, Problem problem)
     {
+        if (problem.What == OtherColour && _unsure++ < MostFindings)
+        {
+            string unsure = Path.Combine(_folder, $"unsure-{made.Kind}-{made.Number}.txt");
+            File.WriteAllText(unsure, Describe(made, made.Text), Lenient);
+            Console.WriteLine($"UNSURE {made.Kind} {made.Number}: {problem.What}\n  {problem.Details}\n  {unsure}");
+            return;
+        }
+
         _findings++;
         string file = Path.Combine(_folder, $"{made.Kind}-{made.Number}.txt"), shorter = file + ".short";
         File.WriteAllText(file, Describe(made, made.Text), Lenient);
-        bool isLlvmWrong = problem.What == OtherColour && Start(null, ["--worker", "--file", file, "--context", _context, "--out", _folder], settings: NotOptimized) == 0;
 
         // With another time, it would be another question. And a shader without zeros has a twin that does not get shorter.
         bool canBeShorter = !problem.What.Contains("seconds", StringComparison.Ordinal) && made.Kind != FuzzKind.Unset
@@ -333,8 +341,7 @@ internal sealed partial class FuzzRun
         string shortest = canBeShorter ? File.ReadAllText(shorter) : $"{problem.What}\n{problem.Details}\n\n{Describe(made, made.Text)}";
         File.Delete(shorter);
         File.WriteAllText(file, $"{shortest}\n\n{Separator}: {problem.Details}\n{made.Text}\n", Lenient);
-        string hint = isLlvmWrong ? "\n  Without LLVM's optimizations, both draw the same. Something in our text makes LLVM go wrong" : "";
-        Console.WriteLine($"FOUND {made.Kind} {made.Number}: {problem.What}\n  {problem.Details.Split('\n')[0]}{hint}\n  {file}");
+        Console.WriteLine($"FOUND {made.Kind} {made.Number}: {problem.What}\n  {problem.Details.Split('\n')[0]}\n  {file}");
     }
 
     /// <summary>Shortens a shader that has a problem, and writes the result next to its file.</summary>

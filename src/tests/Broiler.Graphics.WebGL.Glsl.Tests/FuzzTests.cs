@@ -63,7 +63,7 @@ internal static class FuzzTests
                 lock (said)
                     said.Add(line);
             }));
-        AssertEx.IsTrue(findings == 0, string.Join('\n', said));
+        AssertEx.IsTrue(findings == 0 && !said.Any(line => line.StartsWith("UNSURE", StringComparison.Ordinal)), string.Join('\n', said));
         Directory.Delete(folder, recursive: true);
     }
 

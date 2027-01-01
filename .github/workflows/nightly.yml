@@ -130,13 +130,11 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Set up Node.js
-        if: matrix.context == ''
         uses: actions/setup-node@v7
         with:
           node-version: '24'
 
       - name: Set up Chromium
-        if: matrix.context == ''
         run: |
           npm install --no-save --no-package-lock "playwright@$PLAYWRIGHT_VERSION"
           npx playwright install --with-deps chromium
@@ -170,7 +168,15 @@ jobs:
           PART: ${{ matrix.part }}
           CONTEXT: ${{ matrix.context }}
 
-      # There can be files without a failure, too: shaders that crash the compiler of the software driver.
+      # If Mesa draws one thing from the page's text and another from ours, one of the two is wrong. Chromium says
+      # which one.
+      - name: Let Chromium judge what the runs are unsure about
+        if: matrix.context != '' && !cancelled()
+        working-directory: src/tests/Broiler.Graphics.WebGL.Glsl.Tests/Fuzzing
+        run: node compare.mjs --judge "$RUNNER_TEMP/findings" --out "$RUNNER_TEMP/findings/judged"
+
+      # There can be files without a failure, too: shaders that crash the compiler of the software driver, and those
+      # that Chromium had to judge.
       - name: Keep the findings
         if: always()
         uses: actions/upload-artifact@v7

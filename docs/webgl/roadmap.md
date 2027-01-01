@@ -374,7 +374,8 @@ not fit together.
   is on the list.
 - Chromium's own compiler reads wrong numbers from some short arrays of whole numbers if all their
   zeros stand in the shader. Mesa does not. Now such arrays get their zeros from a loop, as browsers
-  do it. It also drew one program wrong from the page's own text.
+  do it. It also drew one program wrong from the page's own text, and Mesa does that now and then.
+  So if Mesa draws something else from ours than from the page's text, Chromium has to judge.
 
 [differences]: ../../src/tests/Broiler.Graphics.WebGL.Glsl.Tests/Corpus/README.md#where-the-front-end-decides-differently
 [faults]: ../../src/tests/Broiler.Graphics.WebGL.Glsl.Tests/Fuzzing/README.md#mistakes-of-drivers
@@ -399,8 +400,9 @@ stricter here:
   variables and structures without use. Pages see from that which attributes and uniforms are active.
 - The end of a long loop gets a uniform added that is always zero. The driver does not know that, so
   it cannot repeat the body until the shader is too large. Pages are told one vector for uniforms
-  less than there is. Arrays with four elements or more get their zeros from a loop, as in browsers,
-  because drivers are slower with a list of them or make mistakes.
+  less than there is, and never more than 1,024, because Mesa needs minutes for shaders with
+  thousands of uniforms. Arrays with four elements or more get their zeros from a loop, as in
+  browsers, because drivers are slower with a list of them or make mistakes.
 - A division of whole numbers cannot overflow, and for Mesa's software driver the coordinates for a
   texture are clamped. A condition that ends a loop early gets a comparison added that is always
   false, such as `^^ zero > 1`, and the driver does not know that. Without these, a page could end

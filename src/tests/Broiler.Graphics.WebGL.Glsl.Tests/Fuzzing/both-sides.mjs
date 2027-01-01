@@ -170,18 +170,31 @@ async function askChromium(questions) {
   return answers;
 }
 
-async function openBroiler(app) {
-  // If Mesa is asked, it gets the page's text, too. WebGL promises that all variables are zero at first.
-  const env = { ...process.env, LIBGL_ALWAYS_SOFTWARE: '1', glsl_zero_init: 'true' };
-  const child = spawn('dotnet', [fileURLToPath(new URL(app, import.meta.url)), 'answer'], { stdio: ['pipe', 'pipe', 'inherit'], env });
-  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-  const next = async () => { const line = await lines.next(); if (line.done) throw new Error('Our side has ended.'); return line.value; };
-  while (await next() !== 'ready');
+async function openBroiler(app, setsZeros) {
+  const env = { ...process.env, LIBGL_ALWAYS_SOFTWARE: '1', ...setsZeros ? { glsl_zero_init: 'true' } : {} };
+  let child, lines;
+  const start = async () => {
+    child = spawn('dotnet', [fileURLToPath(new URL(app, import.meta.url)), 'answer'], { stdio: ['pipe', 'pipe', 'inherit'], env });
+    child.stdin.on('error', () => {});
+    lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    for (let line = await lines.next(); line.value !== 'ready'; line = await lines.next()) if (line.done) throw new Error('Our side does not start.');
+  };
+  await start();
   return {
     ask: async questions => {
-      for (const it of questions) child.stdin.write(`${JSON.stringify(it)}\n`);
       const answers = [];
-      for (const _ of questions) answers.push(JSON.parse(await next()));
+      while (answers.length < questions.length) {
+        for (const it of questions.slice(answers.length)) child.stdin.write(`${JSON.stringify(it)}\n`);
+        while (answers.length < questions.length) {
+          const { value, done } = await lines.next();
+          answers.push(done ? { exception: 'The process has ended.', text: questions[answers.length].text ?? '', extensions: [] } : JSON.parse(value));
+          if (!done) continue;
+
+          // It has died from the last question. The others get a new one.
+          await start();
+          break;
+        }
+      }
       return answers;
     },
     close: () => child.stdin.end('\n'),
@@ -233,19 +246,29 @@ async function ask(broiler, questions) {
   }));
   const results = questions.map((it, i) => ({ ours: ours[i], theirs: theirs[i], difference: compare(it.kind, ours[i], theirs[i]) }));
 
-  // With two different colours, a third one says who is right.
-  for (const [i, it] of results.entries())
-    if (it.difference?.what === 'another colour') it.mesa = (await broiler.ask([{ ...questions[i], text: it.ours.text, draws: true }]))[0].mesa;
+  for (const [i, it] of results.entries()) {
+    // With two different colours, a third one says who is right.
+    it.mesa = it.ours.mesa;
+    if (it.difference?.what === 'another colour') it.mesa ??= (await broiler.ask([{ ...questions[i], text: it.ours.text, draws: true }]))[0].mesa;
+
+    // In the end it only matters whether a driver draws from ours what a browser draws from the page's shader.
+    if (!it.difference && it.mesa && it.mesa[1] !== it.theirs.page.colours)
+      it.difference = { what: 'Mesa draws something else from ours', details: `${it.theirs.page.colours} in Chromium, ${it.mesa[1]} on Mesa` };
+  }
   return results;
 }
 
 /**
  * Starts both sides. ask gets questions like { kind: 'Words', number: 7 }, or with a changed text
- * { kind: 'Words', number: 7, text }, or about any shader { kind: 'Words', stage: 'Vertex', text }. For each
- * question it answers what the two sides say, and the difference if there is one.
+ * { kind: 'Words', number: 7, text }, or about any shader { kind: 'Words', stage: 'Vertex', text }. With
+ * draws: true, Mesa has to draw the same as well. For each question it answers what the two sides say, and the
+ * difference if there is one.
+ *
+ * With setsZeros, Mesa gives all variables a zero at first. It then draws the page's text as WebGL wants it. But if our
+ * text forgets one, that does not show.
  */
-export async function openBothSides(app = '../bin/Release/net10.0/Broiler.Graphics.WebGL.Glsl.Tests.dll') {
-  const broiler = await openBroiler(app);
+export async function openBothSides(app = '../bin/Release/net10.0/Broiler.Graphics.WebGL.Glsl.Tests.dll', setsZeros = true) {
+  const broiler = await openBroiler(app, setsZeros);
   return {
     ask: questions => ask(broiler, questions),
     close: async () => {

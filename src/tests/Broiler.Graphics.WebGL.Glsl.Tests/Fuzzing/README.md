@@ -13,7 +13,7 @@ first few hundred of them.
 | `LargeShaders.cs` | Recipes for shaders that grow, each in another way |
 | `HeavyShaders.cs` | The heaviest shaders that still make sense. No limit may be in their way |
 | `FuzzRun.cs` | The long run with the front end and a driver |
-| `compare.mjs` | The comparison of random shaders with Chromium |
+| `compare.mjs` | The comparison of random shaders with Chromium, and its judgement about the drawings of Mesa |
 | `compare-pieces.mjs` | The same for every change of one word in the recorded pieces of shaders |
 | `both-sides.mjs`, `FuzzAnswers.cs` | What these two use to ask Chromium and the front end |
 
@@ -22,7 +22,7 @@ first few hundred of them.
 | Words | A recorded shader with one to three other words | The driver takes what the front end accepts. Chromium has the same opinion |
 | Characters, Pieces | Text with little sense | There is an answer |
 | Linking | Two random shaders | The driver links what the front end links, with no other variables. Chromium agrees about both |
-| Drawing | A valid program | The page's text and ours draw the same, on Mesa and in Chromium |
+| Drawing | A valid program | Our text draws the same as the page's, on Mesa and in Chromium |
 | Unset | A program that reads variables before it sets them. Here, every loop hides its end from the driver, not only long ones | They are zero, so it draws the same as with the zeros written out |
 | Wild | A short program that divides by zero, reads textures at infinity and ends loops with numbers far away | The process survives |
 | Grown, Large | A shader that is as much as the front end allows, or a little more | The front end needs less than 5 seconds and 1 GB, the driver less than 30 seconds at an eighth of the limit |
@@ -80,12 +80,19 @@ Then there are five possibilities:
   comes out if one expression changes a variable and uses it as well, for example.
 - **A compiler behind the driver is wrong**, but only with our text. That is still a finding, because something in
   our text brings it to its mistake, and the front end can write something else. Mesa's software driver translates
-  shaders with LLVM. If both texts draw the same as soon as LLVM does not optimize (`GALLIVM_PERF=nopt`), the run
-  says so. That is how the hidden ends of loops became the same for all pixels. And since Chromium read wrong
-  numbers from some arrays, they get their zeros from a loop from four elements on.
+  shaders with LLVM. If the result is right with `GALLIVM_PERF=nopt` in the environment, LLVM is the one. That is how
+  the hidden ends of loops became the same for all pixels. And since Chromium read wrong numbers from some arrays,
+  they get their zeros from a loop from four elements on.
 
-LLVM can also crash, mostly for loops in large shaders. Then the run goes on in a new process, and says whether our
-text has done it, the page's, or both. The file is called `driver-…` and is no finding. In the kind Unset it is
+Mesa also draws the page's own text wrongly now and then. So if it draws something else from ours, the run with a
+driver does not know who is right. It calls the file `unsure-…`, and Chromium has to say it:
+
+```sh
+node compare.mjs --judge findings --out findings/judged
+```
+
+LLVM can also crash, mostly for loops in large shaders. Then the run goes on in a new process, and says whether
+our text has done it, the page's, or both. The file is called `driver-…` and is no finding. In the kind Unset it is
 mostly ours, because there every loop stays one, and Mesa repeats the short ones of the page's text instead. If it
 was only ours in the other kinds night after night, that would be worth a look.
 

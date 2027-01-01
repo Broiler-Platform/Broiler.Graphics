@@ -56,8 +56,8 @@ internal sealed record FuzzCase(FuzzKind Kind, long Number, GlslStage Stage, Gls
     /// <summary>What the driver of the tests can take. It is the one that needs a clamp for coordinates.</summary>
     public static GlslResources Resources { get; } = Reading.ChromiumResources with
     {
-        VertexUniformVectors = Reading.ChromiumResources.VertexUniformVectors - 1,
-        FragmentUniformVectors = Reading.ChromiumResources.FragmentUniformVectors - 1,
+        VertexUniformVectors = 1024,
+        FragmentUniformVectors = 1024,
         ClampsCoordinates = true,
     };
 
