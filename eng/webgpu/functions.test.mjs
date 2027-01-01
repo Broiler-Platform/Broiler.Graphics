@@ -10,6 +10,25 @@ const chapter = `Text Macro: INT i32 or u32
 Text Macro: ALLNUMERICDECL S is AbstractInt, AbstractFloat, i32, u32, f32, or f16<br>T is S, or vecN&lt;S&gt;
 Text Macro: FLOATSCALAR [=AbstractFloat=], [=f16=], or [=f32=]
 
+Here is the list of exceptions:
+- A call to a function in [[#sync-builtin-functions]]:
+    - Has a [=function tag=] of [=NoRestriction=].
+    - Has a [=call site tag=] of [=CallSiteRequiredToBeUniform.S=], consisting of an unnamed [=diagnostic/triggering rule=]
+        if it is not supported or the [=uniformity scope=] is not subgroup.
+    - Additionally for a call to [[#workgroupUniformLoad-builtin|workgroupUniformLoad]], the parameter \`p\` has a [=parameter tag=] of [=ParameterRequiredToBeUniform.S=].
+- A call to a function in [[#texturegather]]:
+    - Has a [=function tag=] of [=ReturnValueMayBeNonUniform=].
+    - Has a [=call site tag=] of [=CallSiteRequiredToBeUniform.S=], consisting of a [=trigger/derivative_uniformity=] element
+        if it is not supported or the [=uniformity scope=] is not subgroup.
+- A call to a function in [[#subgroup-builtin-functions]]:
+    - Has a [=function tag=] of:
+        - [=NoRestriction=] if the [=uniformity scope=] is subgroup and the function is one of the following:
+            - [[#subgroupadd-builtin|subgroupAdd]]
+        - [=ReturnValueMayBeNonUniform=] otherwise
+    - Has a [=call site tag=] of [=CallSiteRequiredToBeUniform.S=], consisting of a [=trigger/subgroup_uniformity=] element
+        if it is not supported or the [=uniformity scope=] is subgroup.
+    - Additionally for the case of a call to [[#subgroupshuffle-builtin|subgroupShuffle]], the parameter \`delta\` has a [=parameter tag=] of [=ParameterRequiredToBeUniform.S=].
+
 # Built-in Functions # {#builtin-functions}
 
 ### Value Constructor Built-in Functions ### {#value-constructor-builtin-function}
@@ -296,6 +315,21 @@ test('a function is for the stages that its section or its chapter names', () =>
   assert.throws(() => readSignatures(again), /Nobody knows in which stages these functions can be used: must not be used in a vertex shader stage\. All synchronization/);
 });
 
+test('a signature has the rule for its section, and says for whom the result is the same', () => {
+  const find = name => readSignatures(chapter).filter(signature => signature.name === name).map(({ rule, uniform, sameArgument }) => [rule, uniform, sameArgument]);
+  assert.deepEqual(find('clamp'), [[null, 'all', null]]);
+  assert.deepEqual(find('workgroupUniformLoad'), [['synchronization', 'all', 0]]);
+  // All versions have it, and also those in a part of the section.
+  assert.deepEqual(find('textureGather'), [['derivative_uniformity', 'none', null], ['derivative_uniformity', 'none', null]]);
+  assert.deepEqual(['subgroupAdd', 'subgroupBroadcast', 'subgroupShuffle'].map(name => find(name)[0]), [['subgroup_uniformity', 'subgroup', null], ['subgroup_uniformity', 'none', null], ['subgroup_uniformity', 'none', 2]]);
+
+  // Whatever has a rule has to be there.
+  assert.throws(() => readSignatures(change('in [[#texturegather]]:', 'in [[#texturegather]] and [[#texturesample]]:')), /The specification has a rule for texturesample, and there is no such function\./);
+  assert.throws(() => readSignatures(change('|subgroupAdd]]', '|subgroupSum]]')), /The specification has a rule for subgroupSum, and there is no such function\./);
+  assert.throws(() => readSignatures(change('|subgroupShuffle]], the', '|subgroupMix]], the')), /The specification has a rule for subgroupMix, and there is no such function\./);
+  assert.throws(() => readSignatures(change('the parameter \`p\`', 'the parameter \`q\`')), /The specification has a rule for the parameter q, which workgroupUniformLoad does not have\./);
+});
+
 test('a correction is an error as soon as nobody needs it', () => {
   assert.deepEqual(show('f32'), [['($1) f32 bool/AbstractInt/AbstractFloat/i32/u32/f32/f16']]);
   assert.throws(() => readSignatures(change('[=type/concrete=] [=scalar=] type', '[=scalar=] type')), /does not say any more about f32: T is a concrete scalar type/);
@@ -326,9 +360,11 @@ test('the table for the compiler has the names of its types, and every function 
     '            new([Scalars.I32 | Scalars.U32], [Pointer(AddressSpace.Storage | AddressSpace.Workgroup, Atomic(T1)), T1], Result(ResultKind.CompareExchange, T1)),',
     '        new(None, "atomicStoreMin(atomic_ptr: ptr<storage, atomic<vec2<u32>>, read_write>, v: vec2<u32>)", "",',
     '            new([], [Pointer(AddressSpace.Storage, Atomic(Vec(2, U32))), Vec(2, U32)]),',
-    '        ]),', '        ], Extensions.AtomicVec2uMinMax, Stages: ShaderStages.Fragment | ShaderStages.Compute),', '        ], Stages: ShaderStages.Compute),',
-    '        ], Limits: [new(1, -8, 7, IsConstant: true)], Stages: ShaderStages.Fragment),',
-    '        ], Extensions.Subgroups, Limits: [new(1, 0, 63), new(2, 0, 127), new(3, 0, 4294967295)], Stages: ShaderStages.Fragment | ShaderStages.Compute),',
+    '        ]),', '        ], Extensions.AtomicVec2uMinMax, Stages: ShaderStages.Fragment | ShaderStages.Compute),',
+    '        ], Stages: ShaderStages.Compute, Rule: TriggeringRule.Synchronization, SameArgument: 0),',
+    '        ], Limits: [new(1, -8, 7, IsConstant: true)], Stages: ShaderStages.Fragment, Rule: TriggeringRule.DerivativeUniformity, Uniformity: Uniformity.None),',
+    '        ], Extensions.Subgroups, Stages: ShaderStages.Fragment | ShaderStages.Compute, Rule: TriggeringRule.SubgroupUniformity, Uniformity: Uniformity.Subgroup),',
+    '        ], Extensions.Subgroups, Limits: [new(1, 0, 63), new(2, 0, 127), new(3, 0, 4294967295)], Stages: ShaderStages.Fragment | ShaderStages.Compute, Rule: TriggeringRule.SubgroupUniformity, Uniformity: Uniformity.None, SameArgument: 2),',
   ]) assert.ok(text.includes(`${line}\n`), `${line}\n${text}`);
   assert.throws(() => writeFunctions({ wgsl: chapter }, null, [...names, 'abs']), /There is no signature for abs\./);
 });

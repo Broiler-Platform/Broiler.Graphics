@@ -6,8 +6,11 @@ namespace Broiler.Graphics.WebGpu.Wgsl;
 /// <param name="Inputs">The stages that can get it.</param>
 /// <param name="Outputs">The stages that can give it.</param>
 /// <param name="Extension">What a module has to enable before it can use it.</param>
+/// <param name="Uniform">The stages in which all invocations of a workgroup, or of a draw, get the same.</param>
+/// <param name="UniformInSubgroup">The stages in which only those of a subgroup get the same.</param>
 internal sealed record BuiltInValue(
-    string Name, WgslType Type, ShaderStages Inputs = ShaderStages.None, ShaderStages Outputs = ShaderStages.None, Extensions Extension = Extensions.None);
+    string Name, WgslType Type, ShaderStages Inputs = ShaderStages.None, ShaderStages Outputs = ShaderStages.None, Extensions Extension = Extensions.None,
+    ShaderStages Uniform = ShaderStages.None, ShaderStages UniformInSubgroup = ShaderStages.None);
 
 /// <summary>How the value of a fragment is made of those of the vertices around it.</summary>
 internal enum Interpolation

@@ -50,7 +50,7 @@ internal sealed partial class Parser
     public static Module? Read(string source, Extensions available, ProblemList problems)
     {
         var parser = new Parser(source, available, problems);
-        bool hasRightTokens = problems.Problems.Count == 0;
+        bool hasRightTokens = !problems.HasErrors;
         Module module = parser.ReadModule();
         return hasRightTokens && parser._isComplete ? module : null;
     }

@@ -1,5 +1,6 @@
 using System;
 using System.Buffers;
+using System.Globalization;
 
 namespace Broiler.Graphics.WebGpu.Wgsl;
 
@@ -21,5 +22,12 @@ internal static class SourceLines
         }
 
         return (line, rest.Length + 1);
+    }
+
+    /// <summary>Names a place in a message. This has to count lines from the beginning of the source.</summary>
+    public static string Describe(ReadOnlySpan<char> source, int position)
+    {
+        (int line, int column) = Find(source, position);
+        return string.Create(CultureInfo.InvariantCulture, $"line {line}, column {column}");
     }
 }

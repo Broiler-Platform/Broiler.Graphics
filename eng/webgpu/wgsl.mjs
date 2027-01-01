@@ -4,6 +4,7 @@
 
 import { allStages } from './functions.mjs';
 import { only, readFirstTable, readTable } from './specification.mjs';
+import { readUniformValues } from './uniformity.mjs';
 
 // The definitions that a section lists. Each has to have the form that is expected there.
 function readDefinitions(specification, heading, form) {
@@ -106,12 +107,12 @@ function readFunctions(specification) {
 }
 
 // What a shader gets from the stages around it, or gives to them, under a name that WGSL has for it. Where this is the same in several stages, the table has
-// several rows.
+// several rows. For inputs, there is also in which stages all invocations of a workgroup or of a draw get the same, and in which ones at least those of a subgroup do.
 export function readBuiltInValues(specification) {
   const values = new Map();
   for (const [link, stage, direction, type, needed = ''] of readTable(specification, 'Built-in Inputs and Outputs').slice(1)) {
     const name = link.match(/^\[=built-in values\/(\w+)=\]$/)?.[1], extensions = needed.split(' and ').filter(text => text).map(text => text.match(/^\[=((?:language_)?extension)\/(\w+)=\]$/));
-    const value = values.get(name) ?? { name, type, extension: null, inputs: [], outputs: [] };
+    const value = values.get(name) ?? { name, type, extension: null, inputs: [], outputs: [], uniform: [], uniformInSubgroup: [] };
     if (!name || !allStages.includes(stage) || !['input', 'output'].includes(direction) || extensions.includes(null) || value.type !== type) {
       throw new Error(`The table of built-in values has something else than expected: ${[link, stage, direction, type, needed].join(', ')}`);
     }
@@ -119,6 +120,15 @@ export function readBuiltInValues(specification) {
     value.extension = extensions.find(([, kind]) => kind === 'extension')?.[2] ?? null;
     value[`${direction}s`].push(stage);
     values.set(name, value);
+  }
+
+  const { all, subgroup } = readUniformValues(specification);
+  for (const [property, list] of [['uniform', all], ['uniformInSubgroup', subgroup]]) {
+    for (const { name, stage } of list) {
+      const { inputs = [] } = values.get(name) ?? {}, stages = stage ? [stage] : inputs;
+      if (stages.length === 0 || stages.some(name => !inputs.includes(name))) throw new Error(`No shader gets ${name}${stage ? ` in the stage ${stage}` : ''}, but the specification says that it is uniform.`);
+      values.get(name)[property] = stages;
+    }
   }
   return [...values.values()];
 }

@@ -475,6 +475,21 @@ where nothing is interpolated.
 
 *M2 · M · Broiler.Graphics · needs WG-S06, WG-S07*
 
+**Status:** Done on 2027-01-01. For each value in a function, the compiler finds out what it depends on, and
+so whether all invocations have the same. This goes through variables, pointers, loops and calls. If a value
+that can differ decides about the way to a barrier, a derivative or a subgroup operation, that is an error.
+The message says where this value is and where the difference comes from. Filters turn such findings into
+warnings or silence them, except for those about barriers. For this, problems have a severity now, and only
+an error makes a module invalid. Which functions have such a rule, for whom their results are the same, and
+which inputs are the same for all is generated from the specification. The five worked examples are judged
+as it says. So are the modules in the suite's validation tests, except for the 15 that WG-S07 describes. The
+time for the analysis grows with the size of a function. Modules of a million characters that are written to
+be slow take less than a second. Chromium was the second judge for 400,000 random modules. About uniformity,
+the verdicts were the same, except in three rare cases. By the specification, a loop has no second round if
+each way through its body leaves it, and Chromium assumes that a `for` or a `while` always has one. It also
+takes a pointer to read-only memory for changed if only some invocations give it to a function. And in
+`x.a = f(&x)`, it does not see what `f` does to `x`, which the compiler here does.
+
 - **Work:** The analysis that finds derivatives, barriers and subgroup operations in places where
   neighbouring invocations may have taken different paths, and the `diagnostic` filters that soften or
   silence such findings. A filter for a rule that nobody knows is worth a warning.

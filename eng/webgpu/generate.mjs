@@ -1,7 +1,7 @@
 // Writes what the pinned specifications spell out, so that nobody types it by hand. For the WebGPU core, these are enums and flags,
 // limits, features, and what each texture format can do. For the WGSL compiler, these are the words and signs of the language, its
-// extensions, the names that it declares itself, its built-in functions and values, and the characters that names can have. What this
-// writes is committed.
+// extensions, the names that it declares itself, its built-in functions and values, the rules for diagnostics, and the characters that
+// names can have. What this writes is committed.
 //
 //   node eng/webgpu/fetch.mjs               once before, because it fetches what this reads
 //   node eng/webgpu/generate.mjs
@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { readPins } from './fetch.mjs';
 import { allStages, readSignatures } from './functions.mjs';
 import { readEnum, readFeatures, readFlags, readFormats, readIdl, readLimits } from './specification.mjs';
+import { readTriggeringRules } from './uniformity.mjs';
 import {
   readBuiltInValues, readExtensions, readKeywords, readLanguageExtensions, readPredeclared, readProperty, readReservedWords, readSigns, readUnicodeVersion,
 } from './wgsl.mjs';
@@ -405,11 +406,12 @@ ${names.map(name => `        "${name}" => Get${capitalize(name)}(),`).join('\n')
 ${names.map(name => `
     private static Signature[] Get${capitalize(name)}() =>
     [
-${signatures.filter(signature => signature.name === name).map(({ text, where, attributes, extension, stages, limits, overloads }) => `        new(${writeAttributes(attributes)}, "${text}", "${where.join('; ')}",
+${signatures.filter(signature => signature.name === name).map(({ text, where, attributes, extension, stages, limits, rule, uniform, sameArgument, overloads }) => `        new(${writeAttributes(attributes)}, "${text}", "${where.join('; ')}",
         [
 ${overloads.map(overload => `            ${writeOverload(overload)},`).join('\n')}
         ]${extension ? `, Extensions.${toIdentifier(extension)}` : ''}${limits.length > 0 ? `, Limits: [${limits.map(writeLimit).join(', ')}]` : ''}${
-    stages.length < allStages.length ? `, Stages: ${writeStages(stages)}` : ''}),`).join('\n')}
+    stages.length < allStages.length ? `, Stages: ${writeStages(stages)}` : ''}${rule ? `, Rule: TriggeringRule.${toIdentifier(rule)}` : ''}${
+    uniform === 'all' ? '' : `, Uniformity: Uniformity.${capitalize(uniform)}`}${sameArgument === null ? '' : `, SameArgument: ${sameArgument}`}),`).join('\n')}
     ];`).join('\n')}
 }`;
 }
@@ -439,7 +441,33 @@ internal static class BuiltInValues
     public static readonly BuiltInValue[] All =
     [
 ${readBuiltInValues(wgsl).map(value => `        new("${value.name}", ${writeValueType(value)}${value.inputs.length > 0 ? `, Inputs: ${writeStages(value.inputs)}` : ''}${
-    value.outputs.length > 0 ? `, Outputs: ${writeStages(value.outputs)}` : ''}${value.extension ? `, Extension: Extensions.${toIdentifier(value.extension)}` : ''}),`).join('\n')}
+    value.outputs.length > 0 ? `, Outputs: ${writeStages(value.outputs)}` : ''}${value.extension ? `, Extension: Extensions.${toIdentifier(value.extension)}` : ''}${
+    value.uniform.length > 0 ? `, Uniform: ${writeStages(value.uniform)}` : ''}${value.uniformInSubgroup.length > 0 ? `, UniformInSubgroup: ${writeStages(value.uniformInSubgroup)}` : ''}),`).join('\n')}
+    ];
+}`;
+}
+
+export function writeTriggeringRules({ wgsl }) {
+  const names = readTriggeringRules(wgsl);
+  const unknown = readSignatures(wgsl).find(({ rule }) => rule && rule !== 'synchronization' && !names.includes(rule));
+  if (unknown) throw new Error(`The rule for ${unknown.name} is ${unknown.rule}, and there is no such rule.`);
+  return `/// <summary>The rules about functions that invocations have to call together.</summary>
+internal enum TriggeringRule
+{
+    None,
+
+    /// <summary>This one is about functions with which invocations wait for each other. It has no name, so that no module can change how bad its findings are.</summary>
+    Synchronization,
+${names.map(name => `    ${toIdentifier(name)}, // ${name}`).join('\n')}
+}
+
+/// <summary>The rules by name.</summary>
+internal static class TriggeringRuleTable
+{
+    /// <summary>Every rule that has a name, with this name.</summary>
+    public static readonly (TriggeringRule Rule, string Name)[] All =
+    [
+${names.map(name => `        (TriggeringRule.${toIdentifier(name)}, "${name}"),`).join('\n')}
     ];
 }`;
 }
@@ -488,6 +516,7 @@ const files = {
     using: ['Broiler.Graphics.WebGpu.Wgsl.Types', 'static Broiler.Graphics.WebGpu.Wgsl.Functions.FunctionAttributes', 'static Broiler.Graphics.WebGpu.Wgsl.Functions.Pattern'],
   },
   'Broiler.Graphics.WebGpu.Wgsl/BuiltInValues.g.cs': { from: 'wgsl', using: ['Broiler.Graphics.WebGpu.Wgsl.Types'], write: writeBuiltInValues },
+  'Broiler.Graphics.WebGpu.Wgsl/TriggeringRules.g.cs': { from: 'wgsl', using: [], write: writeTriggeringRules },
   'Broiler.Graphics.WebGpu.Wgsl/NameCharacters.g.cs': { from: 'unicode', using: ['System'], write: writeNameCharacters },
 };
 

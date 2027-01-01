@@ -233,6 +233,16 @@ const builtInValues = `#### Built-in Inputs and Outputs #### {#builtin-inputs-ou
       <td>input
       <td>u32
 </table>
+
+The following built-in input variables are considered uniform:
+- [=built-in values/workgroup_index=]
+- [=built-in values/subgroup_id=] when used in a [=compute shader stage=]
+
+At [=subgroup uniformity scope=], the following built-in
+input variables are also considered uniform:
+- [=built-in values/position=]
+
+All other ones (see [=built-in values=]) are considered non-uniform.
 `;
 
 const unicode = `# DerivedCoreProperties-14.0.0.txt
@@ -308,17 +318,17 @@ test('each name that WGSL declares itself has one kind, and there is something o
 });
 
 test('a built-in value has one entry with all its stages, and a type that the compiler has as well', () => {
-  const plain = { extension: null, inputs: [], outputs: [] };
+  const plain = { extension: null, inputs: [], outputs: [], uniform: [], uniformInSubgroup: [] };
   assert.deepEqual(readBuiltInValues(builtInValues), [
     { ...plain, name: 'clip_distances', type: 'array&lt;f32, N&gt; (`N` &le; `8`)', extension: 'clip_distances', outputs: ['vertex'] },
-    { ...plain, name: 'position', type: 'vec4&lt;f32&gt;', inputs: ['fragment'], outputs: ['vertex'] }, { ...plain, name: 'front_facing', type: 'bool', inputs: ['fragment'] },
-    { ...plain, name: 'workgroup_index', type: 'u32', inputs: ['compute'] }, { ...plain, name: 'subgroup_id', type: 'u32', extension: 'subgroups', inputs: ['compute', 'fragment'] },
+    { ...plain, name: 'position', type: 'vec4&lt;f32&gt;', inputs: ['fragment'], outputs: ['vertex'], uniformInSubgroup: ['fragment'] }, { ...plain, name: 'front_facing', type: 'bool', inputs: ['fragment'] },
+    { ...plain, name: 'workgroup_index', type: 'u32', inputs: ['compute'], uniform: ['compute'] }, { ...plain, name: 'subgroup_id', type: 'u32', extension: 'subgroups', inputs: ['compute', 'fragment'], uniform: ['compute'] },
   ]);
   const text = writeBuiltInValues({ wgsl: builtInValues });
   for (const line of [
     'new("clip_distances", new ArrayType(new ScalarType(Scalars.F32), new Count(8, null)), Outputs: ShaderStages.Vertex, Extension: Extensions.ClipDistances),',
-    'new("position", new VectorType(4, Scalars.F32), Inputs: ShaderStages.Fragment, Outputs: ShaderStages.Vertex),', 'new("front_facing", new ScalarType(Scalars.Bool), Inputs: ShaderStages.Fragment),',
-    'new("subgroup_id", new ScalarType(Scalars.U32), Inputs: ShaderStages.Fragment | ShaderStages.Compute, Extension: Extensions.Subgroups),',
+    'new("position", new VectorType(4, Scalars.F32), Inputs: ShaderStages.Fragment, Outputs: ShaderStages.Vertex, UniformInSubgroup: ShaderStages.Fragment),', 'new("front_facing", new ScalarType(Scalars.Bool), Inputs: ShaderStages.Fragment),',
+    'new("subgroup_id", new ScalarType(Scalars.U32), Inputs: ShaderStages.Fragment | ShaderStages.Compute, Extension: Extensions.Subgroups, Uniform: ShaderStages.Compute),',
   ]) assert.ok(text.includes(`        ${line}\n`), `${line}\n${text}`);
 
   for (const [from, to] of [
@@ -326,6 +336,11 @@ test('a built-in value has one entry with all its stages, and a type that the co
     ['<td>[=extension/clip_distances=]', '<td>[=feature/clip_distances=]'], ['<td>input\n      <td>vec4&lt;f32&gt;', '<td>input\n      <td>vec4&lt;f16&gt;'],
   ]) assert.throws(() => readBuiltInValues(change(builtInValues, from, to)), /The table of built-in values has something else than expected: /, to);
   assert.throws(() => writeBuiltInValues({ wgsl: change(builtInValues, '<td>bool', '<td>mat2x2&lt;f32&gt;') }), /The compiler has nothing for front_facing with the type mat2x2&lt;f32&gt;\./);
+
+  // Only what a shader gets can be the same for all invocations.
+  assert.throws(() => readBuiltInValues(change(builtInValues, '- [=built-in values/workgroup_index=]', '- [=built-in values/workgroup_id=]')), /No shader gets workgroup_id, but the specification says that it is uniform\./);
+  assert.throws(() => readBuiltInValues(change(builtInValues, '- [=built-in values/workgroup_index=]', '- [=built-in values/clip_distances=]')), /No shader gets clip_distances, but the specification says that it is uniform\./);
+  assert.throws(() => readBuiltInValues(change(builtInValues, 'in a [=compute shader stage=]', 'in a [=vertex shader stage=]')), /No shader gets subgroup_id in the stage vertex, but the specification says that it is uniform\./);
 });
 
 test('the version of Unicode is the one that the text on identifiers names', () => {

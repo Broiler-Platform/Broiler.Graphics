@@ -44,14 +44,10 @@ internal sealed class PointerChecker
             checker.CheckNames(variables);
     }
 
-    private void Visit(Statement? statement)
+    private void Visit(Statement statement)
     {
         switch (statement)
         {
-            case BlockStatement block:
-                foreach (Statement part in block.Statements)
-                    Visit(part);
-                break;
             case DeclarationStatement { Declaration: var variable }:
                 Visit(variable.Initializer);
                 if (variable is { Kind: VariableKind.Let, ResolvedType: PointerType, Initializer: { } pointer } && Find(pointer) is { } memory)
@@ -64,40 +60,15 @@ internal sealed class PointerChecker
             case IncrementStatement increment:
                 Write(increment.Target);
                 break;
-            case CallStatement { Call: var call }:
-                Visit(call);
-                break;
-            case IfStatement condition:
-                foreach (IfClause clause in condition.Clauses)
+            default:
+                foreach (SyntaxNode? part in statement.GetParts())
                 {
-                    Visit(clause.Condition);
-                    Visit(clause.Body);
+                    if (part is Statement inner)
+                        Visit(inner);
+                    else
+                        Visit(part as Expression);
                 }
 
-                Visit(condition.Otherwise);
-                break;
-            case SwitchStatement choice:
-                Visit(choice.Selector);
-                foreach (SwitchClause clause in choice.Clauses)
-                    Visit(clause.Body);
-                break;
-            case LoopStatement loop:
-                Visit(loop.Body);
-                Visit(loop.Continuing?.Body);
-                Visit(loop.Continuing?.BreakCondition);
-                break;
-            case ForStatement loop:
-                Visit(loop.Initializer);
-                Visit(loop.Condition);
-                Visit(loop.Update);
-                Visit(loop.Body);
-                break;
-            case WhileStatement loop:
-                Visit(loop.Condition);
-                Visit(loop.Body);
-                break;
-            case ReturnStatement result:
-                Visit(result.Value);
                 break;
         }
     }

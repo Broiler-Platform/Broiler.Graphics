@@ -1,7 +1,9 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using Broiler.Graphics.WebGpu.Wgsl;
+using Broiler.Graphics.WebGpu.Wgsl.Syntax;
 
 namespace Broiler.Graphics.WebGpu.Tests;
 
@@ -46,12 +48,20 @@ internal sealed class MarkedSource
     public string Text { get; }
 
     /// <summary>Checks that the problems are those that are marked, in this order.</summary>
-    /// <param name="messages">What each of them says. In these, {0} stands for the first place that is marked for messages, {1} for the next one, and so on.</param>
+    /// <param name="messages">
+    /// What each of them says. In these, {0} stands for the first place that is marked for messages, {1} for the next one, and so on. In front of what is no error, they
+    /// have how bad it is: <c>Warning: There is no rule 'a'.</c>
+    /// </param>
     public void CheckProblems(IReadOnlyList<Problem> problems, params string[] messages)
     {
         Check.Equal(messages.Length, _problems.Count, $"The places that are marked in \"{_marked}\"");
         object[] places = [.. _places.Select(DescribePlace)];
-        IEnumerable<Problem> expected = _problems.Zip(messages, (place, message) => new Problem(place.Start, place.End - place.Start, places.Length == 0 ? message : string.Format(message, places)));
+        IEnumerable<Problem> expected = _problems.Zip(messages, (place, message) =>
+        {
+            Severity severity = Array.Find([Severity.Info, Severity.Warning], severity => message.StartsWith($"{severity}: ", StringComparison.Ordinal));
+            string text = severity == Severity.Off ? message : message[$"{severity}: ".Length..];
+            return new Problem(place.Start, place.End - place.Start, places.Length == 0 ? text : string.Format(text, places), severity == Severity.Off ? Severity.Error : severity);
+        });
         Check.Equal(string.Join("\n", expected), string.Join("\n", problems), $"What is wrong with \"{_marked}\"");
     }
 

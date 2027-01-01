@@ -29,12 +29,12 @@ internal static class BuiltInValues
         new("local_invocation_index", new ScalarType(Scalars.U32), Inputs: ShaderStages.Compute),
         new("global_invocation_id", new VectorType(3, Scalars.U32), Inputs: ShaderStages.Compute),
         new("global_invocation_index", new ScalarType(Scalars.U32), Inputs: ShaderStages.Compute),
-        new("workgroup_id", new VectorType(3, Scalars.U32), Inputs: ShaderStages.Compute),
+        new("workgroup_id", new VectorType(3, Scalars.U32), Inputs: ShaderStages.Compute, Uniform: ShaderStages.Compute),
         new("workgroup_index", new ScalarType(Scalars.U32), Inputs: ShaderStages.Compute),
-        new("num_workgroups", new VectorType(3, Scalars.U32), Inputs: ShaderStages.Compute),
+        new("num_workgroups", new VectorType(3, Scalars.U32), Inputs: ShaderStages.Compute, Uniform: ShaderStages.Compute),
         new("subgroup_invocation_id", new ScalarType(Scalars.U32), Inputs: ShaderStages.Fragment | ShaderStages.Compute, Extension: Extensions.Subgroups),
-        new("subgroup_size", new ScalarType(Scalars.U32), Inputs: ShaderStages.Fragment | ShaderStages.Compute, Extension: Extensions.Subgroups),
-        new("subgroup_id", new ScalarType(Scalars.U32), Inputs: ShaderStages.Compute, Extension: Extensions.Subgroups),
-        new("num_subgroups", new ScalarType(Scalars.U32), Inputs: ShaderStages.Compute, Extension: Extensions.Subgroups),
+        new("subgroup_size", new ScalarType(Scalars.U32), Inputs: ShaderStages.Fragment | ShaderStages.Compute, Extension: Extensions.Subgroups, Uniform: ShaderStages.Compute),
+        new("subgroup_id", new ScalarType(Scalars.U32), Inputs: ShaderStages.Compute, Extension: Extensions.Subgroups, UniformInSubgroup: ShaderStages.Compute),
+        new("num_subgroups", new ScalarType(Scalars.U32), Inputs: ShaderStages.Compute, Extension: Extensions.Subgroups, Uniform: ShaderStages.Compute),
     ];
 }

@@ -34,12 +34,13 @@ internal static class WgslFlowTests
         var list = new ProblemList();
         Module? module = Parser.Read(source, (Extensions)~0, list);
         Declaration[]? order = module is null ? null : NameResolver.Resolve(source, module, list);
-        Check.Equal("", string.Join(" ", list.Problems), $"Problems before the types are looked at in \"{source}\"");
+        Check.Equal("", string.Join(" ", list.Problems.Where(problem => problem.Severity == Severity.Error)), $"Errors before the types are looked at in \"{source}\"");
         TypeChecker.Check(module!, order!, list);
         FlowChecker.Check(module!, list);
         PointerChecker.Check(order!, list);
         InterfaceChecker.Check(module!, list);
         StageChecker.Check(order!, list);
+        UniformityChecker.Check(module!, order!, source, list);
         return (module!, list.Problems);
     }
 

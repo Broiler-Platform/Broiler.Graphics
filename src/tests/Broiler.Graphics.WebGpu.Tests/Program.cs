@@ -37,6 +37,7 @@ internal static class Program
         WgslLayoutTests.Register(tests);
         WgslInterfaceTests.Register(tests);
         WgslStageTests.Register(tests);
+        WgslUniformityTests.Register(tests);
 
         int failures = 0;
         string current = "";

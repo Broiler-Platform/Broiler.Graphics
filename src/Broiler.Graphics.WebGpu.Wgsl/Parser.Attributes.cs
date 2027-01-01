@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Broiler.Graphics.WebGpu.Wgsl.Syntax;
 
 namespace Broiler.Graphics.WebGpu.Wgsl;
@@ -155,14 +156,17 @@ internal sealed partial class Parser
         Expect(TokenKind.ParenLeft);
         Name name = TakeName();
         Expect(TokenKind.Comma);
-        string rule = TakeName().Text;
-        if (TryTake(TokenKind.Period))
-            rule = $"{rule}.{TakeName().Text}";
+        Name rule = TakeName();
+        string? part = TryTake(TokenKind.Period) ? TakeName().Text : null;
         TryTake(TokenKind.Comma);
         Expect(TokenKind.ParenRight);
         Severity? severity = name.Text switch { "off" => Severity.Off, "info" => Severity.Info, "warning" => Severity.Warning, "error" => Severity.Error, _ => null };
         if (!_isLost && severity is null)
             _problems.Add(name, $"{ProblemList.Quote(name.Text)} is no severity. These are 'error', 'warning', 'info' and 'off'.");
-        return new DiagnosticFilter(severity ?? Severity.Error, rule, start, _end);
+
+        // This is no error, because a later version of the language can have more rules. Names with a point are for rules of other tools, which nobody here knows.
+        if (!_isLost && part is null && !Array.Exists(TriggeringRuleTable.All, known => known.Name == rule.Text))
+            _problems.Add(rule, $"There is no rule {ProblemList.Quote(rule.Text)}. These are {string.Join(" and ", TriggeringRuleTable.All.Select(known => $"'{known.Name}'"))}.", Severity.Warning);
+        return new DiagnosticFilter(severity ?? Severity.Error, part is null ? rule.Text : $"{rule.Text}.{part}", start, _end);
     }
 }

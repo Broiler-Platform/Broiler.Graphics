@@ -19,17 +19,17 @@ internal static class WgslParserTests
     /// <summary>What fits the grammar and is written like the text of a tree.</summary>
     public static readonly string[] Statements =
     [
-        "{ }", "{ { } a = 1; }", "@diagnostic(off, a) { }",
+        "{ }", "{ { } a = 1; }", "@diagnostic(off, a.a) { }",
         "var a;", "var a : i32;", "var a = 1;", "var<function, read_write> a : vec2<f32> = b;", "let a = 1;", "let a : i32 = 1;", "const a = 1;", "const a : i32 = 1;",
         "a = 1;", "a.b[c].d = 1;", "(*a) = 1;", "(*a).b = 1;", "(*a.b) = 1;", "(&a) = 1;", "a() = 1;", "a<b>(1).c = 1;", "_ = 1;",
         "a += 1;", "a -= 1;", "a *= 1;", "a /= 1;", "a %= 1;", "a &= 1;", "a |= 1;", "a ^= 1;", "a <<= 1;", "a >>= 1;", "a++;", "a--;", "a[0].b++;", "(*a)--;",
         "a();", "a(1, b);", "a<b>(c);",
-        "if a { }", "if a { b(); } else { c(); }", "if a { } else if b { } else if c { }", "@diagnostic(off, a) if b @diagnostic(info, a) { } else if c @diagnostic(error, a) { } else @diagnostic(warning, a) { }",
-        "switch a { default { } }", "switch a { case 1 { } case 2, b { break; } case 3, default, c { } }", "@diagnostic(off, a) switch b @diagnostic(info, a) { default @diagnostic(error, a) { } }",
+        "if a { }", "if a { b(); } else { c(); }", "if a { } else if b { } else if c { }", "@diagnostic(off, a.a) if b @diagnostic(info, a.a) { } else if c @diagnostic(error, a.a) { } else @diagnostic(warning, a.a) { }",
+        "switch a { default { } }", "switch a { case 1 { } case 2, b { break; } case 3, default, c { } }", "@diagnostic(off, a.a) switch b @diagnostic(info, a.a) { default @diagnostic(error, a.a) { } }",
         "loop { }", "loop { a(); continuing { } }", "loop { a(); continuing { b(); c(); } }", "loop { continuing { break if a; } }", "loop { break; continuing { a++; break if (a > 3); } }",
-        "@diagnostic(off, a) loop @diagnostic(info, a) { continuing @diagnostic(error, a) { } }",
+        "@diagnostic(off, a.a) loop @diagnostic(info, a.a) { continuing @diagnostic(error, a.a) { } }",
         "for (; ; ) { }", "for (var a = 0; (a < 3); a++) { b(); }", "for (let a = 0; ; ) { }", "for (const a = 0; ; ) { }", "for (a = 0; ; b()) { }", "for (a(); ; b += 2) { }", "for (a--; ; ) { }",
-        "@diagnostic(off, a) for (; ; ) @diagnostic(info, a) { }", "while a { }", "@diagnostic(off, a) while (a < 3) @diagnostic(info, a) { b(); }",
+        "@diagnostic(off, a.a) for (; ; ) @diagnostic(info, a.a) { }", "while a { }", "@diagnostic(off, a.a) while (a < 3) @diagnostic(info, a.a) { b(); }",
         "break;", "continue;", "discard;", "return;", "return a;", "const_assert a;",
     ];
 
@@ -39,7 +39,7 @@ internal static class WgslParserTests
         "override a;", "override a : f32;", "override a = 1;", "@id(3) override a : f32 = 1;", "const a = 1;", "const a : i32 = 1;",
         "alias a = b;", "alias a = array<vec2<f32>, 4>;", "const_assert (a < 1);", "struct a { b : i32 }", "struct a { @size(16) @align(8) b : i32, c : vec3<f32> }",
         "fn a() { }", "fn a(b : i32) { return; }", "fn a(b : vec2<f32>, @builtin(position) @invariant c : d) -> i32 { return 1; }",
-        "@compute @workgroup_size(1, 2, 3) fn a() { }", "@fragment @diagnostic(off, b) fn a() -> @location(0) @interpolate(flat, either) vec4<f32> @diagnostic(info, b.c) { }",
+        "@compute @workgroup_size(1, 2, 3) fn a() { }", "@fragment @diagnostic(off, a.b) fn a() -> @location(0) @interpolate(flat, either) vec4<f32> @diagnostic(info, b.c) { }",
     ];
 
     public static void Register(List<(string Name, Action Body)> tests)
@@ -109,7 +109,7 @@ internal static class WgslParserTests
         CheckDeclaration("struct a{b:i32,}", "struct a { b : i32 }");
         CheckDeclaration("fn a(b:i32,){}", "fn a(b : i32) { }");
         CheckDeclaration("var<private,>a:array<i32,4,>;", "var<private> a : array<i32, 4>;");
-        CheckDeclaration("@workgroup_size(1,2,)@compute@diagnostic(off,b,)fn a(){}", "@workgroup_size(1, 2) @compute @diagnostic(off, b) fn a() { }");
+        CheckDeclaration("@workgroup_size(1,2,)@compute@diagnostic(off,a.b,)fn a(){}", "@workgroup_size(1, 2) @compute @diagnostic(off, a.b) fn a() { }");
 
         // The same name is always the same string, so names are quick to compare.
         VariableDeclaration[] variables = [.. Read("const aName = 1; const b = aName;").Declarations.Cast<VariableDeclaration>()];
@@ -131,7 +131,7 @@ internal static class WgslParserTests
         CheckStatement("*a = 1; *a.b = 1; &a = 1; *&*a++;", "(*a) = 1; (*a.b) = 1; (&a) = 1; (*(&(*a)))++;");
         CheckStatement("switch a{case 1:{}case 2,:{}case 3,{}default:{}}", "switch a { case 1 { } case 2 { } case 3 { } default { } }");
         CheckStatement("switch a { case default { } case default, { } }", "switch a { default { } default { } }");
-        CheckStatement("switch a { case 1: @diagnostic(off, b) { } case 2, @diagnostic(off, b) { } }", "switch a { case 1 @diagnostic(off, b) { } case 2 @diagnostic(off, b) { } }");
+        CheckStatement("switch a { case 1: @diagnostic(off, a.b) { } case 2, @diagnostic(off, a.b) { } }", "switch a { case 1 @diagnostic(off, a.b) { } case 2 @diagnostic(off, a.b) { } }");
         CheckStatement("for(a=1;b<2;c++){}", "for (a = 1; (b < 2); c++) { }");
         // Which of these are values, and which are types, shows only later.
         CheckStatement("for (var<a> b = c<d>(e); f; g<h>()) { }", "for (var<a> b = c<d>(e); f; g<h>()) { }");
@@ -401,14 +401,14 @@ internal static class WgslParserTests
         ("fn a() { continue «b»; }", "Expected ';', and found 'b'."),
         ("fn a() { const_assert b «c»; }", "Expected ';', and found 'c'."),
         ("fn a() { discard«(»); }", "Expected ';', and found '('."),
-        ("fn a() { @diagnostic(off, b) «let» c = 1; }", "Expected a block, 'if', 'switch', 'loop', 'for' or 'while' behind the attributes, and found the keyword 'let'."),
+        ("fn a() { @diagnostic(off, a.b) «let» c = 1; }", "Expected a block, 'if', 'switch', 'loop', 'for' or 'while' behind the attributes, and found the keyword 'let'."),
         ("fn a() { if «{» } }", "Expected an expression, and found '{'."),
         ("fn a() { if b «c»(); }", "Expected '{', and found 'c'."),
         ("fn a() { if b { } else «c»(); }", "Expected '{', and found 'c'."),
         ("fn a() { if b { } else { } «else» { } }", "Expected a statement, and found the keyword 'else'."),
         ("fn a() { switch b { «}» }", "Expected 'case' or 'default', and found '}'."),
         ("fn a() { switch b { «c»(); } }", "Expected 'case' or 'default', and found 'c'."),
-        ("fn a() { switch b { case 1 { } «@»diagnostic(off, c) default { } } }", "Expected '}', and found '@'."),
+        ("fn a() { switch b { case 1 { } «@»diagnostic(off, a.c) default { } } }", "Expected '}', and found '@'."),
         ("fn a() { switch b { case «{» } } }", "Expected an expression, and found '{'."),
         ("fn a() { switch b { case 1 «2» { } } }", "Expected '{', and found '2'."),
         ("fn a() { switch b { default «,» 1 { } } }", "Expected '{', and found ','."),
@@ -464,9 +464,9 @@ internal static class WgslParserTests
         string name = new('a', 39);
         CheckProblems($"const a = 1 «{name}bc»;", hasTree: false, $"Expected ';', and found '{name}b…'.");
         CheckProblems($"const a = 1 «{name}𐰓»;", hasTree: false, $"Expected ';', and found '{name}…'.");
-        const string everywhere = "enable «#»; requires «#»; diagnostic(off, #); diagnostic«(info, #)»; diagnostic(«#», b); «@#» @diagnostic(off, #) «@diagnostic(off, #)» fn a() { }";
-        CheckProblems(everywhere.Replace("#", $"{name}bc"), hasTree: true, $"There is no extension '{name}b…'.", $"There is no language extension '{name}b…'.", $"Another directive has '{name}b…' with 'off'.",
-            $"'{name}b…' is no severity. These are 'error', 'warning', 'info' and 'off'.", $"There is no attribute '@{name}…'.", $"There is another filter for '{name}b…' here already.");
+        const string everywhere = "enable «#»; requires «#»; diagnostic(off, b.#); diagnostic«(info, b.#)»; diagnostic(«#», b.b); «@#» @diagnostic(off, b.#) «@diagnostic(off, b.#)» fn a() { }";
+        CheckProblems(everywhere.Replace("#", $"{name}bc"), hasTree: true, $"There is no extension '{name}b…'.", $"There is no language extension '{name}b…'.", $"Another directive has 'b.{name[..38]}…' with 'off'.",
+            $"'{name}b…' is no severity. These are 'error', 'warning', 'info' and 'off'.", $"There is no attribute '@{name}…'.", $"There is another filter for 'b.{name[..38]}…' here already.");
     }
 
     private static void ParserGoesOn()
@@ -535,7 +535,7 @@ internal static class WgslParserTests
         ];
         foreach ((string name, int least, int most, string allowed) in attributes)
         {
-            string text = name == "diagnostic" ? "@diagnostic(off, b)" : least == 0 ? $"@{name}" : $"@{name}({string.Join(", ", Enumerable.Repeat("b", least))})";
+            string text = name == "diagnostic" ? "@diagnostic(off, a.b)" : least == 0 ? $"@{name}" : $"@{name}({string.Join(", ", Enumerable.Repeat("b", least))})";
             string[] others = allowed.Split(", ");
             string description = others.Length == 1 ? others[0] : $"{string.Join(", ", others[..^1])} and {others[^1]}";
             foreach ((string place, string source) in places)
@@ -580,10 +580,10 @@ internal static class WgslParserTests
             "There is no attribute '@foo'.", "There is no attribute '@foo'.", "There is no attribute '@Align'.", "There is no attribute '@stage'.");
 
         // Filters are only twice in one place if they are for the same rule. If they say the same, that is no help.
-        CheckDeclaration("@diagnostic(off, b) @diagnostic(off, c) @diagnostic(off, b.c) fn a() @diagnostic(off, b) { }", "@diagnostic(off, b) @diagnostic(off, c) @diagnostic(off, b.c) fn a() @diagnostic(off, b) { }");
-        CheckProblems("@diagnostic(off, b) «@diagnostic(info, b)» «@diagnostic(off, b)» fn a() { }", hasTree: true, "There is another filter for 'b' here already.", "There is another filter for 'b' here already.");
+        CheckDeclaration("@diagnostic(off, a.b) @diagnostic(off, a.c) @diagnostic(off, b.c) fn a() @diagnostic(off, a.b) { }", "@diagnostic(off, a.b) @diagnostic(off, a.c) @diagnostic(off, b.c) fn a() @diagnostic(off, a.b) { }");
+        CheckProblems("@diagnostic(off, a.b) «@diagnostic(info, a.b)» «@diagnostic(off, a.b)» fn a() { }", hasTree: true, "There is another filter for 'a.b' here already.", "There is another filter for 'a.b' here already.");
         CheckProblems("@diagnostic(off, b.c) @compute «@diagnostic(off, b . c)» fn a() { }", hasTree: true, "There is another filter for 'b.c' here already.");
-        CheckProblems("@diagnostic(«fatal», b) fn a() { }", hasTree: true, "'fatal' is no severity. These are 'error', 'warning', 'info' and 'off'.");
+        CheckProblems("@diagnostic(«fatal», a.b) fn a() { }", hasTree: true, "'fatal' is no severity. These are 'error', 'warning', 'info' and 'off'.");
         // Its brackets have a form of their own, so here it is the grammar that has something against it.
         CheckProblems("@diagnostic «fn» a() { }", hasTree: false, "Expected '(', and found the keyword 'fn'.");
         CheckProblems("@diagnostic(off«)» fn a() { }", hasTree: false, "Expected ',', and found ')'.");
@@ -628,17 +628,17 @@ internal static class WgslParserTests
         Check.Equal(string.Join(" ", languageExtensions), string.Join(" ", ExtensionTable.LanguageExtensions), "The names that this knows");
         CheckProblems("requires subgroup_id, «f16», «foo»;", hasTree: true, "There is no language extension 'f16'.", "There is no language extension 'foo'.");
 
-        Module filtered = Read("diagnostic(off, a); diagnostic(info, b.c); diagnostic(warning, d,); diagnostic(error, e); diagnostic(off, a);");
-        Check.Equal("a Off, b.c Info, d Warning, e Error", string.Join(", ", filtered.Severities.OrderBy(pair => pair.Key).Select(pair => $"{pair.Key} {pair.Value}")), "What the filters say");
+        Module filtered = Read("diagnostic(off, a.a); diagnostic(info, b.c); diagnostic(warning, a.d,); diagnostic(error, a.e); diagnostic(off, a.a);");
+        Check.Equal("a.a Off, a.d Warning, a.e Error, b.c Info", string.Join(", ", filtered.Severities.OrderBy(pair => pair.Key).Select(pair => $"{pair.Key} {pair.Value}")), "What the filters say");
         Check.True(Severity.Off < Severity.Info && Severity.Info < Severity.Warning && Severity.Warning < Severity.Error, "The worst comes last.");
-        CheckProblems("diagnostic(off, a); diagnostic(off, b); diagnostic«(info, a)»;", hasTree: true, "Another directive has 'a' with 'off'.");
-        CheckProblems("diagnostic(«on», a);", hasTree: true, "'on' is no severity. These are 'error', 'warning', 'info' and 'off'.");
+        CheckProblems("diagnostic(off, a.a); diagnostic(off, a.b); diagnostic«(info, a.a)»;", hasTree: true, "Another directive has 'a.a' with 'off'.");
+        CheckProblems("diagnostic(«on», a.a);", hasTree: true, "'on' is no severity. These are 'error', 'warning', 'info' and 'off'.");
 
         // They have to be the first things in a module.
-        Read("enable f16; diagnostic(off, a); requires subgroup_id; const a = 1;");
+        Read("enable f16; diagnostic(off, a.a); requires subgroup_id; const a = 1;");
         foreach (string first in new[] { "const a = 1;", ";", "fn a() { }", "const_assert true;" })
         {
-            CheckProblems($"{first} «enable» f16; const b = 1; «requires» subgroup_id; «diagnostic»(off, a);", hasTree: false,
+            CheckProblems($"{first} «enable» f16; const b = 1; «requires» subgroup_id; «diagnostic»(off, a.a);", hasTree: false,
                 "Directives such as 'enable' have to come before everything else.", "Directives such as 'requires' have to come before everything else.", "Directives such as 'diagnostic' have to come before everything else.");
         }
 
@@ -648,8 +648,8 @@ internal static class WgslParserTests
         CheckProblems("requires «1»;", hasTree: false, "Expected a name, and found '1'.");
         CheckProblems("diagnostic «off», a;", hasTree: false, "Expected '(', and found 'off'.");
         CheckProblems("diagnostic(off, a.b«.»c);", hasTree: false, "Expected ')', and found '.'.");
-        CheckProblems("diagnostic(off, a); diagnostic(info, a«;»", hasTree: false, "Expected ')', and found ';'.");
-        CheckProblems("diagnostic(off, a) «const» b = 1;", hasTree: false, "Expected ';', and found the keyword 'const'.");
+        CheckProblems("diagnostic(off, a.a); diagnostic(info, a«;»", hasTree: false, "Expected ')', and found ';'.");
+        CheckProblems("diagnostic(off, a.a) «const» b = 1;", hasTree: false, "Expected ';', and found the keyword 'const'.");
         // After a mistake in one, there can be others.
         CheckProblems("enable «1»; enable f16; diagnostic«;» enable «foo»;", hasTree: false, "Expected a name, and found '1'.", "Expected '(', and found ';'.", "There is no extension 'foo'.");
     }
@@ -661,7 +661,7 @@ internal static class WgslParserTests
 
     private static readonly string[] NestedBlocks =
     [
-        "{ # }", "if a { # }", "if a { } else { # }", "if a { } else if b { # }", "switch a { default { # } }", "loop { # }", "for (; ; ) { # }", "while a { # }", "@diagnostic(off, b) if a { b(); # b(); }",
+        "{ # }", "if a { # }", "if a { } else { # }", "if a { } else if b { # }", "switch a { default { # } }", "loop { # }", "for (; ; ) { # }", "while a { # }", "@diagnostic(off, a.b) if a { b(); # b(); }",
     ];
 
     /// <summary>The second text is what the innermost one looks like, with a mark on the first expression in it.</summary>

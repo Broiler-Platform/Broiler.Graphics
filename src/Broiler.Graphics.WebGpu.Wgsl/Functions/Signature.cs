@@ -22,9 +22,12 @@ internal enum FunctionAttributes
 /// <param name="Extension">What a module has to enable before it can use this.</param>
 /// <param name="Limits">Which values its arguments can have. It is null if they can have any.</param>
 /// <param name="Stages">The stages in which a shader can use it.</param>
+/// <param name="Rule">The rule that says that invocations have to call it together.</param>
+/// <param name="Uniformity">Which invocations get the same from it if they give it the same arguments. What it reads from memory is not counted here.</param>
+/// <param name="SameArgument">Which argument has to be the same for all that call it together. The first one is 0.</param>
 internal sealed record Signature(
     FunctionAttributes Attributes, string Text, string Where, Overload[] Overloads, Extensions Extension = Extensions.None, Limit[]? Limits = null,
-    ShaderStages Stages = ShaderStages.All)
+    ShaderStages Stages = ShaderStages.All, TriggeringRule Rule = TriggeringRule.None, Uniformity Uniformity = Uniformity.All, int? SameArgument = null)
 {
     public override string ToString() => Where == "" ? Text : $"{Text}, where {Where}";
 }

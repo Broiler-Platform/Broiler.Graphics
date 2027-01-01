@@ -4,6 +4,7 @@
 // expected is an error.
 
 import { only } from './specification.mjs';
+import { readUniformityRules } from './uniformity.mjs';
 
 const numbers = ['AbstractInt', 'AbstractFloat', 'i32', 'u32', 'f32', 'f16'], scalars = ['bool', ...numbers];
 const isAbstract = scalar => scalar.startsWith('Abstract'), isConcrete = scalar => !isAbstract(scalar);
@@ -77,21 +78,27 @@ export function readSignatures(specification) {
     throw new Error(`The specification says something else about atomic functions than expected: ${general.join('. ')}`);
   }
 
-  const signatures = [], path = [];
-  for (const [, level, heading, section] of chapter.matchAll(/^(#+) (.*?) \1 \{#[^\n]*\n(.*?)(?=^#+ |(?![^]))/gms)) {
-    path.splice(level.length - 1, path.length, { heading, stages: readStages(section) });
+  const signatures = [], path = [], uniformity = readUniformityRules(specification), used = new Set();
+  for (const [, level, heading, id, section] of chapter.matchAll(/^(#+) (.*?) \1 \{#([\w-]+)[^\n]*\n(.*?)(?=^#+ |(?![^]))/gms)) {
+    path.splice(level.length - 1, path.length, { heading, id, stages: readStages(section) });
     const extension = path.map(({ heading }) => extensions[heading]).find(name => name) ?? null;
     const stages = path.map(({ stages }) => stages).find(stages => stages) ?? allStages;
-    const limits = readLimits(section);
+    const limits = readLimits(section), exception = uniformity.find(({ sections }) => path.some(({ id }) => sections.includes(id)));
     for (const { code, sentences } of readVersions(section, macros)) {
       for (const [text] of code.replace(/\s+/g, ' ').matchAll(/(?:@\w+ )*\bfn .*?(?=(?: @\w+)* fn |$)/g)) {
         const [, attributes, name] = text.match(/^((?:@\w+ )*)fn (\w+)/);
         // These stand for any type, for structures and for arrays, which have no overloads that one could list.
         if (['T', 'S', 'array'].includes(name)) continue;
-        signatures.push({ name, attributes: attributes.match(/\w+/g) ?? [], extension, stages, ...readSignature(text.trim(), correct(name, sentences), limits) });
+        // What is special about calls of it, if there is something: the rule for them, and for whom it returns the same.
+        const rule = exception?.rule ?? null, uniform = exception?.subgroup.includes(name) ? 'subgroup' : exception?.result ?? 'all';
+        signatures.push({ name, attributes: attributes.match(/\w+/g) ?? [], extension, stages, rule, uniform, ...readSignature(text.trim(), correct(name, sentences), limits, exception?.same[name]) });
+        path.forEach(({ id }) => used.add(id).add(name));
       }
     }
   }
+
+  const unknown = uniformity.flatMap(({ sections, subgroup, same }) => [...sections, ...subgroup, ...Object.keys(same)]).find(name => !used.has(name));
+  if (unknown) throw new Error(`The specification has a rule for ${unknown}, and there is no such function.`);
   return signatures;
 }
 
@@ -156,8 +163,9 @@ function readSentences(cell, macros) {
 // Keeps the words of links and of variables.
 const removeMarkup = text => text.replace(/\[=([^\]]*)=\]|\[\[#([^\]]*)\]\]/g, (_, term, section) => (term ?? section).split(/[|/]\s*/).at(-1)).replace(/<\/?var[^>]*>|[`|]/g, '');
 
-// The limits are for the parameters of all versions. Not every version has each of them.
-function readSignature(text, sentences, limits) {
+// The limits are for the parameters of all versions. Not every version has each of them. The last argument names a parameter that has to be the same for all
+// invocations, if there is one.
+function readSignature(text, sentences, limits, same) {
   const [, name, template = '', list, result = ''] = text.match(/fn (\w+)(?:<(.*?)>)?\((.*?)\) ?(?:-> (.*))?$/) ?? [];
   if (!name) throw new Error(`This is no signature: ${text}`);
   // Some lists are written as e1: T, ..., e6: T.
@@ -188,7 +196,9 @@ function readSignature(text, sentences, limits) {
 
   const tidy = text => text.trim().replace(/,(?=\S)/g, ', ').replaceAll(' : ', ': ');
   const own = parameters.flatMap(([name], argument) => limits.has(name) ? [{ argument, ...limits.get(name) }] : []);
-  return { limits: own, where, overloads, text: `${name}${template && `<${template}>`}(${tidy(list)})${result && ` -> ${tidy(result)}`}` };
+  const sameArgument = same ? parameters.findIndex(([name]) => name === same) : null;
+  if (sameArgument === -1) throw new Error(`The specification has a rule for the parameter ${same}, which ${name} does not have.`);
+  return { limits: own, sameArgument, where, overloads, text: `${name}${template && `<${template}>`}(${tidy(list)})${result && ` -> ${tidy(result)}`}` };
 }
 
 // Puts choices in the place of variables, until only those are left that stand for scalar types.

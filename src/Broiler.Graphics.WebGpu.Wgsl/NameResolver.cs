@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using Broiler.Graphics.WebGpu.Wgsl.Syntax;
 
@@ -346,14 +345,7 @@ internal sealed class NameResolver
     private void AddRepeated(Name name, Name first)
     {
         if (!_problems.IsFull)
-            _problems.Add(name, $"There is another {ProblemList.Quote(name.Text)} already, in {DescribePlace(first.Start)}.");
-    }
-
-    /// <summary>Names a place in a message. This has to count lines from the beginning of the source.</summary>
-    private string DescribePlace(int position)
-    {
-        (int line, int column) = SourceLines.Find(_source, position);
-        return string.Create(CultureInfo.InvariantCulture, $"line {line}, column {column}");
+            _problems.Add(name, $"There is another {ProblemList.Quote(name.Text)} already, in {SourceLines.Describe(_source, first.Start)}.");
     }
 
     /// <summary>Goes from each declaration to those that it needs, and takes those first. This does not call itself, because the way can have any length.</summary>
@@ -427,7 +419,7 @@ internal sealed class NameResolver
 
         static string Quote(Global global) => ProblemList.Quote(global.Declaration.Name.Text);
 
-        string Describe(Global global) => $"{Quote(global)} needs {Quote(FindNext(global).Global)} in {DescribePlace(FindNext(global).Use.Start)}";
+        string Describe(Global global) => $"{Quote(global)} needs {Quote(FindNext(global).Global)} in {SourceLines.Describe(_source, FindNext(global).Use.Start)}";
     }
 
     /// <summary>A declaration in a function.</summary>

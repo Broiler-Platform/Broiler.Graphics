@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 
 namespace Broiler.Graphics.WebGpu.Wgsl.Syntax;
 
@@ -29,18 +31,25 @@ internal abstract class Statement(int start, int end, SyntaxAttribute[]? attribu
 
     /// <summary>Where it can lead to. The <see cref="FlowChecker"/> finds it. It stays null if something is wrong with it, or with a statement in it.</summary>
     public Behavior? Behavior { get; set; }
+
+    /// <summary>The statements and expressions in it, in the order of the source. Numbers that are known before the shader runs, such as those behind <c>case</c>, are not there.</summary>
+    public virtual IEnumerable<SyntaxNode?> GetParts() => [];
 }
 
 /// <summary>Statements in braces. The body of a function is one as well.</summary>
 internal sealed class BlockStatement(SyntaxAttribute[] attributes, Statement[] statements, int start, int end) : Statement(start, end, attributes)
 {
     public Statement[] Statements { get; } = statements;
+
+    public override IEnumerable<SyntaxNode?> GetParts() => Statements;
 }
 
 /// <summary>The declaration of a variable or a value in a function.</summary>
 internal sealed class DeclarationStatement(VariableDeclaration declaration) : Statement(declaration.Start, declaration.End)
 {
     public VariableDeclaration Declaration { get; } = declaration;
+
+    public override IEnumerable<SyntaxNode?> GetParts() => [Declaration.Initializer];
 }
 
 /// <summary><c>a = b;</c>, <c>a += b;</c> or <c>_ = b;</c>.</summary>
@@ -53,6 +62,8 @@ internal sealed class AssignmentStatement(Expression? target, TokenKind? sign, E
     public TokenKind? Sign { get; } = sign;
 
     public Expression Value { get; } = value;
+
+    public override IEnumerable<SyntaxNode?> GetParts() => [Target, Value];
 }
 
 /// <summary><c>a++;</c> or <c>a--;</c></summary>
@@ -61,12 +72,16 @@ internal sealed class IncrementStatement(Expression target, bool isDecrement, in
     public Expression Target { get; } = target;
 
     public bool IsDecrement { get; } = isDecrement;
+
+    public override IEnumerable<SyntaxNode?> GetParts() => [Target];
 }
 
 /// <summary>A call by itself. Whatever it returns is dropped.</summary>
 internal sealed class CallStatement(CallExpression call) : Statement(call.Start, call.End)
 {
     public CallExpression Call { get; } = call;
+
+    public override IEnumerable<SyntaxNode?> GetParts() => [Call];
 }
 
 internal sealed class IfStatement(SyntaxAttribute[] attributes, IfClause[] clauses, BlockStatement? otherwise, int start, int end) : Statement(start, end, attributes)
@@ -76,6 +91,8 @@ internal sealed class IfStatement(SyntaxAttribute[] attributes, IfClause[] claus
 
     /// <summary>What is behind the last <c>else</c>.</summary>
     public BlockStatement? Otherwise { get; } = otherwise;
+
+    public override IEnumerable<SyntaxNode?> GetParts() => Clauses.SelectMany<IfClause, SyntaxNode?>(clause => [clause.Condition, clause.Body]).Append(Otherwise);
 }
 
 internal readonly record struct IfClause(Expression Condition, BlockStatement Body);
@@ -89,6 +106,8 @@ internal sealed class SwitchStatement(SyntaxAttribute[] attributes, Expression s
     public SyntaxAttribute[] BodyAttributes { get; } = bodyAttributes;
 
     public SwitchClause[] Clauses { get; } = clauses;
+
+    public override IEnumerable<SyntaxNode?> GetParts() => Clauses.Select(clause => clause.Body).Prepend<SyntaxNode?>(Selector);
 }
 
 /// <summary><c>case 1, 2 { }</c> or <c>default { }</c></summary>
@@ -113,6 +132,8 @@ internal sealed class LoopStatement(SyntaxAttribute[] attributes, BlockStatement
     public BlockStatement Body { get; } = body;
 
     public ContinuingClause? Continuing { get; } = continuing;
+
+    public override IEnumerable<SyntaxNode?> GetParts() => [Body, Continuing?.Body, Continuing?.BreakCondition];
 }
 
 /// <summary>The end of a loop, which runs before the next round.</summary>
@@ -135,6 +156,8 @@ internal sealed class ForStatement(
     public Statement? Update { get; } = update;
 
     public BlockStatement Body { get; } = body;
+
+    public override IEnumerable<SyntaxNode?> GetParts() => [Initializer, Condition, Update, Body];
 }
 
 internal sealed class WhileStatement(SyntaxAttribute[] attributes, Expression condition, BlockStatement body, int start, int end) : Statement(start, end, attributes)
@@ -142,6 +165,8 @@ internal sealed class WhileStatement(SyntaxAttribute[] attributes, Expression co
     public Expression Condition { get; } = condition;
 
     public BlockStatement Body { get; } = body;
+
+    public override IEnumerable<SyntaxNode?> GetParts() => [Condition, Body];
 }
 
 internal sealed class BreakStatement(int start, int end) : Statement(start, end);
@@ -153,6 +178,8 @@ internal sealed class DiscardStatement(int start, int end) : Statement(start, en
 internal sealed class ReturnStatement(Expression? value, int start, int end) : Statement(start, end)
 {
     public Expression? Value { get; } = value;
+
+    public override IEnumerable<SyntaxNode?> GetParts() => [Value];
 }
 
 /// <summary><c>const_assert a;</c>, which can also stand outside of functions.</summary>

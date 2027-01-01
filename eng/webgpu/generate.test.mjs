@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { toIdentifier, writeEnum, writeFiles } from './generate.mjs';
 import { countComponents, readCondition, readEnum, readFeatures, readFlags, readFormats, readIdl, readLimits, readTable } from './specification.mjs';
@@ -307,6 +308,13 @@ test('channels are counted by the name of a format', () => {
     assert.equal(countComponents(name), components, name);
   }
   assert.throws(() => countComponents('stencil8'), /Cannot tell the channels of stencil8/);
+});
+
+test('the notices name each file that is generated for the compiler', () => {
+  const root = new URL('../../', import.meta.url), notices = readFileSync(new URL('THIRD_PARTY_NOTICES.md', root), 'utf8');
+  const files = readdirSync(new URL('src/Broiler.Graphics.WebGpu.Wgsl/', root), { recursive: true }).map(file => file.replaceAll('\\', '/')).filter(file => file.endsWith('.g.cs') && !/^(bin|obj)\//.test(file));
+  assert.ok(files.includes('Vocabulary.g.cs') && files.includes('Functions/BuiltInFunctions.g.cs'), files.join(', '));
+  assert.deepEqual(files.filter(file => !notices.includes(`](src/Broiler.Graphics.WebGpu.Wgsl/${file})`)), []);
 });
 
 test('nothing is written if the specification has dropped something, or if two names would be one', () => {

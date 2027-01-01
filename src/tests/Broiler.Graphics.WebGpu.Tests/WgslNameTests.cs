@@ -184,7 +184,7 @@ internal static class WgslNameTests
             CheckNames($"@vertex fn {name}(@builtin({name}) @invariant a : i32, @location(1) b : i32) -> @builtin(position) vec4f {{ return vec4f(); }}");
         foreach (string name in new[] { "flat", "either", "interpolate", "location" })
             CheckNames($"@fragment fn {name}(@location(0) @interpolate(flat, either) a : i32) {{ }}");
-        CheckNames("@diagnostic(off, off) fn off() { @diagnostic(off, off.off) if true { } }");
+        CheckNames("@diagnostic(off, off.on) fn off() { @diagnostic(off, off.off) if true { } }");
         // About an attribute that there is not, one problem is enough.
         var list = new ProblemList();
         const string source = "@unknown(a, b()) var c : i32;";
