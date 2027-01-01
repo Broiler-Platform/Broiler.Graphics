@@ -73,10 +73,51 @@ internal sealed partial class GlslParser
             return new GlslDeclarationStatement(function);
         }
 
+        if (start.Kind == GlslTokenKind.Identifier && NextKind is GlslTokenKind.Comma or GlslTokenKind.Semicolon)
+            return ParseFromName();
         GlslExpression? expression = start.Kind == GlslTokenKind.Semicolon ? null : ParseExpression();
         Expect(GlslTokenKind.Semicolon);
         return new GlslExpressionStatement(start.Position, expression);
     }
+
+    /// <summary>
+    /// Reads <c>Light, a, b = c;</c> or <c>Light;</c> both as an expression and as a declaration, which it is if
+    /// <c>Light</c> is a structure.
+    /// </summary>
+    private GlslExpressionStatement ParseFromName()
+    {
+        GlslToken first = Take();
+        GlslPosition position = Current.Position;
+        var items = new List<GlslExpression> { new GlslNameExpression(first.Position, first.Text) };
+        List<GlslVariableSyntax>? variables = [];
+        while (TryTake(GlslTokenKind.Comma))
+        {
+            bool isInParentheses = Current.Kind == GlslTokenKind.LeftParenthesis;
+            GlslExpression item = ParseAssignment();
+            items.Add(item);
+            if (!isInParentheses && AsVariable(item) is { } variable)
+                variables?.Add(variable);
+            else
+                variables = null;
+        }
+
+        Expect(GlslTokenKind.Semicolon);
+        var type = new GlslTypeSyntax(first.Position, GlslPrecision.None, first.Kind, first.Text);
+        return new GlslExpressionStatement(
+            first.Position,
+            items.Count == 1 ? items[0] : new GlslSequenceExpression(position, items),
+            variables is null ? null : new GlslVariableDeclaration(first.Position, false, GlslStorage.None, type, variables));
+    }
+
+    /// <summary>Reads <c>a</c>, <c>a[2]</c> or <c>a = b</c> as a part of a declaration. Nothing else can be one.</summary>
+    private static GlslVariableSyntax? AsVariable(GlslExpression expression) => expression switch
+    {
+        GlslNameExpression name => new GlslVariableSyntax(name.Position, name.Name, null, null),
+        GlslIndexExpression { Index: GlslSequenceExpression { IsInParentheses: false } } => null,
+        GlslIndexExpression { Operand: GlslNameExpression name, Index: var size } => new GlslVariableSyntax(name.Position, name.Name, size, null),
+        GlslBinaryExpression { Sign: GlslTokenKind.Assign, Left: GlslNameExpression name, Right: var value } => new GlslVariableSyntax(name.Position, name.Name, null, value),
+        _ => null,
+    };
 
     /// <summary>Inside a function there is only <c>const</c>.</summary>
     private (bool IsInvariant, GlslStorage Storage) ParseLocalStorage()

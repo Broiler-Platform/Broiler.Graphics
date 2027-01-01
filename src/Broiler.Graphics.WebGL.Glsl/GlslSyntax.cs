@@ -162,9 +162,18 @@ internal sealed class GlslBlock(GlslPosition position, IReadOnlyList<GlslStateme
 }
 
 /// <param name="expression">Null for a lone semicolon.</param>
-internal sealed class GlslExpressionStatement(GlslPosition position, GlslExpression? expression) : GlslStatement(position)
+/// <param name="declaration">
+/// The other way to read <c>Light, a;</c>, if there is one. It is right if <c>Light</c> is a structure here, and
+/// only the checker knows that.
+/// </param>
+internal sealed class GlslExpressionStatement(GlslPosition position, GlslExpression? expression, GlslVariableDeclaration? declaration = null) : GlslStatement(position)
 {
     public GlslExpression? Expression { get; } = expression;
+
+    public GlslVariableDeclaration? Declaration { get; } = declaration;
+
+    /// <summary>What the checker has decided.</summary>
+    public bool IsDeclaration { get; set; }
 }
 
 internal sealed class GlslDeclarationStatement(GlslDeclaration declaration) : GlslStatement(declaration.Position)
@@ -357,5 +366,8 @@ internal sealed class GlslConditionalExpression(GlslPosition position, GlslExpre
 /// <summary>Expressions with commas between them. The last one is the value.</summary>
 internal sealed class GlslSequenceExpression(GlslPosition position, IReadOnlyList<GlslExpression> items) : GlslExpression(position, Above(items))
 {
+    /// <summary><c>[(1, 2)]</c> can be the size of an array, and <c>[1, 2]</c> cannot.</summary>
+    public bool IsInParentheses { get; set; }
+
     public IReadOnlyList<GlslExpression> Items { get; } = items;
 }

@@ -178,6 +178,8 @@ internal sealed partial class GlslParser
                 Take();
                 GlslExpression inner = ParseExpression();
                 Expect(GlslTokenKind.RightParenthesis);
+                if (inner is GlslSequenceExpression sequence)
+                    sequence.IsInParentheses = true;
                 return inner;
 
             case GlslTokenKind.Identifier when NextKind != GlslTokenKind.LeftParenthesis:

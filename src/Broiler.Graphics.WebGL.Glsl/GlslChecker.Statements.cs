@@ -18,8 +18,9 @@ internal sealed partial class GlslChecker
                 CheckStatements(block);
                 _scopes.Leave();
                 break;
-            case GlslExpressionStatement { Expression: GlslNameExpression { Name: var name } } when _scopes.Find(name) is GlslStructure:
-                // A declaration that declares nothing, just like "float;".
+            case GlslExpressionStatement { Declaration: { } declaration } other when _scopes.Find(declaration.Type.Name) is GlslStructure:
+                other.IsDeclaration = true;
+                CheckDeclaration(declaration);
                 break;
             case GlslExpressionStatement { Expression: { } expression }:
                 CheckExpression(expression);

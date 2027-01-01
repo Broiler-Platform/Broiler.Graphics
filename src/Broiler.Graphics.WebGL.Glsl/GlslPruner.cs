@@ -97,6 +97,9 @@ internal sealed class GlslPruner
             case GlslBlock block:
                 AddBlock(Prune(block), kept);
                 break;
+            case GlslExpressionStatement { IsDeclaration: true } other:
+                KeepVariables(other.Declaration!, kept);
+                break;
             case GlslExpressionStatement { Expression: { } expression }:
                 KeepEffects(expression, kept);
                 break;

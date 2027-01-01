@@ -6,7 +6,7 @@ The tests compare the shader front end with Chromium on what is in this folder.
 | --- | --- |
 | `shaders.jsonl.br` | 9,963 different shaders that 540 pages of the Khronos WebGL conformance suite compile, with Chromium's verdict and message for each |
 | `programs.jsonl.br` | 6,380 programs that these pages link from those shaders, with Chromium's verdict and the attributes and uniforms that it reports |
-| `corner-cases.json` | 873 small shaders written for questions that the specification leaves open, with Chromium's answers |
+| `corner-cases.json` | 904 small shaders written for questions that the specification leaves open, with Chromium's answers |
 | `links.json` | 347 pairs of small shaders, written for questions about linking, with Chromium's answers |
 | `snippets.json` | About 2,800 pieces of shaders, one rule at a time, sorted into those that Chromium accepts and those that it refuses |
 | `tables.json` | Which types every operator, constructor and built-in function takes and gives, and what about 1,300 constant expressions come to |
@@ -21,6 +21,7 @@ differences:
 | Two underscores in a row in a name | accepts | refuses | WebGL 1.0, 6.44 |
 | `#extension` after the code that needs it | accepts | refuses | It counts for the whole shader (WebGL 1.0, 6.35) |
 | `lights[1].cells[i]` for a uniform of a vertex shader | accepts | refuses | Such a uniform can take any index (GLSL ES 1.00, Appendix A, 5) |
+| `list[(i, -1)]` with the counter `i` of a loop | accepts | refuses | Only a constant expression is refused as a negative index, and this is none (GLSL ES 1.00, 4.1.9 and 5.10) |
 | Writing to `(a, b)` or `(true ? a : b)` | refuses | accepts | Only a variable or a part of one can be written to (GLSL ES 1.00, 5.8) |
 | Writing to `v.xx[1]` | refuses | accepts | A component comes twice (GLSL ES 1.00, 5.5 and 5.8) |
 | A field called `gl_Position` or `gl_PointSize` | refuses | accepts | No name of a shader's own may start with `gl_` (GLSL ES 1.00, 3.8) |

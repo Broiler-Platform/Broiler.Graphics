@@ -12,6 +12,8 @@ namespace Broiler.Graphics.WebGL.Glsl;
 /// </summary>
 internal sealed partial class GlslParser
 {
+    private const string NoArraysOfArrays = "arrays of arrays do not exist in this version of the language";
+
     private readonly GlslPreprocessor _preprocessor;
     private readonly GlslLimits _limits;
     private readonly GlslDiagnostics _diagnostics;
@@ -237,10 +239,16 @@ internal sealed partial class GlslParser
             if (Current.IsQualifier && Current.Kind is not (GlslTokenKind.Lowp or GlslTokenKind.Mediump or GlslTokenKind.Highp))
                 throw Stop(Current, "a field cannot have this in front of its type");
             GlslTypeSyntax type = ParseType();
+
+            // The size of an array stands after the name. But browsers also accept it after the type, and then it
+            // is for all names that follow.
+            GlslExpression? size = ParseArraySize();
             do
             {
                 GlslToken field = Expect(GlslTokenKind.Identifier);
-                fields.Add(new GlslFieldSyntax(field.Position, type, field.Text, ParseArraySize()));
+                if (size is not null && Current.Kind == GlslTokenKind.LeftBracket)
+                    throw Stop(Current, NoArraysOfArrays);
+                fields.Add(new GlslFieldSyntax(field.Position, type, field.Text, size ?? ParseArraySize()));
             }
             while (TryTake(GlslTokenKind.Comma));
             Expect(GlslTokenKind.Semicolon);
@@ -257,7 +265,7 @@ internal sealed partial class GlslParser
         GlslExpression size = ParseConditional();
         Expect(GlslTokenKind.RightBracket);
         if (Current.Kind == GlslTokenKind.LeftBracket)
-            throw Stop(Current, "arrays of arrays do not exist in this version of the language");
+            throw Stop(Current, NoArraysOfArrays);
         return size;
     }
 
@@ -336,7 +344,7 @@ internal sealed partial class GlslParser
             GlslToken token = Take();
             (position, name) = (token.Position, token.Text);
             if (size is not null && Current.Kind == GlslTokenKind.LeftBracket)
-                throw Stop(Current, "arrays of arrays do not exist in this version of the language");
+                throw Stop(Current, NoArraysOfArrays);
             size ??= ParseArraySize();
         }
 
