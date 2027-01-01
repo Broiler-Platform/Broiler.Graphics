@@ -1,4 +1,6 @@
 using System;
+using System.Diagnostics;
+using System.Linq;
 using System.Runtime.InteropServices;
 using static Broiler.Native.OpenGLES.GlesConstants;
 
@@ -60,6 +62,27 @@ internal static class Drawing
         SetColor(gl, program, red, green, blue, alpha);
         gl.Viewport(x, y, width, height);
         gl.DrawArrays(GL_TRIANGLES, 0, 3);
+    }
+
+    /// <summary>
+    /// Lets the core ask the driver after every operation whether it had to refuse something, or not. Debug builds always
+    /// ask, and an assertion ends the process if there is an answer. Here, it is the test that looks for it.
+    /// </summary>
+    public static void AskDriverAlways(bool asks, Action body)
+    {
+        bool before = WebGLContext.AsksDriverAlways;
+        TraceListener[] listeners = [.. Trace.Listeners.Cast<TraceListener>()];
+        WebGLContext.AsksDriverAlways = asks;
+        Trace.Listeners.Clear();
+        try
+        {
+            body();
+        }
+        finally
+        {
+            WebGLContext.AsksDriverAlways = before;
+            Trace.Listeners.AddRange(listeners);
+        }
     }
 
     /// <summary>One pixel, such as <c>255,0,0,255</c>. The rows count from the bottom.</summary>

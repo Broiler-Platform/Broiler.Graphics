@@ -310,35 +310,27 @@ internal static class DrawingTests
     /// <summary>
     /// The driver never has to refuse a call of a page. Tests and debug builds make sure of that after every one.
     /// </summary>
-    private static void NoticesTheDriver(WebGLDevice device)
+    private static void NoticesTheDriver(WebGLDevice device) => AskDriverAlways(true, () =>
     {
         using WebGLContext gl = device.CreateContext();
         using WebGLTurn turn = WebGLTurn.Enter();
         var messages = new List<string>();
         gl.ErrorRecorded += messages.Add;
-        WebGLContext.AsksDriverAlways = true;
-        try
-        {
-            gl.Finish();
-            gl.Flush();
-            Check.Equal("", string.Join(" | ", messages), "messages");
-            device.Functions.Enable(1);
-            gl.Finish();
-            Check.Equal($"INVALID_ENUM: Flush: {WebGLContext.DriverReport}", string.Join(" | ", messages), "messages");
-            Check.Errors(gl, GL_INVALID_ENUM);
+        gl.Finish();
+        gl.Flush();
+        Check.Equal("", string.Join(" | ", messages), "messages");
+        device.Functions.Enable(1);
+        gl.Finish();
+        Check.Equal($"INVALID_ENUM: Flush: {WebGLContext.DriverReport}", string.Join(" | ", messages), "messages");
+        Check.Errors(gl, GL_INVALID_ENUM);
 
-            // The last operation of a turn has no other one after it.
-            messages.Clear();
-            gl.ClearStencil(0);
-            device.Functions.Enable(1);
-            turn.Dispose();
-            Check.Equal($"INVALID_ENUM: ClearStencil: {WebGLContext.DriverReport}", string.Join(" | ", messages), "messages at the end of a turn");
-        }
-        finally
-        {
-            WebGLContext.AsksDriverAlways = false;
-        }
-    }
+        // The last operation of a turn has no other one after it.
+        messages.Clear();
+        gl.ClearStencil(0);
+        device.Functions.Enable(1);
+        turn.Dispose();
+        Check.Equal($"INVALID_ENUM: ClearStencil: {WebGLContext.DriverReport}", string.Join(" | ", messages), "messages at the end of a turn");
+    });
 
     private static void GreatestIndex()
     {

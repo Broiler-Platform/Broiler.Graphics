@@ -222,7 +222,8 @@ internal static class OperationTests
         };
     }
 
-    private static void DriverErrors(WebGLDevice device)
+    /// <summary>The errors stay in the driver until somebody asks, which debug builds do all the time.</summary>
+    private static void DriverErrors(WebGLDevice device) => Drawing.AskDriverAlways(false, () =>
     {
         using WebGLContext gl = device.CreateContext();
         using WebGLTurn turn = WebGLTurn.Enter();
@@ -247,7 +248,7 @@ internal static class OperationTests
         gl.Resize(3, 3);
         Check.That(!gl.IsContextLost, "a context that is still there");
         Check.Errors(gl, GL_INVALID_ENUM);
-    }
+    });
 
     private static void NullArguments(WebGLDevice device)
     {

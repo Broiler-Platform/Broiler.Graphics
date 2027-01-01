@@ -45,6 +45,7 @@ internal static class OperationTests
         host.Run($"cases/{topic}.js");
         Check.Equal(string.Join('\n', expected.Select(pair => pair.Key)), host.Call("caseNames"), "names of the cases");
 
+        bool before = WebGLContext.AsksDriverAlways;
         WebGLContext.AsksDriverAlways = true;
         try
         {
@@ -59,7 +60,7 @@ internal static class OperationTests
         }
         finally
         {
-            WebGLContext.AsksDriverAlways = false;
+            WebGLContext.AsksDriverAlways = before;
         }
 
         Check.That(differences.Count == 0, $"no differences, and not {differences.Count}:\n           {string.Join("\n           ", differences)}\n");

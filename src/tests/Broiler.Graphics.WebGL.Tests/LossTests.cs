@@ -275,8 +275,7 @@ internal static class LossTests
     /// </summary>
     private static void UseOwnObjects(WebGLContext gl)
     {
-        WebGLContext.AsksDriverAlways = true;
-        try
+        AskDriverAlways(true, () =>
         {
             gl.BindRenderbuffer(GL_RENDERBUFFER, gl.CreateRenderbuffer());
             gl.RenderbufferStorage(GL_RENDERBUFFER, GL_RGBA4, 4, 4);
@@ -285,11 +284,7 @@ internal static class LossTests
             gl.DrawArrays(GL_TRIANGLES, 0, 3);
             Check.Equal("0,0,0,255", Pixel(gl, 4, 4), "pixel with textures that are not there");
             Check.Errors(gl);
-        }
-        finally
-        {
-            WebGLContext.AsksDriverAlways = false;
-        }
+        });
     }
 
     private static void AnotherSize(WebGLDevice device)

@@ -215,8 +215,7 @@ internal static class TextureTests
         foreach (string name in gl.GetSupportedExtensions()!)
             gl.GetExtension(name);
         SetUpPainter(gl);
-        WebGLContext.AsksDriverAlways = true;
-        try
+        AskDriverAlways(true, () =>
         {
             foreach (TextureFormat format in TextureFormat.All)
             {
@@ -242,11 +241,7 @@ internal static class TextureTests
                 Check.Equal(expected, Pixel(gl, 4, 4), $"pixel with {label}");
                 Check.Errors(gl);
             }
-        }
-        finally
-        {
-            WebGLContext.AsksDriverAlways = false;
-        }
+        });
     }
 
     private static void SetUpPainter(WebGLContext gl) =>
