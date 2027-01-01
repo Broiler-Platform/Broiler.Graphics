@@ -6,7 +6,7 @@ using static Broiler.Native.OpenGLES.GlesConstants;
 namespace Broiler.Graphics.WebGL;
 
 // Creating and deleting objects.
-public sealed partial class WebGLContext
+public partial class WebGLContext
 {
     /// <summary>What nobody has any more, from the thread that cleans up. The next turn deletes it.</summary>
     private readonly ConcurrentQueue<WebGLObject> _abandoned = [];
@@ -30,7 +30,7 @@ public sealed partial class WebGLContext
         Span<uint> name = [0];
         if (CanCreate())
             _gl.GenFramebuffers(name);
-        return new WebGLFramebuffer(this, name[0], _device.Limits.Shaders.DrawBuffers);
+        return new WebGLFramebuffer(this, name[0], _limits.Shaders.DrawBuffers, IsWebGL2);
     }
 
     /// <summary><c>createProgram</c></summary>
@@ -76,9 +76,7 @@ public sealed partial class WebGLContext
             return;
 
         // Array objects that are not in use keep it.
-        if (_state.ArrayBuffer == buffer)
-            _state.ArrayBuffer = null;
-        _state.VertexArray.Remove(buffer);
+        _state.Remove(buffer);
         Delete(buffer);
     }
 
@@ -87,9 +85,10 @@ public sealed partial class WebGLContext
     {
         if (!CanDelete(framebuffer, "deleteFramebuffer"))
             return;
-        if (_state.Framebuffer == framebuffer)
+        if (_state.Framebuffer == framebuffer || _state.ReadFramebuffer == framebuffer)
         {
-            _state.Framebuffer = null;
+            _state.Framebuffer = _state.Framebuffer == framebuffer ? null : _state.Framebuffer;
+            _state.ReadFramebuffer = _state.ReadFramebuffer == framebuffer ? null : _state.ReadFramebuffer;
             BindCurrentFramebuffer();
         }
 
@@ -133,10 +132,8 @@ public sealed partial class WebGLContext
 
         foreach (ref TextureUnit unit in _state.TextureUnits.AsSpan())
         {
-            if (unit.Texture2D == texture)
-                unit.Texture2D = null;
-            if (unit.CubeMap == texture)
-                unit.CubeMap = null;
+            if (texture.WasBound && unit.Get(texture.Target) == texture)
+                unit.Set(texture.Target, null);
         }
 
         Detach(texture);
@@ -168,7 +165,7 @@ public sealed partial class WebGLContext
     internal void Abandon(WebGLObject value) => _abandoned.Enqueue(value);
 
     /// <summary>Whether the driver can make something new. If not, the context is lost.</summary>
-    private bool CanCreate()
+    private protected bool CanCreate()
     {
         if (!Begin())
             return false;
@@ -189,7 +186,7 @@ public sealed partial class WebGLContext
     }
 
     /// <summary>Tells the driver that an object is no longer needed.</summary>
-    private void Delete(WebGLObject value)
+    private protected void Delete(WebGLObject value)
     {
         value.IsDeleted = true;
         GC.SuppressFinalize(value);
@@ -221,6 +218,18 @@ public sealed partial class WebGLContext
             case WebGLVertexArray:
                 _gl.DeleteVertexArrays(name);
                 break;
+            case WebGLSampler:
+                _gl.DeleteSamplers(name);
+                break;
+            case WebGLQuery:
+                _gl.DeleteQueries(name);
+                break;
+            case WebGLSync sync:
+                _gl.DeleteSync(sync.Fence);
+                break;
+            case WebGLTransformFeedback:
+                _gl.DeleteTransformFeedbacks(name);
+                break;
         }
 
         // What a framebuffer still has keeps its memory.
@@ -236,11 +245,11 @@ public sealed partial class WebGLContext
     }
 
     /// <summary>Whether there is something to delete.</summary>
-    private bool CanDelete([NotNullWhen(true)] WebGLObject? value, string operation) =>
+    private protected bool CanDelete([NotNullWhen(true)] WebGLObject? value, string operation) =>
         Begin() && value is not null && Belongs(value, operation) && !value.IsDeleted;
 
     /// <summary>Whether an object of this context is alive. This is a question, and no answer is an error.</summary>
-    private bool Exists([NotNullWhen(true)] WebGLObject? value) =>
+    private protected bool Exists([NotNullWhen(true)] WebGLObject? value) =>
         value is not null && Begin() && value.Context == this && value.Life == _life && !IsGone(value);
 
     /// <summary>Whether an object is deleted. Shaders and programs only are when nothing uses them any more.</summary>
@@ -252,7 +261,7 @@ public sealed partial class WebGLContext
     };
 
     /// <summary>Whether an object can be bound. Null means that nothing is to be bound.</summary>
-    private bool CanBind(WebGLObject? value, string operation)
+    private protected bool CanBind(WebGLObject? value, string operation)
     {
         if (value is null)
             return true;

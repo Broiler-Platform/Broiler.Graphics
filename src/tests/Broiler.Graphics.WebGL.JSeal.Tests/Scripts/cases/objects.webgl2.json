@@ -1,0 +1,243 @@
+{
+ "chromium": "159.0.8154.112",
+ "answers": {
+  "createFramebuffer: a new one": [
+   "WebGLFramebuffer",
+   "ok"
+  ],
+  "createRenderbuffer: a new one": [
+   "WebGLRenderbuffer",
+   "ok"
+  ],
+  "createTexture: a new one": [
+   "WebGLTexture",
+   "ok"
+  ],
+  "isBuffer: before and after it is bound": [
+   false,
+   true,
+   false,
+   false,
+   false,
+   "TypeError",
+   "ok"
+  ],
+  "isFramebuffer: before and after it is bound": [
+   false,
+   true,
+   false,
+   false,
+   "ok"
+  ],
+  "isRenderbuffer: before and after it is bound": [
+   false,
+   true,
+   false,
+   false,
+   "ok"
+  ],
+  "isTexture: before and after it is bound": [
+   false,
+   true,
+   false,
+   false,
+   "ok"
+  ],
+  "isShader: until it is deleted": [
+   true,
+   false,
+   false,
+   "ok"
+  ],
+  "isProgram: until it is deleted": [
+   true,
+   false,
+   false,
+   "ok"
+  ],
+  "delete: twice, and nothing": [
+   "Buffer ok TypeError",
+   "Framebuffer ok TypeError",
+   "Program ok TypeError",
+   "Renderbuffer ok TypeError",
+   "Texture ok TypeError",
+   "ok"
+  ],
+  "delete: objects of another context": [
+   "Buffer OPERATION ok",
+   false,
+   true,
+   "ok",
+   "OPERATION",
+   "Framebuffer OPERATION ok",
+   false,
+   true,
+   "ok",
+   "OPERATION",
+   "Program OPERATION ok",
+   false,
+   true,
+   "ok",
+   "OPERATION",
+   "Renderbuffer OPERATION ok",
+   false,
+   true,
+   "ok",
+   "OPERATION",
+   "Shader OPERATION ok",
+   false,
+   true,
+   "ok",
+   "OPERATION",
+   "Texture OPERATION ok",
+   false,
+   true,
+   "ok",
+   "OPERATION"
+  ],
+  "bind: objects of another context": [
+   "good: OPERATION",
+   "target: OPERATION",
+   "good: OPERATION",
+   "target: OPERATION",
+   "good: OPERATION",
+   "target: OPERATION",
+   "good: OPERATION",
+   "target: OPERATION"
+  ],
+  "bind: objects that are deleted": [
+   "Buffer OPERATION",
+   "Framebuffer OPERATION",
+   "Renderbuffer OPERATION",
+   "Texture OPERATION"
+  ],
+  "deleteBuffer: one that is bound": [
+   null,
+   null,
+   "ok"
+  ],
+  "deleteBuffer: only the one that it was asked for": [
+   "true true true",
+   "true false true",
+   null,
+   "false true false",
+   null,
+   "ok"
+  ],
+  "deleteBuffer: one that a vertex attribute reads from": [
+   null,
+   true,
+   1,
+   4,
+   8,
+   "ok",
+   "OPERATION",
+   "ok"
+  ],
+  "deleteFramebuffer: one that is bound": [
+   null,
+   false,
+   "0,0,0,0",
+   "ok"
+  ],
+  "deleteRenderbuffer: one that is attached to the framebuffer that is bound": [
+   "complete",
+   "missing",
+   null,
+   0,
+   "ok",
+   "OPERATION"
+  ],
+  "deleteTexture: one that is attached to a framebuffer that is not bound": [
+   "complete",
+   "255,0,0,255",
+   false,
+   false,
+   true,
+   true,
+   "ok"
+  ],
+  "deleteTexture: one that is attached to the framebuffer that is bound": [
+   "attachment 5890,5890",
+   "complete 5890,0",
+   "missing 0,0",
+   "complete 5890,0",
+   "missing 0,0",
+   "VALUE"
+  ],
+  "deleteTexture: only the one that it was asked for": [
+   "true true, true true",
+   "false true, true true",
+   "false true, true false",
+   "ok"
+  ],
+  "deleteTexture: one that is bound to several units": [
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   "ok"
+  ],
+  "deleteProgram: one that is in use": [
+   true,
+   true,
+   true,
+   "255,0,0,255",
+   "ok",
+   "link ok",
+   0,
+   "use OPERATION",
+   "again ok",
+   false,
+   null,
+   "VALUE",
+   null,
+   "VALUE"
+  ],
+  "deleteProgram: what no longer works": [
+   "it: OPERATION",
+   "it: VALUE",
+   "it: VALUE",
+   "it: null VALUE",
+   "it: null VALUE",
+   "it: -1 VALUE",
+   "it: null VALUE",
+   "it: null VALUE",
+   "it: null VALUE",
+   "it: VALUE",
+   "it: VALUE",
+   "it: VALUE",
+   "it: null VALUE",
+   "it: ok"
+  ],
+  "deleteShader: one that is attached": [
+   true,
+   true,
+   true,
+   "nonsense",
+   true,
+   "ok",
+   "ok",
+   "ok",
+   false,
+   null,
+   "VALUE"
+  ],
+  "deleteShader: what no longer works": [
+   "it: VALUE",
+   "it: VALUE",
+   "it: null VALUE",
+   "it: null VALUE",
+   "it: null VALUE",
+   "it: VALUE",
+   "it: VALUE",
+   "it: ok"
+  ],
+  "deleteShader: the program that had it is deleted": [
+   false,
+   "ok"
+  ]
+ }
+}

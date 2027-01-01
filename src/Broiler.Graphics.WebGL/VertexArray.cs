@@ -5,7 +5,7 @@ namespace Broiler.Graphics.WebGL;
 
 /// <summary>
 /// Where the vertex attributes find their values, and which buffer has the indices. A context has one of its
-/// own, and with <c>OES_vertex_array_object</c> a page can create more.
+/// own, and in WebGL 2 or with <c>OES_vertex_array_object</c> a page can create more.
 /// </summary>
 /// <param name="name">The driver's number for it.</param>
 /// <param name="attributes">How many vertex attributes there are.</param>
@@ -65,6 +65,12 @@ internal readonly record struct VertexAttribute()
 
     public bool IsNormalized { get; init; }
 
+    /// <summary>Whether the page has called <c>vertexAttribIPointer</c>. Then the shader gets whole numbers.</summary>
+    public bool IsInteger { get; init; }
+
+    /// <summary>What a shader gets. Its attribute has to have this kind, too.</summary>
+    public NumberKind Kind => !IsInteger ? NumberKind.Float : Type is GL_BYTE or GL_SHORT or GL_INT ? NumberKind.Signed : NumberKind.Unsigned;
+
     /// <summary>What the page gave as stride. 0 means that the values lie next to each other.</summary>
     public int Stride { get; init; }
 
@@ -75,22 +81,24 @@ internal readonly record struct VertexAttribute()
     public uint Divisor { get; init; }
 
     /// <summary>How long one value is.</summary>
-    public int ByteLength => Size * SizeOf(Type);
+    public int ByteLength => IsPacked(Type) ? SizeOf(Type) : Size * SizeOf(Type);
 
     /// <summary>Where the value with this number ends.</summary>
     public long EndOf(long number) => Offset + (number * (Stride == 0 ? ByteLength : Stride)) + ByteLength;
 
-    /// <summary>The size of a number, or 0 if vertices cannot have this type.</summary>
+    /// <summary>The size of a number, or 0 if there is no such type. Packed types have all four numbers in one.</summary>
     public static int SizeOf(uint type) => type switch
     {
         GL_BYTE or GL_UNSIGNED_BYTE => 1,
-        GL_SHORT or GL_UNSIGNED_SHORT => 2,
-        GL_FLOAT => 4,
+        GL_SHORT or GL_UNSIGNED_SHORT or GL_HALF_FLOAT => 2,
+        GL_FLOAT or GL_INT or GL_UNSIGNED_INT or GL_INT_2_10_10_10_REV or GL_UNSIGNED_INT_2_10_10_10_REV => 4,
         _ => 0,
     };
+
+    public static bool IsPacked(uint type) => type is GL_INT_2_10_10_10_REV or GL_UNSIGNED_INT_2_10_10_10_REV;
 }
 
-/// <summary>An array object of the extension <c>OES_vertex_array_object</c>.</summary>
+/// <summary>An array object: of WebGL 2, or of the extension <c>OES_vertex_array_object</c>.</summary>
 public sealed class WebGLVertexArray : WebGLObject
 {
     internal WebGLVertexArray(WebGLContext context, uint name, int attributes) : base(context, name) =>

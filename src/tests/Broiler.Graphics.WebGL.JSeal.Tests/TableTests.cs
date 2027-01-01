@@ -121,10 +121,10 @@ internal static class TableTests
 
         host.Realm.EvaluateHostScript(Watch, "watch.js");
         host.Run("cases/helpers.js");
-        foreach (string topic in OperationTests.Topics)
+        foreach (CaseList list in CaseList.All.Where(list => !list.IsWebGL2))
         {
-            host.Run($"cases/{topic}.js");
-            foreach ((string name, JsonNode? _) in JsonNode.Parse(Engines.Read($"cases/{topic}.json"))!["answers"]!.AsObject())
+            host.Run($"cases/{list.Script}.js");
+            foreach (string name in list.ReadAnswers().Keys)
             {
                 host.Call("runCase", JsValue.String(name));
                 host.CleanUp();
@@ -166,7 +166,7 @@ internal static class TableTests
             table.Add(cells[1], new SortedSet<string>(cells[3].Split(", ").Select(kind => kind.Trim('`')).Append(None), StringComparer.Ordinal));
         }
 
-        IEnumerable<string> operations = DefinitionTests.ReadDefinition().Interfaces.SelectMany(it => it.Operations).Select(operation => operation.Key);
+        IEnumerable<string> operations = DefinitionTests.ReadDefinition().Interfaces.SelectMany(it => it.Everything.Operations).Select(operation => operation.Key);
         Check.Equal("", string.Join(' ', operations.Except(table.Keys)), "operations of the definition that are not in the table");
         return table;
     }

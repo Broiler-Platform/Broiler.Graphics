@@ -1,0 +1,155 @@
+{
+ "chromium": "159.0.8154.112",
+ "answers": {
+  "createVertexArray: what belongs to one": [
+   false,
+   null,
+   true,
+   true,
+   "first: true one 3 5122 8 2 5 true false indices Float32Array(1,2,3,4) true ok",
+   "second: false  4 5126 0 0 0 false false  Float32Array(1,2,3,4) true ok",
+   "none: false  4 5126 0 0 0 false false  Float32Array(1,2,3,4) true ok",
+   "first again: true one 3 5122 8 2 5 true false indices Float32Array(1,2,3,4) true ok",
+   "deleted: false  4 5126 0 0 0 false false  Float32Array(1,2,3,4) true ok",
+   false,
+   null,
+   "ok"
+  ],
+  "deleteBuffer: a vertex array that is not bound keeps it": [
+   false,
+   false,
+   true,
+   true,
+   "ok 255,255,255,255",
+   "ok 255,255,255,255",
+   "ok"
+  ],
+  "vertexAttribI4i and the like: the value that all vertices get": [
+   "at first: Float32Array(0,0,0,1) ok",
+   "signed: Int32Array(1,-2,2147483647,-2147483648) ok",
+   "unsigned: Uint32Array(1,4294967295,2147483648,0) ok",
+   "a list: Int32Array(5,6,7,8) ok",
+   "an array: Int32Array(-5,6,-7,8) ok",
+   "a list without signs: Uint32Array(5,6,7,8) ok",
+   "an array without signs: Uint32Array(5,6,7,4294967295) ok",
+   "fractions: Float32Array(0.5,1.5,0,1) ok"
+  ],
+  "drawing: kinds of attributes": [
+   "vec4: float ok, signed OPERATION, unsigned OPERATION, list of floats ok, list of numbers that become floats ok, BYTE OPERATION, SHORT OPERATION, INT OPERATION, UNSIGNED_BYTE OPERATION, UNSIGNED_SHORT OPERATION, UNSIGNED_INT OPERATION",
+   "ivec4: float OPERATION, signed ok, unsigned OPERATION, list of floats OPERATION, list of numbers that become floats OPERATION, BYTE ok, SHORT ok, INT ok, UNSIGNED_BYTE OPERATION, UNSIGNED_SHORT OPERATION, UNSIGNED_INT OPERATION",
+   "uvec4: float OPERATION, signed OPERATION, unsigned ok, list of floats OPERATION, list of numbers that become floats OPERATION, BYTE OPERATION, SHORT OPERATION, INT OPERATION, UNSIGNED_BYTE ok, UNSIGNED_SHORT ok, UNSIGNED_INT ok",
+   "float: float ok, signed OPERATION, unsigned OPERATION, list of floats ok, list of numbers that become floats ok, BYTE OPERATION, SHORT OPERATION, INT OPERATION, UNSIGNED_BYTE OPERATION, UNSIGNED_SHORT OPERATION, UNSIGNED_INT OPERATION",
+   "int: float OPERATION, signed ok, unsigned OPERATION, list of floats OPERATION, list of numbers that become floats OPERATION, BYTE ok, SHORT ok, INT ok, UNSIGNED_BYTE OPERATION, UNSIGNED_SHORT OPERATION, UNSIGNED_INT OPERATION",
+   "uint: float OPERATION, signed OPERATION, unsigned ok, list of floats OPERATION, list of numbers that become floats OPERATION, BYTE OPERATION, SHORT OPERATION, INT OPERATION, UNSIGNED_BYTE ok, UNSIGNED_SHORT ok, UNSIGNED_INT ok",
+   "mat2: float ok, signed OPERATION, unsigned OPERATION, list of floats ok, list of numbers that become floats ok, BYTE OPERATION, SHORT OPERATION, INT OPERATION, UNSIGNED_BYTE OPERATION, UNSIGNED_SHORT OPERATION, UNSIGNED_INT OPERATION"
+  ],
+  "drawing: kinds of attributes that nobody reads": [
+   "ok 255,255,255,255",
+   "ok 255,255,255,255"
+  ],
+  "vertexAttribIPointer: every type": [
+   "BYTE 255,0,0,255 ok true",
+   "UNSIGNED_BYTE 102,0,0,255 ok true",
+   "SHORT 255,0,0,255 ok true",
+   "UNSIGNED_SHORT 255,0,0,255 ok true",
+   "INT 255,0,0,255 ok true",
+   "UNSIGNED_INT 255,0,0,255 ok true"
+  ],
+  "vertexAttribIPointer: fewer numbers than the shader wants": [
+   "1 153,0,0,255 ok",
+   "2 221,0,0,255 ok",
+   "3 255,0,0,255 ok",
+   "4 255,0,0,255 ok"
+  ],
+  "vertexAttribPointer: packed numbers and halves": [
+   "UNSIGNED_INT_2_10_10_10_REV false 255,0,0,255 ok",
+   "UNSIGNED_INT_2_10_10_10_REV true 255,0,0,255 ok",
+   "INT_2_10_10_10_REV false 255,0,0,255 ok",
+   "INT_2_10_10_10_REV true 255,0,0,255 ok",
+   "HALF_FLOAT false 255,0,0,255 ok",
+   "INT false 255,0,0,255 ok",
+   "INT true 255,0,0,255 ok",
+   "UNSIGNED_INT true 255,0,0,255 ok"
+  ],
+  "drawArraysInstanced: divisors": [
+   "one for each instance: ok ......../......../......../......../12345567/45567899/23455678/01234556",
+   "one for two instances: ok 12345567/12345567/45567899/45567899/23455678/23455678/01234556/01234556",
+   "one for a thousand: ok ......../......../......../......../..2345../..2345../..2345../..2345..",
+   "none for each vertex: ok ......../......../......../......../5555..../4444..../1111..../0000....",
+   "too many instances: allowed",
+   "too many vertices: allowed"
+  ],
+  "drawArrays: a divisor without instances": [
+   "ok",
+   "9999...."
+  ],
+  "drawElementsInstanced: indices and instances": [
+   "ok",
+   "........",
+   "........",
+   "........",
+   "........",
+   "........",
+   "45.6.8..",
+   "23.5.6..",
+   "01.3.5.."
+  ],
+  "drawing: numbers of the vertex and of the instance": [
+   "ok",
+   "........",
+   "........",
+   "........",
+   "........",
+   "........",
+   "........",
+   "...3566.",
+   "...3456.",
+   "ok",
+   "0.2....7"
+  ],
+  "vertexAttribDivisor: every attribute has one": [
+   2147483647,
+   0,
+   "ok"
+  ],
+  "drawRangeElements: draws like drawElements": [
+   "ok",
+   ".1.3.5.6"
+  ],
+  "drawElements: indices that begin a new strip": [
+   "UNSIGNED_BYTE TRIANGLE_STRIP ok ......../.....99./.....99./......../......../......../99....../99......",
+   "UNSIGNED_BYTE TRIANGLE_FAN ok ......../.....9../.....9../......../......../......../9......./9.......",
+   "UNSIGNED_BYTE LINE_STRIP ok ......../.....99./......9./.....99./......../......../99....../.9......",
+   "UNSIGNED_BYTE POINTS ok ......../....9.9./......../....9.9./......../......../.9....../........",
+   "UNSIGNED_SHORT TRIANGLE_STRIP ok ......../.....99./.....99./......../......../......../99....../99......",
+   "UNSIGNED_SHORT TRIANGLE_FAN ok ......../.....9../.....9../......../......../......../9......./9.......",
+   "UNSIGNED_SHORT LINE_STRIP ok ......../.....99./......9./.....99./......../......../99....../.9......",
+   "UNSIGNED_SHORT POINTS ok ......../....9.9./......../....9.9./......../......../.9....../........",
+   "UNSIGNED_INT TRIANGLE_STRIP ok ......../.....99./.....99./......../......../......../99....../99......",
+   "UNSIGNED_INT TRIANGLE_FAN ok ......../.....9../.....9../......../......../......../9......./9.......",
+   "UNSIGNED_INT LINE_STRIP ok ......../.....99./......9./.....99./......../......../99....../.9......",
+   "UNSIGNED_INT POINTS ok ......../....9.9./......../....9.9./......../......../.9....../........",
+   "only these ok 0,0,0,0",
+   "a vertex that is not there allowed",
+   false
+  ],
+  "drawElements: a large index": [
+   "allowed",
+   true
+  ],
+  "linkProgram: two attributes in one place": [
+   "false ok",
+   "false ok",
+   "false ok",
+   "false ok",
+   "true ok",
+   "false ok"
+  ],
+  "getVertexAttrib: names of WebGL 2": [
+   "false,0,false,5126 ok",
+   "false,0,true,5120 ok",
+   "true,0,false,5125 ok",
+   "false,0,false,36255 ok"
+  ]
+ }
+}

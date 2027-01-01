@@ -337,20 +337,31 @@ internal static class DrawingTests
         var random = new Random(1);
         var bytes = new byte[1024];
         random.NextBytes(bytes);
-        var data = new IndexData();
+        IndexData data = new(restarts: false), dataWithRestarts = new(restarts: true);
         data.Reset(bytes.Length);
-        Check.Equal(0u, data.GreatestIn(GL_UNSIGNED_SHORT, 0, 512), "greatest index of new memory");
+        Check.Equal(0L, data.GreatestIn(GL_UNSIGNED_SHORT, 0, 512), "greatest index of new memory");
         data.Write(0, bytes);
+        dataWithRestarts.Reset(bytes.Length);
+        dataWithRestarts.Copy(data, 0, 0, bytes.Length);
         for (int i = 0; i < 2000; i++)
         {
             (uint type, int size) = random.Next(3) switch { 0 => (GL_UNSIGNED_BYTE, 1), 1 => (GL_UNSIGNED_SHORT, 2), _ => (GL_UNSIGNED_INT, 4) };
             int count = random.Next(1, (1024 / size) + 1);
             int offset = random.Next((1024 - (count * size)) / size + 1) * size;
             ReadOnlySpan<byte> part = bytes.AsSpan(offset, count * size);
-            uint expected = 0;
+            long expected = 0, expectedWithRestarts = -1, restart = (1L << (size * 8)) - 1;
             for (int k = 0; k < count; k++)
-                expected = Math.Max(expected, size switch { 1 => part[k], 2 => MemoryMarshal.Cast<byte, ushort>(part)[k], _ => MemoryMarshal.Cast<byte, uint>(part)[k] });
+            {
+                long index = size switch { 1 => part[k], 2 => MemoryMarshal.Cast<byte, ushort>(part)[k], _ => MemoryMarshal.Cast<byte, uint>(part)[k] };
+                expected = Math.Max(expected, index);
+                if (index != restart)
+                    expectedWithRestarts = Math.Max(expectedWithRestarts, index);
+            }
+
             Check.Equal(expected, data.GreatestIn(type, offset, count), $"greatest of {count} indices of {size} bytes at {offset}");
+
+            // In WebGL 2, the greatest number begins a new strip and is no index.
+            Check.Equal(expectedWithRestarts, dataWithRestarts.GreatestIn(type, offset, count), $"greatest of {count} indices of {size} bytes at {offset} that are no restarts");
             if (i % 100 != 99)
                 continue;
 
@@ -359,6 +370,7 @@ internal static class DrawingTests
             int at = random.Next(1024 - change.Length);
             change.CopyTo(bytes, at);
             data.Write(at, change);
+            dataWithRestarts.Write(at, change);
         }
     }
 }

@@ -1,40 +1,6 @@
 // Two mistakes in one call. WebGL does not say which of the errors a page gets, but pages may have been written with
 // one browser. So the checks have the order of Chromium's.
 
-// Tries every mistake alone and with every other one. A mistake replaces arguments, by their index, or it changes the
-// state and gives back a function that puts it right again. Texts are names of constants.
-function combine(gl, name, good, mistakes) {
-  var labels = Object.keys(mistakes);
-  var play = function (list) {
-    var args = good.slice(), undo = [], taken = {};
-    for (var i = 0; i < list.length; i++) {
-      var it = mistakes[list[i]];
-      if (typeof it === "function") { undo.push(it()); continue; }
-      for (var index in it) {
-        if (taken[index]) return null;
-        taken[index] = true;
-        args[index] = typeof it[index] === "string" ? gl[it[index]] : it[index];
-      }
-    }
-    gl[name].apply(gl, args);
-    var code = error(gl);
-    undo.forEach(function (back) { back(); });
-    return code + (gl.getError() ? " and one more" : "");
-  };
-  return ["good: " + play([])].concat(labels.map(function (first, i) {
-    var line = [first + ": " + play([first])];
-    labels.slice(i + 1).forEach(function (second) { var code = play([first, second]); if (code) line.push(second + " " + code); });
-    return line.join(", ");
-  }));
-}
-
-// Mistakes in the state, for a while.
-function unbind(gl, bind, target, object) { return function () { gl[bind](gl[target], null); return function () { gl[bind](gl[target], object); }; }; }
-function drawInto(gl, own) {
-  return function () { framebuffer(gl, own && own()); return function () { gl.bindFramebuffer(gl.FRAMEBUFFER, null); }; };
-}
-function other(gl, bound, format) { return function () { var it = texture(gl, 8, 8, format); gl.bindTexture(gl.TEXTURE_2D, bound); return it; }; }
-
 // A texture with every extension that brings formats.
 function colours(gl) {
   ["OES_texture_float", "WEBGL_depth_texture", "WEBGL_compressed_texture_s3tc"].forEach(function (name) { gl.getExtension(name); });
@@ -72,7 +38,7 @@ Object.assign(cases, {
     return combine(gl, "texSubImage2D", good, {
       target: { 0: 1 }, "level -1": { 1: -1 }, "level 99": { 1: 99 }, "level 1": { 1: 1 }, "x -1": { 2: -1 }, "x 3": { 2: 3 }, "x far": { 2: 0x7FFFFFFF }, "y 3": { 3: 3 }, format: { 4: 1 }, "format RGB": { 4: "RGB" }, "format depth": { 4: "DEPTH_COMPONENT" },
       type: { 5: 1 }, "type 565": { 5: "UNSIGNED_SHORT_5_6_5" }, "type float": { 5: "FLOAT" }, broken: { 6: image("broken") }, "no texture": unbind(gl, "bindTexture", "TEXTURE_2D", own),
-      "a depth texture": function () { var it = texture(gl, 4, 4, gl.DEPTH_COMPONENT, gl.UNSIGNED_SHORT); return function () { gl.bindTexture(gl.TEXTURE_2D, own); }; }
+      "a depth texture": function () { var it = depths(gl, 4, 4); return function () { gl.bindTexture(gl.TEXTURE_2D, own); }; }
     });
   },
   "texImage2D: an image and two mistakes on a side of a cube": function (gl) {

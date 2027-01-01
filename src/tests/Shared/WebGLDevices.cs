@@ -1,6 +1,7 @@
 using Broiler.Graphics.WebGL;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 
 namespace Broiler.Graphics.Tests.Shared;
 
@@ -59,4 +60,21 @@ internal static class WebGLDevices
         device.TryCreateContext(attributes ?? new WebGLContextAttributes { Antialias = false }, width, height, out WebGLContext? context, out string diagnostic)
             ? context
             : throw new InvalidOperationException(diagnostic);
+
+    /// <summary>The same for WebGL 2.</summary>
+    public static WebGL2Context CreateWebGL2Context(this WebGLDevice device, int width = 8, int height = 8, WebGLContextAttributes? attributes = null) =>
+        device.TryCreateWebGL2Context(attributes ?? new WebGLContextAttributes { Antialias = false }, width, height, out WebGL2Context? context, out string diagnostic)
+            ? context
+            : throw new InvalidOperationException(diagnostic);
+
+    /// <summary>Creates a context for one of the two versions.</summary>
+    public static bool TryCreate(this WebGLDevice device, bool isWebGL2, WebGLContextAttributes attributes, int width, int height, [NotNullWhen(true)] out WebGLContext? context, out string diagnostic, WebGLBudget? budget = null)
+    {
+        if (!isWebGL2)
+            return device.TryCreateContext(attributes, width, height, out context, out diagnostic, budget);
+
+        bool isThere = device.TryCreateWebGL2Context(attributes, width, height, out WebGL2Context? created, out diagnostic, budget);
+        context = created;
+        return isThere;
+    }
 }

@@ -5,6 +5,7 @@
 // </auto-generated>
 #nullable enable
 
+using Broiler.Graphics.Imaging;
 using Broiler.JSeal;
 
 namespace Broiler.Graphics.WebGL.JSeal;
@@ -25,6 +26,12 @@ public sealed partial class WebGLBinding
         new("WebGLActiveInfo", null, typeof(WebGLActiveInfo), true, DefineWebGLActiveInfo),
         new("WebGLShaderPrecisionFormat", null, typeof(WebGLShaderPrecisionFormat), true, DefineWebGLShaderPrecisionFormat),
         new("WebGLRenderingContext", null, typeof(WebGLContext), true, DefineWebGLRenderingContext),
+        new("WebGLQuery", "WebGLObject", typeof(WebGLQuery), true, null),
+        new("WebGLSampler", "WebGLObject", typeof(WebGLSampler), true, null),
+        new("WebGLSync", "WebGLObject", typeof(WebGLSync), true, null),
+        new("WebGLTransformFeedback", "WebGLObject", typeof(WebGLTransformFeedback), true, null),
+        new("WebGLVertexArrayObject", "WebGLObject", typeof(WebGLVertexArray), true, null),
+        new("WebGL2RenderingContext", null, typeof(WebGL2Context), true, DefineWebGL2RenderingContext),
         new("ANGLE_instanced_arrays", null, null, false, DefineANGLE_instanced_arrays),
         new("EXT_blend_minmax", null, null, false, DefineEXT_blend_minmax),
         new("EXT_frag_depth", null, null, false, null),
@@ -70,7 +77,97 @@ public sealed partial class WebGLBinding
     private static void DefineWebGLRenderingContext(WebGLBinding binding, JsValue constructor, JsValue prototype)
     {
         var of = new InterfaceBuilder<WebGLContext>(binding, "WebGLRenderingContext", constructor, prototype);
-        of.Constants(Constant.WebGLRenderingContext);
+        DefineWebGLRenderingContextBase(of);
+        DefineWebGLRenderingContextOverloads(of);
+    }
+
+    private static void DefineWebGL2RenderingContext(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new InterfaceBuilder<WebGL2Context>(binding, "WebGL2RenderingContext", constructor, prototype);
+        DefineWebGLRenderingContextBase(of);
+        DefineWebGL2RenderingContextBase(of);
+        DefineWebGL2RenderingContextOverloads(of);
+    }
+
+    private static void DefineANGLE_instanced_arrays(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "ANGLE_instanced_arrays", prototype);
+        of.Constants(Constant.ANGLE_instanced_arrays);
+        of.Command("drawArraysInstancedANGLE", 4, static (gl, in a) => gl.DrawArraysInstanced(a.UInt32(0), a.Int32(1), a.Int32(2), a.Int32(3)));
+        of.Command("drawElementsInstancedANGLE", 5, static (gl, in a) => gl.DrawElementsInstanced(a.UInt32(0), a.Int32(1), a.UInt32(2), a.Int64(3), a.Int32(4)));
+        of.Command("vertexAttribDivisorANGLE", 2, static (gl, in a) => gl.VertexAttribDivisor(a.UInt32(0), a.UInt32(1)));
+    }
+
+    private static void DefineEXT_blend_minmax(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "EXT_blend_minmax", prototype);
+        of.Constants(Constant.EXT_blend_minmax);
+    }
+
+    private static void DefineEXT_texture_filter_anisotropic(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "EXT_texture_filter_anisotropic", prototype);
+        of.Constants(Constant.EXT_texture_filter_anisotropic);
+    }
+
+    private static void DefineOES_standard_derivatives(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "OES_standard_derivatives", prototype);
+        of.Constants(Constant.OES_standard_derivatives);
+    }
+
+    private static void DefineOES_texture_half_float(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "OES_texture_half_float", prototype);
+        of.Constants(Constant.OES_texture_half_float);
+    }
+
+    private static void DefineOES_vertex_array_object(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "OES_vertex_array_object", prototype);
+        of.Constants(Constant.OES_vertex_array_object);
+        of.Creation("createVertexArrayOES", 0, static (gl, in a) => a.Wrap<WebGLVertexArray>(gl.CreateVertexArray()));
+        of.Command("deleteVertexArrayOES", 1, static (gl, in a) => gl.DeleteVertexArray(a.ObjectOrNull<WebGLVertexArray>(0)));
+        of.Operation("isVertexArrayOES", 1, JsValue.False, static (gl, in a) => JsValue.Boolean(gl.IsVertexArray(a.ObjectOrNull<WebGLVertexArray>(0))));
+        of.Command("bindVertexArrayOES", 1, static (gl, in a) => gl.BindVertexArray(a.ObjectOrNull<WebGLVertexArray>(0)));
+    }
+
+    private static void DefineWEBGL_compressed_texture_s3tc(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "WEBGL_compressed_texture_s3tc", prototype);
+        of.Constants(Constant.WEBGL_compressed_texture_s3tc);
+    }
+
+    private static void DefineWEBGL_debug_shaders(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "WEBGL_debug_shaders", prototype);
+        of.Operation("getTranslatedShaderSource", 1, JsValue.String(""), static (gl, in a) =>
+            JsValue.String(gl.GetTranslatedShaderSource(a.Object<WebGLShader>(0))));
+    }
+
+    private static void DefineWEBGL_depth_texture(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "WEBGL_depth_texture", prototype);
+        of.Constants(Constant.WEBGL_depth_texture);
+    }
+
+    private static void DefineWEBGL_draw_buffers(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "WEBGL_draw_buffers", prototype);
+        of.Constants(Constant.WEBGL_draw_buffers);
+        of.Command("drawBuffersWEBGL", 1, static (gl, in a) => gl.DrawBuffers(a.Sequence(0)));
+    }
+
+    private static void DefineWEBGL_lose_context(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "WEBGL_lose_context", prototype);
+        of.Command("loseContext", 0, static (gl, in a) => gl.LoseContext());
+        of.Command("restoreContext", 0, static (gl, in a) => gl.RestoreContext());
+    }
+
+    private static void DefineWebGLRenderingContextBase<T>(InterfaceBuilder<T> of) where T : WebGLContext
+    {
+        of.Constants(Constant.WebGLRenderingContextBase);
         of.Attribute("canvas", static (gl, binding) => binding.CanvasOf(gl));
         of.Attribute("drawingBufferWidth", static (gl, _) => JsValue.Number(gl.DrawingBufferWidth));
         of.Attribute("drawingBufferHeight", static (gl, _) => JsValue.Number(gl.DrawingBufferHeight));
@@ -211,6 +308,10 @@ public sealed partial class WebGLBinding
         of.Command("vertexAttribPointer", 6, static (gl, in a) =>
             gl.VertexAttribPointer(a.UInt32(0), a.Int32(1), a.UInt32(2), a.Boolean(3), a.Int32(4), a.Int64(5)));
         of.Command("viewport", 4, static (gl, in a) => gl.Viewport(a.Int32(0), a.Int32(1), a.Int32(2), a.Int32(3)));
+    }
+
+    private static void DefineWebGLRenderingContextOverloads(InterfaceBuilder<WebGLContext> of)
+    {
         of.Command("bufferData", 3, static (gl, in a) =>
         {
             uint target = a.UInt32(0);
@@ -274,80 +375,607 @@ public sealed partial class WebGLBinding
         of.Command("uniformMatrix4fv", 3, static (gl, in a) => gl.UniformMatrix4fv(a.ObjectOrNull<WebGLUniformLocation>(0), a.Boolean(1), a.Floats(2)));
     }
 
-    private static void DefineANGLE_instanced_arrays(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    private static void DefineWebGL2RenderingContextBase(InterfaceBuilder<WebGL2Context> of)
     {
-        var of = new ExtensionBuilder(binding, "ANGLE_instanced_arrays", prototype);
-        of.Constants(Constant.ANGLE_instanced_arrays);
-        of.Command("drawArraysInstancedANGLE", 4, static (gl, in a) => gl.DrawArraysInstanced(a.UInt32(0), a.Int32(1), a.Int32(2), a.Int32(3)));
-        of.Command("drawElementsInstancedANGLE", 5, static (gl, in a) => gl.DrawElementsInstanced(a.UInt32(0), a.Int32(1), a.UInt32(2), a.Int64(3), a.Int32(4)));
-        of.Command("vertexAttribDivisorANGLE", 2, static (gl, in a) => gl.VertexAttribDivisor(a.UInt32(0), a.UInt32(1)));
+        of.Constants(Constant.WebGL2RenderingContextBase);
+        of.Command("copyBufferSubData", 5, static (gl, in a) => gl.CopyBufferSubData(a.UInt32(0), a.UInt32(1), a.Int64(2), a.Int64(3), a.Int64(4)));
+        of.Command("getBufferSubData", 3, static (gl, in a) =>
+        {
+            uint target = a.UInt32(0);
+            long srcByteOffset = a.Int64(1);
+            a.ExpectView(2);
+            ulong dstOffset = a.UInt64(3);
+            uint length = a.UInt32(4);
+            gl.GetBufferSubData(target, srcByteOffset, a.View(2), dstOffset, length);
+        });
+        of.Command("blitFramebuffer", 10, static (gl, in a) =>
+            gl.BlitFramebuffer(a.Int32(0), a.Int32(1), a.Int32(2), a.Int32(3), a.Int32(4), a.Int32(5), a.Int32(6), a.Int32(7), a.UInt32(8), a.UInt32(9)));
+        of.Command("framebufferTextureLayer", 5, static (gl, in a) =>
+            gl.FramebufferTextureLayer(a.UInt32(0), a.UInt32(1), a.ObjectOrNull<WebGLTexture>(2), a.Int32(3), a.Int32(4)));
+        of.Command("invalidateFramebuffer", 2, static (gl, in a) => gl.InvalidateFramebuffer(a.UInt32(0), a.Sequence(1)));
+        of.Command("invalidateSubFramebuffer", 6, static (gl, in a) =>
+            gl.InvalidateSubFramebuffer(a.UInt32(0), a.Sequence(1), a.Int32(2), a.Int32(3), a.Int32(4), a.Int32(5)));
+        of.Command("readBuffer", 1, static (gl, in a) => gl.ReadBuffer(a.UInt32(0)));
+        of.Operation("getInternalformatParameter", 3, static (gl, in a) => a.Any(gl.GetInternalformatParameter(a.UInt32(0), a.UInt32(1), a.UInt32(2))));
+        of.Command("renderbufferStorageMultisample", 5, static (gl, in a) =>
+            gl.RenderbufferStorageMultisample(a.UInt32(0), a.Int32(1), a.UInt32(2), a.Int32(3), a.Int32(4)));
+        of.Command("texStorage2D", 5, static (gl, in a) => gl.TexStorage2D(a.UInt32(0), a.Int32(1), a.UInt32(2), a.Int32(3), a.Int32(4)));
+        of.Command("texStorage3D", 6, static (gl, in a) => gl.TexStorage3D(a.UInt32(0), a.Int32(1), a.UInt32(2), a.Int32(3), a.Int32(4), a.Int32(5)));
+        of.Command("texImage3D", 10, static (gl, in a) =>
+        {
+            if (a.Count == 10)
+            {
+                uint target = a.UInt32(0);
+                int level = a.Int32(1);
+                uint internalformat = a.UInt32(2);
+                int width = a.Int32(3);
+                int height = a.Int32(4);
+                int depth = a.Int32(5);
+                int border = a.Int32(6);
+                uint format = a.UInt32(7);
+                uint type = a.UInt32(8);
+                if (a.IsNull(9) || a.IsView(9))
+                {
+                    gl.TexImage3D(target, level, internalformat, width, height, depth, border, format, type, a.ViewOrNull(9));
+                }
+                else if (a.TryGetImage(gl, 9, out BBitmap? source))
+                {
+                    gl.TexImage3D(target, level, internalformat, width, height, depth, border, format, type, source);
+                }
+                else
+                {
+                    gl.TexImage3D(target, level, internalformat, width, height, depth, border, format, type, a.Int64(9));
+                }
+            }
+            else
+            {
+                uint target = a.UInt32(0);
+                int level = a.Int32(1);
+                uint internalformat = a.UInt32(2);
+                int width = a.Int32(3);
+                int height = a.Int32(4);
+                int depth = a.Int32(5);
+                int border = a.Int32(6);
+                uint format = a.UInt32(7);
+                uint type = a.UInt32(8);
+                a.ExpectView(9);
+                ulong srcOffset = a.UInt64(10);
+                gl.TexImage3D(target, level, internalformat, width, height, depth, border, format, type, a.View(9), srcOffset);
+            }
+        });
+        of.Command("texSubImage3D", 11, static (gl, in a) =>
+        {
+            if (a.Count == 11)
+            {
+                uint target = a.UInt32(0);
+                int level = a.Int32(1);
+                int xoffset = a.Int32(2);
+                int yoffset = a.Int32(3);
+                int zoffset = a.Int32(4);
+                int width = a.Int32(5);
+                int height = a.Int32(6);
+                int depth = a.Int32(7);
+                uint format = a.UInt32(8);
+                uint type = a.UInt32(9);
+                if (a.IsNull(10) || a.IsView(10))
+                {
+                    a.ExpectViewOrNull(10);
+                    ulong srcOffset = a.UInt64(11);
+                    gl.TexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, a.ViewOrNull(10), srcOffset);
+                }
+                else if (a.TryGetImage(gl, 10, out BBitmap? source))
+                {
+                    gl.TexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, source);
+                }
+                else
+                {
+                    gl.TexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, a.Int64(10));
+                }
+            }
+            else
+            {
+                uint target = a.UInt32(0);
+                int level = a.Int32(1);
+                int xoffset = a.Int32(2);
+                int yoffset = a.Int32(3);
+                int zoffset = a.Int32(4);
+                int width = a.Int32(5);
+                int height = a.Int32(6);
+                int depth = a.Int32(7);
+                uint format = a.UInt32(8);
+                uint type = a.UInt32(9);
+                a.ExpectViewOrNull(10);
+                ulong srcOffset = a.UInt64(11);
+                gl.TexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, a.ViewOrNull(10), srcOffset);
+            }
+        });
+        of.Command("copyTexSubImage3D", 9, static (gl, in a) =>
+            gl.CopyTexSubImage3D(a.UInt32(0), a.Int32(1), a.Int32(2), a.Int32(3), a.Int32(4), a.Int32(5), a.Int32(6), a.Int32(7), a.Int32(8)));
+        of.Command("compressedTexImage3D", 8, static (gl, in a) =>
+        {
+            if (a.Count == 8)
+            {
+                uint target = a.UInt32(0);
+                int level = a.Int32(1);
+                uint internalformat = a.UInt32(2);
+                int width = a.Int32(3);
+                int height = a.Int32(4);
+                int depth = a.Int32(5);
+                int border = a.Int32(6);
+                a.ExpectView(7);
+                ulong srcOffset = a.UInt64(8);
+                uint srcLengthOverride = a.UInt32(9);
+                gl.CompressedTexImage3D(target, level, internalformat, width, height, depth, border, a.View(7), srcOffset, srcLengthOverride);
+            }
+            else if (a.Count == 9)
+            {
+                uint target = a.UInt32(0);
+                int level = a.Int32(1);
+                uint internalformat = a.UInt32(2);
+                int width = a.Int32(3);
+                int height = a.Int32(4);
+                int depth = a.Int32(5);
+                int border = a.Int32(6);
+                if (a.IsView(7))
+                {
+                    a.ExpectView(7);
+                    ulong srcOffset = a.UInt64(8);
+                    uint srcLengthOverride = a.UInt32(9);
+                    gl.CompressedTexImage3D(target, level, internalformat, width, height, depth, border, a.View(7), srcOffset, srcLengthOverride);
+                }
+                else
+                {
+                    gl.CompressedTexImage3D(target, level, internalformat, width, height, depth, border, a.Int32(7), a.Int64(8));
+                }
+            }
+            else
+            {
+                uint target = a.UInt32(0);
+                int level = a.Int32(1);
+                uint internalformat = a.UInt32(2);
+                int width = a.Int32(3);
+                int height = a.Int32(4);
+                int depth = a.Int32(5);
+                int border = a.Int32(6);
+                a.ExpectView(7);
+                ulong srcOffset = a.UInt64(8);
+                uint srcLengthOverride = a.UInt32(9);
+                gl.CompressedTexImage3D(target, level, internalformat, width, height, depth, border, a.View(7), srcOffset, srcLengthOverride);
+            }
+        });
+        of.Command("compressedTexSubImage3D", 10, static (gl, in a) =>
+        {
+            if (a.Count == 10)
+            {
+                uint target = a.UInt32(0);
+                int level = a.Int32(1);
+                int xoffset = a.Int32(2);
+                int yoffset = a.Int32(3);
+                int zoffset = a.Int32(4);
+                int width = a.Int32(5);
+                int height = a.Int32(6);
+                int depth = a.Int32(7);
+                uint format = a.UInt32(8);
+                a.ExpectView(9);
+                ulong srcOffset = a.UInt64(10);
+                uint srcLengthOverride = a.UInt32(11);
+                gl.CompressedTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, a.View(9), srcOffset, srcLengthOverride);
+            }
+            else if (a.Count == 11)
+            {
+                uint target = a.UInt32(0);
+                int level = a.Int32(1);
+                int xoffset = a.Int32(2);
+                int yoffset = a.Int32(3);
+                int zoffset = a.Int32(4);
+                int width = a.Int32(5);
+                int height = a.Int32(6);
+                int depth = a.Int32(7);
+                uint format = a.UInt32(8);
+                if (a.IsView(9))
+                {
+                    a.ExpectView(9);
+                    ulong srcOffset = a.UInt64(10);
+                    uint srcLengthOverride = a.UInt32(11);
+                    gl.CompressedTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, a.View(9), srcOffset, srcLengthOverride);
+                }
+                else
+                {
+                    gl.CompressedTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, a.Int32(9), a.Int64(10));
+                }
+            }
+            else
+            {
+                uint target = a.UInt32(0);
+                int level = a.Int32(1);
+                int xoffset = a.Int32(2);
+                int yoffset = a.Int32(3);
+                int zoffset = a.Int32(4);
+                int width = a.Int32(5);
+                int height = a.Int32(6);
+                int depth = a.Int32(7);
+                uint format = a.UInt32(8);
+                a.ExpectView(9);
+                ulong srcOffset = a.UInt64(10);
+                uint srcLengthOverride = a.UInt32(11);
+                gl.CompressedTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, a.View(9), srcOffset, srcLengthOverride);
+            }
+        });
+        of.Operation("getFragDataLocation", 2, static (gl, in a) => JsValue.Number(gl.GetFragDataLocation(a.Object<WebGLProgram>(0), a.String(1))));
+        of.Command("uniform1ui", 2, static (gl, in a) => gl.Uniform1ui(a.ObjectOrNull<WebGLUniformLocation>(0), a.UInt32(1)));
+        of.Command("uniform2ui", 3, static (gl, in a) => gl.Uniform2ui(a.ObjectOrNull<WebGLUniformLocation>(0), a.UInt32(1), a.UInt32(2)));
+        of.Command("uniform3ui", 4, static (gl, in a) => gl.Uniform3ui(a.ObjectOrNull<WebGLUniformLocation>(0), a.UInt32(1), a.UInt32(2), a.UInt32(3)));
+        of.Command("uniform4ui", 5, static (gl, in a) =>
+            gl.Uniform4ui(a.ObjectOrNull<WebGLUniformLocation>(0), a.UInt32(1), a.UInt32(2), a.UInt32(3), a.UInt32(4)));
+        of.Command("uniform1uiv", 2, static (gl, in a) =>
+            gl.Uniform1uiv(a.ObjectOrNull<WebGLUniformLocation>(0), a.UnsignedIntegers(1), a.UInt64(2), a.UInt32(3)));
+        of.Command("uniform2uiv", 2, static (gl, in a) =>
+            gl.Uniform2uiv(a.ObjectOrNull<WebGLUniformLocation>(0), a.UnsignedIntegers(1), a.UInt64(2), a.UInt32(3)));
+        of.Command("uniform3uiv", 2, static (gl, in a) =>
+            gl.Uniform3uiv(a.ObjectOrNull<WebGLUniformLocation>(0), a.UnsignedIntegers(1), a.UInt64(2), a.UInt32(3)));
+        of.Command("uniform4uiv", 2, static (gl, in a) =>
+            gl.Uniform4uiv(a.ObjectOrNull<WebGLUniformLocation>(0), a.UnsignedIntegers(1), a.UInt64(2), a.UInt32(3)));
+        of.Command("uniformMatrix3x2fv", 3, static (gl, in a) =>
+            gl.UniformMatrix3x2fv(a.ObjectOrNull<WebGLUniformLocation>(0), a.Boolean(1), a.Floats(2), a.UInt64(3), a.UInt32(4)));
+        of.Command("uniformMatrix4x2fv", 3, static (gl, in a) =>
+            gl.UniformMatrix4x2fv(a.ObjectOrNull<WebGLUniformLocation>(0), a.Boolean(1), a.Floats(2), a.UInt64(3), a.UInt32(4)));
+        of.Command("uniformMatrix2x3fv", 3, static (gl, in a) =>
+            gl.UniformMatrix2x3fv(a.ObjectOrNull<WebGLUniformLocation>(0), a.Boolean(1), a.Floats(2), a.UInt64(3), a.UInt32(4)));
+        of.Command("uniformMatrix4x3fv", 3, static (gl, in a) =>
+            gl.UniformMatrix4x3fv(a.ObjectOrNull<WebGLUniformLocation>(0), a.Boolean(1), a.Floats(2), a.UInt64(3), a.UInt32(4)));
+        of.Command("uniformMatrix2x4fv", 3, static (gl, in a) =>
+            gl.UniformMatrix2x4fv(a.ObjectOrNull<WebGLUniformLocation>(0), a.Boolean(1), a.Floats(2), a.UInt64(3), a.UInt32(4)));
+        of.Command("uniformMatrix3x4fv", 3, static (gl, in a) =>
+            gl.UniformMatrix3x4fv(a.ObjectOrNull<WebGLUniformLocation>(0), a.Boolean(1), a.Floats(2), a.UInt64(3), a.UInt32(4)));
+        of.Command("vertexAttribI4i", 5, static (gl, in a) => gl.VertexAttribI4i(a.UInt32(0), a.Int32(1), a.Int32(2), a.Int32(3), a.Int32(4)));
+        of.Command("vertexAttribI4iv", 2, static (gl, in a) => gl.VertexAttribI4iv(a.UInt32(0), a.Integers(1)));
+        of.Command("vertexAttribI4ui", 5, static (gl, in a) => gl.VertexAttribI4ui(a.UInt32(0), a.UInt32(1), a.UInt32(2), a.UInt32(3), a.UInt32(4)));
+        of.Command("vertexAttribI4uiv", 2, static (gl, in a) => gl.VertexAttribI4uiv(a.UInt32(0), a.UnsignedIntegers(1)));
+        of.Command("vertexAttribIPointer", 5, static (gl, in a) => gl.VertexAttribIPointer(a.UInt32(0), a.Int32(1), a.UInt32(2), a.Int32(3), a.Int64(4)));
+        of.Command("vertexAttribDivisor", 2, static (gl, in a) => gl.VertexAttribDivisor(a.UInt32(0), a.UInt32(1)));
+        of.Command("drawArraysInstanced", 4, static (gl, in a) => gl.DrawArraysInstanced(a.UInt32(0), a.Int32(1), a.Int32(2), a.Int32(3)));
+        of.Command("drawElementsInstanced", 5, static (gl, in a) => gl.DrawElementsInstanced(a.UInt32(0), a.Int32(1), a.UInt32(2), a.Int64(3), a.Int32(4)));
+        of.Command("drawRangeElements", 6, static (gl, in a) => gl.DrawRangeElements(a.UInt32(0), a.UInt32(1), a.UInt32(2), a.Int32(3), a.UInt32(4), a.Int64(5)));
+        of.Command("drawBuffers", 1, static (gl, in a) => gl.DrawBuffers(a.Sequence(0)));
+        of.Command("clearBufferfv", 3, static (gl, in a) => gl.ClearBufferfv(a.UInt32(0), a.Int32(1), a.Floats(2), a.UInt64(3)));
+        of.Command("clearBufferiv", 3, static (gl, in a) => gl.ClearBufferiv(a.UInt32(0), a.Int32(1), a.Integers(2), a.UInt64(3)));
+        of.Command("clearBufferuiv", 3, static (gl, in a) => gl.ClearBufferuiv(a.UInt32(0), a.Int32(1), a.UnsignedIntegers(2), a.UInt64(3)));
+        of.Command("clearBufferfi", 4, static (gl, in a) => gl.ClearBufferfi(a.UInt32(0), a.Int32(1), a.Single(2), a.Int32(3)));
+        of.Operation("createQuery", 0, static (gl, in a) => a.Wrap<WebGLQuery>(gl.CreateQuery()));
+        of.Command("deleteQuery", 1, static (gl, in a) => gl.DeleteQuery(a.ObjectOrNull<WebGLQuery>(0)));
+        of.Operation("isQuery", 1, static (gl, in a) => JsValue.Boolean(gl.IsQuery(a.ObjectOrNull<WebGLQuery>(0))));
+        of.Command("beginQuery", 2, static (gl, in a) => gl.BeginQuery(a.UInt32(0), a.Object<WebGLQuery>(1)));
+        of.Command("endQuery", 1, static (gl, in a) => gl.EndQuery(a.UInt32(0)));
+        of.Operation("getQuery", 2, static (gl, in a) => a.Wrap<WebGLQuery>(gl.GetQuery(a.UInt32(0), a.UInt32(1))));
+        of.Operation("getQueryParameter", 2, static (gl, in a) => a.Any(gl.GetQueryParameter(a.Object<WebGLQuery>(0), a.UInt32(1))));
+        of.Operation("createSampler", 0, static (gl, in a) => a.Wrap<WebGLSampler>(gl.CreateSampler()));
+        of.Command("deleteSampler", 1, static (gl, in a) => gl.DeleteSampler(a.ObjectOrNull<WebGLSampler>(0)));
+        of.Operation("isSampler", 1, static (gl, in a) => JsValue.Boolean(gl.IsSampler(a.ObjectOrNull<WebGLSampler>(0))));
+        of.Command("bindSampler", 2, static (gl, in a) => gl.BindSampler(a.UInt32(0), a.ObjectOrNull<WebGLSampler>(1)));
+        of.Command("samplerParameteri", 3, static (gl, in a) => gl.SamplerParameteri(a.Object<WebGLSampler>(0), a.UInt32(1), a.Int32(2)));
+        of.Command("samplerParameterf", 3, static (gl, in a) => gl.SamplerParameterf(a.Object<WebGLSampler>(0), a.UInt32(1), a.Single(2)));
+        of.Operation("getSamplerParameter", 2, static (gl, in a) => a.Any(gl.GetSamplerParameter(a.Object<WebGLSampler>(0), a.UInt32(1))));
+        of.Operation("fenceSync", 2, static (gl, in a) => a.Wrap<WebGLSync>(gl.FenceSync(a.UInt32(0), a.UInt32(1))));
+        of.Operation("isSync", 1, static (gl, in a) => JsValue.Boolean(gl.IsSync(a.ObjectOrNull<WebGLSync>(0))));
+        of.Command("deleteSync", 1, static (gl, in a) => gl.DeleteSync(a.ObjectOrNull<WebGLSync>(0)));
+        of.Operation("clientWaitSync", 3, static (gl, in a) => JsValue.Number(gl.ClientWaitSync(a.Object<WebGLSync>(0), a.UInt32(1), a.UInt64(2))));
+        of.Command("waitSync", 3, static (gl, in a) => gl.WaitSync(a.Object<WebGLSync>(0), a.UInt32(1), a.Int64(2)));
+        of.Operation("getSyncParameter", 2, static (gl, in a) => a.Any(gl.GetSyncParameter(a.Object<WebGLSync>(0), a.UInt32(1))));
+        of.Operation("createTransformFeedback", 0, static (gl, in a) => a.Wrap<WebGLTransformFeedback>(gl.CreateTransformFeedback()));
+        of.Command("deleteTransformFeedback", 1, static (gl, in a) => gl.DeleteTransformFeedback(a.ObjectOrNull<WebGLTransformFeedback>(0)));
+        of.Operation("isTransformFeedback", 1, static (gl, in a) => JsValue.Boolean(gl.IsTransformFeedback(a.ObjectOrNull<WebGLTransformFeedback>(0))));
+        of.Command("bindTransformFeedback", 2, static (gl, in a) => gl.BindTransformFeedback(a.UInt32(0), a.ObjectOrNull<WebGLTransformFeedback>(1)));
+        of.Command("beginTransformFeedback", 1, static (gl, in a) => gl.BeginTransformFeedback(a.UInt32(0)));
+        of.Command("endTransformFeedback", 0, static (gl, in a) => gl.EndTransformFeedback());
+        of.Command("transformFeedbackVaryings", 3, static (gl, in a) => gl.TransformFeedbackVaryings(a.Object<WebGLProgram>(0), a.Strings(1), a.UInt32(2)));
+        of.Operation("getTransformFeedbackVarying", 2, static (gl, in a) =>
+            a.Wrap<WebGLActiveInfo>(gl.GetTransformFeedbackVarying(a.Object<WebGLProgram>(0), a.UInt32(1))));
+        of.Command("pauseTransformFeedback", 0, static (gl, in a) => gl.PauseTransformFeedback());
+        of.Command("resumeTransformFeedback", 0, static (gl, in a) => gl.ResumeTransformFeedback());
+        of.Command("bindBufferBase", 3, static (gl, in a) => gl.BindBufferBase(a.UInt32(0), a.UInt32(1), a.ObjectOrNull<WebGLBuffer>(2)));
+        of.Command("bindBufferRange", 5, static (gl, in a) =>
+            gl.BindBufferRange(a.UInt32(0), a.UInt32(1), a.ObjectOrNull<WebGLBuffer>(2), a.Int64(3), a.Int64(4)));
+        of.Operation("getIndexedParameter", 2, static (gl, in a) => a.Any(gl.GetIndexedParameter(a.UInt32(0), a.UInt32(1))));
+        of.Operation("getUniformIndices", 2, static (gl, in a) => a.Numbers(gl.GetUniformIndices(a.Object<WebGLProgram>(0), a.Strings(1))));
+        of.Operation("getActiveUniforms", 3, static (gl, in a) => a.Any(gl.GetActiveUniforms(a.Object<WebGLProgram>(0), a.Sequence(1), a.UInt32(2))));
+        of.Operation("getUniformBlockIndex", 2, static (gl, in a) => JsValue.Number(gl.GetUniformBlockIndex(a.Object<WebGLProgram>(0), a.String(1))));
+        of.Operation("getActiveUniformBlockParameter", 3, static (gl, in a) =>
+            a.Any(gl.GetActiveUniformBlockParameter(a.Object<WebGLProgram>(0), a.UInt32(1), a.UInt32(2))));
+        of.Operation("getActiveUniformBlockName", 2, static (gl, in a) => JsValue.String(gl.GetActiveUniformBlockName(a.Object<WebGLProgram>(0), a.UInt32(1))));
+        of.Command("uniformBlockBinding", 3, static (gl, in a) => gl.UniformBlockBinding(a.Object<WebGLProgram>(0), a.UInt32(1), a.UInt32(2)));
+        of.Operation("createVertexArray", 0, static (gl, in a) => a.Wrap<WebGLVertexArray>(gl.CreateVertexArray()));
+        of.Command("deleteVertexArray", 1, static (gl, in a) => gl.DeleteVertexArray(a.ObjectOrNull<WebGLVertexArray>(0)));
+        of.Operation("isVertexArray", 1, static (gl, in a) => JsValue.Boolean(gl.IsVertexArray(a.ObjectOrNull<WebGLVertexArray>(0))));
+        of.Command("bindVertexArray", 1, static (gl, in a) => gl.BindVertexArray(a.ObjectOrNull<WebGLVertexArray>(0)));
     }
 
-    private static void DefineEXT_blend_minmax(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    private static void DefineWebGL2RenderingContextOverloads(InterfaceBuilder<WebGL2Context> of)
     {
-        var of = new ExtensionBuilder(binding, "EXT_blend_minmax", prototype);
-        of.Constants(Constant.EXT_blend_minmax);
-    }
-
-    private static void DefineEXT_texture_filter_anisotropic(WebGLBinding binding, JsValue constructor, JsValue prototype)
-    {
-        var of = new ExtensionBuilder(binding, "EXT_texture_filter_anisotropic", prototype);
-        of.Constants(Constant.EXT_texture_filter_anisotropic);
-    }
-
-    private static void DefineOES_standard_derivatives(WebGLBinding binding, JsValue constructor, JsValue prototype)
-    {
-        var of = new ExtensionBuilder(binding, "OES_standard_derivatives", prototype);
-        of.Constants(Constant.OES_standard_derivatives);
-    }
-
-    private static void DefineOES_texture_half_float(WebGLBinding binding, JsValue constructor, JsValue prototype)
-    {
-        var of = new ExtensionBuilder(binding, "OES_texture_half_float", prototype);
-        of.Constants(Constant.OES_texture_half_float);
-    }
-
-    private static void DefineOES_vertex_array_object(WebGLBinding binding, JsValue constructor, JsValue prototype)
-    {
-        var of = new ExtensionBuilder(binding, "OES_vertex_array_object", prototype);
-        of.Constants(Constant.OES_vertex_array_object);
-        of.Creation("createVertexArrayOES", 0, static (gl, in a) => a.Wrap<WebGLVertexArray>(gl.CreateVertexArray()));
-        of.Command("deleteVertexArrayOES", 1, static (gl, in a) => gl.DeleteVertexArray(a.ObjectOrNull<WebGLVertexArray>(0)));
-        of.Operation("isVertexArrayOES", 1, JsValue.False, static (gl, in a) => JsValue.Boolean(gl.IsVertexArray(a.ObjectOrNull<WebGLVertexArray>(0))));
-        of.Command("bindVertexArrayOES", 1, static (gl, in a) => gl.BindVertexArray(a.ObjectOrNull<WebGLVertexArray>(0)));
-    }
-
-    private static void DefineWEBGL_compressed_texture_s3tc(WebGLBinding binding, JsValue constructor, JsValue prototype)
-    {
-        var of = new ExtensionBuilder(binding, "WEBGL_compressed_texture_s3tc", prototype);
-        of.Constants(Constant.WEBGL_compressed_texture_s3tc);
-    }
-
-    private static void DefineWEBGL_debug_shaders(WebGLBinding binding, JsValue constructor, JsValue prototype)
-    {
-        var of = new ExtensionBuilder(binding, "WEBGL_debug_shaders", prototype);
-        of.Operation("getTranslatedShaderSource", 1, JsValue.String(""), static (gl, in a) =>
-            JsValue.String(gl.GetTranslatedShaderSource(a.Object<WebGLShader>(0))));
-    }
-
-    private static void DefineWEBGL_depth_texture(WebGLBinding binding, JsValue constructor, JsValue prototype)
-    {
-        var of = new ExtensionBuilder(binding, "WEBGL_depth_texture", prototype);
-        of.Constants(Constant.WEBGL_depth_texture);
-    }
-
-    private static void DefineWEBGL_draw_buffers(WebGLBinding binding, JsValue constructor, JsValue prototype)
-    {
-        var of = new ExtensionBuilder(binding, "WEBGL_draw_buffers", prototype);
-        of.Constants(Constant.WEBGL_draw_buffers);
-        of.Command("drawBuffersWEBGL", 1, static (gl, in a) => gl.DrawBuffers(a.UnsignedIntegers(0)));
-    }
-
-    private static void DefineWEBGL_lose_context(WebGLBinding binding, JsValue constructor, JsValue prototype)
-    {
-        var of = new ExtensionBuilder(binding, "WEBGL_lose_context", prototype);
-        of.Command("loseContext", 0, static (gl, in a) => gl.LoseContext());
-        of.Command("restoreContext", 0, static (gl, in a) => gl.RestoreContext());
+        of.Command("bufferData", 3, static (gl, in a) =>
+        {
+            if (a.Count == 3)
+            {
+                uint target = a.UInt32(0);
+                if (a.IsNull(1) || a.IsMemory(1))
+                {
+                    a.ExpectMemoryOrNull(1);
+                    uint usage = a.UInt32(2);
+                    gl.BufferData(target, a.MemoryOrNull(1), usage);
+                }
+                else
+                {
+                    gl.BufferData(target, a.Int64(1), a.UInt32(2));
+                }
+            }
+            else
+            {
+                uint target = a.UInt32(0);
+                a.ExpectView(1);
+                uint usage = a.UInt32(2);
+                ulong srcOffset = a.UInt64(3);
+                uint length = a.UInt32(4);
+                gl.BufferData(target, a.View(1), usage, srcOffset, length);
+            }
+        });
+        of.Command("bufferSubData", 3, static (gl, in a) =>
+        {
+            if (a.Count == 3)
+            {
+                gl.BufferSubData(a.UInt32(0), a.Int64(1), a.Memory(2));
+            }
+            else
+            {
+                uint target = a.UInt32(0);
+                long dstByteOffset = a.Int64(1);
+                a.ExpectView(2);
+                ulong srcOffset = a.UInt64(3);
+                uint length = a.UInt32(4);
+                gl.BufferSubData(target, dstByteOffset, a.View(2), srcOffset, length);
+            }
+        });
+        of.Command("texImage2D", 6, static (gl, in a) =>
+        {
+            if (a.Count == 6)
+            {
+                gl.TexImage2D(a.UInt32(0), a.Int32(1), a.UInt32(2), a.UInt32(3), a.UInt32(4), a.Image(gl, 5));
+            }
+            else if (a.Count == 9)
+            {
+                uint target = a.UInt32(0);
+                int level = a.Int32(1);
+                uint internalformat = a.UInt32(2);
+                int width = a.Int32(3);
+                int height = a.Int32(4);
+                int border = a.Int32(5);
+                uint format = a.UInt32(6);
+                uint type = a.UInt32(7);
+                if (a.IsNull(8) || a.IsView(8))
+                {
+                    gl.TexImage2D(target, level, internalformat, width, height, border, format, type, a.ViewOrNull(8));
+                }
+                else if (a.TryGetImage(gl, 8, out BBitmap? source))
+                {
+                    gl.TexImage2D(target, level, internalformat, width, height, border, format, type, source);
+                }
+                else
+                {
+                    gl.TexImage2D(target, level, internalformat, width, height, border, format, type, a.Int64(8));
+                }
+            }
+            else if (a.Count >= 10)
+            {
+                uint target = a.UInt32(0);
+                int level = a.Int32(1);
+                uint internalformat = a.UInt32(2);
+                int width = a.Int32(3);
+                int height = a.Int32(4);
+                int border = a.Int32(5);
+                uint format = a.UInt32(6);
+                uint type = a.UInt32(7);
+                a.ExpectView(8);
+                ulong srcOffset = a.UInt64(9);
+                gl.TexImage2D(target, level, internalformat, width, height, border, format, type, a.View(8), srcOffset);
+            }
+            else
+            {
+                throw a.NoOverload();
+            }
+        });
+        of.Command("texSubImage2D", 7, static (gl, in a) =>
+        {
+            if (a.Count == 7)
+            {
+                gl.TexSubImage2D(a.UInt32(0), a.Int32(1), a.Int32(2), a.Int32(3), a.UInt32(4), a.UInt32(5), a.Image(gl, 6));
+            }
+            else if (a.Count == 9)
+            {
+                uint target = a.UInt32(0);
+                int level = a.Int32(1);
+                int xoffset = a.Int32(2);
+                int yoffset = a.Int32(3);
+                int width = a.Int32(4);
+                int height = a.Int32(5);
+                uint format = a.UInt32(6);
+                uint type = a.UInt32(7);
+                if (a.IsNull(8) || a.IsView(8))
+                {
+                    gl.TexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, a.ViewOrNull(8));
+                }
+                else if (a.TryGetImage(gl, 8, out BBitmap? source))
+                {
+                    gl.TexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, source);
+                }
+                else
+                {
+                    gl.TexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, a.Int64(8));
+                }
+            }
+            else if (a.Count >= 10)
+            {
+                uint target = a.UInt32(0);
+                int level = a.Int32(1);
+                int xoffset = a.Int32(2);
+                int yoffset = a.Int32(3);
+                int width = a.Int32(4);
+                int height = a.Int32(5);
+                uint format = a.UInt32(6);
+                uint type = a.UInt32(7);
+                a.ExpectView(8);
+                ulong srcOffset = a.UInt64(9);
+                gl.TexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, a.View(8), srcOffset);
+            }
+            else
+            {
+                throw a.NoOverload();
+            }
+        });
+        of.Command("compressedTexImage2D", 7, static (gl, in a) =>
+        {
+            if (a.Count == 7)
+            {
+                uint target = a.UInt32(0);
+                int level = a.Int32(1);
+                uint internalformat = a.UInt32(2);
+                int width = a.Int32(3);
+                int height = a.Int32(4);
+                int border = a.Int32(5);
+                a.ExpectView(6);
+                ulong srcOffset = a.UInt64(7);
+                uint srcLengthOverride = a.UInt32(8);
+                gl.CompressedTexImage2D(target, level, internalformat, width, height, border, a.View(6), srcOffset, srcLengthOverride);
+            }
+            else if (a.Count == 8)
+            {
+                uint target = a.UInt32(0);
+                int level = a.Int32(1);
+                uint internalformat = a.UInt32(2);
+                int width = a.Int32(3);
+                int height = a.Int32(4);
+                int border = a.Int32(5);
+                if (a.IsView(6))
+                {
+                    a.ExpectView(6);
+                    ulong srcOffset = a.UInt64(7);
+                    uint srcLengthOverride = a.UInt32(8);
+                    gl.CompressedTexImage2D(target, level, internalformat, width, height, border, a.View(6), srcOffset, srcLengthOverride);
+                }
+                else
+                {
+                    gl.CompressedTexImage2D(target, level, internalformat, width, height, border, a.Int32(6), a.Int64(7));
+                }
+            }
+            else
+            {
+                uint target = a.UInt32(0);
+                int level = a.Int32(1);
+                uint internalformat = a.UInt32(2);
+                int width = a.Int32(3);
+                int height = a.Int32(4);
+                int border = a.Int32(5);
+                a.ExpectView(6);
+                ulong srcOffset = a.UInt64(7);
+                uint srcLengthOverride = a.UInt32(8);
+                gl.CompressedTexImage2D(target, level, internalformat, width, height, border, a.View(6), srcOffset, srcLengthOverride);
+            }
+        });
+        of.Command("compressedTexSubImage2D", 8, static (gl, in a) =>
+        {
+            if (a.Count == 8)
+            {
+                uint target = a.UInt32(0);
+                int level = a.Int32(1);
+                int xoffset = a.Int32(2);
+                int yoffset = a.Int32(3);
+                int width = a.Int32(4);
+                int height = a.Int32(5);
+                uint format = a.UInt32(6);
+                a.ExpectView(7);
+                ulong srcOffset = a.UInt64(8);
+                uint srcLengthOverride = a.UInt32(9);
+                gl.CompressedTexSubImage2D(target, level, xoffset, yoffset, width, height, format, a.View(7), srcOffset, srcLengthOverride);
+            }
+            else if (a.Count == 9)
+            {
+                uint target = a.UInt32(0);
+                int level = a.Int32(1);
+                int xoffset = a.Int32(2);
+                int yoffset = a.Int32(3);
+                int width = a.Int32(4);
+                int height = a.Int32(5);
+                uint format = a.UInt32(6);
+                if (a.IsView(7))
+                {
+                    a.ExpectView(7);
+                    ulong srcOffset = a.UInt64(8);
+                    uint srcLengthOverride = a.UInt32(9);
+                    gl.CompressedTexSubImage2D(target, level, xoffset, yoffset, width, height, format, a.View(7), srcOffset, srcLengthOverride);
+                }
+                else
+                {
+                    gl.CompressedTexSubImage2D(target, level, xoffset, yoffset, width, height, format, a.Int32(7), a.Int64(8));
+                }
+            }
+            else
+            {
+                uint target = a.UInt32(0);
+                int level = a.Int32(1);
+                int xoffset = a.Int32(2);
+                int yoffset = a.Int32(3);
+                int width = a.Int32(4);
+                int height = a.Int32(5);
+                uint format = a.UInt32(6);
+                a.ExpectView(7);
+                ulong srcOffset = a.UInt64(8);
+                uint srcLengthOverride = a.UInt32(9);
+                gl.CompressedTexSubImage2D(target, level, xoffset, yoffset, width, height, format, a.View(7), srcOffset, srcLengthOverride);
+            }
+        });
+        of.Command("uniform1fv", 2, static (gl, in a) => gl.Uniform1fv(a.ObjectOrNull<WebGLUniformLocation>(0), a.Floats(1), a.UInt64(2), a.UInt32(3)));
+        of.Command("uniform2fv", 2, static (gl, in a) => gl.Uniform2fv(a.ObjectOrNull<WebGLUniformLocation>(0), a.Floats(1), a.UInt64(2), a.UInt32(3)));
+        of.Command("uniform3fv", 2, static (gl, in a) => gl.Uniform3fv(a.ObjectOrNull<WebGLUniformLocation>(0), a.Floats(1), a.UInt64(2), a.UInt32(3)));
+        of.Command("uniform4fv", 2, static (gl, in a) => gl.Uniform4fv(a.ObjectOrNull<WebGLUniformLocation>(0), a.Floats(1), a.UInt64(2), a.UInt32(3)));
+        of.Command("uniform1iv", 2, static (gl, in a) => gl.Uniform1iv(a.ObjectOrNull<WebGLUniformLocation>(0), a.Integers(1), a.UInt64(2), a.UInt32(3)));
+        of.Command("uniform2iv", 2, static (gl, in a) => gl.Uniform2iv(a.ObjectOrNull<WebGLUniformLocation>(0), a.Integers(1), a.UInt64(2), a.UInt32(3)));
+        of.Command("uniform3iv", 2, static (gl, in a) => gl.Uniform3iv(a.ObjectOrNull<WebGLUniformLocation>(0), a.Integers(1), a.UInt64(2), a.UInt32(3)));
+        of.Command("uniform4iv", 2, static (gl, in a) => gl.Uniform4iv(a.ObjectOrNull<WebGLUniformLocation>(0), a.Integers(1), a.UInt64(2), a.UInt32(3)));
+        of.Command("uniformMatrix2fv", 3, static (gl, in a) =>
+            gl.UniformMatrix2fv(a.ObjectOrNull<WebGLUniformLocation>(0), a.Boolean(1), a.Floats(2), a.UInt64(3), a.UInt32(4)));
+        of.Command("uniformMatrix3fv", 3, static (gl, in a) =>
+            gl.UniformMatrix3fv(a.ObjectOrNull<WebGLUniformLocation>(0), a.Boolean(1), a.Floats(2), a.UInt64(3), a.UInt32(4)));
+        of.Command("uniformMatrix4fv", 3, static (gl, in a) =>
+            gl.UniformMatrix4fv(a.ObjectOrNull<WebGLUniformLocation>(0), a.Boolean(1), a.Floats(2), a.UInt64(3), a.UInt32(4)));
+        of.Command("readPixels", 7, static (gl, in a) =>
+        {
+            if (a.Count == 7)
+            {
+                int x = a.Int32(0);
+                int y = a.Int32(1);
+                int width = a.Int32(2);
+                int height = a.Int32(3);
+                uint format = a.UInt32(4);
+                uint type = a.UInt32(5);
+                if (a.IsNull(6) || a.IsView(6))
+                {
+                    gl.ReadPixels(x, y, width, height, format, type, a.ViewOrNull(6));
+                }
+                else
+                {
+                    gl.ReadPixels(x, y, width, height, format, type, a.Int64(6));
+                }
+            }
+            else
+            {
+                int x = a.Int32(0);
+                int y = a.Int32(1);
+                int width = a.Int32(2);
+                int height = a.Int32(3);
+                uint format = a.UInt32(4);
+                uint type = a.UInt32(5);
+                a.ExpectView(6);
+                ulong dstOffset = a.UInt64(7);
+                gl.ReadPixels(x, y, width, height, format, type, a.View(6), dstOffset);
+            }
+        });
     }
 
     /// <summary>Reads what a page has written. That can run its code, and Web IDL wants the order of the alphabet.</summary>
@@ -423,7 +1051,62 @@ public sealed partial class WebGLBinding
 
     private static class Constant
     {
-        internal static readonly (string Name, uint Value)[] WebGLRenderingContext =
+        internal static readonly (string Name, long Value)[] ANGLE_instanced_arrays =
+        [
+            ("VERTEX_ATTRIB_ARRAY_DIVISOR_ANGLE", 0x88FE),
+        ];
+
+        internal static readonly (string Name, long Value)[] EXT_blend_minmax =
+        [
+            ("MIN_EXT", 0x8007), ("MAX_EXT", 0x8008),
+        ];
+
+        internal static readonly (string Name, long Value)[] EXT_texture_filter_anisotropic =
+        [
+            ("TEXTURE_MAX_ANISOTROPY_EXT", 0x84FE), ("MAX_TEXTURE_MAX_ANISOTROPY_EXT", 0x84FF),
+        ];
+
+        internal static readonly (string Name, long Value)[] OES_standard_derivatives =
+        [
+            ("FRAGMENT_SHADER_DERIVATIVE_HINT_OES", 0x8B8B),
+        ];
+
+        internal static readonly (string Name, long Value)[] OES_texture_half_float =
+        [
+            ("HALF_FLOAT_OES", 0x8D61),
+        ];
+
+        internal static readonly (string Name, long Value)[] OES_vertex_array_object =
+        [
+            ("VERTEX_ARRAY_BINDING_OES", 0x85B5),
+        ];
+
+        internal static readonly (string Name, long Value)[] WEBGL_compressed_texture_s3tc =
+        [
+            ("COMPRESSED_RGB_S3TC_DXT1_EXT", 0x83F0), ("COMPRESSED_RGBA_S3TC_DXT1_EXT", 0x83F1), ("COMPRESSED_RGBA_S3TC_DXT3_EXT", 0x83F2),
+            ("COMPRESSED_RGBA_S3TC_DXT5_EXT", 0x83F3),
+        ];
+
+        internal static readonly (string Name, long Value)[] WEBGL_depth_texture =
+        [
+            ("UNSIGNED_INT_24_8_WEBGL", 0x84FA),
+        ];
+
+        internal static readonly (string Name, long Value)[] WEBGL_draw_buffers =
+        [
+            ("COLOR_ATTACHMENT0_WEBGL", 0x8CE0), ("COLOR_ATTACHMENT1_WEBGL", 0x8CE1), ("COLOR_ATTACHMENT2_WEBGL", 0x8CE2),
+            ("COLOR_ATTACHMENT3_WEBGL", 0x8CE3), ("COLOR_ATTACHMENT4_WEBGL", 0x8CE4), ("COLOR_ATTACHMENT5_WEBGL", 0x8CE5),
+            ("COLOR_ATTACHMENT6_WEBGL", 0x8CE6), ("COLOR_ATTACHMENT7_WEBGL", 0x8CE7), ("COLOR_ATTACHMENT8_WEBGL", 0x8CE8),
+            ("COLOR_ATTACHMENT9_WEBGL", 0x8CE9), ("COLOR_ATTACHMENT10_WEBGL", 0x8CEA), ("COLOR_ATTACHMENT11_WEBGL", 0x8CEB),
+            ("COLOR_ATTACHMENT12_WEBGL", 0x8CEC), ("COLOR_ATTACHMENT13_WEBGL", 0x8CED), ("COLOR_ATTACHMENT14_WEBGL", 0x8CEE),
+            ("COLOR_ATTACHMENT15_WEBGL", 0x8CEF), ("DRAW_BUFFER0_WEBGL", 0x8825), ("DRAW_BUFFER1_WEBGL", 0x8826), ("DRAW_BUFFER2_WEBGL", 0x8827),
+            ("DRAW_BUFFER3_WEBGL", 0x8828), ("DRAW_BUFFER4_WEBGL", 0x8829), ("DRAW_BUFFER5_WEBGL", 0x882A), ("DRAW_BUFFER6_WEBGL", 0x882B),
+            ("DRAW_BUFFER7_WEBGL", 0x882C), ("DRAW_BUFFER8_WEBGL", 0x882D), ("DRAW_BUFFER9_WEBGL", 0x882E), ("DRAW_BUFFER10_WEBGL", 0x882F),
+            ("DRAW_BUFFER11_WEBGL", 0x8830), ("DRAW_BUFFER12_WEBGL", 0x8831), ("DRAW_BUFFER13_WEBGL", 0x8832), ("DRAW_BUFFER14_WEBGL", 0x8833),
+            ("DRAW_BUFFER15_WEBGL", 0x8834), ("MAX_COLOR_ATTACHMENTS_WEBGL", 0x8CDF), ("MAX_DRAW_BUFFERS_WEBGL", 0x8824),
+        ];
+
+        internal static readonly (string Name, long Value)[] WebGLRenderingContextBase =
         [
             ("DEPTH_BUFFER_BIT", 0x0100), ("STENCIL_BUFFER_BIT", 0x0400), ("COLOR_BUFFER_BIT", 0x4000), ("POINTS", 0x0000), ("LINES", 0x0001),
             ("LINE_LOOP", 0x0002), ("LINE_STRIP", 0x0003), ("TRIANGLES", 0x0004), ("TRIANGLE_STRIP", 0x0005), ("TRIANGLE_FAN", 0x0006),
@@ -497,59 +1180,77 @@ public sealed partial class WebGLBinding
             ("UNPACK_COLORSPACE_CONVERSION_WEBGL", 0x9243), ("BROWSER_DEFAULT_WEBGL", 0x9244),
         ];
 
-        internal static readonly (string Name, uint Value)[] ANGLE_instanced_arrays =
+        internal static readonly (string Name, long Value)[] WebGL2RenderingContextBase =
         [
-            ("VERTEX_ATTRIB_ARRAY_DIVISOR_ANGLE", 0x88FE),
-        ];
-
-        internal static readonly (string Name, uint Value)[] EXT_blend_minmax =
-        [
-            ("MIN_EXT", 0x8007), ("MAX_EXT", 0x8008),
-        ];
-
-        internal static readonly (string Name, uint Value)[] EXT_texture_filter_anisotropic =
-        [
-            ("TEXTURE_MAX_ANISOTROPY_EXT", 0x84FE), ("MAX_TEXTURE_MAX_ANISOTROPY_EXT", 0x84FF),
-        ];
-
-        internal static readonly (string Name, uint Value)[] OES_standard_derivatives =
-        [
-            ("FRAGMENT_SHADER_DERIVATIVE_HINT_OES", 0x8B8B),
-        ];
-
-        internal static readonly (string Name, uint Value)[] OES_texture_half_float =
-        [
-            ("HALF_FLOAT_OES", 0x8D61),
-        ];
-
-        internal static readonly (string Name, uint Value)[] OES_vertex_array_object =
-        [
-            ("VERTEX_ARRAY_BINDING_OES", 0x85B5),
-        ];
-
-        internal static readonly (string Name, uint Value)[] WEBGL_compressed_texture_s3tc =
-        [
-            ("COMPRESSED_RGB_S3TC_DXT1_EXT", 0x83F0), ("COMPRESSED_RGBA_S3TC_DXT1_EXT", 0x83F1), ("COMPRESSED_RGBA_S3TC_DXT3_EXT", 0x83F2),
-            ("COMPRESSED_RGBA_S3TC_DXT5_EXT", 0x83F3),
-        ];
-
-        internal static readonly (string Name, uint Value)[] WEBGL_depth_texture =
-        [
-            ("UNSIGNED_INT_24_8_WEBGL", 0x84FA),
-        ];
-
-        internal static readonly (string Name, uint Value)[] WEBGL_draw_buffers =
-        [
-            ("COLOR_ATTACHMENT0_WEBGL", 0x8CE0), ("COLOR_ATTACHMENT1_WEBGL", 0x8CE1), ("COLOR_ATTACHMENT2_WEBGL", 0x8CE2),
-            ("COLOR_ATTACHMENT3_WEBGL", 0x8CE3), ("COLOR_ATTACHMENT4_WEBGL", 0x8CE4), ("COLOR_ATTACHMENT5_WEBGL", 0x8CE5),
-            ("COLOR_ATTACHMENT6_WEBGL", 0x8CE6), ("COLOR_ATTACHMENT7_WEBGL", 0x8CE7), ("COLOR_ATTACHMENT8_WEBGL", 0x8CE8),
-            ("COLOR_ATTACHMENT9_WEBGL", 0x8CE9), ("COLOR_ATTACHMENT10_WEBGL", 0x8CEA), ("COLOR_ATTACHMENT11_WEBGL", 0x8CEB),
-            ("COLOR_ATTACHMENT12_WEBGL", 0x8CEC), ("COLOR_ATTACHMENT13_WEBGL", 0x8CED), ("COLOR_ATTACHMENT14_WEBGL", 0x8CEE),
-            ("COLOR_ATTACHMENT15_WEBGL", 0x8CEF), ("DRAW_BUFFER0_WEBGL", 0x8825), ("DRAW_BUFFER1_WEBGL", 0x8826), ("DRAW_BUFFER2_WEBGL", 0x8827),
-            ("DRAW_BUFFER3_WEBGL", 0x8828), ("DRAW_BUFFER4_WEBGL", 0x8829), ("DRAW_BUFFER5_WEBGL", 0x882A), ("DRAW_BUFFER6_WEBGL", 0x882B),
-            ("DRAW_BUFFER7_WEBGL", 0x882C), ("DRAW_BUFFER8_WEBGL", 0x882D), ("DRAW_BUFFER9_WEBGL", 0x882E), ("DRAW_BUFFER10_WEBGL", 0x882F),
-            ("DRAW_BUFFER11_WEBGL", 0x8830), ("DRAW_BUFFER12_WEBGL", 0x8831), ("DRAW_BUFFER13_WEBGL", 0x8832), ("DRAW_BUFFER14_WEBGL", 0x8833),
-            ("DRAW_BUFFER15_WEBGL", 0x8834), ("MAX_COLOR_ATTACHMENTS_WEBGL", 0x8CDF), ("MAX_DRAW_BUFFERS_WEBGL", 0x8824),
+            ("READ_BUFFER", 0x0C02), ("UNPACK_ROW_LENGTH", 0x0CF2), ("UNPACK_SKIP_ROWS", 0x0CF3), ("UNPACK_SKIP_PIXELS", 0x0CF4),
+            ("PACK_ROW_LENGTH", 0x0D02), ("PACK_SKIP_ROWS", 0x0D03), ("PACK_SKIP_PIXELS", 0x0D04), ("COLOR", 0x1800), ("DEPTH", 0x1801),
+            ("STENCIL", 0x1802), ("RED", 0x1903), ("RGB8", 0x8051), ("RGB10_A2", 0x8059), ("TEXTURE_BINDING_3D", 0x806A),
+            ("UNPACK_SKIP_IMAGES", 0x806D), ("UNPACK_IMAGE_HEIGHT", 0x806E), ("TEXTURE_3D", 0x806F), ("TEXTURE_WRAP_R", 0x8072),
+            ("MAX_3D_TEXTURE_SIZE", 0x8073), ("UNSIGNED_INT_2_10_10_10_REV", 0x8368), ("MAX_ELEMENTS_VERTICES", 0x80E8),
+            ("MAX_ELEMENTS_INDICES", 0x80E9), ("TEXTURE_MIN_LOD", 0x813A), ("TEXTURE_MAX_LOD", 0x813B), ("TEXTURE_BASE_LEVEL", 0x813C),
+            ("TEXTURE_MAX_LEVEL", 0x813D), ("MIN", 0x8007), ("MAX", 0x8008), ("DEPTH_COMPONENT24", 0x81A6), ("MAX_TEXTURE_LOD_BIAS", 0x84FD),
+            ("TEXTURE_COMPARE_MODE", 0x884C), ("TEXTURE_COMPARE_FUNC", 0x884D), ("CURRENT_QUERY", 0x8865), ("QUERY_RESULT", 0x8866),
+            ("QUERY_RESULT_AVAILABLE", 0x8867), ("STREAM_READ", 0x88E1), ("STREAM_COPY", 0x88E2), ("STATIC_READ", 0x88E5), ("STATIC_COPY", 0x88E6),
+            ("DYNAMIC_READ", 0x88E9), ("DYNAMIC_COPY", 0x88EA), ("MAX_DRAW_BUFFERS", 0x8824), ("DRAW_BUFFER0", 0x8825), ("DRAW_BUFFER1", 0x8826),
+            ("DRAW_BUFFER2", 0x8827), ("DRAW_BUFFER3", 0x8828), ("DRAW_BUFFER4", 0x8829), ("DRAW_BUFFER5", 0x882A), ("DRAW_BUFFER6", 0x882B),
+            ("DRAW_BUFFER7", 0x882C), ("DRAW_BUFFER8", 0x882D), ("DRAW_BUFFER9", 0x882E), ("DRAW_BUFFER10", 0x882F), ("DRAW_BUFFER11", 0x8830),
+            ("DRAW_BUFFER12", 0x8831), ("DRAW_BUFFER13", 0x8832), ("DRAW_BUFFER14", 0x8833), ("DRAW_BUFFER15", 0x8834),
+            ("MAX_FRAGMENT_UNIFORM_COMPONENTS", 0x8B49), ("MAX_VERTEX_UNIFORM_COMPONENTS", 0x8B4A), ("SAMPLER_3D", 0x8B5F),
+            ("SAMPLER_2D_SHADOW", 0x8B62), ("FRAGMENT_SHADER_DERIVATIVE_HINT", 0x8B8B), ("PIXEL_PACK_BUFFER", 0x88EB),
+            ("PIXEL_UNPACK_BUFFER", 0x88EC), ("PIXEL_PACK_BUFFER_BINDING", 0x88ED), ("PIXEL_UNPACK_BUFFER_BINDING", 0x88EF), ("FLOAT_MAT2x3", 0x8B65),
+            ("FLOAT_MAT2x4", 0x8B66), ("FLOAT_MAT3x2", 0x8B67), ("FLOAT_MAT3x4", 0x8B68), ("FLOAT_MAT4x2", 0x8B69), ("FLOAT_MAT4x3", 0x8B6A),
+            ("SRGB", 0x8C40), ("SRGB8", 0x8C41), ("SRGB8_ALPHA8", 0x8C43), ("COMPARE_REF_TO_TEXTURE", 0x884E), ("RGBA32F", 0x8814),
+            ("RGB32F", 0x8815), ("RGBA16F", 0x881A), ("RGB16F", 0x881B), ("VERTEX_ATTRIB_ARRAY_INTEGER", 0x88FD),
+            ("MAX_ARRAY_TEXTURE_LAYERS", 0x88FF), ("MIN_PROGRAM_TEXEL_OFFSET", 0x8904), ("MAX_PROGRAM_TEXEL_OFFSET", 0x8905),
+            ("MAX_VARYING_COMPONENTS", 0x8B4B), ("TEXTURE_2D_ARRAY", 0x8C1A), ("TEXTURE_BINDING_2D_ARRAY", 0x8C1D), ("R11F_G11F_B10F", 0x8C3A),
+            ("UNSIGNED_INT_10F_11F_11F_REV", 0x8C3B), ("RGB9_E5", 0x8C3D), ("UNSIGNED_INT_5_9_9_9_REV", 0x8C3E),
+            ("TRANSFORM_FEEDBACK_BUFFER_MODE", 0x8C7F), ("MAX_TRANSFORM_FEEDBACK_SEPARATE_COMPONENTS", 0x8C80),
+            ("TRANSFORM_FEEDBACK_VARYINGS", 0x8C83), ("TRANSFORM_FEEDBACK_BUFFER_START", 0x8C84), ("TRANSFORM_FEEDBACK_BUFFER_SIZE", 0x8C85),
+            ("TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN", 0x8C88), ("RASTERIZER_DISCARD", 0x8C89),
+            ("MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS", 0x8C8A), ("MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS", 0x8C8B),
+            ("INTERLEAVED_ATTRIBS", 0x8C8C), ("SEPARATE_ATTRIBS", 0x8C8D), ("TRANSFORM_FEEDBACK_BUFFER", 0x8C8E),
+            ("TRANSFORM_FEEDBACK_BUFFER_BINDING", 0x8C8F), ("RGBA32UI", 0x8D70), ("RGB32UI", 0x8D71), ("RGBA16UI", 0x8D76), ("RGB16UI", 0x8D77),
+            ("RGBA8UI", 0x8D7C), ("RGB8UI", 0x8D7D), ("RGBA32I", 0x8D82), ("RGB32I", 0x8D83), ("RGBA16I", 0x8D88), ("RGB16I", 0x8D89),
+            ("RGBA8I", 0x8D8E), ("RGB8I", 0x8D8F), ("RED_INTEGER", 0x8D94), ("RGB_INTEGER", 0x8D98), ("RGBA_INTEGER", 0x8D99),
+            ("SAMPLER_2D_ARRAY", 0x8DC1), ("SAMPLER_2D_ARRAY_SHADOW", 0x8DC4), ("SAMPLER_CUBE_SHADOW", 0x8DC5), ("UNSIGNED_INT_VEC2", 0x8DC6),
+            ("UNSIGNED_INT_VEC3", 0x8DC7), ("UNSIGNED_INT_VEC4", 0x8DC8), ("INT_SAMPLER_2D", 0x8DCA), ("INT_SAMPLER_3D", 0x8DCB),
+            ("INT_SAMPLER_CUBE", 0x8DCC), ("INT_SAMPLER_2D_ARRAY", 0x8DCF), ("UNSIGNED_INT_SAMPLER_2D", 0x8DD2), ("UNSIGNED_INT_SAMPLER_3D", 0x8DD3),
+            ("UNSIGNED_INT_SAMPLER_CUBE", 0x8DD4), ("UNSIGNED_INT_SAMPLER_2D_ARRAY", 0x8DD7), ("DEPTH_COMPONENT32F", 0x8CAC),
+            ("DEPTH32F_STENCIL8", 0x8CAD), ("FLOAT_32_UNSIGNED_INT_24_8_REV", 0x8DAD), ("FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING", 0x8210),
+            ("FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE", 0x8211), ("FRAMEBUFFER_ATTACHMENT_RED_SIZE", 0x8212),
+            ("FRAMEBUFFER_ATTACHMENT_GREEN_SIZE", 0x8213), ("FRAMEBUFFER_ATTACHMENT_BLUE_SIZE", 0x8214),
+            ("FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE", 0x8215), ("FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE", 0x8216),
+            ("FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE", 0x8217), ("FRAMEBUFFER_DEFAULT", 0x8218), ("UNSIGNED_INT_24_8", 0x84FA),
+            ("DEPTH24_STENCIL8", 0x88F0), ("UNSIGNED_NORMALIZED", 0x8C17), ("DRAW_FRAMEBUFFER_BINDING", 0x8CA6), ("READ_FRAMEBUFFER", 0x8CA8),
+            ("DRAW_FRAMEBUFFER", 0x8CA9), ("READ_FRAMEBUFFER_BINDING", 0x8CAA), ("RENDERBUFFER_SAMPLES", 0x8CAB),
+            ("FRAMEBUFFER_ATTACHMENT_TEXTURE_LAYER", 0x8CD4), ("MAX_COLOR_ATTACHMENTS", 0x8CDF), ("COLOR_ATTACHMENT1", 0x8CE1),
+            ("COLOR_ATTACHMENT2", 0x8CE2), ("COLOR_ATTACHMENT3", 0x8CE3), ("COLOR_ATTACHMENT4", 0x8CE4), ("COLOR_ATTACHMENT5", 0x8CE5),
+            ("COLOR_ATTACHMENT6", 0x8CE6), ("COLOR_ATTACHMENT7", 0x8CE7), ("COLOR_ATTACHMENT8", 0x8CE8), ("COLOR_ATTACHMENT9", 0x8CE9),
+            ("COLOR_ATTACHMENT10", 0x8CEA), ("COLOR_ATTACHMENT11", 0x8CEB), ("COLOR_ATTACHMENT12", 0x8CEC), ("COLOR_ATTACHMENT13", 0x8CED),
+            ("COLOR_ATTACHMENT14", 0x8CEE), ("COLOR_ATTACHMENT15", 0x8CEF), ("FRAMEBUFFER_INCOMPLETE_MULTISAMPLE", 0x8D56), ("MAX_SAMPLES", 0x8D57),
+            ("HALF_FLOAT", 0x140B), ("RG", 0x8227), ("RG_INTEGER", 0x8228), ("R8", 0x8229), ("RG8", 0x822B), ("R16F", 0x822D), ("R32F", 0x822E),
+            ("RG16F", 0x822F), ("RG32F", 0x8230), ("R8I", 0x8231), ("R8UI", 0x8232), ("R16I", 0x8233), ("R16UI", 0x8234), ("R32I", 0x8235),
+            ("R32UI", 0x8236), ("RG8I", 0x8237), ("RG8UI", 0x8238), ("RG16I", 0x8239), ("RG16UI", 0x823A), ("RG32I", 0x823B), ("RG32UI", 0x823C),
+            ("VERTEX_ARRAY_BINDING", 0x85B5), ("R8_SNORM", 0x8F94), ("RG8_SNORM", 0x8F95), ("RGB8_SNORM", 0x8F96), ("RGBA8_SNORM", 0x8F97),
+            ("SIGNED_NORMALIZED", 0x8F9C), ("COPY_READ_BUFFER", 0x8F36), ("COPY_WRITE_BUFFER", 0x8F37), ("COPY_READ_BUFFER_BINDING", 0x8F36),
+            ("COPY_WRITE_BUFFER_BINDING", 0x8F37), ("UNIFORM_BUFFER", 0x8A11), ("UNIFORM_BUFFER_BINDING", 0x8A28), ("UNIFORM_BUFFER_START", 0x8A29),
+            ("UNIFORM_BUFFER_SIZE", 0x8A2A), ("MAX_VERTEX_UNIFORM_BLOCKS", 0x8A2B), ("MAX_FRAGMENT_UNIFORM_BLOCKS", 0x8A2D),
+            ("MAX_COMBINED_UNIFORM_BLOCKS", 0x8A2E), ("MAX_UNIFORM_BUFFER_BINDINGS", 0x8A2F), ("MAX_UNIFORM_BLOCK_SIZE", 0x8A30),
+            ("MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS", 0x8A31), ("MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS", 0x8A33),
+            ("UNIFORM_BUFFER_OFFSET_ALIGNMENT", 0x8A34), ("ACTIVE_UNIFORM_BLOCKS", 0x8A36), ("UNIFORM_TYPE", 0x8A37), ("UNIFORM_SIZE", 0x8A38),
+            ("UNIFORM_BLOCK_INDEX", 0x8A3A), ("UNIFORM_OFFSET", 0x8A3B), ("UNIFORM_ARRAY_STRIDE", 0x8A3C), ("UNIFORM_MATRIX_STRIDE", 0x8A3D),
+            ("UNIFORM_IS_ROW_MAJOR", 0x8A3E), ("UNIFORM_BLOCK_BINDING", 0x8A3F), ("UNIFORM_BLOCK_DATA_SIZE", 0x8A40),
+            ("UNIFORM_BLOCK_ACTIVE_UNIFORMS", 0x8A42), ("UNIFORM_BLOCK_ACTIVE_UNIFORM_INDICES", 0x8A43),
+            ("UNIFORM_BLOCK_REFERENCED_BY_VERTEX_SHADER", 0x8A44), ("UNIFORM_BLOCK_REFERENCED_BY_FRAGMENT_SHADER", 0x8A46),
+            ("INVALID_INDEX", 0xFFFFFFFF), ("MAX_VERTEX_OUTPUT_COMPONENTS", 0x9122), ("MAX_FRAGMENT_INPUT_COMPONENTS", 0x9125),
+            ("MAX_SERVER_WAIT_TIMEOUT", 0x9111), ("OBJECT_TYPE", 0x9112), ("SYNC_CONDITION", 0x9113), ("SYNC_STATUS", 0x9114), ("SYNC_FLAGS", 0x9115),
+            ("SYNC_FENCE", 0x9116), ("SYNC_GPU_COMMANDS_COMPLETE", 0x9117), ("UNSIGNALED", 0x9118), ("SIGNALED", 0x9119),
+            ("ALREADY_SIGNALED", 0x911A), ("TIMEOUT_EXPIRED", 0x911B), ("CONDITION_SATISFIED", 0x911C), ("WAIT_FAILED", 0x911D),
+            ("SYNC_FLUSH_COMMANDS_BIT", 0x0001), ("VERTEX_ATTRIB_ARRAY_DIVISOR", 0x88FE), ("ANY_SAMPLES_PASSED", 0x8C2F),
+            ("ANY_SAMPLES_PASSED_CONSERVATIVE", 0x8D6A), ("SAMPLER_BINDING", 0x8919), ("RGB10_A2UI", 0x906F), ("INT_2_10_10_10_REV", 0x8D9F),
+            ("TRANSFORM_FEEDBACK", 0x8E22), ("TRANSFORM_FEEDBACK_PAUSED", 0x8E23), ("TRANSFORM_FEEDBACK_ACTIVE", 0x8E24),
+            ("TRANSFORM_FEEDBACK_BINDING", 0x8E25), ("TEXTURE_IMMUTABLE_FORMAT", 0x912F), ("MAX_ELEMENT_INDEX", 0x8D6B),
+            ("TEXTURE_IMMUTABLE_LEVELS", 0x82DF), ("TIMEOUT_IGNORED", -1), ("MAX_CLIENT_WAIT_TIMEOUT_WEBGL", 0x9247),
         ];
     }
 }

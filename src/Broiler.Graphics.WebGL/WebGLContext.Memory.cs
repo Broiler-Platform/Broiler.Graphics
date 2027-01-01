@@ -3,7 +3,7 @@ using System;
 namespace Broiler.Graphics.WebGL;
 
 // What the context uses of the graphics card's memory. The numbers go by what the page has asked for.
-public sealed partial class WebGLContext
+public partial class WebGLContext
 {
     private readonly WebGLBudget _budget;
     private long _bytesInUse;
@@ -17,7 +17,7 @@ public sealed partial class WebGLContext
     /// <summary>
     /// Counts the memory that an object is about to have, unless that is too much. Then the page gets an error.
     /// </summary>
-    private bool TryCharge(WebGLObject value, long bytes, string operation)
+    private protected bool TryCharge(WebGLObject value, long bytes, string operation)
     {
         if (!TryTakeOrCleanUp(bytes - value.Charge))
         {
@@ -30,13 +30,13 @@ public sealed partial class WebGLContext
     }
 
     /// <summary>Gives back what an object does not have after all.</summary>
-    private void Refund(WebGLObject value, long bytes)
+    private protected void Refund(WebGLObject value, long bytes)
     {
         Return(bytes);
         value.Charge -= bytes;
     }
 
-    private void Refund(WebGLObject value) => Refund(value, value.Charge);
+    private protected void Refund(WebGLObject value) => Refund(value, value.Charge);
 
     /// <summary>
     /// What the page has forgotten keeps its memory until the garbage collector finds it. This looks for it if

@@ -29,7 +29,7 @@ internal sealed record InterfaceDefinition(string Name, string? Parent, Type? Ty
 /// <typeparam name="T">The type of the core behind it.</typeparam>
 internal readonly struct InterfaceBuilder<T>(WebGLBinding binding, string name, JsValue constructor, JsValue prototype) where T : class
 {
-    public void Constants((string Name, uint Value)[] constants)
+    public void Constants((string Name, long Value)[] constants)
     {
         binding.DefineConstants(constructor, constants);
         binding.DefineConstants(prototype, constants);
@@ -54,7 +54,7 @@ internal readonly struct ExtensionBuilder(WebGLBinding binding, string name, JsV
 {
     private readonly string _name = name;
 
-    public void Constants((string Name, uint Value)[] constants) => binding.DefineConstants(prototype, constants);
+    public void Constants((string Name, long Value)[] constants) => binding.DefineConstants(prototype, constants);
 
     /// <param name="otherwise">The answer after the context was lost.</param>
     public void Operation(string operation, int required, JsValue otherwise, Operation<WebGLContext> body)

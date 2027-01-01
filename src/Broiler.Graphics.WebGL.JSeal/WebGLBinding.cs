@@ -9,14 +9,15 @@ using System.Runtime.CompilerServices;
 namespace Broiler.Graphics.WebGL.JSeal;
 
 /// <summary>
-/// Gives the scripts of one realm <c>WebGLRenderingContext</c> and its relatives. It works with any engine
-/// behind Broiler.JSeal.
+/// Gives the scripts of one realm <c>WebGLRenderingContext</c>, <c>WebGL2RenderingContext</c> and their relatives. It
+/// works with any engine behind Broiler.JSeal.
 /// </summary>
 /// <remarks>
 /// <para>
 /// Every call of a script has a <see cref="WebGLTurn"/>. If the host has not opened one, the call opens its
 /// own, which is correct but slower. A host whose engine runs scripts on the calling thread should open a
-/// turn before each script and each callback.
+/// turn before each script and each callback. In WebGL 2, queries and fences give their answers only after the script
+/// that has asked. Without a turn around it, the binding finds out with <see cref="IWebGLScriptHost.QueueTask"/>.
 /// </para>
 /// <para>
 /// Names, parameters and constants come from the interface definition of WebGL. A generator has written that part.
@@ -26,9 +27,12 @@ public sealed partial class WebGLBinding : IDisposable
 {
     private const JsPropertyFlags ReadOnly = JsPropertyFlags.Enumerable | JsPropertyFlags.Configurable;
     private const string ContextEvent = "WebGLContextEvent";
+    private const string OldVertexArray = "WebGLVertexArrayObjectOES";
 
     private static readonly FrozenDictionary<string, InterfaceDefinition> s_byName = s_definitions.ToFrozenDictionary(it => it.Name);
-    private static readonly FrozenDictionary<Type, InterfaceDefinition> s_byType = s_definitions.Where(it => it.Type is not null).ToFrozenDictionary(it => it.Type!);
+
+    /// <summary>Two interfaces are for vertex arrays. This has the one of WebGL 2, and the other one belongs to an extension.</summary>
+    private static readonly FrozenDictionary<Type, InterfaceDefinition> s_byType = s_definitions.Where(it => it.Type is not null && it.Name != OldVertexArray).ToFrozenDictionary(it => it.Type!);
 
     private readonly IJsRealm _realm;
     private readonly JsIntrinsics _intrinsics;
@@ -130,17 +134,19 @@ public sealed partial class WebGLBinding : IDisposable
         WebGLValueKind.Integers => Lists.Create(value.AsIntegers),
         WebGLValueKind.UnsignedIntegers => Lists.Create(value.AsUnsignedIntegers),
         WebGLValueKind.Floats => Lists.Create(value.AsFloats),
+        WebGLValueKind.Numbers => _realm.NewArray([.. value.AsNumbers.Select(JsValue.Number)]),
         _ => JsValue.Null,
     };
 
     /// <summary>What scripts call something of the core.</summary>
-    internal static string NameOf(Type type) => s_byType[type].Name;
+    /// <param name="user">The interface that has to do with it.</param>
+    internal static string NameOf(Type type, string user) => type == typeof(WebGLVertexArray) && user == "OES_vertex_array_object" ? OldVertexArray : s_byType[type].Name;
 
     // ---- members, for the generated part -----------------------------------------------------------
 
-    internal void DefineConstants(JsValue target, (string Name, uint Value)[] constants)
+    internal void DefineConstants(JsValue target, (string Name, long Value)[] constants)
     {
-        foreach ((string name, uint value) in constants)
+        foreach ((string name, long value) in constants)
             _realm.DefineValue(target, name, JsValue.Number(value), JsPropertyFlags.Enumerable);
     }
 
@@ -153,7 +159,7 @@ public sealed partial class WebGLBinding : IDisposable
             write is null ? null : (in call) =>
             {
                 T it = Receiver<T>(call);
-                using WebGLTurn turn = WebGLTurn.Enter();
+                using WebGLTurn turn = WebGLTurn.EnterCall();
                 write(it, new WebGLArguments(this, call, name, owner));
                 return JsValue.Undefined;
             },
@@ -172,18 +178,21 @@ public sealed partial class WebGLBinding : IDisposable
                     $"Failed to execute '{name}' on '{owner}': {required} argument{(required == 1 ? "" : "s")} required, but only {call.Length} present.");
             }
 
-            using WebGLTurn turn = WebGLTurn.Enter();
-            return body(it, new WebGLArguments(this, call, name, owner));
+            using WebGLTurn turn = WebGLTurn.EnterCall();
+            JsValue answer = body(it, new WebGLArguments(this, call, name, owner));
+            if (it is WebGL2Context { AwaitsAnswer: true } gl)
+                EndTaskLater(gl);
+            return answer;
         }, required);
         _realm.DefineValue(prototype, name, method);
     }
 
     /// <summary>
     /// A page can take a method and call it on anything. Only the right kind of object will do, and not even one
-    /// that inherits from it.
+    /// that inherits from it. To a page, the two kinds of contexts have nothing to do with each other.
     /// </summary>
     private T Receiver<T>(in JsCall call) where T : class =>
-        TryGet(call.This, out T? it) ? it : throw call.Realm.Error(JsErrorKind.TypeError, "Illegal invocation");
+        TryGet(call.This, out T? it) && (typeof(T) != typeof(WebGLContext) || it is not WebGL2Context) ? it : throw call.Realm.Error(JsErrorKind.TypeError, "Illegal invocation");
 
     // ---- dictionaries ------------------------------------------------------------------------------
 
@@ -207,7 +216,12 @@ public sealed partial class WebGLBinding : IDisposable
 
     // ---- interfaces --------------------------------------------------------------------------------
 
-    private JsValue PrototypeOf(object native) => Interface(native is WebGLExtension extension ? s_byName[extension.Name] : s_byType[native.GetType()]).Prototype;
+    private JsValue PrototypeOf(object native) => Interface(native switch
+    {
+        WebGLExtension extension => s_byName[extension.Name],
+        WebGLVertexArray { Context: not WebGL2Context } => s_byName[OldVertexArray],
+        _ => s_byType[native.GetType()],
+    }).Prototype;
 
     /// <summary>An interface with all of its members. The first time, they are made.</summary>
     private (JsValue Constructor, JsValue Prototype) Interface(InterfaceDefinition definition)

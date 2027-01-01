@@ -5,11 +5,11 @@ using static Broiler.Native.OpenGLES.GlesConstants;
 
 namespace Broiler.Graphics.WebGL;
 
-// Buffers for vertices and indices.
-public sealed partial class WebGLContext
+// Buffers.
+public partial class WebGLContext
 {
     /// <summary>More than this is copied in several steps, so that a block of managed memory can hold it.</summary>
-    private const int LongestCopy = 64 << 20;
+    private protected const int LongestCopy = 64 << 20;
 
     /// <summary>
     /// The driver would have to say no to more than this, and Mesa's software driver might try instead. A copy of
@@ -25,28 +25,37 @@ public sealed partial class WebGLContext
         const string Operation = "bindBuffer";
         if (!Begin() || !CanBind(buffer, Operation))
             return;
-        if (target is not (GL_ARRAY_BUFFER or GL_ELEMENT_ARRAY_BUFFER))
-        {
-            Fail(GL_INVALID_ENUM, Operation, "The target is neither ARRAY_BUFFER nor ELEMENT_ARRAY_BUFFER.");
+        if (!IsBufferTarget(target, Operation) || !CanHold(buffer, target, Operation))
             return;
-        }
 
-        if (buffer is not null)
+        switch (target)
         {
-            if (buffer.WasBound && buffer.Target != target)
-            {
-                Fail(GL_INVALID_OPERATION, Operation, "A buffer for vertices cannot hold indices, and the other way round.");
+            case GL_ARRAY_BUFFER:
+                _state.ArrayBuffer = buffer;
+                break;
+            case GL_ELEMENT_ARRAY_BUFFER:
+                _state.VertexArray.Indices = buffer;
+                break;
+            case GL_COPY_READ_BUFFER:
+                _state.CopyReadBuffer = buffer;
                 return;
-            }
-
-            buffer.WasBound = true;
-            buffer.Target = target;
+            case GL_COPY_WRITE_BUFFER:
+                _state.CopyWriteBuffer = buffer;
+                return;
+            case GL_PIXEL_PACK_BUFFER:
+                _state.PixelPackBuffer = buffer;
+                return;
+            case GL_PIXEL_UNPACK_BUFFER:
+                _state.PixelUnpackBuffer = buffer;
+                return;
+            case GL_UNIFORM_BUFFER:
+                _state.UniformBuffer = buffer;
+                return;
+            default:
+                _state.TransformFeedbackBuffer = buffer;
+                return;
         }
 
-        if (target == GL_ARRAY_BUFFER)
-            _state.ArrayBuffer = buffer;
-        else
-            _state.VertexArray.Indices = buffer;
         _gl.BindBuffer(target, buffer?.Name ?? 0);
     }
 
@@ -64,8 +73,9 @@ public sealed partial class WebGLContext
 
         if (!Reserve(target, buffer, size, usage))
             return;
+        uint driverTarget = Reach(target, buffer);
         for (long done = 0; done < size; done += s_zeros.Length)
-            _gl.BufferSubData(target, (nint)done, s_zeros.AsSpan(0, (int)Math.Min(s_zeros.Length, size - done)));
+            _gl.BufferSubData(driverTarget, (nint)done, s_zeros.AsSpan(0, (int)Math.Min(s_zeros.Length, size - done)));
         buffer.ByteLength = size;
     }
 
@@ -123,7 +133,7 @@ public sealed partial class WebGLContext
         if (!Begin() || !CanWrite(target, offset, data.Length, out WebGLBuffer? buffer))
             return;
 
-        _gl.BufferSubData(target, (nint)offset, data);
+        _gl.BufferSubData(Reach(target, buffer), (nint)offset, data);
         buffer.Indices?.Write(offset, data);
     }
 
@@ -152,29 +162,89 @@ public sealed partial class WebGLContext
         return WebGLValue.From(name == GL_BUFFER_SIZE ? buffer.ByteLength : buffer.Usage);
     }
 
-    private bool TryGetBuffer(uint target, string operation, [NotNullWhen(true)] out WebGLBuffer? buffer)
+    private bool IsBufferTarget(uint target, string operation)
     {
-        buffer = target switch
+        if (target is GL_ARRAY_BUFFER or GL_ELEMENT_ARRAY_BUFFER || (IsWebGL2 && target is GL_COPY_READ_BUFFER or GL_COPY_WRITE_BUFFER or
+            GL_PIXEL_PACK_BUFFER or GL_PIXEL_UNPACK_BUFFER or GL_UNIFORM_BUFFER or GL_TRANSFORM_FEEDBACK_BUFFER))
         {
-            GL_ARRAY_BUFFER => _state.ArrayBuffer,
-            GL_ELEMENT_ARRAY_BUFFER => _state.VertexArray.Indices,
-            _ => null,
-        };
-        if (target is not (GL_ARRAY_BUFFER or GL_ELEMENT_ARRAY_BUFFER))
-            Fail(GL_INVALID_ENUM, operation, "The target is neither ARRAY_BUFFER nor ELEMENT_ARRAY_BUFFER.");
-        else if (buffer is null)
-            Fail(GL_INVALID_OPERATION, operation, "No buffer is bound to the target.");
-        else
             return true;
+        }
+
+        Fail(GL_INVALID_ENUM, operation, "There is no such target for buffers.");
         return false;
+    }
+
+    /// <summary>
+    /// Whether a buffer may be bound to a target. The first one decides for its whole life whether it holds indices. Only the
+    /// targets for copies take both kinds.
+    /// </summary>
+    private protected bool CanHold(WebGLBuffer? buffer, uint target, string operation)
+    {
+        if (buffer is null)
+            return true;
+
+        bool isForIndices = target == GL_ELEMENT_ARRAY_BUFFER;
+        if (buffer.WasBound && buffer.HoldsIndices != isForIndices && target is not (GL_COPY_READ_BUFFER or GL_COPY_WRITE_BUFFER))
+        {
+            Fail(GL_INVALID_OPERATION, operation, "A buffer with indices cannot hold anything else, and the other way round.");
+            return false;
+        }
+
+        if (!buffer.WasBound)
+            buffer.HoldsIndices = isForIndices;
+        buffer.WasBound = true;
+        return true;
+    }
+
+    /// <summary>The buffer that is bound to a target. The caller has checked that there is such a target.</summary>
+    private WebGLBuffer? BufferAt(uint target) => target switch
+    {
+        GL_ARRAY_BUFFER => _state.ArrayBuffer,
+        GL_ELEMENT_ARRAY_BUFFER => _state.VertexArray.Indices,
+        GL_COPY_READ_BUFFER => _state.CopyReadBuffer,
+        GL_COPY_WRITE_BUFFER => _state.CopyWriteBuffer,
+        GL_PIXEL_PACK_BUFFER => _state.PixelPackBuffer,
+        GL_PIXEL_UNPACK_BUFFER => _state.PixelUnpackBuffer,
+        GL_UNIFORM_BUFFER => _state.UniformBuffer,
+        _ => _state.TransformFeedbackBuffer,
+    };
+
+    private protected bool TryGetBuffer(uint target, string operation, [NotNullWhen(true)] out WebGLBuffer? buffer)
+    {
+        buffer = null;
+        if (!IsBufferTarget(target, operation))
+            return false;
+
+        buffer = BufferAt(target);
+        if (buffer is not null)
+            return true;
+
+        Fail(GL_INVALID_OPERATION, operation, "No buffer is bound to the target.");
+        return false;
+    }
+
+    /// <summary>
+    /// The target at which the driver has a buffer. Of the ones that WebGL 2 adds, it knows nothing, because a pixel buffer that
+    /// stays bound would change what other commands do.
+    /// </summary>
+    private uint Reach(uint target, WebGLBuffer buffer)
+    {
+        if (target is GL_ARRAY_BUFFER or GL_ELEMENT_ARRAY_BUFFER)
+            return target;
+
+        _gl.BindBuffer(GL_COPY_WRITE_BUFFER, buffer.Name);
+        return GL_COPY_WRITE_BUFFER;
     }
 
     private bool IsUsage(uint usage, string operation)
     {
-        if (usage is GL_STREAM_DRAW or GL_STATIC_DRAW or GL_DYNAMIC_DRAW)
+        if (usage is GL_STREAM_DRAW or GL_STATIC_DRAW or GL_DYNAMIC_DRAW || (IsWebGL2 && usage is GL_STREAM_READ or GL_STREAM_COPY or
+            GL_STATIC_READ or GL_STATIC_COPY or GL_DYNAMIC_READ or GL_DYNAMIC_COPY))
+        {
             return true;
+        }
 
-        Fail(GL_INVALID_ENUM, operation, "The usage is none of STREAM_DRAW, STATIC_DRAW and DYNAMIC_DRAW.");
+        Fail(GL_INVALID_ENUM, operation, "There is no such usage.");
         return false;
     }
 
@@ -190,19 +260,20 @@ public sealed partial class WebGLContext
         else if (offset > buffer.ByteLength - size)
             Fail(GL_INVALID_VALUE, Operation, "The data ends beyond the end of the buffer.");
         else
-            return true;
+            return CanUse(buffer, Operation);
         return false;
     }
 
     /// <summary>Gives a buffer new memory with this content.</summary>
     private void Store(uint target, WebGLBuffer buffer, ReadOnlySpan<byte> data, uint usage)
     {
-        if (!TryCharge(buffer, data.Length, "bufferData"))
+        if (!CanUse(buffer, "bufferData") || !TryCharge(buffer, data.Length, "bufferData"))
             return;
 
+        uint driverTarget = Reach(target, buffer);
         KeepDriverErrors();
-        _gl.BufferData(target, data, usage);
-        if (!IsStored(target, buffer, data.Length, usage))
+        _gl.BufferData(driverTarget, data, usage);
+        if (!IsStored(buffer, data.Length, usage))
             return;
 
         buffer.ByteLength = data.Length;
@@ -222,16 +293,17 @@ public sealed partial class WebGLContext
             return false;
         }
 
-        if (!TryCharge(buffer, size, Operation))
+        if (!CanUse(buffer, Operation) || !TryCharge(buffer, size, Operation))
             return false;
 
+        uint driverTarget = Reach(target, buffer);
         KeepDriverErrors();
-        _gl.BufferData(target, (nint)size, usage);
-        return IsStored(target, buffer, size, usage);
+        _gl.BufferData(driverTarget, (nint)size, usage);
+        return IsStored(buffer, size, usage);
     }
 
     /// <summary>Notes what a buffer has now. Without memory, it has nothing at all.</summary>
-    private bool IsStored(uint target, WebGLBuffer buffer, long size, uint usage)
+    private bool IsStored(WebGLBuffer buffer, long size, uint usage)
     {
         buffer.ByteLength = 0;
         if (!HasMemory("bufferData"))
@@ -241,9 +313,9 @@ public sealed partial class WebGLContext
         }
 
         buffer.Usage = usage;
-        if (!_device.IsRobust && target == GL_ELEMENT_ARRAY_BUFFER)
+        if (_device.ChecksIndices && buffer.HoldsIndices)
         {
-            buffer.Indices ??= new IndexData();
+            buffer.Indices ??= new IndexData(restarts: IsWebGL2);
             buffer.Indices.Reset(size);
         }
 
@@ -253,6 +325,7 @@ public sealed partial class WebGLContext
     private void CopyToBuffer(uint target, WebGLBuffer buffer, long offset, IWebGLClientMemory data)
     {
         long size = data.ByteLength;
+        uint driverTarget = Reach(target, buffer);
         byte[] block = ArrayPool<byte>.Shared.Rent((int)Math.Min(size, LongestCopy));
         try
         {
@@ -260,7 +333,7 @@ public sealed partial class WebGLContext
             {
                 Span<byte> part = block.AsSpan(0, (int)Math.Min(LongestCopy, size - done));
                 data.CopyTo(done, part);
-                _gl.BufferSubData(target, (nint)(offset + done), part);
+                _gl.BufferSubData(driverTarget, (nint)(offset + done), part);
                 buffer.Indices?.Write(offset + done, part);
             }
         }
@@ -274,7 +347,7 @@ public sealed partial class WebGLContext
     /// Whether the driver has found memory for what it was asked for last. The caller has taken over all
     /// errors from before.
     /// </summary>
-    private bool HasMemory(string operation)
+    private protected bool HasMemory(string operation)
     {
         if (_gl.GetError() == GL_NO_ERROR)
             return true;

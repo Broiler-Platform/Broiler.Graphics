@@ -78,7 +78,7 @@ internal static class InstallTests
         realm.EvaluateHostScript("""
             function kind(name) { var it = Object.getOwnPropertyDescriptor(globalThis, name); return it === undefined ? "nothing" : (it.get ? "getter" : typeof it.value) + (it.enumerable ? " enumerable" : "") + (it.configurable ? " configurable" : ""); }
             """, "kind.js");
-        string[] names = ["WebGLRenderingContext", "WebGLObject", "WebGLBuffer"];
+        string[] names = ["WebGLRenderingContext", "WebGL2RenderingContext", "WebGLObject", "WebGLBuffer", "WebGLQuery"];
         foreach (string look in new[] { "'WebGLRenderingContext' in globalThis", "Object.keys(globalThis).length", "globalThis.hasOwnProperty('WebGLBuffer')", "Object.getOwnPropertyNames(globalThis).length" })
         {
             realm.EvaluateHostScript(look, "look.js");
@@ -87,7 +87,6 @@ internal static class InstallTests
         }
 
         Check.Equal("nothing", Kind("WebGLContextEvent"), "events without a document");
-        Check.Equal("nothing", Kind("WebGL2RenderingContext"), "the other interface");
 
         // One that needs another one gets it, but leaves its name alone.
         Check.Equal("function", realm.EvaluateHostScript("typeof WebGLBuffer", "typeof.js").AsString, "the first look");

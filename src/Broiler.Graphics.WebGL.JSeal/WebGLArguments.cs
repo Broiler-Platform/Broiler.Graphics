@@ -46,6 +46,9 @@ internal readonly ref struct WebGLArguments(WebGLBinding binding, JsCall call, s
         return (long)number;
     }
 
+    /// <summary><c>unsigned long long</c>, for <c>GLuint64</c> and for offsets into arrays</summary>
+    public ulong UInt64(int index) => unchecked((ulong)Int64(index));
+
     /// <summary><c>unrestricted float</c>, for <c>GLfloat</c> and <c>GLclampf</c></summary>
     public float Single(int index) => (float)Number(index);
 
@@ -70,7 +73,7 @@ internal readonly ref struct WebGLArguments(WebGLBinding binding, JsCall call, s
 
     /// <summary>An object of an interface. Anything else is a <c>TypeError</c>.</summary>
     public T Object<T>(int index) where T : class =>
-        binding.TryGet(_call[index], out T? native) ? native : throw WrongType(index, WebGLBinding.NameOf(typeof(T)));
+        binding.TryGet(_call[index], out T? native) ? native : throw WrongType(index, WebGLBinding.NameOf(typeof(T), owner));
 
     /// <summary>An object of an interface, or null for <c>null</c> and <c>undefined</c>.</summary>
     public T? ObjectOrNull<T>(int index) where T : class => _call[index].IsNullish ? null : Object<T>(index);
@@ -80,6 +83,9 @@ internal readonly ref struct WebGLArguments(WebGLBinding binding, JsCall call, s
 
     /// <summary>Whether an argument is an <c>ArrayBuffer</c> or a view.</summary>
     public bool IsMemory(int index) => binding.Views.TryDescribe(_call[index], out _);
+
+    /// <summary>Whether an argument is a view.</summary>
+    public bool IsView(int index) => binding.Views.TryDescribe(_call[index], out JsBufferRange range) && range.Element != JsBufferElement.ArrayBuffer;
 
     /// <summary>
     /// An <c>ArrayBuffer</c> or a view. To be called after all arguments are converted; see
@@ -94,6 +100,12 @@ internal readonly ref struct WebGLArguments(WebGLBinding binding, JsCall call, s
 
     /// <summary>Refuses an argument that cannot be memory, before the arguments behind it are converted.</summary>
     public void ExpectMemoryOrNull(int index) => MemoryOrNull(index);
+
+    /// <summary>The same for a view.</summary>
+    public void ExpectView(int index) => View(index);
+
+    /// <summary>The same for a view or nothing.</summary>
+    public void ExpectViewOrNull(int index) => ViewOrNull(index);
 
     /// <summary>A view, or null for <c>null</c> and <c>undefined</c>. An <c>ArrayBuffer</c> is a <c>TypeError</c>.</summary>
     public JsClientMemory? ViewOrNull(int index) => _call[index].IsNullish ? null : View(index);
@@ -111,23 +123,34 @@ internal readonly ref struct WebGLArguments(WebGLBinding binding, JsCall call, s
     public int[] Integers(int index) => TryRead(index, JsBufferElement.Int32Array, out int[]? numbers) ? numbers
         : binding.Lists.ReadIntegers(_call[index]) ?? throw NoList(index);
 
-    /// <summary><c>sequence&lt;GLenum&gt;</c></summary>
-    public uint[] UnsignedIntegers(int index) => binding.Lists.ReadUnsignedIntegers(_call[index]) ?? throw NoList(index);
+    /// <summary><c>Uint32List</c></summary>
+    public uint[] UnsignedIntegers(int index) => TryRead(index, JsBufferElement.Uint32Array, out uint[]? numbers) ? numbers : Sequence(index);
+
+    /// <summary><c>sequence&lt;GLenum&gt;</c> and <c>sequence&lt;GLuint&gt;</c></summary>
+    public uint[] Sequence(int index) => binding.Lists.ReadUnsignedIntegers(_call[index]) ?? throw NoList(index);
+
+    /// <summary><c>sequence&lt;DOMString&gt;</c></summary>
+    public string[] Strings(int index) => binding.Lists.ReadStrings(_call[index]) ?? throw Wrong(index, "is no list");
 
     /// <summary>
     /// <c>TexImageSource</c>: the pixels of an image, or null if it has none. What is no image is a <c>TypeError</c>. If
     /// the pixels come from another origin, that is a <c>SecurityError</c>, before anything else is looked at.
     /// </summary>
     /// <param name="gl">Whoever wants it. A lost context does nothing, and so nobody learns anything.</param>
-    public BBitmap? Image(WebGLContext gl, int index)
+    public BBitmap? Image(WebGLContext gl, int index) => TryGetImage(gl, index, out BBitmap? picture) ? picture : throw Wrong(index, "is no image, no canvas and no ImageData");
+
+    /// <summary>The same where something else can stand in its place. False means that the value is no image.</summary>
+    public bool TryGetImage(WebGLContext gl, int index, out BBitmap? picture)
     {
+        picture = null;
         if (!_call[index].IsObject || binding.Host is not { } host || !host.TryGetImage(_call[index], out WebGLImage? image))
-            throw Wrong(index, "is no image, no canvas and no ImageData");
+            return false;
         if (image.Unsupported is { } name)
             throw Wrong(index, $"is of type '{name}', which cannot become a texture yet");
         if (!image.IsOriginClean && !gl.IsContextLost)
             throw _call.Realm.DomError("SecurityError", $"Failed to execute '{operation}' on '{owner}': The pixels come from another origin.");
-        return image.Picture;
+        picture = image.Picture;
+        return true;
     }
 
     // ---- answers ---------------------------------------------------------------------------------
@@ -142,6 +165,8 @@ internal readonly ref struct WebGLArguments(WebGLBinding binding, JsCall call, s
     }
 
     public JsValue Texts(IReadOnlyList<string>? texts) => texts is null ? JsValue.Null : _call.Realm.NewArray([.. texts.Select(JsValue.String)]);
+
+    public JsValue Numbers(IReadOnlyList<uint>? numbers) => numbers is null ? JsValue.Null : _call.Realm.NewArray([.. numbers.Select(static number => JsValue.Number(number))]);
 
     public JsValue Any(WebGLValue value) => binding.ToJs(value);
 

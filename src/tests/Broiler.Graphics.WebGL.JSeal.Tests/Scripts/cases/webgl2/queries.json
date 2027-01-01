@@ -1,0 +1,54 @@
+{
+ "chromium": "159.0.8154.112",
+ "answers": {
+  "queries: what a script learns about its own": [
+   false,
+   null,
+   true,
+   true,
+   null,
+   null,
+   null,
+   "while it is active: OPERATION",
+   null,
+   false,
+   false,
+   "ok"
+  ],
+  "queries: two at once": [
+   "the first: ok",
+   "the same target: OPERATION",
+   "nearly the same target: OPERATION",
+   "the same query: OPERATION",
+   "another target: ok",
+   "end the wrong one: OPERATION",
+   "end: ok",
+   "end again: OPERATION",
+   "a query that had another target: OPERATION",
+   "begin again: ok",
+   "end: ok",
+   "end the other: ok"
+  ],
+  "deleteQuery: an active one": [
+   false,
+   null,
+   "ok",
+   "OPERATION",
+   true,
+   "ok",
+   "OPERATION"
+  ],
+  "fences: what a script learns about its own": [
+   true,
+   "37142,37143,37144,0",
+   "37142,37143,37144,0",
+   true,
+   true,
+   0,
+   "ok",
+   "ok",
+   false,
+   "ok"
+  ]
+ }
+}

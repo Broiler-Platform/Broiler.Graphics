@@ -30,7 +30,8 @@ public abstract class WebGLObject
     /// </summary>
     public string Label { get; set; } = "";
 
-    internal WebGLContext Context { get; }
+    /// <summary>The context that has created it.</summary>
+    public WebGLContext Context { get; }
 
     /// <summary>
     /// In which life of the context it was created. A context that was lost and restored starts a new one, and
@@ -107,6 +108,15 @@ public sealed class WebGLProgram : WebGLObject
 
     /// <summary>What the last <c>validateProgram</c> found.</summary>
     internal bool IsValid { get; set; }
+
+    /// <summary>
+    /// What the page wants to capture from the vertex shader, and whether each variable gets a buffer of its own. It
+    /// counts from the next time that the program is linked. Only WebGL 2 has this.
+    /// </summary>
+    internal (IReadOnlyList<string> Names, bool IsSeparate) WantedCaptures { get; set; } = ([], false);
+
+    /// <summary>How many objects for transform feedback run with it. Meanwhile, nobody can link it.</summary>
+    internal int Captures { get; set; }
 }
 
 /// <summary>Where a uniform is, in one link of one program. After the next link, it is nowhere.</summary>

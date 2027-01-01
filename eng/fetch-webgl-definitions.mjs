@@ -1,10 +1,10 @@
 // Downloads the interface definitions of WebGL and its extensions at the revision that sources.json pins, and refuses
-// anything else. It writes the two .idl files next to sources.json. They are in the repository, so this is only needed
+// anything else. It writes the .idl files next to sources.json. They are in the repository, so this is only needed
 // after a change to sources.json.
 //
 //   node eng/fetch-webgl-definitions.mjs [--check]
 //
-// With --check, it says whether the two files are what it would write.
+// With --check, it says whether the files are what it would write.
 
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -23,17 +23,19 @@ async function download([path, sha256]) {
   return [path, data.toString('utf8')];
 }
 
-const [[, main], ...extensions] = await Promise.all(Object.entries(files).map(download));
+const all = await Promise.all(Object.entries(files).map(download));
+const versions = all.filter(([path]) => path.endsWith('.idl')).map(([path, text]) => [path.split('/').pop(), text]);
+const extensions = all.filter(([path]) => path.endsWith('.xml'));
 
 // The definition of an extension is a part of an XML file. The notice of webgl.idl holds for them, too.
-const notice = /\/\/ Copyright[^]*?(?=\n\n)/.exec(main)[0];
+const notice = /\/\/ Copyright[^]*?(?=\n\n)/.exec(versions[0][1])[0];
 const parts = extensions.map(([path, xml]) => {
   const text = /<idl[^>]*>([^]*?)<\/idl>/.exec(xml)[1].replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
   return `// ${path}\n${text.split('\n').map(line => line.trimEnd()).join('\n').trim()}\n`;
 });
 
 let different = 0;
-for (const [name, text] of [['webgl.idl', main], ['extensions.idl', `// The definitions of the extensions that Broiler offers, put together by eng/fetch-webgl-definitions.mjs\n\n${notice}\n\n${parts.join('\n')}`]]) {
+for (const [name, text] of [...versions, ['extensions.idl', `// The definitions of the extensions that Broiler offers, put together by eng/fetch-webgl-definitions.mjs\n\n${notice}\n\n${parts.join('\n')}`]]) {
   const target = new URL(name, folder);
   let now;
   try { now = readFileSync(target, 'utf8').replaceAll('\r\n', '\n'); } catch { /* It is not there yet. */ }

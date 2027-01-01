@@ -11,7 +11,7 @@ const functions = `
     var canvas = document.createElement("canvas");
     canvas.width = width === undefined ? 8 : width;
     canvas.height = height === undefined ? 8 : height;
-    var gl = canvas.getContext("webgl", Object.assign({ antialias: false, stencil: true, preserveDrawingBuffer: true }, attributes));
+    var gl = canvas.getContext(isWebGL2 ? "webgl2" : "webgl", Object.assign({ antialias: false, stencil: true, preserveDrawingBuffer: true }, attributes));
     contexts.push(gl);
     return gl;
   }
@@ -30,7 +30,8 @@ const functions = `
     contexts = [];
   }`;
 
-export async function openPage(browser) {
+// Scripts can ask for the version of WebGL that all their contexts have: isWebGL2 is true or false.
+export async function openPage(browser, isWebGL2 = false) {
   const page = await browser.newPage();
   await page.setContent('<!DOCTYPE html>');
 
@@ -47,5 +48,6 @@ export async function openPage(browser) {
       load('foreign', 'http://foreign.example/colours.png'), load('loading', 'http://foreign.example/loading.png')]);
   }, images);
   await page.addScriptTag({ content: functions });
+  await page.addScriptTag({ content: `var isWebGL2 = ${isWebGL2};` });
   return page;
 }

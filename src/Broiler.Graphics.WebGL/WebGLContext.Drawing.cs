@@ -1,16 +1,15 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using static Broiler.Native.OpenGLES.GlesConstants;
 
 namespace Broiler.Graphics.WebGL;
 
 // Clearing and drawing.
-public sealed partial class WebGLContext
+public partial class WebGLContext
 {
-    /// <summary>One black texel for each target, for shaders that read from a texture that is not complete.</summary>
-    private uint _blackTexture;
-
-    private uint _blackCubeMap;
+    /// <summary>One black texel for each kind of sampler, for shaders that read from a texture that is not complete.</summary>
+    private readonly Dictionary<SamplerType, uint> _blackTextures = [];
 
     /// <summary><c>clear</c></summary>
     public void Clear(uint mask)
@@ -24,11 +23,26 @@ public sealed partial class WebGLContext
             return;
         }
 
-        if (!HasCompleteFramebuffer(Operation))
+        if (!HasCompleteFramebuffer(Operation) || ((mask & GL_COLOR_BUFFER_BIT) != 0 && !HasFractions(Operation)))
             return;
 
         _gl.Clear(mask);
         PictureChanged();
+    }
+
+    /// <summary>Whether all colours that are drawn into are numbers with a fraction. The others have no colour to clear to (WebGL 2.0, 6.10).</summary>
+    private bool HasFractions(string operation)
+    {
+        for (int i = 0; _state.Framebuffer is { } framebuffer && i < framebuffer.DrawBuffers.Length; i++)
+        {
+            if (framebuffer.Target(i).Format is null or { Kind: NumberKind.Float })
+                continue;
+
+            Fail(GL_INVALID_OPERATION, operation, "The framebuffer has whole numbers for colours. They need clearBufferiv or clearBufferuiv.");
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary><c>drawArrays</c></summary>
@@ -37,20 +51,20 @@ public sealed partial class WebGLContext
     /// <summary><c>drawElements</c>: vertices in the order that the element buffer gives.</summary>
     public void DrawElements(uint mode, int count, uint type, long offset) => DrawElements(mode, count, type, offset, instances: null, "drawElements");
 
-    /// <summary><c>drawArraysInstancedANGLE</c> of <c>ANGLE_instanced_arrays</c></summary>
+    /// <summary><c>drawArraysInstancedANGLE</c> of <c>ANGLE_instanced_arrays</c>, and <c>drawArraysInstanced</c> of WebGL 2</summary>
     public void DrawArraysInstanced(uint mode, int first, int count, int instances)
     {
-        const string Operation = "drawArraysInstancedANGLE";
-        if (Begin() && HasAskedFor(WebGLExtensions.InstancedArrays, Operation))
-            DrawArrays(mode, first, count, instances, Operation);
+        string operation = IsWebGL2 ? "drawArraysInstanced" : "drawArraysInstancedANGLE";
+        if (Begin() && HasAskedFor(WebGLExtensions.InstancedArrays, operation))
+            DrawArrays(mode, first, count, instances, operation);
     }
 
-    /// <summary><c>drawElementsInstancedANGLE</c> of <c>ANGLE_instanced_arrays</c></summary>
+    /// <summary><c>drawElementsInstancedANGLE</c> of <c>ANGLE_instanced_arrays</c>, and <c>drawElementsInstanced</c> of WebGL 2</summary>
     public void DrawElementsInstanced(uint mode, int count, uint type, long offset, int instances)
     {
-        const string Operation = "drawElementsInstancedANGLE";
-        if (Begin() && HasAskedFor(WebGLExtensions.InstancedArrays, Operation))
-            DrawElements(mode, count, type, offset, instances, Operation);
+        string operation = IsWebGL2 ? "drawElementsInstanced" : "drawElementsInstancedANGLE";
+        if (Begin() && HasAskedFor(WebGLExtensions.InstancedArrays, operation))
+            DrawElements(mode, count, type, offset, instances, operation);
     }
 
     /// <param name="instances">How often everything is drawn, or null for an operation that does not say.</param>
@@ -58,14 +72,18 @@ public sealed partial class WebGLContext
     {
         if (!Begin() || !HasProgram(operation, out LinkedProgram? program))
             return;
-        if (first < 0 || count < 0 || instances < 0)
+        if (count < 0 || instances < 0 || (first < 0 && instances != 0))
         {
             Fail(GL_INVALID_VALUE, operation, "The first vertex or a number is negative.");
             return;
         }
 
-        if (instances == 0 || !CanDraw(program, mode, instances, operation) || count == 0 || !HasVertices(program, (long)first + count - 1, instances ?? 1, operation))
+        // Chromium does not look at the rest if nothing is to be drawn.
+        if (instances == 0 || !CanDraw(program, mode, instances, operation) || count == 0 ||
+            !HasVertices(program, (long)first + count - 1, instances ?? 1, operation) || !HasRoom(count, instances ?? 1, operation))
+        {
             return;
+        }
 
         Prepare(program, isBefore: true);
         if (instances is { } number)
@@ -76,7 +94,8 @@ public sealed partial class WebGLContext
         PictureChanged();
     }
 
-    private void DrawElements(uint mode, int count, uint type, long offset, int? instances, string operation)
+    /// <param name="hasRange">Whether the greatest index that the page has announced is not less than the smallest one.</param>
+    private protected void DrawElements(uint mode, int count, uint type, long offset, int? instances, string operation, bool hasRange = true)
     {
         if (!Begin())
             return;
@@ -94,9 +113,9 @@ public sealed partial class WebGLContext
 
         if (!HasProgram(operation, out LinkedProgram? program))
             return;
-        if (count < 0 || instances < 0)
+        if (count < 0 || instances < 0 || !hasRange)
         {
-            Fail(GL_INVALID_VALUE, operation, "A number is negative.");
+            Fail(GL_INVALID_VALUE, operation, hasRange ? "A number is negative." : "The range ends before it starts.");
             return;
         }
 
@@ -110,15 +129,17 @@ public sealed partial class WebGLContext
         WebGLBuffer? indices = _state.VertexArray.Indices;
         if (size == 0)
             Fail(GL_INVALID_ENUM, operation, "The type is neither UNSIGNED_BYTE nor UNSIGNED_SHORT.");
-        else if (offset % size != 0)
+        else if (offset % size != 0 && (instances is null || (count > 0 && instances > 0)))
             Fail(GL_INVALID_OPERATION, operation, "The offset is no multiple of the size of the type.");
         else if (indices is null)
             Fail(GL_INVALID_OPERATION, operation, "No buffer is bound to ELEMENT_ARRAY_BUFFER.");
+        else if (_state.Capture is { IsActive: true, IsPaused: false })
+            Fail(GL_INVALID_OPERATION, operation, "Transform feedback takes vertices only in the order of the buffer, as drawArrays gives them.");
         else if (!CanDraw(program, mode, instances, operation) || count == 0 || instances == 0)
             return;
         else if (offset > indices.ByteLength - ((long)count * size))
             Fail(GL_INVALID_OPERATION, operation, "The element buffer does not have that many indices (6.7).");
-        else if (indices.Indices is null || HasVertices(program, indices.Indices.GreatestIn(type, offset, count), instances ?? 1, operation))
+        else if (indices.Indices is null || HasIndices(program, indices.Indices.GreatestIn(type, offset, count), instances ?? 1, operation))
         {
             // A driver that keeps to its buffers makes something up for a vertex that is not there.
             Prepare(program, isBefore: true);
@@ -155,18 +176,39 @@ public sealed partial class WebGLContext
             return false;
         else if (program.HasSamplerConflict())
             Fail(GL_INVALID_OPERATION, operation, "Samplers of different types read from the same texture unit.");
+        else if (!HasRightTypes(program, operation))
+            return false;
         else if (DrawsIntoOwnTexture(program))
             Fail(GL_INVALID_OPERATION, operation, "The program reads from a texture that it draws into (6.27).");
         else if (!HasColors(program))
             Fail(GL_INVALID_OPERATION, operation, "The fragment shader does not have a colour for each of the draw buffers.");
+        else if (!CanCapture(mode, operation))
+            return false;
         else if (mode > GL_TRIANGLE_FAN)
             Fail(GL_INVALID_ENUM, operation, "There is no such mode.");
-        else if (instances is not null && !HasVertexForEach(program))
+        else if (instances is not null && !IsWebGL2 && !HasVertexForEach(program))
             Fail(GL_INVALID_OPERATION, operation, "The program has no vertex attribute that changes with the vertex and not with the instance.");
         else
             return true;
         return false;
     }
+
+    /// <summary>
+    /// What only WebGL 2 has to look after: whether both ends of each way have the same type of numbers, and whether each block
+    /// of uniforms has a buffer.
+    /// </summary>
+    private protected virtual bool HasRightTypes(LinkedProgram program, string operation) => true;
+
+    /// <summary>Whether transform feedback, if it runs, takes what is drawn in this mode.</summary>
+    private protected virtual bool CanCapture(uint mode, string operation) => true;
+
+    /// <summary>Whether transform feedback, if it runs, has room for so many more vertices. If so, it is taken.</summary>
+    private protected virtual bool HasRoom(int count, int instances, string operation) => true;
+
+    /// <summary>
+    /// Whether an operation can read from a buffer or write into it. It cannot while transform feedback has the buffer, too.
+    /// </summary>
+    private protected virtual bool CanUse(WebGLBuffer buffer, string operation) => true;
 
     private bool HasStencil => (_state.Framebuffer is { } framebuffer ? framebuffer.Bits : _drawingBuffer.Bits).Stencil > 0;
 
@@ -189,8 +231,16 @@ public sealed partial class WebGLContext
         {
             foreach (int unit in sampler.Integers)
             {
-                if (TextureAt(sampler, unit) is { } texture && framebuffer.Uses(texture) && texture.IsComplete(_extensions))
+                if (TextureAt(sampler, unit) is not { } texture || !framebuffer.Uses(texture))
+                    continue;
+
+                // In WebGL 2, a page can read from one level while it draws into another.
+                Sampling sampling = SamplingAt(unit, texture);
+                if (texture.IsComplete(sampling, _extensions, IsWebGL2) &&
+                    (!IsWebGL2 || framebuffer.Uses(texture, texture.FirstLevel, sampling.UsesLevels ? texture.LastLevel : texture.FirstLevel)))
+                {
                     return true;
+                }
             }
         }
 
@@ -203,7 +253,8 @@ public sealed partial class WebGLContext
     /// </summary>
     private bool HasColors(LinkedProgram program)
     {
-        if (_state.Framebuffer is not { } framebuffer || program.ColorOutputs == 0 || !_state.ColorMask.AsSpan().Contains(true))
+        // WebGL 2 has its own rules for this. They are in HasRightTypes.
+        if (IsWebGL2 || _state.Framebuffer is not { } framebuffer || program.ColorOutputs == 0 || !_state.ColorMask.AsSpan().Contains(true))
             return true;
 
         for (int i = program.ColorOutputs; i < framebuffer.DrawBuffers.Length; i++)
@@ -223,6 +274,18 @@ public sealed partial class WebGLContext
                 return true;
         }
 
+        return false;
+    }
+
+    /// <summary>The same as <see cref="HasVertices"/> for the greatest index, which may not be too great for the driver either.</summary>
+    private bool HasIndices(LinkedProgram program, long greatest, int instances, string operation)
+    {
+        if (greatest < 0)
+            return true;
+        if (greatest <= _limits.GreatestIndex)
+            return HasVertices(program, greatest, instances, operation);
+
+        Fail(GL_INVALID_OPERATION, operation, "An index is greater than MAX_ELEMENT_INDEX (WebGL 2.0, 6.6).");
         return false;
     }
 
@@ -259,18 +322,18 @@ public sealed partial class WebGLContext
         bool isChanged = false;
         foreach (LinkedUniform sampler in program.Samplers)
         {
+            uint target = sampler.Sampler.Target;
             foreach (int unit in sampler.Integers)
             {
                 WebGLTexture? texture = TextureAt(sampler, unit);
-                if (texture is not null && texture.IsComplete(_extensions))
+                if (texture is not null && texture.IsComplete(SamplingAt(unit, texture), _extensions, IsWebGL2))
                     continue;
 
                 isChanged = true;
                 _gl.ActiveTexture(GL_TEXTURE0 + (uint)unit);
-                if (sampler.Info.Type == GL_SAMPLER_CUBE)
-                    _gl.BindTexture(GL_TEXTURE_CUBE_MAP, isBefore ? GetBlack(ref _blackCubeMap, GL_TEXTURE_CUBE_MAP) : texture?.Name ?? 0);
-                else
-                    _gl.BindTexture(GL_TEXTURE_2D, isBefore ? GetBlack(ref _blackTexture, GL_TEXTURE_2D) : texture?.Name ?? 0);
+                _gl.BindTexture(target, isBefore ? GetBlack(sampler.Sampler) : texture?.Name ?? 0);
+                if (_state.TextureUnits[unit].Sampler is { } settings)
+                    _gl.BindSampler((uint)unit, isBefore ? 0 : settings.Name);
             }
         }
 
@@ -278,33 +341,52 @@ public sealed partial class WebGLContext
             _gl.ActiveTexture(GL_TEXTURE0 + (uint)_state.ActiveTexture);
     }
 
-    private WebGLTexture? TextureAt(LinkedUniform sampler, int unit) =>
-        sampler.Info.Type == GL_SAMPLER_CUBE ? _state.TextureUnits[unit].CubeMap : _state.TextureUnits[unit].Texture2D;
+    private protected WebGLTexture? TextureAt(LinkedUniform sampler, int unit) => _state.TextureUnits[unit].Get(sampler.Sampler.Target);
+
+    /// <summary>How shaders read from a texture at a unit. In WebGL 2, a sampler object can say that.</summary>
+    private protected Sampling SamplingAt(int unit, WebGLTexture texture) => _state.TextureUnits[unit].Sampler?.Sampling ?? texture.Sampling;
 
     /// <summary>A texture with one black texel. It may be bound to the active unit afterwards.</summary>
-    private uint GetBlack(ref uint name, uint target)
+    private uint GetBlack(SamplerType sampler)
     {
-        if (name != 0)
+        if (_blackTextures.TryGetValue(sampler, out uint name))
             return name;
 
         Span<uint> created = [0];
         _gl.GenTextures(created);
         name = created[0];
+        _blackTextures.Add(sampler, name);
+        uint target = sampler.Target;
         _gl.BindTexture(target, name);
-        ReadOnlySpan<byte> black = [0, 0, 0, byte.MaxValue];
-        if (target == GL_TEXTURE_2D)
+        _gl.TexParameteri(target, GL_TEXTURE_MIN_FILTER, (int)GL_NEAREST);
+        _gl.TexParameteri(target, GL_TEXTURE_MAG_FILTER, (int)GL_NEAREST);
+        (uint storage, uint format, uint type) = sampler switch
         {
-            _gl.TexImage2D(target, 0, (int)GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, black);
-            return name;
+            { IsShadow: true } => (GL_DEPTH_COMPONENT16, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT),
+            { Kind: NumberKind.Signed } => (GL_RGBA8I, GL_RGBA_INTEGER, GL_BYTE),
+            { Kind: NumberKind.Unsigned } => (GL_RGBA8UI, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE),
+            _ => (GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE),
+        };
+        ReadOnlySpan<byte> black = [0, 0, 0, sampler.Kind == NumberKind.Float ? byte.MaxValue : (byte)1];
+        if (sampler.IsShadow)
+        {
+            // A comparison that is never true gives 0.
+            _gl.TexParameteri(target, GL_TEXTURE_COMPARE_MODE, (int)GL_COMPARE_REF_TO_TEXTURE);
+            _gl.TexParameteri(target, GL_TEXTURE_COMPARE_FUNC, (int)GL_NEVER);
         }
 
-        for (uint side = 0; side < 6; side++)
-            _gl.TexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + side, 0, (int)GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, black);
+        SetUnpack(new PixelStore { Alignment = 1 });
+        if (IsVolume(target))
+            _gl.TexImage3D(target, 0, (int)storage, 1, 1, 1, 0, format, type, black);
+        else if (target == GL_TEXTURE_2D)
+            _gl.TexImage2D(target, 0, (int)storage, 1, 1, 0, format, type, black);
+        for (uint side = 0; target == GL_TEXTURE_CUBE_MAP && side < 6; side++)
+            _gl.TexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + side, 0, (int)storage, 1, 1, 0, format, type, black);
         return name;
     }
 
     /// <summary>To be called after something was drawn. If the page sees it, there is a new picture to show.</summary>
-    private void PictureChanged()
+    private protected void PictureChanged()
     {
         if (_state.Framebuffer is null)
             _surface.Changed();

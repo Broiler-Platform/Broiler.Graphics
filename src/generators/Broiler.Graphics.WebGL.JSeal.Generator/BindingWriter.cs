@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
@@ -17,6 +18,8 @@ internal sealed class BindingWriter
     private static readonly Dictionary<string, string> s_names = new(StringComparer.Ordinal)
     {
         ["WebGLRenderingContext"] = "WebGLContext",
+        ["WebGL2RenderingContext"] = "WebGL2Context",
+        ["WebGLVertexArrayObject"] = "WebGLVertexArray",
         ["WebGLVertexArrayObjectOES"] = "WebGLVertexArray",
         ["PredefinedColorSpace"] = "WebGLColorSpace",
     };
@@ -26,6 +29,9 @@ internal sealed class BindingWriter
 
     /// <summary>The operations that are a property in the core.</summary>
     private static readonly string[] s_properties = ["isContextLost"];
+
+    /// <summary>An argument that is a name of OpenGL, and that the definition calls a number with a sign.</summary>
+    private const string InternalFormat = "internalformat";
 
     /// <summary>The ends of the names of extensions, which the core leaves out.</summary>
     private static readonly string[] s_vendors = ["ANGLE", "EXT", "OES", "WEBGL"];
@@ -59,6 +65,7 @@ internal sealed class BindingWriter
             // </auto-generated>
             #nullable enable
 
+            using Broiler.Graphics.Imaging;
             using Broiler.JSeal;
 
             namespace Broiler.Graphics.WebGL.JSeal;
@@ -74,18 +81,20 @@ internal sealed class BindingWriter
         foreach (IdlInterface it in interfaces)
         {
             _text.Append($"        new(\"{it.Name}\", {(it.Parent is null ? "null" : $"\"{it.Parent}\"")}, {(IsExtension(it) ? "null" : $"typeof({NameOf(it.Name)})")}, ")
-                .Append($"{(it.HasObject ? "true" : "false")}, {(it.Members.Count > 0 ? $"Define{it.Name}" : "null")}),\n");
+                .Append($"{(it.HasObject ? "true" : "false")}, {(it.HasMembers ? $"Define{it.Name}" : "null")}),\n");
         }
 
         _text.Append("    ];\n");
-        foreach (IdlInterface it in interfaces.Where(it => it.Members.Count > 0))
+        foreach (IdlInterface it in interfaces.Where(it => it.HasMembers))
             Write(it);
+        IdlPart[] mixins = [.. interfaces.SelectMany(it => it.Mixins).Distinct()];
+        foreach (IdlPart mixin in mixins)
+            Write(mixin, [.. interfaces.Where(it => it.Mixins.Contains(mixin))]);
         foreach (IdlDictionary dictionary in _idl.Dictionaries.Where(it => it.Parent is null))
             Write(dictionary);
         foreach (IdlEnumeration enumeration in _idl.Enumerations)
             Write(enumeration);
-        if (interfaces.Any(it => it.Constants.Any()))
-            WriteConstants(interfaces);
+        WriteConstants([.. interfaces.Select(it => it.Own).Concat(mixins).Where(part => part.Constants.Any())]);
         return _text.Append("}\n").ToString();
     }
 
@@ -100,18 +109,39 @@ internal sealed class BindingWriter
 
     private void Write(IdlInterface it)
     {
-        string receiver = it.Name == "WebGLRenderingContext" || IsExtension(it) ? "gl" : "it";
         _text.Append($"\n    private static void Define{it.Name}(WebGLBinding binding, JsValue constructor, JsValue prototype)\n    {{\n");
         _text.Append(IsExtension(it)
             ? $"        var of = new ExtensionBuilder(binding, \"{it.Name}\", prototype);\n"
             : $"        var of = new InterfaceBuilder<{NameOf(it.Name)}>(binding, \"{it.Name}\", constructor, prototype);\n");
-        if (it.Constants.Any())
-            _text.Append($"        of.Constants(Constant.{it.Name});\n");
-        foreach (IdlAttribute attribute in it.Attributes)
-            Write(attribute, receiver);
-        foreach (IGrouping<string, IdlOperation> operations in it.Operations)
-            Write([.. operations], receiver, IsExtension(it));
+        if (it.Mixins.Append(it.Own).Sum(part => part.Operations.Count()) != it.Everything.Operations.Count())
+            throw new GeneratorException($"{it.Name} has forms of an operation in several parts.");
+        foreach (IdlPart mixin in it.Mixins)
+            _text.Append($"        Define{mixin.Name}(of);\n");
+        WriteMembers(it.Own, IsExtension(it) ? "gl" : "it", IsExtension(it));
         _text.Append("    }\n");
+    }
+
+    /// <summary>
+    /// A part of contexts. Each interface gets operations of its own, also where several have the same part. A page cannot
+    /// use those of one version of WebGL for the other.
+    /// </summary>
+    private void Write(IdlPart mixin, IReadOnlyList<IdlInterface> interfaces)
+    {
+        _text.Append(interfaces.Count > 1
+            ? $"\n    private static void Define{mixin.Name}<T>(InterfaceBuilder<T> of) where T : {s_names["WebGLRenderingContext"]}\n    {{\n"
+            : $"\n    private static void Define{mixin.Name}(InterfaceBuilder<{NameOf(interfaces[0].Name)}> of)\n    {{\n");
+        WriteMembers(mixin, "gl", isExtension: false);
+        _text.Append("    }\n");
+    }
+
+    private void WriteMembers(IdlPart part, string receiver, bool isExtension)
+    {
+        if (part.Constants.Any())
+            _text.Append($"        of.Constants(Constant.{part.Name});\n");
+        foreach (IdlAttribute attribute in part.Attributes)
+            Write(attribute, receiver);
+        foreach (IGrouping<string, IdlOperation> operations in part.Operations)
+            Write([.. operations], receiver, isExtension);
     }
 
     private void Write(IdlAttribute attribute, string receiver)
@@ -167,24 +197,40 @@ internal sealed class BindingWriter
     /// </summary>
     private void WriteChoice(IReadOnlyList<IdlOperation> overloads, string call)
     {
-        IGrouping<int, IdlOperation>[] counts = [.. overloads.GroupBy(it => it.Arguments.Count).OrderBy(group => group.Key)];
-        if (overloads.Any(it => it.Required != it.Arguments.Count))
-            throw new GeneratorException($"{overloads[0].Name} has both optional arguments and several forms.");
+        // For each number of arguments, the forms that can have it. Neighbours with the same forms become one.
+        var groups = new List<(int From, int To, IdlOperation[] Forms)>();
+        int least = overloads.Min(it => it.Required), most = overloads.Max(it => it.Arguments.Count);
+        for (int count = least; count <= most; count++)
+        {
+            IdlOperation[] forms = [.. overloads.Where(it => it.Required <= count && count <= it.Arguments.Count)];
+            if (forms.Length == 0)
+                continue;
+            if (groups.Count > 0 && groups[^1].To == count - 1 && groups[^1].Forms.SequenceEqual(forms))
+                groups[^1] = groups[^1] with { To = count };
+            else
+                groups.Add((count, count, forms));
+        }
 
-        int indent = 3;
-        for (int i = 0; counts.Length > 1 && i < counts.Length; i++)
+        if (groups.Count == 1)
+        {
+            WriteChoice(groups[0].Forms, call, 3);
+            return;
+        }
+
+        bool hasGap = groups.Zip(groups.Skip(1)).Any(pair => pair.First.To + 1 < pair.Second.From);
+        for (int i = 0; i < groups.Count; i++)
         {
             // Arguments that are too many do not count.
-            string condition = i == counts.Length - 1 ? $"a.Count >= {counts[i].Key}" : $"a.Count == {counts[i].Key}";
-            _text.Append($"            {(i == 0 ? "" : "else ")}if ({condition})\n            {{\n");
-            WriteChoice([.. counts[i]], call, 4);
+            (int from, int to, IdlOperation[] forms) = groups[i];
+            string condition = i == groups.Count - 1 ? (hasGap ? $"if (a.Count >= {from})" : "") : from == to ? $"if (a.Count == {from})" : $"if (a.Count is >= {from} and <= {to})";
+            string line = $"{(i == 0 ? "" : "else ")}{condition}".TrimEnd();
+            _text.Append($"            {line}\n            {{\n");
+            WriteChoice(forms, call, 4);
             _text.Append("            }\n");
         }
 
-        if (counts.Length > 1)
+        if (hasGap)
             _text.Append("            else\n            {\n                throw a.NoOverload();\n            }\n");
-        else
-            WriteChoice([.. counts[0]], call, indent);
     }
 
     private void WriteChoice(IReadOnlyList<IdlOperation> overloads, string call, int indent)
@@ -195,9 +241,11 @@ internal sealed class BindingWriter
             return;
         }
 
-        int index = Enumerable.Range(0, overloads[0].Arguments.Count).First(i => overloads.Any(it => it.Arguments[i].Type != overloads[0].Arguments[i].Type));
-        IdlOperation? memory = overloads.FirstOrDefault(it => IsMemory(it.Arguments[index].Type));
-        if (overloads.Count != 2 || memory is null || overloads.Single(it => it != memory) is not { } number || !IsNumber(number.Arguments[index].Type.Name))
+        int index = Enumerable.Range(0, overloads.Min(it => it.Arguments.Count)).First(i => overloads.Any(it => it.Arguments[i].Type != overloads[0].Arguments[i].Type));
+        IdlOperation? memory = overloads.SingleOrDefault(it => IsMemory(it.Arguments[index].Type));
+        IdlOperation? image = overloads.SingleOrDefault(it => IsImage(it.Arguments[index].Type));
+        IdlOperation? number = overloads.SingleOrDefault(it => IsNumber(it.Arguments[index].Type.Name));
+        if (memory is null || number is null || overloads.Count != (image is null ? 2 : 3) || (image is not null && image.Arguments.Count != index + 1))
             throw new GeneratorException($"The forms of {overloads[0].Name} cannot be told apart.");
 
         string space = new(' ', indent * 4);
@@ -208,10 +256,19 @@ internal sealed class BindingWriter
             names.Add(argument.Name);
         }
 
-        string isNull = memory.Arguments[index].Type.IsNullable ? $"a.IsNull({index}) || " : "";
-        _text.Append($"{space}if ({isNull}a.IsMemory({index}))\n{space}{{\n");
+        IdlType type = memory.Arguments[index].Type;
+        string isNull = type.IsNullable ? $"a.IsNull({index}) || " : "";
+        _text.Append($"{space}if ({isNull}a.{(type.Name == "ArrayBufferView" ? "IsView" : "IsMemory")}({index}))\n{space}{{\n");
         WriteLines(Body(memory, call, index, names), memory, indent + 1);
-        _text.Append($"{space}}}\n{space}else\n{space}{{\n");
+        _text.Append($"{space}}}\n");
+        if (image is not null)
+        {
+            _text.Append($"{space}else if (a.TryGetImage(gl, {index}, out BBitmap? {image.Arguments[index].Name}))\n{space}{{\n");
+            WriteLines(Body(image, call, index + 1, [.. names, image.Arguments[index].Name]), image, indent + 1);
+            _text.Append($"{space}}}\n");
+        }
+
+        _text.Append($"{space}else\n{space}{{\n");
         WriteLines(Body(number, call, index, names), number, indent + 1);
         _text.Append($"{space}}}\n");
     }
@@ -235,8 +292,10 @@ internal sealed class BindingWriter
         var lines = new List<string>();
         var values = new List<string>(names);
         IReadOnlyList<IdlArgument> arguments = operation.Arguments;
-        if (arguments.Any(argument => argument.IsOptional))
-            throw new GeneratorException($"{operation.Name} has an optional argument.");
+
+        // What is not there is undefined, and as a number that is 0.
+        if (arguments.Any(argument => argument.IsOptional && !(argument.Default == "0" && IsNumber(argument.Type.Name))))
+            throw new GeneratorException($"{operation.Name} has an optional argument that is not 0.");
 
         bool needsNames = Enumerable.Range(start, Math.Max(arguments.Count - 1 - start, 0)).Any(i => IsMemory(arguments[i].Type));
         for (int i = start; i < arguments.Count; i++)
@@ -262,8 +321,10 @@ internal sealed class BindingWriter
     private static string Type(IdlArgument argument) => argument.Type.Name switch
     {
         "unsigned long" => "uint",
+        "long" when argument.Name == InternalFormat => "uint",
         "long" => "int",
         "long long" => "long",
+        "unsigned long long" => "ulong",
         "unrestricted float" => "float",
         "boolean" => "bool",
         _ => "var",
@@ -272,7 +333,7 @@ internal sealed class BindingWriter
     private string Read(IdlArgument argument, int index)
     {
         // The same bits either way. The core uses one type for all names of OpenGL.
-        if (argument is { Name: "internalformat", Type.Name: "long" })
+        if (argument is { Name: InternalFormat, Type.Name: "long" })
             return $"a.UInt32({index})";
 
         string orNull = argument.Type.IsNullable ? "OrNull" : "";
@@ -281,6 +342,7 @@ internal sealed class BindingWriter
             { Name: "unsigned long" } => $"a.UInt32({index})",
             { Name: "long" } => $"a.Int32({index})",
             { Name: "long long" } => $"a.Int64({index})",
+            { Name: "unsigned long long" } => $"a.UInt64({index})",
             { Name: "unrestricted float" } => $"a.Single({index})",
             { Name: "boolean" } => $"a.Boolean({index})",
             { Name: "DOMString" } => $"a.String({index})",
@@ -288,8 +350,10 @@ internal sealed class BindingWriter
             { Name: "AllowSharedBufferSource" } => $"a.Memory{orNull}({index})",
             { Name: "Float32List" } => $"a.Floats({index})",
             { Name: "Int32List" } => $"a.Integers({index})",
+            { Name: "Uint32List" } => $"a.UnsignedIntegers({index})",
             { Name: "TexImageSource" } => $"a.Image(gl, {index})",
-            { Name: "sequence", Element.Name: "unsigned long" } => $"a.UnsignedIntegers({index})",
+            { Name: "sequence", Element.Name: "unsigned long" } => $"a.Sequence({index})",
+            { Name: "sequence", Element.Name: "DOMString" } => $"a.Strings({index})",
             { Name: var name } when IsInterface(name) => $"a.Object{orNull}<{NameOf(name)}>({index})",
             _ => throw Unknown(argument.Type, argument.Name),
         };
@@ -303,6 +367,7 @@ internal sealed class BindingWriter
         { Name: "any" } => $"a.Any({call})",
         { Name: "object" } => $"a.Wrap<object>({call})",
         { Name: "sequence", Element.Name: "DOMString" } => $"a.Texts({call})",
+        { Name: "sequence", Element.Name: "unsigned long" } => $"a.Numbers({call})",
         { Name: "sequence", Element.Name: var name } when IsInterface(name) => $"a.WrapAll<{NameOf(name)}>({call})",
         { Name: var name } when IsNumber(name) => $"JsValue.Number({call})",
         { Name: var name } when IsInterface(name) => $"a.Wrap<{NameOf(name)}>({call})",
@@ -318,9 +383,11 @@ internal sealed class BindingWriter
         _ => throw Unknown(operation.Result, operation.Name),
     };
 
-    private static bool IsNumber(string name) => name is "unsigned long" or "long" or "long long" or "unrestricted float";
+    private static bool IsNumber(string name) => name is "unsigned long" or "long" or "long long" or "unsigned long long" or "unrestricted float";
 
     private static bool IsMemory(IdlType type) => type.Name is "ArrayBufferView" or "AllowSharedBufferSource";
+
+    private static bool IsImage(IdlType type) => type.Name == "TexImageSource";
 
     private bool IsInterface(string name) => _idl.Interfaces.Any(it => it.Name == name);
 
@@ -369,18 +436,21 @@ internal sealed class BindingWriter
     }
 
     /// <summary>They are in a class of their own, so nobody makes the lists for a page that does without WebGL.</summary>
-    private void WriteConstants(IEnumerable<IdlInterface> interfaces)
+    private void WriteConstants(IReadOnlyList<IdlPart> parts)
     {
+        if (parts.Count == 0)
+            return;
+
         _text.Append("\n    private static class Constant\n    {\n");
         bool isFirst = true;
-        foreach (IdlInterface it in interfaces.Where(it => it.Constants.Any()))
+        foreach (IdlPart it in parts)
         {
-            _text.Append($"{(isFirst ? "" : "\n")}        internal static readonly (string Name, uint Value)[] {it.Name} =\n        [\n");
+            _text.Append($"{(isFirst ? "" : "\n")}        internal static readonly (string Name, long Value)[] {it.Name} =\n        [\n");
             isFirst = false;
             string line = "           ";
             foreach (IdlConstant constant in it.Constants)
             {
-                string entry = $" (\"{constant.Name}\", 0x{constant.Value:X4}),";
+                string entry = $" (\"{constant.Name}\", {(constant.Value < 0 ? constant.Value.ToString(CultureInfo.InvariantCulture) : $"0x{constant.Value:X4}")}),";
                 if (line.Length + entry.Length > 150)
                 {
                     _text.Append(line).Append('\n');

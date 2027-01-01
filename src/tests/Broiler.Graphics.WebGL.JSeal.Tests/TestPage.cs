@@ -1,3 +1,4 @@
+using Broiler.Graphics.Tests.Shared;
 using Broiler.JSeal;
 using System;
 using System.Collections.Generic;
@@ -87,11 +88,11 @@ internal sealed class TestPage : IWebGLScriptHost, IDisposable
         Realm.Dispose();
     }
 
-    public bool TryCreateContext(JsValue canvas, WebGLContextAttributes attributes, [NotNullWhen(true)] out WebGLContext? context, out string diagnostic)
+    public bool TryCreateContext(JsValue canvas, WebGLContextAttributes attributes, bool isWebGL2, [NotNullWhen(true)] out WebGLContext? context, out string diagnostic)
     {
         (context, diagnostic) = (null, "The test does not want one.");
         if (HasNoContexts ||
-            !_device.TryCreateContext(attributes, SizeOf("width"), SizeOf("height"), out context, out diagnostic, _budget))
+            !_device.TryCreate(isWebGL2, attributes, SizeOf("width"), SizeOf("height"), out context, out diagnostic, _budget))
         {
             return false;
         }

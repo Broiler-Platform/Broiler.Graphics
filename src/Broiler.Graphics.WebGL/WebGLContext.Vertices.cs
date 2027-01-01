@@ -4,7 +4,7 @@ using static Broiler.Native.OpenGLES.GlesConstants;
 namespace Broiler.Graphics.WebGL;
 
 // Vertex attributes.
-public sealed partial class WebGLContext
+public partial class WebGLContext
 {
     /// <summary><c>enableVertexAttribArray</c></summary>
     public void EnableVertexAttribArray(uint index)
@@ -31,40 +31,47 @@ public sealed partial class WebGLContext
     /// </summary>
     public void VertexAttribPointer(uint index, int size, uint type, bool normalized, int stride, long offset)
     {
-        const string Operation = "vertexAttribPointer";
-        if (!Begin() || !IsAttribute(index, Operation))
+        bool isType = type is GL_BYTE or GL_UNSIGNED_BYTE or GL_SHORT or GL_UNSIGNED_SHORT or GL_FLOAT ||
+            (IsWebGL2 && type is GL_INT or GL_UNSIGNED_INT or GL_HALF_FLOAT or GL_INT_2_10_10_10_REV or GL_UNSIGNED_INT_2_10_10_10_REV);
+        if (!CanPoint(index, size, type, isType, stride, offset, "vertexAttribPointer"))
             return;
+
+        Point(index, new VertexAttribute { Size = size, Type = type, IsNormalized = normalized, Stride = stride, Offset = offset });
+        _gl.VertexAttribPointer(index, size, type, normalized, stride, (nint)offset);
+    }
+
+    /// <summary>Whether an attribute can find its values like that.</summary>
+    /// <param name="isType">Whether the operation takes numbers of this type.</param>
+    private protected bool CanPoint(uint index, int size, uint type, bool isType, int stride, long offset, string operation)
+    {
+        if (!Begin() || !IsAttribute(index, operation))
+            return false;
 
         int typeSize = VertexAttribute.SizeOf(type);
         if (offset < 0)
-            Fail(GL_INVALID_VALUE, Operation, "The offset is negative.");
+            Fail(GL_INVALID_VALUE, operation, "The offset is negative.");
         else if (offset > int.MaxValue)
-            Fail(GL_INVALID_OPERATION, Operation, "No buffer is large enough for the offset.");
+            Fail(GL_INVALID_OPERATION, operation, "No buffer is large enough for the offset.");
         else if (_state.ArrayBuffer is null && offset != 0)
-            Fail(GL_INVALID_OPERATION, Operation, "There is an offset, but no buffer is bound to ARRAY_BUFFER.");
-        else if (typeSize == 0)
-            Fail(GL_INVALID_ENUM, Operation, "The type is none of BYTE, UNSIGNED_BYTE, SHORT, UNSIGNED_SHORT and FLOAT.");
+            Fail(GL_INVALID_OPERATION, operation, "There is an offset, but no buffer is bound to ARRAY_BUFFER.");
+        else if (!isType)
+            Fail(GL_INVALID_ENUM, operation, "Vertex attributes cannot have this type.");
+        else if (VertexAttribute.IsPacked(type) && size != 4)
+            Fail(GL_INVALID_OPERATION, operation, "The type has four numbers, and the size is another one.");
         else if (size is < 1 or > 4)
-            Fail(GL_INVALID_VALUE, Operation, "The size is not 1, 2, 3 or 4.");
+            Fail(GL_INVALID_VALUE, operation, "The size is not 1, 2, 3 or 4.");
         else if (stride is < 0 or > 255)
-            Fail(GL_INVALID_VALUE, Operation, "The stride is negative or greater than 255.");
+            Fail(GL_INVALID_VALUE, operation, "The stride is negative or greater than 255.");
         else if (stride % typeSize != 0 || offset % typeSize != 0)
-            Fail(GL_INVALID_OPERATION, Operation, "The stride and the offset have to be multiples of the size of the type.");
+            Fail(GL_INVALID_OPERATION, operation, "The stride and the offset have to be multiples of the size of the type.");
         else
-        {
-            _state.VertexArray.Set(index, new VertexAttribute
-            {
-                Buffer = _state.ArrayBuffer,
-                Size = size,
-                Type = type,
-                IsNormalized = normalized,
-                Stride = stride,
-                Offset = offset,
-                Divisor = _state.VertexArray.Attributes[index].Divisor,
-            });
-            _gl.VertexAttribPointer(index, size, type, normalized, stride, (nint)offset);
-        }
+            return true;
+        return false;
     }
+
+    /// <summary>Remembers where an attribute finds its values: in the buffer that is bound now.</summary>
+    private protected void Point(uint index, VertexAttribute attribute) =>
+        _state.VertexArray.Set(index, attribute with { Buffer = _state.ArrayBuffer, Divisor = _state.VertexArray.Attributes[index].Divisor });
 
     /// <summary><c>vertexAttrib1f</c></summary>
     public void VertexAttrib1f(uint index, float x) => SetAttribute(index, "vertexAttrib1f", x);
@@ -113,9 +120,17 @@ public sealed partial class WebGLContext
             case GL_VERTEX_ATTRIB_ARRAY_NORMALIZED:
                 return WebGLValue.From(attribute.IsNormalized);
             case GL_CURRENT_VERTEX_ATTRIB:
-                return WebGLValue.List(_state.CurrentAttributes.AsSpan((int)index * 4, 4));
+                CurrentAttribute current = _state.CurrentAttributes[index];
+                return current.Kind switch
+                {
+                    NumberKind.Signed => WebGLValue.List(current.Integers),
+                    NumberKind.Unsigned => WebGLValue.List(current.UnsignedIntegers),
+                    _ => WebGLValue.List(current.Floats),
+                };
             case GL_VERTEX_ATTRIB_ARRAY_DIVISOR when Has(WebGLExtensions.InstancedArrays):
                 return WebGLValue.From(attribute.Divisor);
+            case GL_VERTEX_ATTRIB_ARRAY_INTEGER when IsWebGL2:
+                return WebGLValue.From(attribute.IsInteger);
             default:
                 Fail(GL_INVALID_ENUM, Operation, "Vertex attributes have no such parameter.");
                 return WebGLValue.Null;
@@ -151,16 +166,15 @@ public sealed partial class WebGLContext
         if (!Begin() || !IsAttribute(index, operation))
             return;
 
-        Span<float> current = _state.CurrentAttributes.AsSpan((int)index * 4, 4);
-        current.Clear();
-        current[3] = 1;
+        Span<float> current = [0, 0, 0, 1];
         values.CopyTo(current);
+        _state.CurrentAttributes[index] = CurrentAttribute.Of(current[0], current[1], current[2], current[3]);
         _gl.VertexAttrib4f(index, current[0], current[1], current[2], current[3]);
     }
 
-    private bool IsAttribute(uint index, string operation)
+    private protected bool IsAttribute(uint index, string operation)
     {
-        if (index < (uint)_device.Limits.VertexAttributes)
+        if (index < (uint)_limits.VertexAttributes)
             return true;
 
         Fail(GL_INVALID_VALUE, operation, "There are not that many vertex attributes.");

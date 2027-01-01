@@ -3,6 +3,7 @@
   "revision": "2b9666b8a8d14939e0f3133b6b1e74f0e41b8d4b",
   "files": {
     "specs/latest/1.0/webgl.idl": "6fd554ada298aadba00674dddf865ecf7ebaeab87b7d9d550bcdd022c626cad3",
+    "specs/latest/2.0/webgl2.idl": "6f1a1aa66a5f06c54098d27d8c32ce8683b41657b63a55ac8c1187227c050abf",
     "extensions/ANGLE_instanced_arrays/extension.xml": "e7cbda1a2f4f97c2231a9933b266144e10cb3bae8e4e4e80b2b93462c3854785",
     "extensions/EXT_blend_minmax/extension.xml": "d391a5cfa891963905afd187598a50d933c391c7567143cfc760438f49d85ade",
     "extensions/EXT_frag_depth/extension.xml": "1de23c865faa08d1b18a6d7b90624d9bf981f70255be1c6ef6b3ec9118a7095f",

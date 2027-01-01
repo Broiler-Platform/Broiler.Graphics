@@ -64,13 +64,13 @@ internal static class TextureTests
     private static void Sizes()
     {
         const int Most = int.MaxValue;
-        Check.Equal(4L * Most * 16, TexelRows.Of(Most, 4, 16, 1).ByteLength, "bytes of four very long rows");
-        Check.Equal((Most - 1L) * 8 + 3, TexelRows.Of(1, Most, 3, 8).ByteLength, "bytes of very many short rows");
-        Check.Equal(0, TexelRows.Of(0, Most, 16, 8).ByteLength, "bytes of rows without texels");
-        Check.Equal(0, TexelRows.Of(Most, 0, 16, 8).ByteLength, "bytes of no rows");
-        Check.Equal((9L, 16L, 25L), (TexelRows.Of(3, 2, 3, 8).RowLength, TexelRows.Of(3, 2, 3, 8).Stride, TexelRows.Of(3, 2, 3, 8).ByteLength), "rows with a gap");
+        Check.Equal(4L * Most * 16, Lay(Most, 4, 16, 1).End, "bytes of four very long rows");
+        Check.Equal((Most - 1L) * 8 + 3, Lay(1, Most, 3, 8).End, "bytes of very many short rows");
+        Check.Equal(0, Lay(0, Most, 16, 8).End, "bytes of rows without texels");
+        Check.Equal(0, Lay(Most, 0, 16, 8).End, "bytes of no rows");
+        Check.Equal((9L, 16L, 25L), (Lay(3, 2, 3, 8).RowLength, Lay(3, 2, 3, 8).Stride, Lay(3, 2, 3, 8).End), "rows with a gap");
 
-        TextureFormat rgba = TextureFormat.Find(GL_RGBA, GL_FLOAT, WebGLExtensions.TextureFloat)!, dxt = TextureFormat.Find(0x83F3, 0, WebGLExtensions.CompressedTextureS3tc)!;
+        ImageFormat rgba = ImageFormat.Find(false, GL_RGBA, GL_RGBA, GL_FLOAT, WebGLExtensions.TextureFloat)!, dxt = ImageFormat.FindCompressed(0x83F3, WebGLExtensions.CompressedTextureS3tc)!;
 
         // Sides are compared with the limits of the driver first. No driver has a million.
         const int Side = 1 << 20;
@@ -79,9 +79,15 @@ internal static class TextureTests
         Check.Equal((0L, 16L, 16L, 32L, 64L), (dxt.SizeOf(0, 4), dxt.SizeOf(1, 1), dxt.SizeOf(4, 4), dxt.SizeOf(5, 4), dxt.SizeOf(8, 5)), "bytes of small compressed images");
 
         // The texel size that a page's array is measured with is the one of the format, if there is such a format.
-        foreach (TextureFormat format in TextureFormat.All.Where(format => !format.IsCompressed))
-            Check.Equal(format.ByteLength, TextureFormat.SizeOf(format.Format, format.Type), $"bytes of a texel with format 0x{format.Format:X} and type 0x{format.Type:X}");
+        foreach (TexelLayout layout in new[] { false, true }.SelectMany(ImageFormat.All).Where(format => !format.IsCompressed).SelectMany(format => format.Layouts))
+            Check.Equal(layout.ByteLength, TexelLayout.SizeOf(layout.Format, layout.Type), $"bytes of a texel with format 0x{layout.Format:X} and type 0x{layout.Type:X}");
     }
+
+    private static TexelRows Lay(int width, int height, int bytesPerTexel, int alignment) => TexelRows.Of(width, height, 1, bytesPerTexel, new PixelStore { Alignment = alignment });
+
+    /// <summary>How texels lie in the memory of a page for WebGL 1.</summary>
+    private static TexelLayout Layout(uint format, uint type) =>
+        ImageFormat.Find(false, format, format, type, WebGLExtensions.TextureFloat | WebGLExtensions.TextureHalfFloat)!.FindLayout(format, type)!;
 
     /// <summary>A driver hands out the pixels of a small format as whole bytes, rounded to the closest one.</summary>
     private static void Packing()
@@ -117,7 +123,7 @@ internal static class TextureTests
     private static void Premultiplying()
     {
         // Every colour with every alpha
-        TextureFormat bytes = TextureFormat.Find(GL_RGBA, GL_UNSIGNED_BYTE, default)!, pairs = TextureFormat.Find(GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, default)!;
+        TexelLayout bytes = Layout(GL_RGBA, GL_UNSIGNED_BYTE), pairs = Layout(GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE);
         var texels = new byte[65536 * 4];
         var two = new byte[65536 * 2];
         for (int i = 0; i < 65536; i++)
@@ -126,8 +132,8 @@ internal static class TextureTests
             (two[i * 2], two[(i * 2) + 1]) = ((byte)i, (byte)(i >> 8));
         }
 
-        Texels.Premultiply(texels, TexelRows.Of(256, 256, 4, 4), bytes);
-        Texels.Premultiply(two, TexelRows.Of(256, 256, 2, 4), pairs);
+        Texels.Premultiply(texels, Lay(256, 256, 4, 4), bytes);
+        Texels.Premultiply(two, Lay(256, 256, 2, 4), pairs);
         for (int i = 0; i < 65536; i++)
         {
             int colour = i & 255, alpha = i >> 8;
@@ -137,26 +143,26 @@ internal static class TextureTests
 
         // Two bytes for a texel
         ushort[] small = [0xFFFF, 0xF840, 0xFFF8, 0x1234];
-        Texels.Premultiply(MemoryMarshal.AsBytes(small.AsSpan()), TexelRows.Of(4, 1, 2, 1), TextureFormat.Find(GL_RGBA, GL_UNSIGNED_SHORT_4_4_4_4, default)!);
+        Texels.Premultiply(MemoryMarshal.AsBytes(small.AsSpan()), Lay(4, 1, 2, 1), Layout(GL_RGBA, GL_UNSIGNED_SHORT_4_4_4_4));
         Check.Equal("FFFF 0000 8888 0004", string.Join(' ', small.Select(value => value.ToString("X4"))), "texels of 4 bits");
         small = [0xFFFF, 0xFFFE, 0x1235, 0x1234];
-        Texels.Premultiply(MemoryMarshal.AsBytes(small.AsSpan()), TexelRows.Of(4, 1, 2, 1), TextureFormat.Find(GL_RGBA, GL_UNSIGNED_SHORT_5_5_5_1, default)!);
+        Texels.Premultiply(MemoryMarshal.AsBytes(small.AsSpan()), Lay(4, 1, 2, 1), Layout(GL_RGBA, GL_UNSIGNED_SHORT_5_5_5_1));
         Check.Equal("FFFF 0000 1235 0000", string.Join(' ', small.Select(value => value.ToString("X4"))), "texels of 5 bits");
 
         // Floating-point numbers are not cut off.
         float[] floats = [2, -1, 0.5f, 0.5f];
-        Texels.Premultiply(MemoryMarshal.AsBytes(floats.AsSpan()), TexelRows.Of(1, 1, 16, 1), TextureFormat.Find(GL_RGBA, GL_FLOAT, WebGLExtensions.TextureFloat)!);
+        Texels.Premultiply(MemoryMarshal.AsBytes(floats.AsSpan()), Lay(1, 1, 16, 1), Layout(GL_RGBA, GL_FLOAT));
         Check.That(floats is [1, -0.5f, 0.25f, 0.5f], $"the products, and not {string.Join(' ', floats)}");
         Half[] halves = [(Half)2, (Half)0.5];
-        Texels.Premultiply(MemoryMarshal.AsBytes(halves.AsSpan()), TexelRows.Of(1, 1, 4, 1), TextureFormat.Find(GL_LUMINANCE_ALPHA, TextureFormat.HalfFloatOes, WebGLExtensions.TextureHalfFloat)!);
+        Texels.Premultiply(MemoryMarshal.AsBytes(halves.AsSpan()), Lay(1, 1, 4, 1), Layout(GL_LUMINANCE_ALPHA, TexelLayout.HalfFloatOes));
         Check.Equal(((Half)1, (Half)0.5), (halves[0], halves[1]), "half luminance and alpha");
 
         // The gap behind a row is none of its business.
         byte[] rows = [100, 100, 100, 51, 9, 9, 9, 9, 200, 200, 200, 51];
-        Texels.Premultiply(rows, new TexelRows(4, 8, 2), bytes);
+        Texels.Premultiply(rows, new TexelRows(0, 4, 8, 2, 0, 1), bytes);
         Check.Equal("20 20 20 51 9 9 9 9 40 40 40 51", string.Join(' ', rows), "rows with a gap");
         byte[] straight = [1, 2, 3];
-        Texels.Premultiply(straight, TexelRows.Of(1, 1, 3, 1), TextureFormat.Find(GL_RGB, GL_UNSIGNED_BYTE, default)!);
+        Texels.Premultiply(straight, Lay(1, 1, 3, 1), Layout(GL_RGB, GL_UNSIGNED_BYTE));
         Check.Equal("1 2 3", string.Join(' ', straight), "colours without alpha");
     }
 
@@ -165,24 +171,24 @@ internal static class TextureTests
         // Two rows of two texels, with a gap in between. What was in the memory before is overwritten.
         byte[] texels = [1, 2, 3, 4, 5, 6, 99, 99, 7, 8, 9, 10, 11, 12];
         byte[] wide = [.. Enumerable.Repeat((byte)77, 17)];
-        Texels.Widen(texels, TexelRows.Of(2, 2, 3, 8), 3, wide);
+        Texels.Widen(texels, Lay(2, 2, 3, 8), 3, wide);
         Check.Equal("1 2 3 0 4 5 6 0 7 8 9 0 10 11 12 0 77", string.Join(' ', wide), "numbers of one byte");
         wide = [.. Enumerable.Repeat((byte)77, 9)];
-        Texels.Widen([1, 2, 3, 4, 5, 6], TexelRows.Of(1, 1, 6, 1), 6, wide);
+        Texels.Widen([1, 2, 3, 4, 5, 6], Lay(1, 1, 6, 1), 6, wide);
         Check.Equal("1 2 3 4 5 6 0 0 77", string.Join(' ', wide), "numbers of two bytes");
-        Texels.Widen([], TexelRows.Of(0, 0, 12, 1), 12, []);
+        Texels.Widen([], Lay(0, 0, 12, 1), 12, []);
     }
 
     private static void Flipping()
     {
         byte[] rows = [1, 2, 0, 3, 4, 0, 5, 6];
-        Texels.Flip(rows, new TexelRows(2, 3, 3));
+        Texels.Flip(rows, new TexelRows(0, 2, 3, 3, 0, 1));
         Check.Equal("5 6 0 3 4 0 1 2", string.Join(' ', rows), "three rows");
         rows = [1, 2, 0, 3, 4];
-        Texels.Flip(rows, new TexelRows(2, 3, 2));
+        Texels.Flip(rows, new TexelRows(0, 2, 3, 2, 0, 1));
         Check.Equal("3 4 0 1 2", string.Join(' ', rows), "two rows");
-        Texels.Flip(rows, new TexelRows(5, 5, 1));
-        Texels.Flip([], new TexelRows(0, 0, 0));
+        Texels.Flip(rows, new TexelRows(0, 5, 5, 1, 0, 1));
+        Texels.Flip([], new TexelRows(0, 0, 0, 0, 0, 1));
         Check.Equal("3 4 0 1 2", string.Join(' ', rows), "one row");
     }
 
@@ -193,13 +199,13 @@ internal static class TextureTests
         {
             byte[] expected = [.. channels.Select(channel => rgba[channel]), .. channels.Select(channel => rgba[4 + channel])];
             var bytes = new byte[expected.Length];
-            Texels.Convert(rgba, TextureFormat.Find(format, GL_UNSIGNED_BYTE, default)!, bytes);
+            Texels.Convert(rgba, Layout(format, GL_UNSIGNED_BYTE), multiplies: false, bytes);
             Check.Equal(string.Join(' ', expected), string.Join(' ', bytes), $"bytes for format 0x{format:X}");
             var floats = new float[expected.Length];
-            Texels.Convert(rgba, TextureFormat.Find(format, GL_FLOAT, WebGLExtensions.TextureFloat)!, MemoryMarshal.AsBytes(floats.AsSpan()));
+            Texels.Convert(rgba, Layout(format, GL_FLOAT), multiplies: false, MemoryMarshal.AsBytes(floats.AsSpan()));
             Check.Equal(string.Join(' ', expected.Select(value => value / 255f)), string.Join(' ', floats), $"floats for format 0x{format:X}");
             var halves = new Half[expected.Length];
-            Texels.Convert(rgba, TextureFormat.Find(format, TextureFormat.HalfFloatOes, WebGLExtensions.TextureHalfFloat)!, MemoryMarshal.AsBytes(halves.AsSpan()));
+            Texels.Convert(rgba, Layout(format, TexelLayout.HalfFloatOes), multiplies: false, MemoryMarshal.AsBytes(halves.AsSpan()));
             Check.Equal(string.Join(' ', expected.Select(value => (Half)(value / 255f))), string.Join(' ', halves), $"halves for format 0x{format:X}");
         }
     }
@@ -217,19 +223,20 @@ internal static class TextureTests
         SetUpPainter(gl);
         AskDriverAlways(true, () =>
         {
-            foreach (TextureFormat format in TextureFormat.All)
+            foreach (ImageFormat format in ImageFormat.All(isWebGL2: false))
             {
-                string label = $"format 0x{format.Format:X} and type 0x{format.Type:X}";
+                uint type = format.Layouts[0].Type;
+                string label = $"format 0x{format.Name:X} and type 0x{type:X}";
                 WebGLTexture texture = gl.CreateTexture();
                 gl.BindTexture(GL_TEXTURE_2D, texture);
                 gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, (int)GL_NEAREST);
                 var texels = new byte[format.SizeOf(4, 4)];
                 if (format.IsCompressed)
-                    gl.CompressedTexImage2D(GL_TEXTURE_2D, 0, format.Format, 4, 4, 0, texels);
+                    gl.CompressedTexImage2D(GL_TEXTURE_2D, 0, format.Name, 4, 4, 0, texels);
                 else
-                    gl.TexImage2D(GL_TEXTURE_2D, 0, format.Format, 4, 4, 0, format.Format, format.Type);
+                    gl.TexImage2D(GL_TEXTURE_2D, 0, format.Name, 4, 4, 0, format.Name, type);
                 if (!format.IsCompressed && !format.IsDepth)
-                    gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 4, 4, format.Format, format.Type, texels);
+                    gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 4, 4, format.Name, type, texels);
                 Check.Errors(gl);
                 Check.Equal(format.SizeOf(4, 4), texture.Charge, $"memory for {label}");
                 gl.ClearColor(1, 0, 1, 0);
@@ -237,7 +244,7 @@ internal static class TextureTests
                 gl.DrawArrays(GL_TRIANGLES, 0, 3);
 
                 // Only alpha tells a black texel from none. Depths start at 1.
-                string expected = format.IsDepth ? "255,255,255,255" : format.Format is GL_LUMINANCE or GL_RGB or 0x83F0 ? "0,0,0,255" : format.Format is 0x83F1 ? "0,0,0,255" : "0,0,0,0";
+                string expected = format.IsDepth ? "255,255,255,255" : format.Name is GL_LUMINANCE or GL_RGB or 0x83F0 ? "0,0,0,255" : format.Name is 0x83F1 ? "0,0,0,255" : "0,0,0,0";
                 Check.Equal(expected, Pixel(gl, 4, 4), $"pixel with {label}");
                 Check.Errors(gl);
             }

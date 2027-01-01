@@ -2,9 +2,10 @@
 // stencil buffer, and answers with a list of plain values. The same files run in Chromium, whose answers are next to
 // them, and through the binding on both engines.
 //
-// Whoever runs them supplies two functions. newContext(attributes, width, height) gives another context. outside(gl)
-// says "allowed" if a draw that needs vertices outside their buffer was answered as this implementation should: WebGL
-// leaves it open whether it is an error or the driver makes something up (6.6), and Chromium does the latter.
+// Whoever runs them says with isWebGL2 which version of WebGL all contexts have, and supplies two functions.
+// newContext(attributes, width, height) gives another context. outside(gl, isIndexed) says "allowed" if a draw that needs
+// vertices outside their buffer was answered as this implementation should: WebGL leaves it open whether it is an error or
+// the driver makes something up (6.6), and Chromium does the latter.
 
 var cases = {};
 
@@ -89,6 +90,13 @@ function texture(gl, width, height, format, type, pixels) {
   return it;
 }
 
+// The same for depths. In WebGL 2, the format has to say how many bits there are.
+function depths(gl, width, height) {
+  var it = texture(gl);
+  gl.texImage2D(gl.TEXTURE_2D, 0, isWebGL2 ? gl.DEPTH_COMPONENT16 : gl.DEPTH_COMPONENT, width, height, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_SHORT, null);
+  return it;
+}
+
 function cube(gl, side, sides, pixels) {
   var it = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_CUBE_MAP, it);
@@ -162,6 +170,96 @@ function sharp(gl, target) {
   gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+}
+
+// Tries every mistake alone and with every other one. A mistake replaces arguments, by their index, or it changes the
+// state and gives back a function that puts it right again. Texts are names of constants.
+function combine(gl, name, good, mistakes) {
+  var labels = Object.keys(mistakes);
+  var play = function (list) {
+    var args = good.slice(), undo = [], taken = {};
+    for (var i = 0; i < list.length; i++) {
+      var it = mistakes[list[i]];
+      if (typeof it === "function") { undo.push(it()); continue; }
+      for (var index in it) {
+        if (taken[index]) return null;
+        taken[index] = true;
+        args[index] = typeof it[index] === "string" ? gl[it[index]] : it[index];
+      }
+    }
+    gl[name].apply(gl, args);
+    var code = error(gl);
+    undo.forEach(function (back) { back(); });
+    return code + (gl.getError() ? " and one more" : "");
+  };
+  return ["good: " + play([])].concat(labels.map(function (first, i) {
+    var line = [first + ": " + play([first])];
+    labels.slice(i + 1).forEach(function (second) { var code = play([first, second]); if (code) line.push(second + " " + code); });
+    return line.join(", ");
+  }));
+}
+
+// Mistakes in the state, for a while.
+function unbind(gl, bind, target, object) { return function () { gl[bind](gl[target], null); return function () { gl[bind](gl[target], object); }; }; }
+function drawInto(gl, own) {
+  return function () { framebuffer(gl, own && own()); return function () { gl.bindFramebuffer(gl.FRAMEBUFFER, null); }; };
+}
+function other(gl, bound, format) { return function () { var it = texture(gl, 8, 8, format); gl.bindTexture(gl.TEXTURE_2D, bound); return it; }; }
+
+// Values of the wrong type for an argument (Web IDL)
+var ODD = {
+  "undefined": undefined, "null": null, "NaN": NaN, "'1'": "1", "'x'": "x", "true": true, "1.9": 1.9, "-1.9": -1.9, "2^32+1": 4294967297, "{}": {}, "[]": [], "[3]": [3],
+  "valueOf": { valueOf: function () { return 1; } }, "toString": { toString: function () { return "2"; } }, "symbol": Symbol("it"), "bigint": BigInt(1),
+  "bytes": new Uint8Array(4), "floats": new Float32Array(4), "buffer": new ArrayBuffer(4), "view": new DataView(new ArrayBuffer(4)), "function": function () {}, "set": new Set([1, 2])
+};
+
+// Calls an operation with every one of these values in place of every argument. The label is the name of the operation, and a
+// remark can follow. GOOD[label](it) has arguments with which it works, and prepare(gl) makes what they need. skips(name,
+// good, index, odd) says whether Chromium's answer is of no use, and can be left out.
+function converted(gl, label, skips) {
+  var path = label.split(" ")[0].split("."), name = path.pop(), it = prepare(gl), on = path.length ? gl.getExtension(path[0]) : gl, good, result = [];
+  it.ext = on;
+  good = GOOD[label](it);
+  var play = function (args) {
+    var answer, problem = thrown(function () { answer = on[name].apply(on, args); });
+    if (problem !== "nothing") return problem + (error(gl) === "ok" ? "" : " and an error");
+    // Texts such as messages are for people.
+    return error(gl) + (answer === undefined ? "" : " " + (typeof answer === "object" || typeof answer === "string" ? (answer === null ? "null" : typeof answer) : answer));
+  };
+  result.push("good: " + play(good));
+  // In Chromium, the only argument of these can be left out.
+  if (good.length && !/VertexArrayOES$/.test(name)) result.push("one too few: " + play(good.slice(0, -1)), "none: " + play([]));
+  result.push("one too many: " + play(good.concat(Symbol())));
+  good.forEach(function (_, index) {
+    var line = Object.keys(ODD).map(function (odd) {
+      // Nobody needs to know here what comes of a buffer with 4 GB.
+      if (odd === "2^32+1" && name === "bufferData" && index === 1) return null;
+      // With 0xFFFFFFFF as the format or the type of texels, Chromium 159 crashes, or it gives an error that the
+      // specification does not want.
+      if (odd === "-1.9" && /^tex(Sub)?Image[23]D$/.test(name) && index > 2 && (good[index] === gl.RGBA || good[index] === gl.UNSIGNED_BYTE)) return null;
+      if (skips && skips(label, good, index, odd)) return null;
+      var args = good.slice();
+      args[index] = ODD[odd];
+      return odd + " " + play(args);
+    });
+    result.push(index + ": " + line.filter(Boolean).join(", "));
+  });
+
+  // Converting runs code of the page, from the first argument to the last. An exception ends it.
+  var log = [], speak = function (stop) {
+    return good.map(function (value, index) {
+      if (typeof value !== "number" && typeof value !== "string") return value;
+      var say = function () { log.push(index); if (index === stop) throw new RangeError("stop"); return value; };
+      return { valueOf: say, toString: say };
+    });
+  };
+  play(speak(-1));
+  result.push("order: " + log.join());
+  log = [];
+  result.push("stopped: " + play(speak(good.length >> 1)) + " after " + log.join());
+  log = [];
+  if (!/VertexArrayOES$/.test(name)) result.push("too few are not converted: " + play(speak(-1).slice(0, -1)) + " " + log.join());
+  return result;
 }
 
 function caseNames() { return Object.keys(cases).join("\n"); }

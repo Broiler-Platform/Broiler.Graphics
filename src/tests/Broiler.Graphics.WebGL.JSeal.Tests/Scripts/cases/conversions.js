@@ -1,12 +1,6 @@
 // What becomes of arguments that have the wrong type (Web IDL). Every operation gets every one of these values in place
 // of every argument. Some of them throw, and others turn into a number or a text that may be an error of WebGL.
 
-var ODD = {
-  "undefined": undefined, "null": null, "NaN": NaN, "'1'": "1", "'x'": "x", "true": true, "1.9": 1.9, "-1.9": -1.9, "2^32+1": 4294967297, "{}": {}, "[]": [], "[3]": [3],
-  "valueOf": { valueOf: function () { return 1; } }, "toString": { toString: function () { return "2"; } }, "symbol": Symbol("it"), "bigint": BigInt(1),
-  "bytes": new Uint8Array(4), "floats": new Float32Array(4), "buffer": new ArrayBuffer(4), "view": new DataView(new ArrayBuffer(4)), "function": function () {}, "set": new Set([1, 2])
-};
-
 // Everything that an operation can need, in a state in which each of them works.
 function prepare(gl) {
   var it = { gl: gl }, T = gl.TEXTURE_2D;
@@ -83,51 +77,6 @@ var GOOD = {
   "OES_vertex_array_object.isVertexArrayOES": function (it) { return [it.ext.createVertexArrayOES()]; }, "OES_vertex_array_object.bindVertexArrayOES": function () { return [null]; }, "WEBGL_draw_buffers.drawBuffersWEBGL": function (it) { return [[it.gl.COLOR_ATTACHMENT0]]; },
   "WEBGL_debug_shaders.getTranslatedShaderSource": function (it) { return [it.shader]; }
 };
-
-function converted(gl, label) {
-  var path = label.split(" ")[0].split("."), name = path.pop(), it = prepare(gl), on = path.length ? gl.getExtension(path[0]) : gl, good, result = [];
-  it.ext = on;
-  good = GOOD[label](it);
-  var play = function (args) {
-    var answer, problem = thrown(function () { answer = on[name].apply(on, args); });
-    if (problem !== "nothing") return problem + (error(gl) === "ok" ? "" : " and an error");
-    // Texts such as messages are for people.
-    return error(gl) + (answer === undefined ? "" : " " + (typeof answer === "object" || typeof answer === "string" ? (answer === null ? "null" : typeof answer) : answer));
-  };
-  result.push("good: " + play(good));
-  // In Chromium, the only argument of these can be left out.
-  if (good.length && !/VertexArrayOES$/.test(name)) result.push("one too few: " + play(good.slice(0, -1)), "none: " + play([]));
-  result.push("one too many: " + play(good.concat(Symbol())));
-  good.forEach(function (_, index) {
-    var line = Object.keys(ODD).map(function (odd) {
-      // Nobody needs to know here what comes of a buffer with 4 GB.
-      if (odd === "2^32+1" && name === "bufferData" && index === 1) return null;
-      // With 0xFFFFFFFF as the format or the type of texels, Chromium 159 crashes, or it gives an error that the
-      // specification does not want.
-      if (odd === "-1.9" && /^tex(Sub)?Image2D$/.test(name) && index > 2 && (good[index] === gl.RGBA || good[index] === gl.UNSIGNED_BYTE)) return null;
-      var args = good.slice();
-      args[index] = ODD[odd];
-      return odd + " " + play(args);
-    });
-    result.push(index + ": " + line.filter(Boolean).join(", "));
-  });
-
-  // Converting runs code of the page, from the first argument to the last. An exception ends it.
-  var log = [], speak = function (stop) {
-    return good.map(function (value, index) {
-      if (typeof value !== "number" && typeof value !== "string") return value;
-      var say = function () { log.push(index); if (index === stop) throw new RangeError("stop"); return value; };
-      return { valueOf: say, toString: say };
-    });
-  };
-  play(speak(-1));
-  result.push("order: " + log.join());
-  log = [];
-  result.push("stopped: " + play(speak(good.length >> 1)) + " after " + log.join());
-  log = [];
-  if (!/VertexArrayOES$/.test(name)) result.push("too few are not converted: " + play(speak(-1).slice(0, -1)) + " " + log.join());
-  return result;
-}
 
 Object.keys(GOOD).forEach(function (label) { cases["arguments: " + label] = function (gl) { return converted(gl, label); }; });
 

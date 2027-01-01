@@ -20,8 +20,11 @@ public interface IWebGLScriptHost
     /// What the page wants. <see cref="WebGLContextAttributes.FailIfMajorPerformanceCaveat"/> is for the host: it can
     /// say no if the picture takes a slow way to the screen.
     /// </param>
+    /// <param name="isWebGL2">
+    /// Whether the page wants <c>webgl2</c>. Then the answer has to be a <see cref="WebGL2Context"/>, or none at all.
+    /// </param>
     /// <param name="diagnostic">Why there is no context, for a log. The page does not get to see it.</param>
-    bool TryCreateContext(JsValue canvas, WebGLContextAttributes attributes, [NotNullWhen(true)] out WebGLContext? context, out string diagnostic);
+    bool TryCreateContext(JsValue canvas, WebGLContextAttributes attributes, bool isWebGL2, [NotNullWhen(true)] out WebGLContext? context, out string diagnostic);
 
     /// <summary>
     /// The pixels of an object that a page wants to use as a texture: an image, a canvas or an <c>ImageData</c>. False

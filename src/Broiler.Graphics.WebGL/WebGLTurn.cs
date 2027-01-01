@@ -24,14 +24,25 @@ public readonly ref struct WebGLTurn : IDisposable
     private static int s_depth;
 
     private readonly int _depth;
+    private readonly bool _isTask;
 
-    private WebGLTurn(int depth) => _depth = depth;
+    private WebGLTurn(int depth, bool isTask)
+    {
+        _depth = depth;
+        _isTask = isTask;
+    }
 
     /// <summary>Whether this thread has an open turn.</summary>
     public static bool IsOpen => s_depth > 0;
 
     /// <summary>Opens a turn on this thread.</summary>
-    public static WebGLTurn Enter() => new(++s_depth);
+    public static WebGLTurn Enter() => new(++s_depth, isTask: true);
+
+    /// <summary>
+    /// Opens a turn for a single call, for whoever does not know when the script begins and ends. In WebGL 2, some answers
+    /// change only between two scripts. So somebody has to call <see cref="WebGL2Context.EndTask"/> when the script is done.
+    /// </summary>
+    public static WebGLTurn EnterCall() => new(++s_depth, isTask: false);
 
     /// <summary>Ends the turn, and with it all that were opened inside it. A second call does nothing.</summary>
     public void Dispose()
@@ -44,7 +55,7 @@ public readonly ref struct WebGLTurn : IDisposable
             return;
 
         if (BCurrentContext.Owner is WebGLContext context)
-            context.Release();
+            context.Release(_isTask);
         WebGLContext.DisposeOfLeftOver();
     }
 }

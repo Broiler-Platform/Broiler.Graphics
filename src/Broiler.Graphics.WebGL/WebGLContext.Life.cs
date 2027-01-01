@@ -10,7 +10,7 @@ using static Broiler.Native.OpenGLES.GlesConstants;
 namespace Broiler.Graphics.WebGL;
 
 // Threads, errors, and the ways in which a context ends and begins again.
-public sealed partial class WebGLContext
+public partial class WebGLContext
 {
     private const uint ContextLostWebGL = 0x9242;
 
@@ -51,6 +51,12 @@ public sealed partial class WebGLContext
 
     /// <summary>Whether the host has been asked to restore the context, and has not done it yet.</summary>
     private bool _isToBeRestored;
+
+    /// <summary>
+    /// Counts the scripts that have used the context. What a page asked the graphics card in one of them, it learns in a
+    /// later one (WebGL 2.0, 6.23 and 6.39).
+    /// </summary>
+    private protected long _task = 1;
 
     /// <summary>The operation that ran last, for <see cref="AsksDriverAlways"/>.</summary>
     private string _lastOperation = "";
@@ -225,7 +231,7 @@ public sealed partial class WebGLContext
     /// Every operation starts here. If the answer is true, the context is current on this thread. If it is
     /// false, the context is lost, and the operation has to do nothing.
     /// </summary>
-    private bool Begin([CallerMemberName] string operation = "")
+    private protected bool Begin([CallerMemberName] string operation = "")
     {
         if (_currentThread != Environment.CurrentManagedThreadId && !TryMakeCurrent())
             return false;
@@ -269,8 +275,11 @@ public sealed partial class WebGLContext
     }
 
     /// <summary>Lets go of the thread. The next operation takes one again.</summary>
-    internal void Release()
+    /// <param name="endsTask">Whether the script is done that had the context.</param>
+    internal void Release(bool endsTask)
     {
+        if (endsTask)
+            _task++;
         if (AsksDriverAlways)
             AskDriver("");
 
@@ -379,7 +388,7 @@ public sealed partial class WebGLContext
         _errors.Add(ContextLostWebGL);
 
         // The page has to ask for extensions again, except for the one with which it can restore the context.
-        _extensions &= WebGLExtensions.LoseContext;
+        _extensions = (_extensions & WebGLExtensions.LoseContext) | WebGLExtension.PartOf(IsWebGL2);
         foreach (WebGLExtensions flag in _extensionObjects.Keys)
         {
             if (flag != WebGLExtensions.LoseContext)
@@ -395,15 +404,16 @@ public sealed partial class WebGLContext
         _bytesInUse = 0;
         _drawingBufferCharge = 0;
         _abandoned.Clear();
-        _ownFramebuffer = _blackTexture = _blackCubeMap = 0;
-        _unpackAlignment = 4;
+        _ownFramebuffer = 0;
+        _blackTextures.Clear();
+        _driverUnpack = new PixelStore();
         _wasPresented = false;
         _surface.Changed();
     }
 
     // ---- errors ------------------------------------------------------------------------------------
 
-    private void Fail(uint error, string operation, string reason)
+    private protected void Fail(uint error, string operation, string reason)
     {
         if (!_errors.Contains(error))
             _errors.Add(error);
@@ -417,7 +427,7 @@ public sealed partial class WebGLContext
     /// Takes over the errors that the driver has. Whoever wants to know how its own commands went has to do
     /// this first, so that an error of the page does not get lost.
     /// </summary>
-    private void KeepDriverErrors()
+    private protected void KeepDriverErrors()
     {
         // A driver that has lost its context may answer with an error forever.
         for (int i = 0; i < 8 && _gl.GetError() is var error and not GL_NO_ERROR; i++)

@@ -1,0 +1,448 @@
+{
+ "chromium": "159.0.8154.112",
+ "answers": {
+  "stencilMask: only some of the bits are written": [
+   "0",
+   "lower half 5",
+   "upper half a5",
+   "two bits e7",
+   "none e7",
+   "ok"
+  ],
+  "scissor: everything at the beginning": [
+   "255,255,255,255",
+   "255,255,255,255",
+   "Int32Array(0,0,8,8)",
+   "ok"
+  ],
+  "getParameter: everything at the beginning": [
+   "ACTIVE_TEXTURE 33984",
+   "ALIASED_LINE_WIDTH_RANGE object Float32Array",
+   "ALIASED_POINT_SIZE_RANGE object Float32Array",
+   "ALPHA_BITS 8",
+   "ARRAY_BUFFER_BINDING null",
+   "BLEND false",
+   "BLEND_COLOR Float32Array(0,0,0,0)",
+   "BLEND_DST_ALPHA 0",
+   "BLEND_DST_RGB 0",
+   "BLEND_EQUATION 32774",
+   "BLEND_EQUATION_ALPHA 32774",
+   "BLEND_EQUATION_RGB 32774",
+   "BLEND_SRC_ALPHA 1",
+   "BLEND_SRC_RGB 1",
+   "BLUE_BITS 8",
+   "COLOR_CLEAR_VALUE Float32Array(0,0,0,0)",
+   "COLOR_WRITEMASK Array(true,true,true,true)",
+   "COMPRESSED_TEXTURE_FORMATS Uint32Array()",
+   "CULL_FACE false",
+   "CULL_FACE_MODE 1029",
+   "CURRENT_PROGRAM null",
+   "DEPTH_BITS 24",
+   "DEPTH_CLEAR_VALUE 1",
+   "DEPTH_FUNC 513",
+   "DEPTH_RANGE Float32Array(0,1)",
+   "DEPTH_TEST false",
+   "DEPTH_WRITEMASK true",
+   "DITHER true",
+   "ELEMENT_ARRAY_BUFFER_BINDING null",
+   "FRAMEBUFFER_BINDING null",
+   "FRONT_FACE 2305",
+   "GENERATE_MIPMAP_HINT 4352",
+   "GREEN_BITS 8",
+   "IMPLEMENTATION_COLOR_READ_FORMAT 6408",
+   "IMPLEMENTATION_COLOR_READ_TYPE 5121",
+   "LINE_WIDTH 1",
+   "MAX_COMBINED_TEXTURE_IMAGE_UNITS number",
+   "MAX_CUBE_MAP_TEXTURE_SIZE number",
+   "MAX_FRAGMENT_UNIFORM_VECTORS number",
+   "MAX_RENDERBUFFER_SIZE number",
+   "MAX_TEXTURE_IMAGE_UNITS number",
+   "MAX_TEXTURE_SIZE number",
+   "MAX_VARYING_VECTORS number",
+   "MAX_VERTEX_ATTRIBS 16",
+   "MAX_VERTEX_TEXTURE_IMAGE_UNITS number",
+   "MAX_VERTEX_UNIFORM_VECTORS number",
+   "MAX_VIEWPORT_DIMS object Int32Array",
+   "PACK_ALIGNMENT 4",
+   "POLYGON_OFFSET_FACTOR 0",
+   "POLYGON_OFFSET_FILL false",
+   "POLYGON_OFFSET_UNITS 0",
+   "RED_BITS 8",
+   "RENDERBUFFER_BINDING null",
+   "RENDERER string",
+   "SAMPLES 0",
+   "SAMPLE_ALPHA_TO_COVERAGE false",
+   "SAMPLE_BUFFERS 0",
+   "SAMPLE_COVERAGE false",
+   "SAMPLE_COVERAGE_INVERT false",
+   "SAMPLE_COVERAGE_VALUE 1",
+   "SCISSOR_BOX Int32Array(0,0,8,8)",
+   "SCISSOR_TEST false",
+   "SHADING_LANGUAGE_VERSION string",
+   "STENCIL_BACK_FAIL 7680",
+   "STENCIL_BACK_FUNC 519",
+   "STENCIL_BACK_PASS_DEPTH_FAIL 7680",
+   "STENCIL_BACK_PASS_DEPTH_PASS 7680",
+   "STENCIL_BACK_REF 0",
+   "STENCIL_BACK_VALUE_MASK 4294967295",
+   "STENCIL_BACK_WRITEMASK 4294967295",
+   "STENCIL_BITS 8",
+   "STENCIL_CLEAR_VALUE 0",
+   "STENCIL_FAIL 7680",
+   "STENCIL_FUNC 519",
+   "STENCIL_PASS_DEPTH_FAIL 7680",
+   "STENCIL_PASS_DEPTH_PASS 7680",
+   "STENCIL_REF 0",
+   "STENCIL_TEST false",
+   "STENCIL_VALUE_MASK 4294967295",
+   "STENCIL_WRITEMASK 4294967295",
+   "SUBPIXEL_BITS number",
+   "TEXTURE_BINDING_2D null",
+   "TEXTURE_BINDING_CUBE_MAP null",
+   "UNPACK_ALIGNMENT 4",
+   "UNPACK_COLORSPACE_CONVERSION_WEBGL 37444",
+   "UNPACK_FLIP_Y_WEBGL false",
+   "UNPACK_PREMULTIPLY_ALPHA_WEBGL false",
+   "VENDOR string",
+   "VERSION string",
+   "VIEWPORT Int32Array(0,0,8,8)"
+  ],
+  "getParameter: the least that every implementation has": [
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   -1,
+   -1,
+   true
+  ],
+  "getParameter: a wrong name": [
+   "zero: null ENUM",
+   "one: null ENUM",
+   "extensions: null ENUM",
+   "constant: null ENUM",
+   "a framebuffer's: null ENUM",
+   "OpenGL ES 3: null ENUM"
+  ],
+  "getParameter: arrays are copies": [
+   "Int32Array(1,2,3,4)",
+   false,
+   true
+  ],
+  "getParameter: the same object each time": [
+   true,
+   "still here"
+  ],
+  "enable: every capability": [
+   "BLEND false true true false",
+   "CULL_FACE false true true false",
+   "DEPTH_TEST false true true false",
+   "DITHER true true true false",
+   "POLYGON_OFFSET_FILL false true true false",
+   "SAMPLE_ALPHA_TO_COVERAGE false true true false",
+   "SAMPLE_COVERAGE false true true false",
+   "SCISSOR_TEST false true true false",
+   "STENCIL_TEST false true true false",
+   "ok"
+  ],
+  "enable: a wrong name": [
+   "zero: ENUM",
+   "a type: ENUM",
+   "texture: ENUM",
+   "OpenGL ES 3: ENUM",
+   "zero: ENUM",
+   "a type: ENUM",
+   "texture: ENUM",
+   "OpenGL ES 3: ENUM",
+   "zero: false ENUM",
+   "a type: false ENUM",
+   "texture: false ENUM",
+   "OpenGL ES 3: false ENUM"
+  ],
+  "blendColor: is kept between 0 and 1": [
+   "Float32Array(0.25,-1,2,NaN)",
+   "ok"
+  ],
+  "clearColor: is kept as it is": [
+   "Float32Array(0.25,-1,2,1)",
+   "ok"
+  ],
+  "clearDepth: is kept between 0 and 1": [
+   0.5,
+   0,
+   1,
+   0,
+   "ok"
+  ],
+  "clearStencil: any number": [
+   5,
+   -1,
+   1000,
+   "ok"
+  ],
+  "blendEquation: every one": [
+   "FUNC_ADD true true",
+   "FUNC_SUBTRACT true true",
+   "FUNC_REVERSE_SUBTRACT true true",
+   "min: ok",
+   "max: ok",
+   "zero: ENUM"
+  ],
+  "blendEquationSeparate: one for colours and one for alpha": [
+   32778,
+   32779,
+   "first: ENUM",
+   "second: ENUM",
+   "min: ok",
+   32775
+  ],
+  "blendFunc: sets all four": [
+   770,
+   771,
+   770,
+   771,
+   "source: ENUM",
+   "target: ENUM",
+   "saturate as target: ok",
+   "saturate as source: ok"
+  ],
+  "blendFunc: constant colour with constant alpha": [
+   "OPERATION",
+   "OPERATION",
+   "OPERATION",
+   "OPERATION",
+   "ok",
+   "OPERATION",
+   "OPERATION",
+   "OPERATION",
+   "OPERATION",
+   "ok",
+   "ENUM",
+   32770,
+   32770
+  ],
+  "blendFuncSeparate: four factors": [
+   1,
+   0,
+   774,
+   768,
+   "first: ENUM",
+   "second: ENUM",
+   "third: ENUM",
+   "fourth: ENUM",
+   "constants for colours: OPERATION",
+   "constants for alpha: ok",
+   "constants across: ok",
+   "constants and a wrong one: OPERATION"
+  ],
+  "colorMask: takes anything for true or false": [
+   "Array(false,true,false,true)",
+   "ok"
+  ],
+  "depthMask: on and off": [
+   false,
+   true,
+   "ok"
+  ],
+  "cullFace: every side": [
+   true,
+   true,
+   true,
+   "zero: ENUM",
+   "left: ENUM"
+  ],
+  "frontFace: both ways round": [
+   true,
+   true,
+   "front: ENUM"
+  ],
+  "depthFunc: every comparison": [
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   "before: ENUM",
+   "after: ENUM"
+  ],
+  "depthRange: near and far": [
+   "ok Float32Array(0.25,0.75)",
+   "ok Float32Array(0,1)",
+   "ok Float32Array(0.5,0.5)",
+   "ok Float32Array(0,0.5)",
+   "behind: OPERATION",
+   "behind and too large: OPERATION",
+   "Float32Array(0,0.5)"
+  ],
+  "hint: for mipmaps": [
+   true,
+   true,
+   true,
+   "target: ENUM",
+   "mode: ENUM",
+   "of an extension: ok"
+  ],
+  "lineWidth: any width above 0": [
+   "2",
+   "0.5",
+   "Infinity",
+   "zero: VALUE",
+   "negative: VALUE",
+   "none: VALUE",
+   "Infinity"
+  ],
+  "polygonOffset: two numbers": [
+   1.5,
+   -2,
+   "ok"
+  ],
+  "sampleCoverage: is kept between 0 and 1": [
+   "0.5 true",
+   "1 false",
+   "0 true",
+   "ok"
+  ],
+  "pixelStorei: every parameter": [
+   "1 1",
+   "2 2",
+   "4 4",
+   "8 8",
+   "true true",
+   "false false",
+   "false false",
+   "true true",
+   true,
+   true,
+   "VALUE",
+   "name: ENUM",
+   "row length: ok",
+   "pack: VALUE",
+   "unpack: VALUE",
+   "colours: VALUE"
+  ],
+  "scissor: a box": [
+   "Int32Array(-1,2,30000,0)",
+   "ok",
+   "width: VALUE",
+   "height: VALUE",
+   "Int32Array(-1,2,30000,0)"
+  ],
+  "viewport: a box": [
+   "Int32Array(-1,2,30,0)",
+   "ok",
+   "width: VALUE",
+   "height: VALUE",
+   "Int32Array(-1,2,30,0)"
+  ],
+  "viewport: no larger than the driver allows": [
+   true,
+   true,
+   "ok"
+  ],
+  "stencilFunc: both sides": [
+   "513,5,240,513,5,240",
+   "513,5,240,516,6,4294967295",
+   "519,0,0,519,0,0",
+   "519,255,0,519,255,0",
+   "ok",
+   "func: ENUM",
+   "face: ENUM",
+   "func: ENUM"
+  ],
+  "stencilMask: both sides": [
+   15,
+   15,
+   4294967295,
+   15,
+   "ok",
+   "face: ENUM"
+  ],
+  "stencilOp: both sides": [
+   "0,7682,34056,0,7682,34056",
+   "0,7682,34056,7681,5386,34055",
+   "ok",
+   "first: ENUM",
+   "second: ENUM",
+   "third: ENUM",
+   "face: ENUM",
+   "action: ENUM",
+   "0,7682,34056,7681,5386,34055"
+  ],
+  "flush: and finish": [
+   "undefined",
+   "undefined",
+   "ok"
+  ],
+  "blendFunc: mixes what is there with what comes": [
+   "add 153,255,255,255",
+   "subtract 0,51,153,102",
+   "the other way 51,0,0,0",
+   "keep 102,102,102,102",
+   "constant 31,92,153,41",
+   "separate 102,102,102,204",
+   "ok"
+  ],
+  "colorMask: keeps some channels": [
+   "255,0,255,0",
+   "255,51,255,153",
+   "ok"
+  ],
+  "scissor: nothing outside of the box changes": [
+   0,
+   255,
+   255,
+   0,
+   0,
+   0,
+   "ok"
+  ],
+  "cullFace: leaves out one side": [
+   "ok 255,0,0,255 ok 102,102,102,102",
+   "ok 102,102,102,102 ok 255,0,0,255",
+   "ok 102,102,102,102 ok 102,102,102,102"
+  ],
+  "depthFunc: what lies behind stays away": [
+   "NEVER0 0 0",
+   "LESS255 0 0",
+   "EQUAL0 255 0",
+   "LEQUAL255 255 0",
+   "GREATER0 0 255",
+   "NOTEQUAL255 0 255",
+   "GEQUAL0 255 255",
+   "ALWAYS255 255 255",
+   "the mask holds for clear too",
+   "0,255,0,255",
+   "ok"
+  ],
+  "stencilOp: counts and compares": [
+   "KEEP of 5 is 5",
+   "ZERO of 5 is 0",
+   "REPLACE of 5 is 7",
+   "INCR of 5 is 6",
+   "INCR of 255 is 255",
+   "INCR_WRAP of 255 is 0",
+   "DECR of 5 is 4",
+   "DECR of 0 is 0",
+   "DECR_WRAP of 0 is 255",
+   "INVERT of 5 is 250",
+   "ok"
+  ],
+  "polygonOffset: moves a surface away": [
+   0,
+   255,
+   0,
+   "ok"
+  ]
+ }
+}

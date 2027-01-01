@@ -23,6 +23,9 @@ public enum WebGLValueKind
     /// <summary>A list of true and false. Scripts see an array.</summary>
     Booleans,
 
+    /// <summary>A list of numbers that scripts see as an ordinary array.</summary>
+    Numbers,
+
     /// <summary>A list of numbers with a sign. Scripts see an <c>Int32Array</c>.</summary>
     Integers,
 
@@ -70,6 +73,9 @@ public readonly record struct WebGLValue
     /// <summary>The value, if it is a list of true and false. It is the caller's own copy.</summary>
     public bool[] AsBooleans => As<bool[]>(WebGLValueKind.Booleans);
 
+    /// <summary>The value, if it is an ordinary list of numbers. It is the caller's own copy.</summary>
+    public double[] AsNumbers => As<double[]>(WebGLValueKind.Numbers);
+
     /// <summary>The value, if it is a list of numbers with a sign. It is the caller's own copy.</summary>
     public int[] AsIntegers => As<int[]>(WebGLValueKind.Integers);
 
@@ -88,6 +94,8 @@ public readonly record struct WebGLValue
     internal static WebGLValue From(WebGLObject? value) => value is null ? Null : new(WebGLValueKind.Object, 0, value);
 
     internal static WebGLValue List(params ReadOnlySpan<bool> values) => new(WebGLValueKind.Booleans, 0, values.ToArray());
+
+    internal static WebGLValue List(params ReadOnlySpan<double> values) => new(WebGLValueKind.Numbers, 0, values.ToArray());
 
     internal static WebGLValue List(params ReadOnlySpan<int> values) => new(WebGLValueKind.Integers, 0, values.ToArray());
 

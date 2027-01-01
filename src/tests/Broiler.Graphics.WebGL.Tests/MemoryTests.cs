@@ -102,18 +102,19 @@ internal static class MemoryTests
         foreach (string name in gl.GetSupportedExtensions()!)
             gl.GetExtension(name);
         Prepare(gl, Vertex, "precision mediump float; uniform sampler2D image; void main() { gl_FragColor = texture2D(image, vec2(0.9)); }");
-        foreach (TextureFormat format in TextureFormat.All.Where(format => !format.IsCompressed))
+        foreach (ImageFormat format in ImageFormat.All(isWebGL2: false).Where(format => !format.IsCompressed))
         {
+            uint type = format.Layouts[0].Type;
             gl.BindTexture(GL_TEXTURE_2D, gl.CreateTexture());
             gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, (int)GL_NEAREST);
             gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, (int)GL_CLAMP_TO_EDGE);
             gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, (int)GL_CLAMP_TO_EDGE);
-            gl.TexImage2D(GL_TEXTURE_2D, 0, format.Format, 5, 3, 0, format.Format, format.Type);
+            gl.TexImage2D(GL_TEXTURE_2D, 0, format.Name, 5, 3, 0, format.Name, type);
             gl.ClearColor(1, 0, 1, 0);
             gl.Clear(GL_COLOR_BUFFER_BIT);
             gl.DrawArrays(GL_TRIANGLES, 0, 3);
-            string expected = format.IsDepth ? "255,255,255,255" : format.Format is GL_LUMINANCE or GL_RGB ? "0,0,0,255" : "0,0,0,0";
-            Check.Equal(expected, Pixel(gl, 4, 4), $"pixel with format 0x{format.Format:X} and type 0x{format.Type:X}");
+            string expected = format.IsDepth ? "255,255,255,255" : format.Name is GL_LUMINANCE or GL_RGB ? "0,0,0,255" : "0,0,0,0";
+            Check.Equal(expected, Pixel(gl, 4, 4), $"pixel with format 0x{format.Name:X} and type 0x{type:X}");
             Check.Errors(gl);
         }
     }

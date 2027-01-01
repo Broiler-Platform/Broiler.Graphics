@@ -4,7 +4,7 @@ using static Broiler.Native.OpenGLES.GlesConstants;
 namespace Broiler.Graphics.WebGL;
 
 // The state that a page sets, and the questions about it.
-public sealed partial class WebGLContext
+public partial class WebGLContext
 {
     /// <summary><c>enable</c></summary>
     public void Enable(uint capability) => Switch(capability, true, "enable");
@@ -18,21 +18,21 @@ public sealed partial class WebGLContext
         if (!Begin())
             return false;
 
-        Capability known = WebGLState.CapabilityOf(capability);
+        Capability known = CapabilityOf(capability);
         if (known == Capability.None)
             Fail(GL_INVALID_ENUM, "isEnabled", "There is no such capability.");
         return _state.Has(known);
     }
 
-    /// <summary><c>blendColor</c></summary>
+    /// <summary><c>blendColor</c>. In WebGL 1, the numbers are kept between 0 and 1.</summary>
     public void BlendColor(float red, float green, float blue, float alpha)
     {
         if (!Begin())
             return;
 
-        ReadOnlySpan<float> color = [Clamp(red), Clamp(green), Clamp(blue), Clamp(alpha)];
+        ReadOnlySpan<float> color = IsWebGL2 ? [red, green, blue, alpha] : [Clamp(red), Clamp(green), Clamp(blue), Clamp(alpha)];
         color.CopyTo(_state.BlendColor);
-        _gl.BlendColor(color[0], color[1], color[2], color[3]);
+        _gl.BlendColor(OrZero(color[0]), OrZero(color[1]), OrZero(color[2]), OrZero(color[3]));
     }
 
     /// <summary><c>blendEquation</c></summary>
@@ -204,7 +204,7 @@ public sealed partial class WebGLContext
         // OpenGL ES draws with the closest width that there is. Some desktop drivers have only one, and call
         // everything else an error.
         _state.LineWidth = width;
-        float[] range = _device.Limits.LineWidths;
+        float[] range = _limits.LineWidths;
         _gl.LineWidth(Math.Max(Math.Min(width, range[1]), range[0]));
     }
 
@@ -214,6 +214,11 @@ public sealed partial class WebGLContext
         const string Operation = "pixelStorei";
         if (!Begin())
             return;
+        if (IsWebGL2 && value < 0)
+        {
+            Fail(GL_INVALID_VALUE, Operation, "The value is negative.");
+            return;
+        }
 
         switch (name)
         {
@@ -221,10 +226,10 @@ public sealed partial class WebGLContext
                 Fail(GL_INVALID_VALUE, Operation, "The alignment is not 1, 2, 4 or 8.");
                 break;
             case GL_PACK_ALIGNMENT:
-                _state.PackAlignment = value;
+                _state.Pack = _state.Pack with { Alignment = value };
                 break;
             case GL_UNPACK_ALIGNMENT:
-                _state.UnpackAlignment = value;
+                _state.Unpack = _state.Unpack with { Alignment = value };
                 break;
             case WebGLState.UnpackFlipYWebGL:
                 _state.UnpackFlipY = value != 0;
@@ -237,6 +242,30 @@ public sealed partial class WebGLContext
                 break;
             case WebGLState.UnpackColorspaceConversionWebGL:
                 Fail(GL_INVALID_VALUE, Operation, "The value is neither BROWSER_DEFAULT_WEBGL nor NONE.");
+                break;
+            case GL_PACK_ROW_LENGTH when IsWebGL2:
+                _state.Pack = _state.Pack with { RowLength = value };
+                break;
+            case GL_PACK_SKIP_PIXELS when IsWebGL2:
+                _state.Pack = _state.Pack with { SkipPixels = value };
+                break;
+            case GL_PACK_SKIP_ROWS when IsWebGL2:
+                _state.Pack = _state.Pack with { SkipRows = value };
+                break;
+            case GL_UNPACK_ROW_LENGTH when IsWebGL2:
+                _state.Unpack = _state.Unpack with { RowLength = value };
+                break;
+            case GL_UNPACK_IMAGE_HEIGHT when IsWebGL2:
+                _state.Unpack = _state.Unpack with { ImageHeight = value };
+                break;
+            case GL_UNPACK_SKIP_PIXELS when IsWebGL2:
+                _state.Unpack = _state.Unpack with { SkipPixels = value };
+                break;
+            case GL_UNPACK_SKIP_ROWS when IsWebGL2:
+                _state.Unpack = _state.Unpack with { SkipRows = value };
+                break;
+            case GL_UNPACK_SKIP_IMAGES when IsWebGL2:
+                _state.Unpack = _state.Unpack with { SkipImages = value };
                 break;
             default:
                 Fail(GL_INVALID_ENUM, Operation, "There is no such parameter.");
@@ -284,7 +313,7 @@ public sealed partial class WebGLContext
             return;
 
         // Drivers shorten what is too large, and a page can see that.
-        ReadOnlySpan<int> box = [x, y, Math.Min(width, _device.Limits.Viewport[0]), Math.Min(height, _device.Limits.Viewport[1])];
+        ReadOnlySpan<int> box = [x, y, Math.Min(width, _limits.Viewport[0]), Math.Min(height, _limits.Viewport[1])];
         box.CopyTo(_state.Viewport);
         _gl.Viewport(x, y, box[2], box[3]);
     }
@@ -331,10 +360,10 @@ public sealed partial class WebGLContext
     {
         if (!Begin())
             return WebGLValue.Null;
-        if (WebGLState.CapabilityOf(name) is var capability and not Capability.None)
+        if (CapabilityOf(name) is var capability and not Capability.None)
             return WebGLValue.From(_state.Has(capability));
 
-        WebGLLimits limits = _device.Limits;
+        WebGLLimits limits = _limits;
         TextureUnit unit = _state.TextureUnits[_state.ActiveTexture];
         switch (name)
         {
@@ -384,7 +413,7 @@ public sealed partial class WebGLContext
             case GL_LINE_WIDTH:
                 return WebGLValue.From(_state.LineWidth);
             case GL_PACK_ALIGNMENT:
-                return WebGLValue.From(_state.PackAlignment);
+                return WebGLValue.From(_state.Pack.Alignment);
             case GL_POLYGON_OFFSET_FACTOR:
                 return WebGLValue.From(_state.PolygonOffsetFactor);
             case GL_POLYGON_OFFSET_UNITS:
@@ -432,7 +461,7 @@ public sealed partial class WebGLContext
             case GL_TEXTURE_BINDING_CUBE_MAP:
                 return WebGLValue.From(unit.CubeMap);
             case GL_UNPACK_ALIGNMENT:
-                return WebGLValue.From(_state.UnpackAlignment);
+                return WebGLValue.From(_state.Unpack.Alignment);
             case WebGLState.UnpackColorspaceConversionWebGL:
                 return WebGLValue.From(_state.UnpackColorspaceConversion);
             case WebGLState.UnpackFlipYWebGL:
@@ -474,32 +503,35 @@ public sealed partial class WebGLContext
 
             // Worked out from the framebuffer that is bound
             case GL_RED_BITS or GL_GREEN_BITS or GL_BLUE_BITS or GL_ALPHA_BITS or GL_DEPTH_BITS or GL_STENCIL_BITS or GL_SAMPLES or GL_SAMPLE_BUFFERS:
-                return WebGLValue.From(GetFramebufferSize(name));
+                return GetFramebufferSize(name);
             case GL_IMPLEMENTATION_COLOR_READ_FORMAT or GL_IMPLEMENTATION_COLOR_READ_TYPE:
                 return GetReadFormat(name);
 
             // What the layer is. The name of the graphics card would help to recognise the user.
             case GL_COMPRESSED_TEXTURE_FORMATS:
-                return WebGLValue.List(TextureFormat.CompressedFormats(_extensions));
+                return WebGLValue.List(ImageFormat.CompressedNames(_extensions));
             case GL_VENDOR:
                 return WebGLValue.From("Broiler");
             case GL_RENDERER:
                 return WebGLValue.From("Broiler WebGL");
             case GL_VERSION:
-                return WebGLValue.From("WebGL 1.0 (Broiler)");
+                return WebGLValue.From(IsWebGL2 ? "WebGL 2.0 (Broiler)" : "WebGL 1.0 (Broiler)");
             case GL_SHADING_LANGUAGE_VERSION:
-                return WebGLValue.From("WebGL GLSL ES 1.0 (Broiler)");
+                return WebGLValue.From(IsWebGL2 ? "WebGL GLSL ES 3.00 (Broiler)" : "WebGL GLSL ES 1.0 (Broiler)");
             default:
-                return GetExtensionParameter(name);
+                return GetAddedParameter(name);
         }
     }
+
+    private Capability CapabilityOf(uint name) =>
+        WebGLState.CapabilityOf(name) is var known && (known != Capability.RasterizerDiscard || IsWebGL2) ? known : Capability.None;
 
     private void Switch(uint capability, bool on, string operation)
     {
         if (!Begin())
             return;
 
-        Capability known = WebGLState.CapabilityOf(capability);
+        Capability known = CapabilityOf(capability);
         if (known == Capability.None)
         {
             Fail(GL_INVALID_ENUM, operation, "There is no such capability.");
@@ -541,7 +573,8 @@ public sealed partial class WebGLContext
             return;
         }
 
-        if (!IsBlendFactor(sourceRgb, true) || !IsBlendFactor(targetRgb, false) || !IsBlendFactor(sourceAlpha, true) || !IsBlendFactor(targetAlpha, false))
+        if (!IsBlendFactor(sourceRgb, true, IsWebGL2) || !IsBlendFactor(targetRgb, false, IsWebGL2) ||
+            !IsBlendFactor(sourceAlpha, true, IsWebGL2) || !IsBlendFactor(targetAlpha, false, IsWebGL2))
         {
             Fail(GL_INVALID_ENUM, operation, "There is no such factor.");
             return;
@@ -557,11 +590,11 @@ public sealed partial class WebGLContext
 
         static bool IsConstantAlpha(uint factor) => factor is GL_CONSTANT_ALPHA or GL_ONE_MINUS_CONSTANT_ALPHA;
 
-        static bool IsBlendFactor(uint factor, bool isSource) => factor switch
+        static bool IsBlendFactor(uint factor, bool isSource, bool isWebGL2) => factor switch
         {
             GL_ZERO or GL_ONE or GL_SRC_COLOR or GL_ONE_MINUS_SRC_COLOR or GL_DST_COLOR or GL_ONE_MINUS_DST_COLOR or GL_SRC_ALPHA or
                 GL_ONE_MINUS_SRC_ALPHA or GL_DST_ALPHA or GL_ONE_MINUS_DST_ALPHA => true,
-            GL_SRC_ALPHA_SATURATE => isSource,
+            GL_SRC_ALPHA_SATURATE => isSource || isWebGL2,
             _ => IsConstantColor(factor) || IsConstantAlpha(factor),
         };
     }
@@ -634,7 +667,7 @@ public sealed partial class WebGLContext
         return false;
     }
 
-    private bool IsBox(int width, int height, string operation)
+    private protected bool IsBox(int width, int height, string operation)
     {
         if (width >= 0 && height >= 0)
             return true;

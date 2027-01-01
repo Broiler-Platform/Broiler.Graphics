@@ -1,0 +1,154 @@
+{
+ "chromium": "159.0.8154.112",
+ "answers": {
+  "uniform1ui and the like: numbers without a sign": [
+   "right ok",
+   "right ok",
+   "right ok"
+  ],
+  "uniform: the kind of a number has to be right": [
+   "f: uniform1f OPERATION, uniform1i ok, uniform1ui ok, uniform1fv ok, uniform1iv ok, uniform1uiv ok",
+   "i: uniform1f ok, uniform1i ok, uniform1ui ok, uniform1fv ok, uniform1iv ok, uniform1uiv ok",
+   "u: uniform1f ok, uniform1i ok, uniform1ui ok, uniform1fv ok, uniform1iv ok, uniform1uiv ok",
+   "b: uniform1f ok, uniform1i ok, uniform1ui ok, uniform1fv ok, uniform1iv ok, uniform1uiv ok",
+   "u2: uniform1f ok, uniform1i ok, uniform1ui ok, uniform1fv ok, uniform1iv ok, uniform1uiv ok",
+   "s: uniform1f ok, uniform1i ok, uniform1ui ok, uniform1fv ok, uniform1iv ok, uniform1uiv ok"
+  ],
+  "uniformMatrix: every shape": [
+   "2: right ok",
+   "3: right ok",
+   "4: right ok",
+   "2x3: right ok",
+   "2x4: right ok",
+   "3x2: right ok",
+   "3x4: right ok",
+   "4x2: right ok",
+   "4x3: right ok"
+  ],
+  "uniform: a part of a list": [
+   "right ok"
+  ],
+  "getUniform: what it was set to": [
+   "a no location OPERATION",
+   "b no location OPERATION",
+   "b[1] no location OPERATION",
+   "c no location OPERATION",
+   "d no location OPERATION",
+   "d[1] no location OPERATION",
+   "e no location OPERATION",
+   "f no location OPERATION",
+   "g no location OPERATION",
+   "h no location OPERATION",
+   "i no location OPERATION",
+   "j no location OPERATION"
+  ],
+  "uniform blocks: where everything is": [
+   "B.g: type 35685, 1, block B, at 0, 0, 16, true, location null ok",
+   "B.h: type 35685, 1, block B, at 48, 0, 16, false, location null ok",
+   "B.i: type 36296, 1, block B, at 80, 0, 0, false, location null ok",
+   "a: type 5126, 1, block A, at 0, 0, 0, false, location null ok",
+   "b: type 35665, 1, block A, at 16, 0, 0, false, location null ok",
+   "c: type 35675, 1, block A, at 32, 0, 16, false, location null ok",
+   "d[0]: type 5126, 3, block A, at 80, 16, 0, false, location null ok",
+   "e[0].x: type 5126, 1, block A, at 128, 0, 0, false, location null ok",
+   "e[0].y: type 35665, 1, block A, at 144, 0, 0, false, location null ok",
+   "e[1].x: type 5126, 1, block A, at 160, 0, 0, false, location null ok",
+   "e[1].y: type 35665, 1, block A, at 176, 0, 0, false, location null ok",
+   "f: type 35667, 1, block A, at 192, 0, 0, false, location null ok",
+   "j: type 5126, 1, block none, at -1, -1, -1, false, location [object WebGLUniformLocation] ok",
+   "k: type 35670, 1, block C, at 0, 0, 0, false, location null ok",
+   "l: type 35676, 1, block C, at 16, 0, 16, false, location null ok",
+   true,
+   "boolean",
+   "number",
+   "Array(j,a,B.g,none,d[0],d[0],none,none,e[1].x)"
+  ],
+  "uniform blocks: getActiveUniformBlockParameter": [
+   "A: true, 0, 48, 2, [object Uint32Array] a b[0], true, false ok",
+   "Both: true, 0, 8, 1, [object Uint32Array] c, true, true ok",
+   "Many[0]: true, 0, 16, 1, [object Uint32Array] Many.d, false, true ok",
+   "Many[1]: true, 0, 16, 1, [object Uint32Array] Many.d, false, true ok",
+   "Unused: true, 0, 16, 1, [object Uint32Array] e, false, false ok",
+   "A one ok",
+   "Many none ok",
+   "Many[0] one ok",
+   "Many[2] none ok",
+   "many[0] none ok",
+   "c none ok",
+   "nothing none ok",
+   "gl_A none ok",
+   "ok"
+  ],
+  "uniform blocks: numbers come from buffers": [
+   "right ok"
+  ],
+  "uniform blocks: row by row": [
+   "right ok"
+  ],
+  "uniform blocks: buffers that are not enough": [
+   "nothing: OPERATION",
+   "one without the other: OPERATION",
+   "both: ok",
+   "a short range: OPERATION",
+   "a long range: ok",
+   "a buffer that got shorter: OPERATION",
+   "and longer: ok",
+   "another place: OPERATION",
+   "with a buffer: ok",
+   "deleted: OPERATION",
+   "no vertices: OPERATION"
+  ],
+  "uniformBlockBinding: stays until the program is linked again": [
+   0,
+   true,
+   "ok",
+   true,
+   "VALUE",
+   0,
+   "ok"
+  ],
+  "getActiveUniforms: lists": [
+   "true 0 ok",
+   "true 1 ok",
+   "true 3 ok",
+   "null VALUE",
+   "null VALUE",
+   "true 1 ok",
+   "Array()",
+   "ok"
+  ],
+  "getFragDataLocation: where the colours go": [
+   "two 2 ok",
+   "zero 0 ok",
+   "more 3 ok",
+   "more[0] 3 ok",
+   "more[1] 4 ok",
+   "more[2] -1 ok",
+   "nothing -1 ok",
+   "gl_FragColor -1 ok",
+   " -1 ok",
+   "-1 ok",
+   "-1 ok"
+  ],
+  "questions about a program that is not linked": [
+   false,
+   0,
+   null,
+   "OPERATION",
+   null,
+   "OPERATION",
+   -1,
+   "OPERATION",
+   "undefined",
+   "OPERATION",
+   null,
+   "OPERATION"
+  ],
+  "getProgramParameter: names of WebGL 2": [
+   "ACTIVE_UNIFORM_BLOCKS 2 ok",
+   "TRANSFORM_FEEDBACK_VARYINGS 0 ok",
+   "ACTIVE_ATTRIBUTES 1 ok",
+   "ACTIVE_UNIFORMS 2 ok"
+  ]
+ }
+}

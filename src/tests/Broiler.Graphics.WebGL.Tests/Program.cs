@@ -29,6 +29,13 @@ internal static class Program
         LossTests.Register(tests);
         LeakTests.Register(tests);
 
+        if (arguments is ["--list"])
+        {
+            foreach ((string name, _) in tests)
+                Console.WriteLine(name);
+            return 0;
+        }
+
         // Tests whose names have one of these words, if there are any. Parts can then run at the same time.
         if (arguments.Length > 0)
             tests.RemoveAll(test => !Array.Exists(arguments, word => test.Name.Contains(word, StringComparison.Ordinal)));

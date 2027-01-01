@@ -29,36 +29,42 @@ internal sealed class DrawingBuffer(GlesFunctions gl, WebGLContextAttributes att
 
     public int Samples { get; } = samples;
 
+    /// <summary>What the colours are. A page can choose something else than bytes.</summary>
+    public ImageFormat Format { get; private set; } = ImageFormat.FindSized(attributes.Alpha ? GL_RGBA8 : GL_RGB8, WebGLExtensions.None)!;
+
+    /// <summary>What the driver has for depths and stencil values, if the page has asked for any.</summary>
+    public uint DepthStorage => attributes.Stencil ? GL_DEPTH24_STENCIL8 : GL_DEPTH_COMPONENT24;
+
     /// <summary>What the page has asked for. A driver may have a depth buffer that comes with a stencil buffer.</summary>
-    public PixelBits Bits { get; } = new(8, 8, 8, attributes.Alpha ? 8 : 0, attributes.Depth ? 24 : 0, attributes.Stencil ? 8 : 0);
+    public PixelBits Bits => Format.Bits with { Depth = attributes.Depth ? 24 : 0, Stencil = attributes.Stencil ? 8 : 0 };
 
     /// <summary>How many bytes a buffer of some size takes.</summary>
-    public long SizeOf(int width, int height)
+    public long SizeOf(int width, int height, ImageFormat format)
     {
-        int depth = attributes.Depth || attributes.Stencil ? 1 : 0;
-        int values = ((1 + depth) * Math.Max(Samples, 1)) + (Samples > 0 ? 1 : 0);
-        return (long)width * height * 4 * values;
+        // A driver has no colours of three bytes, whatever one calls them.
+        int color = (format.Bits.Sum + 31) / 32 * 4;
+        int depth = attributes.Depth || attributes.Stencil ? 4 : 0;
+        return (long)width * height * (((color + depth) * Math.Max(Samples, 1)) + (Samples > 0 ? color : 0));
     }
 
     /// <summary>
     /// Makes a buffer of this size and binds it. It holds what somebody else has left there, so the caller has
     /// to clear it. If there is not enough memory, there is none.
     /// </summary>
-    public bool TryResize(int width, int height, out string diagnostic)
+    public bool TryResize(int width, int height, ImageFormat format, out string diagnostic)
     {
         if (Framebuffer == 0)
             Create();
 
         // OpenGL ES 3.0 and OpenGL 4.3 both have all of these formats. Drivers do not like a stencil buffer
         // alone, so it comes with a depth buffer that is not attached.
-        uint color = attributes.Alpha ? GL_RGBA8 : GL_RGB8;
-        SetStorage(_color, Samples, color, width, height);
+        SetStorage(_color, Samples, format.Storage, width, height);
         if (_depthStencil != 0)
-            SetStorage(_depthStencil, Samples, attributes.Stencil ? GL_DEPTH24_STENCIL8 : GL_DEPTH_COMPONENT24, width, height);
+            SetStorage(_depthStencil, Samples, DepthStorage, width, height);
         uint status = GL_FRAMEBUFFER_COMPLETE;
         if (Samples > 0)
         {
-            SetStorage(_resolvedColor, 0, color, width, height);
+            SetStorage(_resolvedColor, 0, format.Storage, width, height);
             gl.BindFramebuffer(GL_FRAMEBUFFER, _resolvedFramebuffer);
             status = gl.CheckFramebufferStatus(GL_FRAMEBUFFER);
         }
@@ -83,6 +89,7 @@ internal sealed class DrawingBuffer(GlesFunctions gl, WebGLContextAttributes att
 
         Width = width;
         Height = height;
+        Format = format;
         diagnostic = "";
         return true;
     }

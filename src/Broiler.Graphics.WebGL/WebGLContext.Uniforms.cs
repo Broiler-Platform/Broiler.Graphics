@@ -5,7 +5,7 @@ using static Broiler.Native.OpenGLES.GlesConstants;
 namespace Broiler.Graphics.WebGL;
 
 // Uniforms. A location that is null is no mistake: the program does not use the uniform, and nothing happens.
-public sealed partial class WebGLContext
+public partial class WebGLContext
 {
     /// <summary><c>uniform1f</c></summary>
     public void Uniform1f(WebGLUniformLocation? location, float x) => SetFloats(location, [x], 1, "uniform1f");
@@ -55,17 +55,17 @@ public sealed partial class WebGLContext
     /// <summary><c>uniform4iv</c></summary>
     public void Uniform4iv(WebGLUniformLocation? location, ReadOnlySpan<int> values) => SetIntegers(location, values, 4, "uniform4iv");
 
-    /// <summary><c>uniformMatrix2fv</c>. The numbers come column by column, and cannot be transposed.</summary>
+    /// <summary><c>uniformMatrix2fv</c>. The numbers come column by column. Only WebGL 2 can transpose them.</summary>
     public void UniformMatrix2fv(WebGLUniformLocation? location, bool transpose, ReadOnlySpan<float> values) =>
-        SetMatrices(location, transpose, values, 2, "uniformMatrix2fv");
+        SetMatrices(location, transpose, values, 2, 2, "uniformMatrix2fv");
 
     /// <summary><c>uniformMatrix3fv</c></summary>
     public void UniformMatrix3fv(WebGLUniformLocation? location, bool transpose, ReadOnlySpan<float> values) =>
-        SetMatrices(location, transpose, values, 3, "uniformMatrix3fv");
+        SetMatrices(location, transpose, values, 3, 3, "uniformMatrix3fv");
 
     /// <summary><c>uniformMatrix4fv</c></summary>
     public void UniformMatrix4fv(WebGLUniformLocation? location, bool transpose, ReadOnlySpan<float> values) =>
-        SetMatrices(location, transpose, values, 4, "uniformMatrix4fv");
+        SetMatrices(location, transpose, values, 4, 4, "uniformMatrix4fv");
 
     /// <summary><c>getUniform</c></summary>
     public WebGLValue GetUniform(WebGLProgram program, WebGLUniformLocation location)
@@ -81,7 +81,7 @@ public sealed partial class WebGLContext
         return WebGLValue.Null;
     }
 
-    private void SetFloats(WebGLUniformLocation? location, ReadOnlySpan<float> values, int components, string operation)
+    private protected void SetFloats(WebGLUniformLocation? location, ReadOnlySpan<float> values, int components, string operation)
     {
         if (!CanSet(location, values.Length, components, operation, out LinkedUniform? uniform))
             return;
@@ -127,7 +127,7 @@ public sealed partial class WebGLContext
         }
     }
 
-    private void SetIntegers(WebGLUniformLocation? location, ReadOnlySpan<int> values, int components, string operation)
+    private protected void SetIntegers(WebGLUniformLocation? location, ReadOnlySpan<int> values, int components, string operation)
     {
         if (!CanSet(location, values.Length, components, operation, out LinkedUniform? uniform))
             return;
@@ -176,20 +176,21 @@ public sealed partial class WebGLContext
         }
     }
 
-    private void SetMatrices(WebGLUniformLocation? location, bool transpose, ReadOnlySpan<float> values, int side, string operation)
+    /// <param name="transpose">Whether the numbers come row by row.</param>
+    private protected void SetMatrices(WebGLUniformLocation? location, bool transpose, ReadOnlySpan<float> values, int columns, int rows, string operation)
     {
         if (!HasNumbers(values.Length, operation) || !IsInUse(location, operation))
             return;
-        if (transpose)
+        if (transpose && !IsWebGL2)
         {
-            Fail(GL_INVALID_VALUE, operation, "WebGL cannot transpose matrices.");
+            Fail(GL_INVALID_VALUE, operation, "WebGL 1 cannot transpose matrices.");
             return;
         }
 
-        int components = side * side;
+        int components = columns * rows;
         if (!CanSet(location, values.Length, components, operation, out LinkedUniform? uniform))
             return;
-        if (uniform.Kind != UniformKind.Matrix || uniform.Components != components)
+        if (uniform.Kind != UniformKind.Matrix || uniform.Components != components || uniform.Columns != columns)
         {
             Fail(GL_INVALID_OPERATION, operation, "The uniform has another type.");
             return;
@@ -198,28 +199,63 @@ public sealed partial class WebGLContext
         if (!IsCount(uniform, values.Length / components, operation))
             return;
 
+        // The driver gets the numbers in the order in which it keeps them.
         int start = location.Element * components;
         values = values[..Math.Min(values.Length, (uniform.Info.Size * components) - start)];
-        values.CopyTo(uniform.Floats.AsSpan(start));
+        Span<float> kept = uniform.Floats.AsSpan(start, values.Length);
+        if (transpose)
+            Transpose(values, columns, rows, kept);
+        else
+            values.CopyTo(kept);
         int target = uniform.LocationOf(location.Element);
         if (target < 0)
             return;
-        switch (side)
+        switch (columns, rows)
         {
-            case 2:
-                _gl.UniformMatrix2fv(target, false, values);
+            case (2, 2):
+                _gl.UniformMatrix2fv(target, false, kept);
                 break;
-            case 3:
-                _gl.UniformMatrix3fv(target, false, values);
+            case (3, 3):
+                _gl.UniformMatrix3fv(target, false, kept);
+                break;
+            case (4, 4):
+                _gl.UniformMatrix4fv(target, false, kept);
+                break;
+            case (2, 3):
+                _gl.UniformMatrix2x3fv(target, false, kept);
+                break;
+            case (2, 4):
+                _gl.UniformMatrix2x4fv(target, false, kept);
+                break;
+            case (3, 2):
+                _gl.UniformMatrix3x2fv(target, false, kept);
+                break;
+            case (3, 4):
+                _gl.UniformMatrix3x4fv(target, false, kept);
+                break;
+            case (4, 2):
+                _gl.UniformMatrix4x2fv(target, false, kept);
                 break;
             default:
-                _gl.UniformMatrix4fv(target, false, values);
+                _gl.UniformMatrix4x3fv(target, false, kept);
                 break;
         }
     }
 
+    private static void Transpose(ReadOnlySpan<float> from, int columns, int rows, Span<float> to)
+    {
+        for (int matrix = 0; matrix < from.Length; matrix += columns * rows)
+        {
+            for (int column = 0; column < columns; column++)
+            {
+                for (int row = 0; row < rows; row++)
+                    to[matrix + (column * rows) + row] = from[matrix + (row * columns) + column];
+            }
+        }
+    }
+
     /// <summary>Whether there is a uniform to set, and whether the numbers make up whole values.</summary>
-    private bool CanSet([NotNullWhen(true)] WebGLUniformLocation? location, int length, int components, string operation, [NotNullWhen(true)] out LinkedUniform? uniform)
+    private protected bool CanSet([NotNullWhen(true)] WebGLUniformLocation? location, int length, int components, string operation, [NotNullWhen(true)] out LinkedUniform? uniform)
     {
         uniform = null;
         if (!HasNumbers(length, operation) || !IsInUse(location, operation))
@@ -235,7 +271,7 @@ public sealed partial class WebGLContext
     }
 
     /// <summary>A list without numbers is a mistake even if there is no uniform for them.</summary>
-    private bool HasNumbers(int length, string operation)
+    private protected bool HasNumbers(int length, string operation)
     {
         if (!Begin())
             return false;
@@ -246,7 +282,7 @@ public sealed partial class WebGLContext
         return false;
     }
 
-    private bool IsInUse([NotNullWhen(true)] WebGLUniformLocation? location, string operation)
+    private protected bool IsInUse([NotNullWhen(true)] WebGLUniformLocation? location, string operation)
     {
         if (location is null)
             return false;
@@ -259,7 +295,7 @@ public sealed partial class WebGLContext
         return false;
     }
 
-    private bool IsCount(LinkedUniform uniform, int count, string operation)
+    private protected bool IsCount(LinkedUniform uniform, int count, string operation)
     {
         if (count == 1 || uniform.Info.Name.EndsWith(']'))
             return true;

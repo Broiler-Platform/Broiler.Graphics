@@ -29,23 +29,32 @@ internal sealed class ScriptHost : IWebGLScriptHost, IDisposable
     private (int Width, int Height) _size;
     private string _diagnostic = "";
 
-    public ScriptHost(string engine, WebGLDevice device)
+    /// <param name="isWebGL2">Whether <c>newContext</c> gives contexts for WebGL 2.</param>
+    public ScriptHost(string engine, WebGLDevice device, bool isWebGL2 = false)
     {
         _device = device;
         Realm = Engines.CreateRealm(engine);
         Binding = WebGLBinding.Install(Realm, this);
 
+        // The version of WebGL of every context that the script gets
+        Realm.DefineValue(Realm.Global, "isWebGL2", JsValue.Boolean(isWebGL2));
+
         // newContext(attributes, width, height). All three can be left out.
         Define("newContext", (in call) =>
         {
             _size = (call.Length > 1 ? (int)call[1].AsNumber : 8, call.Length > 2 ? (int)call[2].AsNumber : 8);
-            JsValue gl = Binding.GetContext(Realm.NewObject(), "webgl", Options(call[0]));
+            JsValue gl = Binding.GetContext(Realm.NewObject(), isWebGL2 ? "webgl2" : "webgl", Options(call[0]));
             return gl.IsNull ? throw new InvalidOperationException(_diagnostic) : gl;
         });
 
-        // The core refuses to draw vertices that do not exist. Chromium makes something up.
+        // The core refuses to draw vertices that do not exist. Chromium makes something up. The core also lets a driver do
+        // that, if the vertices have indices and the driver keeps to its buffers.
         Define("outside", (in call) =>
-            JsValue.String(Binding.TryGetContext(call[0], out WebGLContext? gl) && gl.GetError() is var error and not InvalidOperation ? $"error {error}" : "allowed"));
+        {
+            using WebGLTurn turn = WebGLTurn.EnterCall();
+            uint error = Binding.TryGetContext(call[0], out WebGLContext? gl) ? gl.GetError() : InvalidOperation;
+            return JsValue.String(error == InvalidOperation || (error == 0 && Realm.ToBoolean(call[1])) ? "allowed" : $"error {error}");
+        });
 
         // The functions of images.js
         Define("image", (in call) => NewImage(s_images[call[0].AsString!]));
@@ -117,9 +126,9 @@ internal sealed class ScriptHost : IWebGLScriptHost, IDisposable
 
     // ---- what a document does ----------------------------------------------------------------------
 
-    public bool TryCreateContext(JsValue canvas, WebGLContextAttributes attributes, [NotNullWhen(true)] out WebGLContext? context, out string diagnostic)
+    public bool TryCreateContext(JsValue canvas, WebGLContextAttributes attributes, bool isWebGL2, [NotNullWhen(true)] out WebGLContext? context, out string diagnostic)
     {
-        bool isThere = _device.TryCreateContext(attributes, _size.Width, _size.Height, out context, out diagnostic, Budget);
+        bool isThere = _device.TryCreate(isWebGL2, attributes, _size.Width, _size.Height, out context, out diagnostic, Budget);
         _diagnostic = diagnostic;
         if (context is null)
             return false;
@@ -142,6 +151,7 @@ internal sealed class ScriptHost : IWebGLScriptHost, IDisposable
     /// <summary>Nobody listens. There are other tests for events.</summary>
     public bool DispatchContextEvent(JsValue canvas, string type, string statusMessage) => false;
 
+    /// <summary>A case is one script. What comes after it is no longer its business.</summary>
     public void QueueTask(Action task, TimeSpan delay)
     {
     }

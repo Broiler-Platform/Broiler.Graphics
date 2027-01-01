@@ -23,9 +23,9 @@ public sealed partial class WebGLBinding
     private bool _isDisposed;
 
     /// <summary>
-    /// What <c>canvas.getContext(type, options)</c> answers for the types <c>webgl</c> and <c>experimental-webgl</c>. All
-    /// other types are for the host, and so is the rule that a canvas has one type for life. For them, this answers
-    /// <c>null</c>.
+    /// What <c>canvas.getContext(type, options)</c> answers for the types <c>webgl</c>, <c>experimental-webgl</c> and
+    /// <c>webgl2</c>. All other types are for the host, and so is the rule that a canvas has one type for life. For them,
+    /// this answers <c>null</c>, and also if the canvas has a context for the other version of WebGL.
     /// </summary>
     /// <remarks>
     /// The first call creates the context, and every other one gives back the same object. If there can be no context, the
@@ -39,32 +39,38 @@ public sealed partial class WebGLBinding
             throw new InvalidOperationException("The binding has no host that could create a context. See WebGLBinding.Install.");
         if (!canvas.IsObject)
             throw new ArgumentException("A canvas is an object.", nameof(canvas));
-        if (type is not ("webgl" or "experimental-webgl") || _isDisposed)
+        bool isWebGL2 = type == "webgl2";
+        if (!isWebGL2 && type is not ("webgl" or "experimental-webgl") || _isDisposed)
             return JsValue.Null;
         if (_canvases.TryGetValue(canvas.ObjectIdentity!, out CanvasContext? known))
-            return known.Object;
+            return ObjectFor(known, isWebGL2);
 
         // HTML ignores options that are no object.
         WebGLContextAttributes attributes = options.IsObject ? ReadWebGLContextAttributes(options) : new WebGLContextAttributes();
 
         // Reading them has run code of the page, and that can have asked for a context as well.
         if (_canvases.TryGetValue(canvas.ObjectIdentity!, out known))
-            return known.Object;
+            return ObjectFor(known, isWebGL2);
 
-        using WebGLTurn turn = WebGLTurn.Enter();
-        if (!Host.TryCreateContext(canvas, attributes, out WebGLContext? context, out _))
+        using WebGLTurn turn = WebGLTurn.EnterCall();
+        if (!Host.TryCreateContext(canvas, attributes, isWebGL2, out WebGLContext? context, out _))
         {
             // The reason can tell which graphics card somebody has. So it stays with the host.
-            Host.DispatchContextEvent(canvas, "webglcontextcreationerror", "WebGL is not available.");
+            Host.DispatchContextEvent(canvas, "webglcontextcreationerror", isWebGL2 ? "WebGL 2 is not available." : "WebGL is not available.");
             return JsValue.Null;
         }
 
+        if (context is WebGL2Context != isWebGL2)
+            throw new InvalidOperationException("The host has created a context for the other version of WebGL.");
+
         var created = new CanvasContext(this, context, canvas);
-        created.Object = NewObject(Interface(s_byType[typeof(WebGLContext)]).Prototype, created);
+        created.Object = NewObject(PrototypeOf(context), created);
         _canvases.Add(canvas.ObjectIdentity!, created);
         Watch(created);
         return created.Object;
     }
+
+    private static JsValue ObjectFor(CanvasContext canvas, bool isWebGL2) => canvas.Context is WebGL2Context == isWebGL2 ? canvas.Object : JsValue.Null;
 
     /// <summary>
     /// Disposes of all contexts that <see cref="GetContext"/> has created. To be called when the page goes away, before or
@@ -100,6 +106,31 @@ public sealed partial class WebGLBinding
 
         /// <summary>How long to wait if the context cannot be restored now.</summary>
         public TimeSpan Wait { get; set; } = s_firstWait;
+    }
+
+    // ---- tasks -------------------------------------------------------------------------------------
+
+    /// <summary>The contexts whose page waits for the answer of a query or a fence, and for which a task is on its way.</summary>
+    private readonly ConditionalWeakTable<WebGL2Context, object> _waiting = [];
+
+    /// <summary>
+    /// A page learns the answer of a query or a fence only after the script that has asked. If the host opens no turns
+    /// around scripts, nobody knows when that is, but a task of its own certainly comes later.
+    /// </summary>
+    private void EndTaskLater(WebGL2Context context)
+    {
+        if (Host is null || _isDisposed || !_waiting.TryAdd(context, context))
+            return;
+
+        var weak = new WeakReference<WebGL2Context>(context);
+        Host.QueueTask(() =>
+        {
+            if (!weak.TryGetTarget(out WebGL2Context? it))
+                return;
+
+            _waiting.Remove(it);
+            it.EndTask();
+        }, TimeSpan.Zero);
     }
 
     // ---- events ------------------------------------------------------------------------------------

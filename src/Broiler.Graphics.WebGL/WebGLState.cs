@@ -17,6 +17,29 @@ internal enum Capability
     SampleCoverage = 1 << 6,
     ScissorTest = 1 << 7,
     StencilTest = 1 << 8,
+
+    /// <summary>Only in WebGL 2.</summary>
+    RasterizerDiscard = 1 << 9,
+}
+
+/// <summary>
+/// How pixels lie in the memory of a script or in a buffer. Lengths count pixels, rows and images. 0 means as many as the
+/// image has. Only the alignment exists in WebGL 1.
+/// </summary>
+internal readonly record struct PixelStore()
+{
+    /// <summary>Each row starts at a multiple of this many bytes.</summary>
+    public int Alignment { get; init; } = 4;
+
+    public int RowLength { get; init; }
+
+    public int ImageHeight { get; init; }
+
+    public int SkipPixels { get; init; }
+
+    public int SkipRows { get; init; }
+
+    public int SkipImages { get; init; }
 }
 
 /// <summary>
@@ -33,15 +56,16 @@ internal sealed class WebGLState
 
     private readonly StencilFace[] _sides = [new(), new()];
 
-    /// <param name="textureUnits">How many texture units there are.</param>
+    /// <param name="limits">How many there are of everything.</param>
     /// <param name="vertexArray">What the page uses until it binds an array object of its own.</param>
-    public WebGLState(int textureUnits, VertexArray vertexArray, int vertexAttributes)
+    public WebGLState(WebGLLimits limits, VertexArray vertexArray)
     {
-        TextureUnits = new TextureUnit[textureUnits];
+        TextureUnits = new TextureUnit[limits.Shaders.CombinedTextureImageUnits];
         VertexArray = DefaultVertexArray = vertexArray;
-        CurrentAttributes = new float[vertexAttributes * 4];
-        for (int i = 3; i < CurrentAttributes.Length; i += 4)
-            CurrentAttributes[i] = 1;
+        CurrentAttributes = new CurrentAttribute[limits.VertexAttributes];
+        Array.Fill(CurrentAttributes, CurrentAttribute.Of(0f, 0f, 0f, 1f));
+        UniformRanges = new BufferRange[limits.Shaders.IsWebGL2 ? limits.UniformBufferBindings : 0];
+        Capture = DefaultCapture = new Capture(0, limits.Shaders.IsWebGL2 ? limits.CaptureBuffers : 0);
     }
 
     public Capability Enabled { get; set; } = Capability.Dither;
@@ -105,10 +129,10 @@ internal sealed class WebGLState
 
     public int[] Scissor { get; } = [0, 0, 0, 0];
 
-    // How pixels lie in the memory of a script
-    public int PackAlignment { get; set; } = 4;
+    // How pixels lie in the memory of a script: where they go, and where they come from
+    public PixelStore Pack { get; set; } = new();
 
-    public int UnpackAlignment { get; set; } = 4;
+    public PixelStore Unpack { get; set; } = new();
 
     public bool UnpackFlipY { get; set; }
 
@@ -119,12 +143,52 @@ internal sealed class WebGLState
     // What is bound
     public WebGLBuffer? ArrayBuffer { get; set; }
 
+    /// <summary>What the page draws into. Null means the drawing buffer.</summary>
     public WebGLFramebuffer? Framebuffer { get; set; }
+
+    /// <summary>What the page reads from. In WebGL 1, that is always the same one.</summary>
+    public WebGLFramebuffer? ReadFramebuffer { get; set; }
 
     /// <summary>Whether shaders draw into the drawing buffer, which they do unless the page says otherwise.</summary>
     public uint DrawBuffer { get; set; } = GL_BACK;
 
+    /// <summary>Whether the page can read from the drawing buffer. It can, unless it says otherwise.</summary>
+    public uint ReadBuffer { get; set; } = GL_BACK;
+
     public WebGLRenderbuffer? Renderbuffer { get; set; }
+
+    // Buffers for what only WebGL 2 does. The driver knows nothing of them until an operation needs one.
+    public WebGLBuffer? CopyReadBuffer { get; set; }
+
+    public WebGLBuffer? CopyWriteBuffer { get; set; }
+
+    public WebGLBuffer? PixelPackBuffer { get; set; }
+
+    public WebGLBuffer? PixelUnpackBuffer { get; set; }
+
+    public WebGLBuffer? UniformBuffer { get; set; }
+
+    /// <summary>It belongs to the context, and not to the object for transform feedback (WebGL 2.0, 6.46).</summary>
+    public WebGLBuffer? TransformFeedbackBuffer { get; set; }
+
+    /// <summary>Where blocks of uniforms find their values.</summary>
+    public BufferRange[] UniformRanges { get; }
+
+    /// <summary>What transform feedback does now: for the context's own object, or for one that the page has bound.</summary>
+    public Capture Capture { get; set; }
+
+    public WebGLTransformFeedback? TransformFeedback { get; set; }
+
+    public Capture DefaultCapture { get; }
+
+    /// <summary>The query that counts whether any sample is drawn, or null.</summary>
+    public WebGLQuery? SampleQuery { get; set; }
+
+    /// <summary>The query that counts what transform feedback writes, or null.</summary>
+    public WebGLQuery? PrimitiveQuery { get; set; }
+
+    /// <summary>How many queries and fences have not given their answer yet.</summary>
+    public int OpenQuestions { get; set; }
 
     public WebGLProgram? Program { get; set; }
 
@@ -143,7 +207,7 @@ internal sealed class WebGLState
     /// <summary>
     /// Four numbers for each vertex attribute. All vertices get them if the attribute is not enabled.
     /// </summary>
-    public float[] CurrentAttributes { get; }
+    public CurrentAttribute[] CurrentAttributes { get; }
 
     /// <summary>The sides that a name such as <c>FRONT_AND_BACK</c> stands for.</summary>
     public ReadOnlySpan<StencilFace> SidesOf(uint face) => face switch
@@ -155,6 +219,25 @@ internal sealed class WebGLState
 
     /// <summary>Whether something is switched on.</summary>
     public bool Has(Capability capability) => (Enabled & capability) != 0;
+
+    /// <summary>
+    /// Forgets a buffer that was deleted, wherever it is bound. Objects that are not in use keep it.
+    /// </summary>
+    public void Remove(WebGLBuffer buffer)
+    {
+        ArrayBuffer = Without(ArrayBuffer);
+        CopyReadBuffer = Without(CopyReadBuffer);
+        CopyWriteBuffer = Without(CopyWriteBuffer);
+        PixelPackBuffer = Without(PixelPackBuffer);
+        PixelUnpackBuffer = Without(PixelUnpackBuffer);
+        UniformBuffer = Without(UniformBuffer);
+        TransformFeedbackBuffer = Without(TransformFeedbackBuffer);
+        VertexArray.Remove(buffer);
+        BufferRange.Remove(buffer, UniformRanges);
+        BufferRange.Remove(buffer, Capture.Buffers);
+
+        WebGLBuffer? Without(WebGLBuffer? bound) => bound == buffer ? null : bound;
+    }
 
     /// <summary>One of the names that <c>enable</c> takes, or none.</summary>
     public static Capability CapabilityOf(uint name) => name switch
@@ -168,8 +251,29 @@ internal sealed class WebGLState
         GL_SAMPLE_COVERAGE => Capability.SampleCoverage,
         GL_SCISSOR_TEST => Capability.ScissorTest,
         GL_STENCIL_TEST => Capability.StencilTest,
+        GL_RASTERIZER_DISCARD => Capability.RasterizerDiscard,
         _ => Capability.None,
     };
+}
+
+/// <summary>A part of a buffer that is bound to one of several numbered places.</summary>
+/// <param name="Size">How many bytes, or 0 for everything that the buffer has.</param>
+internal readonly record struct BufferRange(WebGLBuffer? Buffer, long Offset = 0, long Size = 0)
+{
+    /// <summary>
+    /// How many bytes an operation can use there now. The buffer may have got less memory since it was bound.
+    /// </summary>
+    public long Available => Buffer is null ? 0 : Size == 0 ? Buffer.ByteLength : Math.Clamp(Buffer.ByteLength - Offset, 0, Size);
+
+    /// <summary>Takes a buffer out of a list.</summary>
+    public static void Remove(WebGLBuffer buffer, BufferRange[] ranges)
+    {
+        foreach (ref BufferRange range in ranges.AsSpan())
+        {
+            if (range.Buffer == buffer)
+                range = default;
+        }
+    }
 }
 
 /// <summary>What the stencil test does for one side of a triangle.</summary>
@@ -190,10 +294,47 @@ internal sealed class StencilFace
     public uint DepthPass { get; set; } = GL_KEEP;
 }
 
-/// <summary>The textures that are bound to one unit.</summary>
+/// <summary>The textures that are bound to one unit, one for each target.</summary>
 internal struct TextureUnit
 {
     public WebGLTexture? Texture2D { get; set; }
 
     public WebGLTexture? CubeMap { get; set; }
+
+    /// <summary>A texture with three dimensions.</summary>
+    public WebGLTexture? Texture3D { get; set; }
+
+    /// <summary>A texture with several layers.</summary>
+    public WebGLTexture? Array2D { get; set; }
+
+    /// <summary>If there is one, it says how shaders read from these textures, and not the textures themselves.</summary>
+    public WebGLSampler? Sampler { get; set; }
+
+    /// <summary>What is bound to a target. The caller has checked that there is such a target.</summary>
+    public readonly WebGLTexture? Get(uint target) => target switch
+    {
+        GL_TEXTURE_2D => Texture2D,
+        GL_TEXTURE_CUBE_MAP => CubeMap,
+        GL_TEXTURE_3D => Texture3D,
+        _ => Array2D,
+    };
+
+    public void Set(uint target, WebGLTexture? texture)
+    {
+        switch (target)
+        {
+            case GL_TEXTURE_2D:
+                Texture2D = texture;
+                break;
+            case GL_TEXTURE_CUBE_MAP:
+                CubeMap = texture;
+                break;
+            case GL_TEXTURE_3D:
+                Texture3D = texture;
+                break;
+            default:
+                Array2D = texture;
+                break;
+        }
+    }
 }

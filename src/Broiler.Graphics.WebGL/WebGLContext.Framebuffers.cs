@@ -5,7 +5,7 @@ using static Broiler.Native.OpenGLES.GlesConstants;
 namespace Broiler.Graphics.WebGL;
 
 // Framebuffers and renderbuffers.
-public sealed partial class WebGLContext
+public partial class WebGLContext
 {
     /// <summary>
     /// Counts the changes of images and attachments. Whoever has worked something out from them can see whether
@@ -13,16 +13,21 @@ public sealed partial class WebGLContext
     /// </summary>
     private int _imageVersion;
 
-    private Func<uint>? _askDriver;
+    private Predicate<ImageFormat>? _canBeDrawnInto;
 
-    /// <summary><c>bindFramebuffer</c>. Null means the drawing buffer.</summary>
+    /// <summary>
+    /// <c>bindFramebuffer</c>. Null means the drawing buffer. In WebGL 2, a page can draw into one and read from another.
+    /// </summary>
     public void BindFramebuffer(uint target, WebGLFramebuffer? framebuffer)
     {
         const string Operation = "bindFramebuffer";
         if (!Begin() || !CanBind(framebuffer, Operation) || !IsFramebufferTarget(target, Operation))
             return;
 
-        _state.Framebuffer = framebuffer;
+        if (target != GL_READ_FRAMEBUFFER)
+            _state.Framebuffer = framebuffer;
+        if (target != GL_DRAW_FRAMEBUFFER)
+            _state.ReadFramebuffer = framebuffer;
         if (framebuffer is not null)
             framebuffer.WasBound = true;
         BindCurrentFramebuffer();
@@ -46,7 +51,7 @@ public sealed partial class WebGLContext
     {
         if (!Begin())
             return GL_FRAMEBUFFER_UNSUPPORTED;
-        return IsFramebufferTarget(target, "checkFramebufferStatus") ? GetStatus() : 0;
+        return IsFramebufferTarget(target, "checkFramebufferStatus") ? GetStatus(FramebufferAt(target)) : 0;
     }
 
     /// <summary><c>framebufferRenderbuffer</c>. Null takes away what is there.</summary>
@@ -54,7 +59,7 @@ public sealed partial class WebGLContext
     {
         const string Operation = "framebufferRenderbuffer";
         if (!Begin() || !IsFramebufferTarget(target, Operation) || !IsAttachment(attachment, Operation) ||
-            !IsRenderbufferTarget(renderbufferTarget, Operation) || !CanBind(renderbuffer, Operation) || !HasFramebuffer(Operation, out WebGLFramebuffer? framebuffer))
+            !IsRenderbufferTarget(renderbufferTarget, Operation) || !CanBind(renderbuffer, Operation) || !HasFramebuffer(target, Operation, out WebGLFramebuffer? framebuffer))
         {
             return;
         }
@@ -68,11 +73,12 @@ public sealed partial class WebGLContext
     /// <summary>
     /// <c>framebufferTexture2D</c>. Null takes away what is there, and what comes after it does not matter then.
     /// </summary>
+    /// <param name="level">In WebGL 1, this can only be 0.</param>
     public void FramebufferTexture2D(uint target, uint attachment, uint textureTarget, WebGLTexture? texture, int level)
     {
         const string Operation = "framebufferTexture2D";
         if (!Begin() || !IsFramebufferTarget(target, Operation) || !IsAttachment(attachment, Operation) || !CanBind(texture, Operation) ||
-            !HasFramebuffer(Operation, out WebGLFramebuffer? framebuffer))
+            !HasFramebuffer(target, Operation, out WebGLFramebuffer? framebuffer))
         {
             return;
         }
@@ -80,86 +86,188 @@ public sealed partial class WebGLContext
         int side = SideOf(textureTarget);
         if (texture is null)
             Attach(framebuffer, attachment, default);
-        else if (level != 0)
+        else if (!IsWebGL2 && level != 0)
             Fail(GL_INVALID_VALUE, Operation, "The level is not 0.");
+        else if (IsWebGL2 && texture.Target == 0)
+            Fail(GL_INVALID_OPERATION, Operation, "The texture was never bound.");
+        else if (level < 0)
+            Fail(GL_INVALID_VALUE, Operation, "The level is negative.");
+        else if (IsWebGL2 && (textureTarget == 0 || IsVolume(textureTarget)))
+            Fail(GL_INVALID_OPERATION, Operation, "The target of the texture is neither TEXTURE_2D nor a side of a cube map.");
         else if (side < 0)
             Fail(GL_INVALID_ENUM, Operation, "The target of the texture is neither TEXTURE_2D nor a side of a cube map.");
+        else if (!IsLevel(textureTarget, level, Operation))
+            return;
         else if (texture.Target != (textureTarget == GL_TEXTURE_2D ? GL_TEXTURE_2D : GL_TEXTURE_CUBE_MAP))
             Fail(GL_INVALID_OPERATION, Operation, "The texture was never bound, or to another target.");
         else
-            Attach(framebuffer, attachment, new Attachment(texture, side));
+            Attach(framebuffer, attachment, new Attachment(texture, side, level));
     }
 
     /// <summary><c>getFramebufferAttachmentParameter</c></summary>
     public WebGLValue GetFramebufferAttachmentParameter(uint target, uint attachment, uint name)
     {
         const string Operation = "getFramebufferAttachmentParameter";
-        if (!Begin() || !IsFramebufferTarget(target, Operation) || !IsAttachment(attachment, Operation) || !HasFramebuffer(Operation, out WebGLFramebuffer? framebuffer))
+        if (!Begin() || !IsFramebufferTarget(target, Operation))
             return WebGLValue.Null;
+        if (IsWebGL2 && FramebufferAt(target) is null)
+            return GetDrawingBufferParameter(attachment, name, Operation);
+        if (!IsAttachment(attachment, Operation) || !HasFramebuffer(target, Operation, out WebGLFramebuffer? framebuffer))
+            return WebGLValue.Null;
+        if (IsWebGL2 && attachment == GL_DEPTH_STENCIL_ATTACHMENT && framebuffer.Depth.Object != framebuffer.Stencil.Object)
+        {
+            Fail(GL_INVALID_OPERATION, Operation, "Depth and stencil are not the same image.");
+            return WebGLValue.Null;
+        }
 
         Attachment found = framebuffer.Get(attachment);
         switch (name)
         {
             case GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE:
                 return WebGLValue.From(found.Object switch { null => GL_NONE, WebGLTexture => GL_TEXTURE, _ => GL_RENDERBUFFER });
-            case GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME when !found.IsEmpty:
+            case GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME when IsWebGL2 || !found.IsEmpty:
                 return WebGLValue.From(found.Object);
             case GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL when found.Object is WebGLTexture:
-                return WebGLValue.From(0);
+                return WebGLValue.From(found.Level);
             case GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_CUBE_MAP_FACE when found.Object is WebGLTexture texture:
                 return WebGLValue.From(texture.Target == GL_TEXTURE_CUBE_MAP ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + (uint)found.Side : 0);
+            case GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_LAYER when IsWebGL2 && found.Object is WebGLTexture:
+                return WebGLValue.From(found.Layer);
+            case var _ when IsWebGL2 && found.IsEmpty:
+                Fail(GL_INVALID_OPERATION, Operation, "Nothing is attached there.");
+                return WebGLValue.Null;
+            case GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE when IsWebGL2 && attachment == GL_DEPTH_STENCIL_ATTACHMENT:
+                Fail(GL_INVALID_OPERATION, Operation, "Depth and stencil have different types.");
+                return WebGLValue.Null;
+            case var _ when IsWebGL2 && TryGetFormatParameter(found.Format, attachment, name, out uint value):
+                return WebGLValue.From(value);
             default:
                 Fail(GL_INVALID_ENUM, Operation, "What is attached there has no such parameter.");
                 return WebGLValue.Null;
         }
     }
 
-    /// <summary><c>renderbufferStorage</c>. The pixels are zero, and depths are 1.</summary>
-    public void RenderbufferStorage(uint target, uint internalFormat, int width, int height)
+    /// <summary>The same for the drawing buffer, whose places have other names. Only WebGL 2 answers questions about it.</summary>
+    private WebGLValue GetDrawingBufferParameter(uint attachment, uint name, string operation)
     {
-        const string Operation = "renderbufferStorage";
-        if (!Begin() || !HasRenderbuffer(target, Operation, out WebGLRenderbuffer? renderbuffer) || !IsBox(width, height, Operation))
-            return;
-
-        // Drivers do not like a stencil buffer alone, so it comes with depths that are not attached.
-        (PixelBits bits, uint storage) = internalFormat switch
+        if (attachment is not (GL_BACK or GL_DEPTH or GL_STENCIL))
         {
-            GL_RGBA4 => (new PixelBits(4, 4, 4, 4), GL_RGBA4),
-            GL_RGB565 => (new PixelBits(5, 6, 5, 0), GL_RGB565),
-            GL_RGB5_A1 => (new PixelBits(5, 5, 5, 1), GL_RGB5_A1),
-            GL_DEPTH_COMPONENT16 => (new PixelBits(0, 0, 0, 0, 16), GL_DEPTH_COMPONENT16),
-            GL_STENCIL_INDEX8 => (new PixelBits(0, 0, 0, 0, 0, 8), GL_DEPTH24_STENCIL8),
-            GL_DEPTH_STENCIL => (new PixelBits(0, 0, 0, 0, 24, 8), GL_DEPTH24_STENCIL8),
-            _ => (default(PixelBits), 0u),
+            Fail(GL_INVALID_ENUM, operation, "The drawing buffer has only BACK, DEPTH and STENCIL.");
+            return WebGLValue.Null;
+        }
+
+        bool isThere = attachment == GL_BACK || (attachment == GL_DEPTH ? Attributes.Depth : Attributes.Stencil);
+        if (name == GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE)
+            return WebGLValue.From(isThere ? GL_FRAMEBUFFER_DEFAULT : GL_NONE);
+        if (!isThere)
+        {
+            Fail(GL_INVALID_OPERATION, operation, "The drawing buffer does not have that.");
+            return WebGLValue.Null;
+        }
+
+        PixelBits bits = _drawingBuffer.Bits;
+        bits = attachment switch
+        {
+            GL_BACK => bits with { Depth = 0, Stencil = 0 },
+            GL_DEPTH => new PixelBits(0, 0, 0, 0, bits.Depth),
+            _ => new PixelBits(0, 0, 0, 0, 0, bits.Stencil),
         };
-        if (storage == 0)
+        if (TryGetFormatParameter(_drawingBuffer.Format with { Bits = bits }, attachment, name, out uint value))
+            return WebGLValue.From(value);
+
+        Fail(GL_INVALID_ENUM, operation, "The drawing buffer has no such parameter.");
+        return WebGLValue.Null;
+    }
+
+    private static bool TryGetFormatParameter(ImageFormat? format, uint attachment, uint name, out uint value)
+    {
+        PixelBits bits = format?.Bits ?? default;
+        uint type = attachment == GL_STENCIL_ATTACHMENT ? GL_UNSIGNED_INT : format?.ComponentType ?? GL_NONE;
+        int? found = name switch
         {
-            Fail(GL_INVALID_ENUM, Operation, "Renderbuffers cannot have this format.");
+            GL_FRAMEBUFFER_ATTACHMENT_RED_SIZE => bits.Red,
+            GL_FRAMEBUFFER_ATTACHMENT_GREEN_SIZE => bits.Green,
+            GL_FRAMEBUFFER_ATTACHMENT_BLUE_SIZE => bits.Blue,
+            GL_FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE => bits.Alpha,
+            GL_FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE => bits.Depth,
+            GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE => bits.Stencil,
+            GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE => (int)type,
+            GL_FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING => (int)(format is { IsSrgb: true } ? GL_SRGB : GL_LINEAR),
+            _ => null,
+        };
+        value = (uint)(found ?? 0);
+        return found is not null;
+    }
+
+    /// <summary><c>renderbufferStorage</c>. The pixels are zero, and depths are 1.</summary>
+    public void RenderbufferStorage(uint target, uint internalFormat, int width, int height) =>
+        StoreRenderbuffer("renderbufferStorage", target, samples: 0, internalFormat, width, height);
+
+    private protected void StoreRenderbuffer(string operation, uint target, int samples, uint internalFormat, int width, int height)
+    {
+        if (!Begin() || !HasRenderbuffer(target, operation, out WebGLRenderbuffer? renderbuffer) || !IsBox(width, height, operation))
+            return;
+        if (samples < 0)
+        {
+            Fail(GL_INVALID_VALUE, operation, "The number of samples is negative.");
             return;
         }
 
-        if (Math.Max(width, height) > _device.Limits.RenderbufferSide)
+        if (ImageFormat.FindForRenderbuffer(IsWebGL2, internalFormat, _extensions) is not { } format || !CanBeDrawnInto(format))
         {
-            Fail(GL_INVALID_VALUE, Operation, "The width or the height is greater than MAX_RENDERBUFFER_SIZE.");
+            Fail(GL_INVALID_ENUM, operation, "Renderbuffers cannot have this format.");
             return;
         }
 
-        int bytesPerPixel = storage == GL_DEPTH24_STENCIL8 ? 4 : 2;
-        if (!TryCharge(renderbuffer, (long)width * height * bytesPerPixel, Operation))
+        if (samples > 0 && (format.Kind != NumberKind.Float || format.Name == GL_DEPTH_STENCIL))
+        {
+            Fail(GL_INVALID_OPERATION, operation, "The format cannot have several samples.");
+            return;
+        }
+
+        if (Math.Max(width, height) > _limits.RenderbufferSide)
+        {
+            Fail(GL_INVALID_VALUE, operation, "The width or the height is greater than MAX_RENDERBUFFER_SIZE.");
+            return;
+        }
+
+        if (samples > 0 && !TryGetSamples(format, ref samples, operation))
+            return;
+        if (!TryCharge(renderbuffer, format.SizeOf(width, height) * Math.Max(samples, 1), operation))
             return;
 
         KeepDriverErrors();
-        _gl.RenderbufferStorage(target, storage, width, height);
-        if (!HasMemory(Operation))
+        if (samples > 0)
+            _gl.RenderbufferStorageMultisample(target, samples, format.Storage, width, height);
+        else
+            _gl.RenderbufferStorage(target, format.Storage, width, height);
+        if (!HasMemory(operation))
         {
-            renderbuffer.SetStorage(internalFormat, bits, 0, 0);
+            renderbuffer.SetStorage(format, 0, 0, 0);
             Refund(renderbuffer);
             return;
         }
 
-        renderbuffer.SetStorage(internalFormat, bits, width, height);
+        renderbuffer.SetStorage(format, width, height, samples);
         if (width > 0 && height > 0)
             ClearNew(renderbuffer);
+    }
+
+    /// <summary>Finds the smallest number of samples that the driver has and that is not less than what the page wants.</summary>
+    private bool TryGetSamples(ImageFormat format, ref int samples, string operation)
+    {
+        int found = 0;
+        foreach (int count in _device.SamplesOf(format))
+            found = count >= samples ? count : found;
+
+        if (found == 0)
+        {
+            Fail(GL_INVALID_OPERATION, operation, "The format cannot have that many samples.");
+            return false;
+        }
+
+        samples = found;
+        return true;
     }
 
     /// <summary><c>getRenderbufferParameter</c></summary>
@@ -169,6 +277,7 @@ public sealed partial class WebGLContext
         if (!Begin() || !HasRenderbuffer(target, Operation, out WebGLRenderbuffer? renderbuffer))
             return WebGLValue.Null;
 
+        PixelBits bits = renderbuffer.Format?.Bits ?? default;
         switch (name)
         {
             case GL_RENDERBUFFER_WIDTH:
@@ -176,19 +285,21 @@ public sealed partial class WebGLContext
             case GL_RENDERBUFFER_HEIGHT:
                 return WebGLValue.From(renderbuffer.Height);
             case GL_RENDERBUFFER_INTERNAL_FORMAT:
-                return WebGLValue.From(renderbuffer.Format);
+                return WebGLValue.From(renderbuffer.Format?.Name ?? GL_RGBA4);
             case GL_RENDERBUFFER_RED_SIZE:
-                return WebGLValue.From(renderbuffer.Bits.Red);
+                return WebGLValue.From(bits.Red);
             case GL_RENDERBUFFER_GREEN_SIZE:
-                return WebGLValue.From(renderbuffer.Bits.Green);
+                return WebGLValue.From(bits.Green);
             case GL_RENDERBUFFER_BLUE_SIZE:
-                return WebGLValue.From(renderbuffer.Bits.Blue);
+                return WebGLValue.From(bits.Blue);
             case GL_RENDERBUFFER_ALPHA_SIZE:
-                return WebGLValue.From(renderbuffer.Bits.Alpha);
+                return WebGLValue.From(bits.Alpha);
             case GL_RENDERBUFFER_DEPTH_SIZE:
-                return WebGLValue.From(renderbuffer.Bits.Depth);
+                return WebGLValue.From(bits.Depth);
             case GL_RENDERBUFFER_STENCIL_SIZE:
-                return WebGLValue.From(renderbuffer.Bits.Stencil);
+                return WebGLValue.From(bits.Stencil);
+            case GL_RENDERBUFFER_SAMPLES when IsWebGL2:
+                return WebGLValue.From(renderbuffer.Samples);
             default:
                 Fail(GL_INVALID_ENUM, Operation, "Renderbuffers have no such parameter.");
                 return WebGLValue.Null;
@@ -198,24 +309,34 @@ public sealed partial class WebGLContext
     /// <summary>Called when an image of a texture or a renderbuffer has changed, or an attachment.</summary>
     internal void ImagesChanged() => _imageVersion++;
 
-    /// <summary>Whether all goes where the page has said.</summary>
-    private uint GetStatus() => _state.Framebuffer is { } framebuffer
-        ? framebuffer.GetStatus(_imageVersion, _askDriver ??= () => _gl.CheckFramebufferStatus(GL_FRAMEBUFFER))
-        : GL_FRAMEBUFFER_COMPLETE;
+    /// <summary>Whether everything goes where the page has said. The framebuffer is one of the two that are bound.</summary>
+    private uint GetStatus(WebGLFramebuffer? framebuffer) => framebuffer is null
+        ? GL_FRAMEBUFFER_COMPLETE
+        : framebuffer.GetStatus(_imageVersion, _gl, framebuffer == _state.Framebuffer ? GL_DRAW_FRAMEBUFFER : GL_READ_FRAMEBUFFER, _canBeDrawnInto ??= CanBeDrawnInto);
+
+    /// <summary>Whether the page can draw into images of this kind.</summary>
+    private protected bool CanBeDrawnInto(ImageFormat format) => format.IsRenderable;
+
+    private protected WebGLFramebuffer? FramebufferAt(uint target) => target == GL_READ_FRAMEBUFFER ? _state.ReadFramebuffer : _state.Framebuffer;
 
     /// <summary>
-    /// Whether an operation can draw into the framebuffer that is bound, or read from it. If that is the drawing
-    /// buffer, it is brought into order.
+    /// Whether an operation can draw into the framebuffer that is bound. If that is the drawing buffer, it is brought into
+    /// order.
     /// </summary>
-    private bool HasCompleteFramebuffer(string operation)
+    private protected bool HasCompleteFramebuffer(string operation) => HasCompleteFramebuffer(_state.Framebuffer, operation);
+
+    /// <summary>The same for the framebuffer that is read from.</summary>
+    private protected bool HasCompleteReadFramebuffer(string operation) => HasCompleteFramebuffer(_state.ReadFramebuffer, operation);
+
+    private protected bool HasCompleteFramebuffer(WebGLFramebuffer? framebuffer, string operation)
     {
-        if (_state.Framebuffer is null)
+        if (framebuffer is null)
         {
             ClearIfPresented();
             return true;
         }
 
-        if (GetStatus() == GL_FRAMEBUFFER_COMPLETE)
+        if (GetStatus(framebuffer) == GL_FRAMEBUFFER_COMPLETE)
             return true;
 
         Fail(GL_INVALID_FRAMEBUFFER_OPERATION, operation, "The framebuffer is not complete.");
@@ -224,7 +345,7 @@ public sealed partial class WebGLContext
 
     /// <summary>
     /// Whether at most one of the three places for depth and stencil has something. This is the first thing that
-    /// Chromium finds out about a framebuffer.
+    /// Chromium finds out about a framebuffer. In WebGL 2, there are only two places.
     /// </summary>
     private bool HasNoConflict(string operation)
     {
@@ -235,21 +356,41 @@ public sealed partial class WebGLContext
         return false;
     }
 
-    private void BindCurrentFramebuffer() => _gl.BindFramebuffer(GL_FRAMEBUFFER, _state.Framebuffer?.Name ?? _drawingBuffer.Framebuffer);
-
-    private void Attach(WebGLFramebuffer framebuffer, uint place, Attachment attachment)
+    private protected void BindCurrentFramebuffer()
     {
+        uint drawn = _state.Framebuffer?.Name ?? _drawingBuffer.Framebuffer;
+        uint read = _state.ReadFramebuffer?.Name ?? _drawingBuffer.Framebuffer;
+        if (drawn == read)
+        {
+            _gl.BindFramebuffer(GL_FRAMEBUFFER, drawn);
+            return;
+        }
+
+        _gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, drawn);
+        _gl.BindFramebuffer(GL_READ_FRAMEBUFFER, read);
+    }
+
+    private protected void Attach(WebGLFramebuffer framebuffer, uint place, Attachment attachment)
+    {
+        if (IsWebGL2 && place == GL_DEPTH_STENCIL_ATTACHMENT)
+        {
+            Attach(framebuffer, GL_DEPTH_ATTACHMENT, attachment);
+            Attach(framebuffer, GL_STENCIL_ATTACHMENT, attachment);
+            return;
+        }
+
         if (attachment.Object is { } added)
             added.Holders++;
         LetGoOf(framebuffer.Get(place).Object);
         framebuffer.Attach(place, attachment);
+        uint target = framebuffer == _state.Framebuffer ? GL_DRAW_FRAMEBUFFER : GL_READ_FRAMEBUFFER;
         if (place is not (GL_DEPTH_ATTACHMENT or GL_STENCIL_ATTACHMENT or GL_DEPTH_STENCIL_ATTACHMENT))
         {
-            AttachInDriver(place, attachment);
+            AttachInDriver(target, place, attachment);
             return;
         }
 
-        // The driver has two places for depth and stencil, and WebGL has three. While something is wrong
+        // The driver has two places for depth and stencil, and WebGL 1 has three. While something is wrong
         // with them, nobody draws, and the driver keeps what it has.
         if (framebuffer.HasConflict)
             return;
@@ -257,36 +398,50 @@ public sealed partial class WebGLContext
         (Attachment depth, Attachment stencil) = framebuffer.InDriver;
         framebuffer.InDriver = framebuffer.DepthStencil.IsEmpty ? (framebuffer.Depth, framebuffer.Stencil) : (framebuffer.DepthStencil, framebuffer.DepthStencil);
         if (framebuffer.InDriver.Depth != depth)
-            AttachInDriver(GL_DEPTH_ATTACHMENT, framebuffer.InDriver.Depth);
+            AttachInDriver(target, GL_DEPTH_ATTACHMENT, framebuffer.InDriver.Depth);
         if (framebuffer.InDriver.Stencil != stencil)
-            AttachInDriver(GL_STENCIL_ATTACHMENT, framebuffer.InDriver.Stencil);
+            AttachInDriver(target, GL_STENCIL_ATTACHMENT, framebuffer.InDriver.Stencil);
     }
 
-    private void AttachInDriver(uint place, Attachment attachment)
+    private void AttachInDriver(uint target, uint place, Attachment attachment)
     {
         // An object that was deleted while another framebuffer was bound is still attached. The driver no
         // longer knows it by name, so there is nothing to be done.
         if (attachment.Object is { IsDeleted: true })
             return;
-        if (attachment.Object is WebGLTexture texture)
-            _gl.FramebufferTexture2D(GL_FRAMEBUFFER, place, texture.Target == GL_TEXTURE_2D ? GL_TEXTURE_2D : GL_TEXTURE_CUBE_MAP_POSITIVE_X + (uint)attachment.Side, texture.Name, 0);
+
+        // A level that a texture can never have makes the framebuffer incomplete. Some drivers do not even take it.
+        if (attachment.Object is WebGLTexture { FixedLevels: > 0 } whole && attachment.Level >= whole.FixedLevels)
+            attachment = default;
+        if (attachment.Object is not WebGLTexture texture)
+            _gl.FramebufferRenderbuffer(target, place, GL_RENDERBUFFER, attachment.Object?.Name ?? 0);
+        else if (IsVolume(texture.Target))
+            _gl.FramebufferTextureLayer(target, place, texture.Name, attachment.Level, attachment.Layer);
         else
-            _gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, place, GL_RENDERBUFFER, attachment.Object?.Name ?? 0);
+            _gl.FramebufferTexture2D(target, place, texture.Target == GL_TEXTURE_2D ? GL_TEXTURE_2D : GL_TEXTURE_CUBE_MAP_POSITIVE_X + (uint)attachment.Side, texture.Name, attachment.Level);
     }
 
-    /// <summary>Takes an object that is about to be deleted out of the framebuffer that is bound.</summary>
+    /// <summary>Takes an object that is about to be deleted out of the framebuffers that are bound.</summary>
     private void Detach(WebGLObject value)
     {
-        if (_state.Framebuffer is not { } framebuffer || !framebuffer.Uses(value))
-            return;
+        DetachFrom(_state.Framebuffer);
+        if (_state.ReadFramebuffer != _state.Framebuffer)
+            DetachFrom(_state.ReadFramebuffer);
 
-        for (uint i = 0; i < framebuffer.Colors.Length; i++)
-            DetachFrom(GL_COLOR_ATTACHMENT0 + i);
-        DetachFrom(GL_DEPTH_ATTACHMENT);
-        DetachFrom(GL_STENCIL_ATTACHMENT);
-        DetachFrom(GL_DEPTH_STENCIL_ATTACHMENT);
+        void DetachFrom(WebGLFramebuffer? framebuffer)
+        {
+            if (framebuffer is null || !framebuffer.Uses(value))
+                return;
 
-        void DetachFrom(uint place)
+            for (uint i = 0; i < framebuffer.Colors.Length; i++)
+                Empty(framebuffer, GL_COLOR_ATTACHMENT0 + i);
+            Empty(framebuffer, GL_DEPTH_ATTACHMENT);
+            Empty(framebuffer, GL_STENCIL_ATTACHMENT);
+            if (!IsWebGL2)
+                Empty(framebuffer, GL_DEPTH_STENCIL_ATTACHMENT);
+        }
+
+        void Empty(WebGLFramebuffer framebuffer, uint place)
         {
             if (framebuffer.Get(place).Object == value)
                 Attach(framebuffer, place, default);
@@ -299,8 +454,10 @@ public sealed partial class WebGLContext
     /// </summary>
     private void ClearNew(WebGLRenderbuffer renderbuffer)
     {
-        PixelBits bits = renderbuffer.Bits;
-        uint place = bits.IsColor ? GL_COLOR_ATTACHMENT0 : bits.Stencil == 0 ? GL_DEPTH_ATTACHMENT : GL_DEPTH_STENCIL_ATTACHMENT;
+        // Where the driver has a depth buffer with a stencil buffer, both are cleared.
+        ImageFormat format = renderbuffer.Format!;
+        bool isColor = !format.IsDepth;
+        uint place = isColor ? GL_COLOR_ATTACHMENT0 : format.Bits.Stencil == 0 ? GL_DEPTH_ATTACHMENT : GL_DEPTH_STENCIL_ATTACHMENT;
         if (_ownFramebuffer == 0)
         {
             Span<uint> name = [0];
@@ -310,7 +467,7 @@ public sealed partial class WebGLContext
 
         _gl.BindFramebuffer(GL_FRAMEBUFFER, _ownFramebuffer);
         _gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, place, GL_RENDERBUFFER, renderbuffer.Name);
-        ClearAll(bits.IsColor, !bits.IsColor, !bits.IsColor && bits.Stencil > 0);
+        ClearAll(isColor, !isColor, format.Bits.Stencil > 0, format.Kind);
         _gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, place, GL_RENDERBUFFER, 0);
         BindCurrentFramebuffer();
     }
@@ -319,15 +476,30 @@ public sealed partial class WebGLContext
     /// Clears the framebuffer that is bound in the driver, whatever the page has set. Colours become 0 and
     /// depths 1.
     /// </summary>
-    private void ClearAll(bool color, bool depth, bool stencil)
+    /// <param name="kind">What the colours are.</param>
+    private void ClearAll(bool color, bool depth, bool stencil, NumberKind kind = NumberKind.Float)
     {
         // These commands have values of their own, but they still keep to the scissor box and the masks.
         if (_state.Has(Capability.ScissorTest))
             _gl.Disable(GL_SCISSOR_TEST);
+        if (_state.Has(Capability.RasterizerDiscard))
+            _gl.Disable(GL_RASTERIZER_DISCARD);
         if (color)
         {
             _gl.ColorMask(true, true, true, true);
-            _gl.ClearBufferfv(GL_COLOR, 0, [0, 0, 0, 0]);
+            switch (kind)
+            {
+                case NumberKind.Signed:
+                    _gl.ClearBufferiv(GL_COLOR, 0, [0, 0, 0, 0]);
+                    break;
+                case NumberKind.Unsigned:
+                    _gl.ClearBufferuiv(GL_COLOR, 0, [0, 0, 0, 0]);
+                    break;
+                default:
+                    _gl.ClearBufferfv(GL_COLOR, 0, [0, 0, 0, 0]);
+                    break;
+            }
+
             _gl.ColorMask(_state.ColorMask[0], _state.ColorMask[1], _state.ColorMask[2], _state.ColorMask[3]);
         }
 
@@ -348,13 +520,23 @@ public sealed partial class WebGLContext
 
         if (_state.Has(Capability.ScissorTest))
             _gl.Enable(GL_SCISSOR_TEST);
+        if (_state.Has(Capability.RasterizerDiscard))
+            _gl.Enable(GL_RASTERIZER_DISCARD);
     }
 
     /// <summary>The bits of the framebuffer that is bound, and its samples.</summary>
-    private int GetFramebufferSize(uint name)
+    private WebGLValue GetFramebufferSize(uint name)
     {
-        (PixelBits bits, int samples) = _state.Framebuffer is { } framebuffer ? (framebuffer.Bits, 0) : (_drawingBuffer.Bits, _drawingBuffer.Samples);
-        return name switch
+        if (IsWebGL2 && name is GL_RED_BITS or GL_GREEN_BITS or GL_BLUE_BITS or GL_ALPHA_BITS && !HasOneFormat())
+        {
+            Fail(GL_INVALID_OPERATION, "getParameter", "The colours of the framebuffer have different formats.");
+            return WebGLValue.From(0);
+        }
+
+        (PixelBits bits, int samples) = _state.Framebuffer is { } framebuffer ? (framebuffer.Bits, framebuffer.Samples) : (_drawingBuffer.Bits, _drawingBuffer.Samples);
+        if (samples > 0 && GetStatus(_state.Framebuffer) != GL_FRAMEBUFFER_COMPLETE)
+            samples = 0;
+        return WebGLValue.From(name switch
         {
             GL_RED_BITS => bits.Red,
             GL_GREEN_BITS => bits.Green,
@@ -364,15 +546,34 @@ public sealed partial class WebGLContext
             GL_STENCIL_BITS => bits.Stencil,
             GL_SAMPLES => samples,
             _ => samples > 0 ? 1 : 0,
-        };
+        });
     }
 
-    private bool IsFramebufferTarget(uint target, string operation)
+    /// <summary>Whether all colours that are drawn into have the same format.</summary>
+    private bool HasOneFormat()
     {
-        if (target == GL_FRAMEBUFFER)
+        if (_state.Framebuffer is not { } framebuffer)
             return true;
 
-        Fail(GL_INVALID_ENUM, operation, "The target is not FRAMEBUFFER.");
+        ImageFormat? first = null;
+        for (int i = 0; i < framebuffer.Colors.Length; i++)
+        {
+            if (framebuffer.Target(i).Format is not { } format)
+                continue;
+            if (first is not null && format != first)
+                return false;
+            first = format;
+        }
+
+        return true;
+    }
+
+    private protected bool IsFramebufferTarget(uint target, string operation)
+    {
+        if (target == GL_FRAMEBUFFER || (IsWebGL2 && target is GL_DRAW_FRAMEBUFFER or GL_READ_FRAMEBUFFER))
+            return true;
+
+        Fail(GL_INVALID_ENUM, operation, "There is no such target for framebuffers.");
         return false;
     }
 
@@ -385,9 +586,9 @@ public sealed partial class WebGLContext
         return false;
     }
 
-    private bool IsAttachment(uint attachment, string operation)
+    private protected bool IsAttachment(uint attachment, string operation)
     {
-        uint colors = Has(WebGLExtensions.DrawBuffers) ? (uint)_device.Limits.Shaders.DrawBuffers : 1;
+        uint colors = Has(WebGLExtensions.DrawBuffers) ? (uint)_limits.Shaders.DrawBuffers : 1;
         if (attachment is GL_DEPTH_ATTACHMENT or GL_STENCIL_ATTACHMENT or GL_DEPTH_STENCIL_ATTACHMENT ||
             (attachment >= GL_COLOR_ATTACHMENT0 && attachment - GL_COLOR_ATTACHMENT0 < colors))
         {
@@ -398,9 +599,9 @@ public sealed partial class WebGLContext
         return false;
     }
 
-    private bool HasFramebuffer(string operation, [NotNullWhen(true)] out WebGLFramebuffer? framebuffer)
+    private protected bool HasFramebuffer(uint target, string operation, [NotNullWhen(true)] out WebGLFramebuffer? framebuffer)
     {
-        framebuffer = _state.Framebuffer;
+        framebuffer = FramebufferAt(target);
         if (framebuffer is not null)
             return true;
 

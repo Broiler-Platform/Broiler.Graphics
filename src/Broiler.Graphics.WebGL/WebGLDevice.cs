@@ -1,7 +1,9 @@
 using Broiler.Graphics.Rendering;
 using Broiler.Native.OpenGLES;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using static Broiler.Native.OpenGLES.GlesConstants;
@@ -21,16 +23,18 @@ public sealed class WebGLDevice : IDisposable
     private static long s_lastUse;
 
     private readonly HashSet<WeakReference<WebGLContext>> _contexts = [];
+    private readonly ConcurrentDictionary<uint, int[]> _samples = [];
     private readonly WebGLBudget _budget;
     private bool _isDisposed;
 
-    private WebGLDevice(NativeDriver driver, GlesFunctions functions, WebGLLimits limits, bool isRobust, WebGLDeviceOptions options)
+    private WebGLDevice(NativeDriver driver, GlesFunctions functions, bool isRobust, WebGLDeviceOptions options)
     {
         MaxBytesPerContext = options.MaxBytesPerContext;
         _budget = options.Budget;
         Driver = driver;
         Functions = functions;
-        Limits = limits;
+        Limits = WebGLLimits.Read(functions);
+        LimitsOfWebGL2 = Limits.ForWebGL2(functions);
         IsRobust = isRobust;
         Description = $"{functions.GetString(GL_VERSION)} ({functions.GetString(GL_RENDERER)})";
     }
@@ -50,6 +54,12 @@ public sealed class WebGLDevice : IDisposable
     /// </summary>
     public bool IsRobust { get; }
 
+    /// <summary>
+    /// Whether the core looks at the indices of each draw itself. A driver may go astray if one of them is beyond the
+    /// vertices, or beyond what it can count.
+    /// </summary>
+    internal bool ChecksIndices => !IsRobust || Limits.GreatestIndex < uint.MaxValue - 1;
+
     internal NativeDriver Driver { get; }
 
     /// <summary>
@@ -57,9 +67,26 @@ public sealed class WebGLDevice : IDisposable
     /// </summary>
     internal GlesFunctions Functions { get; }
 
+    /// <summary>What a context of WebGL 1 has.</summary>
     internal WebGLLimits Limits { get; }
 
+    internal WebGLLimits LimitsOfWebGL2 { get; }
+
     internal long MaxBytesPerContext { get; }
+
+    /// <summary>
+    /// How many samples a pixel of a renderbuffer can have, the most first. Whole numbers have none (OpenGL ES 3.0,
+    /// 4.4.2). A context has to be current.
+    /// </summary>
+    internal int[] SamplesOf(ImageFormat format) => format.Kind != NumberKind.Float ? [] : _samples.GetOrAdd(format.Storage, storage =>
+    {
+        Span<int> count = [0];
+        Functions.GetInternalformativ(GL_RENDERBUFFER, storage, GL_NUM_SAMPLE_COUNTS, count);
+        var samples = new int[Math.Max(count[0], 0)];
+        if (samples.Length > 0)
+            Functions.GetInternalformativ(GL_RENDERBUFFER, storage, GL_SAMPLES, samples);
+        return [.. samples.Where(it => it > 1 && it <= LimitsOfWebGL2.RenderbufferSamples).OrderDescending()];
+    });
 
     /// <summary>Counts the turns of all contexts.</summary>
     internal static long NextUse() => Interlocked.Increment(ref s_lastUse);
@@ -127,7 +154,7 @@ public sealed class WebGLDevice : IDisposable
             try
             {
                 GlesFunctions functions = GlesFunctions.LoadCurrentContext(driver.GetProcAddress);
-                device = new WebGLDevice(driver, functions, WebGLLimits.Read(functions), isRobust && functions.HasRobustness, options);
+                device = new WebGLDevice(driver, functions, isRobust && functions.HasRobustness, options);
                 return true;
             }
             catch (GlesException exception)
@@ -158,7 +185,23 @@ public sealed class WebGLDevice : IDisposable
     /// What the context shares with others, such as those of the same page. Null means the one of the device.
     /// </param>
     public bool TryCreateContext(
-        WebGLContextAttributes attributes, int width, int height, [NotNullWhen(true)] out WebGLContext? context, out string diagnostic, WebGLBudget? budget = null)
+        WebGLContextAttributes attributes, int width, int height, [NotNullWhen(true)] out WebGLContext? context, out string diagnostic, WebGLBudget? budget = null) =>
+        TryCreate(static (device, native, attributes, budget) => new WebGLContext(device, device.Limits, native, attributes, budget), attributes, width, height, out context, out diagnostic, budget);
+
+    /// <summary>Creates a context for WebGL 2. Everything else is as with <see cref="TryCreateContext"/>.</summary>
+    /// <inheritdoc cref="TryCreateContext"/>
+    public bool TryCreateWebGL2Context(
+        WebGLContextAttributes attributes, int width, int height, [NotNullWhen(true)] out WebGL2Context? context, out string diagnostic, WebGLBudget? budget = null) =>
+        TryCreate(static (device, native, attributes, budget) => new WebGL2Context(device, native, attributes, budget), attributes, width, height, out context, out diagnostic, budget);
+
+    private bool TryCreate<T>(
+        Func<WebGLDevice, NativeContext, WebGLContextAttributes, WebGLBudget, T> create,
+        WebGLContextAttributes attributes,
+        int width,
+        int height,
+        [NotNullWhen(true)] out T? context,
+        out string diagnostic,
+        WebGLBudget? budget) where T : WebGLContext
     {
         ArgumentNullException.ThrowIfNull(attributes);
         ArgumentOutOfRangeException.ThrowIfNegative(width);
@@ -170,7 +213,7 @@ public sealed class WebGLDevice : IDisposable
             return false;
 
         budget ??= _budget;
-        var created = new WebGLContext(this, native, attributes, budget);
+        T created = create(this, native, attributes, budget);
         lock (_contexts)
             _contexts.Add(created.Reference);
         budget.Add(created);

@@ -23,7 +23,7 @@ internal static class DefinitionTests
     private static readonly string[] s_differences =
     [
         "interfaces.WebGLRenderingContext.object.RGB8", "interfaces.WebGLRenderingContext.prototype.RGB8", "interfaces.WebGLRenderingContext.prototype.texElementSubImage2D",
-        "interfaces.WebGLObject.prototype.label",
+        "interfaces.WebGL2RenderingContext.prototype.texElementSubImage2D", "interfaces.WebGLObject.prototype.label",
         "extensions.OES_vertex_array_object.prototype.bindVertexArrayOES", "extensions.OES_vertex_array_object.prototype.deleteVertexArrayOES",
         "extensions.OES_vertex_array_object.prototype.isVertexArrayOES",
     ];
@@ -37,7 +37,7 @@ internal static class DefinitionTests
             WebGLDevices.Add(tests, $"definition: {engine} has all interfaces, and nothing else", device => HasAll(engine, device));
     }
 
-    public static WebIdl ReadDefinition() => WebIdl.Read(Engines.Read("webgl.idl"), Engines.Read("extensions.idl"));
+    public static WebIdl ReadDefinition() => WebIdl.Read(Engines.Read("webgl.idl"), Engines.Read("webgl2.idl"), Engines.Read("extensions.idl"));
 
     private static void HasAll(string engine, WebGLDevice device)
     {
@@ -103,14 +103,15 @@ internal static class DefinitionTests
         var extensions = new JsonObject();
         foreach (IdlInterface it in definition.Interfaces)
         {
-            IReadOnlyList<IdlArgument>? arguments = it.Members.OfType<IdlConstructor>().SingleOrDefault()?.Arguments;
+            IdlPart all = it.Everything;
+            IReadOnlyList<IdlArgument>? arguments = all.Members.OfType<IdlConstructor>().SingleOrDefault()?.Arguments;
             int length = arguments?.Count(argument => !argument.IsOptional) ?? 0;
             var prototype = new JsonObject { ["Symbol(Symbol.toStringTag)"] = $"{it.Name} c" };
-            foreach (IdlConstant constant in it.Constants)
+            foreach (IdlConstant constant in all.Constants)
                 prototype[constant.Name] = $"{constant.Value} e";
-            foreach (IdlAttribute attribute in it.Attributes)
+            foreach (IdlAttribute attribute in all.Attributes)
                 prototype[attribute.Name] = $"attribute get {attribute.Name}{(attribute.IsReadOnly ? "" : $", set {attribute.Name} 1")} ec";
-            foreach (IGrouping<string, IdlOperation> operation in it.Operations)
+            foreach (IGrouping<string, IdlOperation> operation in all.Operations)
                 prototype[operation.Key] = $"method {operation.Key} {operation.Min(form => form.Required)} wec";
             if (!it.HasObject)
             {
@@ -120,7 +121,7 @@ internal static class DefinitionTests
 
             prototype["constructor"] = $"method {it.Name} {length} wc";
             var constructor = new JsonObject { ["length"] = $"{length} c", ["name"] = $"{it.Name} c", ["prototype"] = "object -" };
-            foreach (IdlConstant constant in it.Constants)
+            foreach (IdlConstant constant in all.Constants)
                 constructor[constant.Name] = $"{constant.Value} e";
             interfaces[it.Name] = new JsonObject { ["global"] = "wc", ["parent"] = it.Parent, ["parentOfPrototype"] = true, ["object"] = constructor, ["prototype"] = prototype };
         }

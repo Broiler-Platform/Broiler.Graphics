@@ -26,25 +26,24 @@ namespace Broiler.Graphics.WebGL;
 /// </para>
 /// <para>Numbers in brackets, such as (6.7), are sections of the WebGL 1.0 specification.</para>
 /// </remarks>
-public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
+/// <seealso cref="WebGL2Context"/>
+public partial class WebGLContext : IDisposable, IBCurrentContextOwner
 {
     /// <summary>What <see cref="ErrorRecorded"/> says about an error that the core did not see coming.</summary>
     internal const string DriverReport = "The graphics driver reports it.";
 
-    private readonly WebGLDevice _device;
-    private readonly GlesFunctions _gl;
+    private protected readonly WebGLDevice _device;
+    private protected readonly WebGLLimits _limits;
+    private protected readonly GlesFunctions _gl;
     private readonly WebGLSurface _surface;
 
     /// <summary>Everything that the page can set. A context that was restored starts with a new one.</summary>
-    private WebGLState _state = null!;
+    private protected WebGLState _state = null!;
 
-    private DrawingBuffer _drawingBuffer = null!;
+    private protected DrawingBuffer _drawingBuffer = null!;
 
     /// <summary>For work of the layer's own, such as clearing a new renderbuffer. 0 before the first time.</summary>
     private uint _ownFramebuffer;
-
-    /// <summary>What the driver takes for the alignment of rows now.</summary>
-    private int _unpackAlignment = 4;
 
     /// <summary>
     /// Whether the picture has been shown. Unless the page wants to keep it, it goes before the next one begins.
@@ -53,13 +52,15 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
 
     private bool _isDisposed;
 
-    internal WebGLContext(WebGLDevice device, NativeContext native, WebGLContextAttributes attributes, WebGLBudget budget)
+    internal WebGLContext(WebGLDevice device, WebGLLimits limits, NativeContext native, WebGLContextAttributes attributes, WebGLBudget budget)
     {
         _device = device;
+        _limits = limits;
         _gl = device.Functions;
         _native = native;
         _budget = budget;
-        Attributes = attributes with { Antialias = attributes.Antialias && device.Limits.Samples > 0 };
+        _extensions = WebGLExtension.PartOf(IsWebGL2);
+        Attributes = attributes with { Antialias = attributes.Antialias && limits.Samples > 0 };
         Reference = new WeakReference<WebGLContext>(this, trackResurrection: true);
         _surface = new WebGLSurface(this);
         LastUse = WebGLDevice.NextUse();
@@ -81,6 +82,12 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
     /// <summary>What kind of drawing buffer it has. This can be less than what was asked for.</summary>
     public WebGLContextAttributes Attributes { get; }
 
+    /// <summary>
+    /// Whether this is a <see cref="WebGL2Context"/>. Most operations are the same in both versions, and where they are not,
+    /// they ask this.
+    /// </summary>
+    private bool IsWebGL2 => _limits.Shaders.IsWebGL2;
+
     /// <summary><c>getContextAttributes</c>. The answer is null if the context is lost.</summary>
     public WebGLContextAttributes? GetContextAttributes() => IsContextLost ? null : Attributes;
 
@@ -91,7 +98,7 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
     public int DrawingBufferHeight => IsContextLost ? 0 : _drawingBuffer.Height;
 
     /// <summary><c>drawingBufferFormat</c>: RGBA8, or RGB8 if there is no alpha.</summary>
-    public uint DrawingBufferFormat => IsContextLost ? 0 : Attributes.Alpha ? GL_RGBA8 : GL_RGB8;
+    public uint DrawingBufferFormat => IsContextLost ? 0 : _drawingBuffer.Format.Name;
 
     /// <summary>
     /// <c>drawingBufferColorSpace</c>: what the colours of the picture are. Whoever paints it gets sRGB in any case. A
@@ -145,19 +152,19 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
     /// <summary>
     /// <c>drawingBufferStorage</c>: a new size and a new format for the drawing buffer. It is empty afterwards.
     /// </summary>
-    /// <param name="sizedFormat">RGBA8. The others need extensions that this layer does not have.</param>
+    /// <param name="sizedFormat"><c>RGBA8</c>, and in WebGL 2 also <c>SRGB8_ALPHA8</c></param>
     public void DrawingBufferStorage(uint sizedFormat, uint width, uint height)
     {
         const string Operation = "drawingBufferStorage";
         if (!Begin())
             return;
-        if (Math.Min(width, height) == 0 || Math.Max(width, height) > (uint)_device.Limits.RenderbufferSide)
+        if (Math.Min(width, height) == 0 || Math.Max(width, height) > (uint)_limits.RenderbufferSide)
             Fail(GL_INVALID_VALUE, Operation, "The width or the height is 0 or greater than MAX_RENDERBUFFER_SIZE.");
         else if (!Attributes.Alpha)
             Fail(GL_INVALID_OPERATION, Operation, "The drawing buffer has no alpha.");
-        else if (sizedFormat != GL_RGBA8)
+        else if (sizedFormat is not (GL_RGBA8 or GL_SRGB8_ALPHA8) || (sizedFormat != GL_RGBA8 && !IsWebGL2))
             Fail(GL_INVALID_ENUM, Operation, "The drawing buffer cannot have this format.");
-        else if (TryStoreDrawingBuffer((int)width, (int)height, cleansUp: true, out string diagnostic))
+        else if (TryStoreDrawingBuffer((int)width, (int)height, ImageFormat.FindSized(sizedFormat, _extensions)!, cleansUp: true, out string diagnostic))
             StartDrawingBuffer();
         else
         {
@@ -166,7 +173,7 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
             // If it was the driver that had no memory, the old drawing buffer is gone too.
             if (_drawingBufferCharge > 0)
                 return;
-            if (TryStoreDrawingBuffer(_drawingBuffer.Width, _drawingBuffer.Height, cleansUp: false, out diagnostic))
+            if (TryStoreDrawingBuffer(_drawingBuffer.Width, _drawingBuffer.Height, _drawingBuffer.Format, cleansUp: false, out diagnostic))
                 StartDrawingBuffer();
             else
                 Lose(isByPage: false, diagnostic);
@@ -273,7 +280,7 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
 
             // The turn may go on, and a script on another thread may need the context now.
             if (!wasCurrent)
-                Release();
+                Release(endsTask: false);
             return isRightSize;
         }
         finally
@@ -309,20 +316,25 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
         // Desktop OpenGL has switches for what OpenGL ES always does (architecture, D-1).
         const uint GL_PROGRAM_POINT_SIZE = 0x8642;
         const uint GL_TEXTURE_CUBE_MAP_SEAMLESS = 0x884F;
+        const uint GL_FRAMEBUFFER_SRGB = 0x8DB9;
         if (_gl.IsDesktop)
         {
             _gl.Enable(GL_PROGRAM_POINT_SIZE);
             _gl.Enable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+            _gl.Enable(GL_FRAMEBUFFER_SRGB);
         }
+
+        // In WebGL 2, a page cannot switch this off (WebGL 2.0, 6.18).
+        if (IsWebGL2)
+            _gl.Enable(GL_PRIMITIVE_RESTART_FIXED_INDEX);
 
         // It also draws nothing without a vertex array object. On OpenGL ES that does no harm.
         Span<uint> vertexArray = [0];
         _gl.GenVertexArrays(vertexArray);
         _gl.BindVertexArray(vertexArray[0]);
 
-        WebGLLimits limits = _device.Limits;
-        _state = new WebGLState(limits.Shaders.CombinedTextureImageUnits, new VertexArray(vertexArray[0], limits.VertexAttributes), limits.VertexAttributes);
-        _drawingBuffer = new DrawingBuffer(_gl, Attributes, Attributes.Antialias ? limits.Samples : 0);
+        _state = new WebGLState(_limits, new VertexArray(vertexArray[0], _limits.VertexAttributes));
+        _drawingBuffer = new DrawingBuffer(_gl, Attributes, Attributes.Antialias ? _limits.Samples : 0);
         _canvasSize = (width, height);
         if (!TryResizeDrawingBuffer(out diagnostic))
             return false;
@@ -341,17 +353,18 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
     /// </summary>
     private bool TryResizeDrawingBuffer(out string diagnostic)
     {
-        int longest = _device.Limits.DrawingBufferSide;
+        int longest = _limits.DrawingBufferSide;
         int width = Math.Clamp(_canvasSize.Width, 1, longest);
         int height = Math.Clamp(_canvasSize.Height, 1, longest);
 
         // If even one pixel is too much, the size that was wanted says more about the reason.
-        bool isStored = TryStoreDrawingBuffer(width, height, cleansUp: true, out diagnostic);
+        ImageFormat format = _drawingBuffer.Format;
+        bool isStored = TryStoreDrawingBuffer(width, height, format, cleansUp: true, out diagnostic);
         while (!isStored && (width > 1 || height > 1))
         {
             width = Math.Max(width / 2, 1);
             height = Math.Max(height / 2, 1);
-            isStored = TryStoreDrawingBuffer(width, height, cleansUp: false, out _);
+            isStored = TryStoreDrawingBuffer(width, height, format, cleansUp: false, out _);
         }
 
         if (isStored)
@@ -365,11 +378,12 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
     /// </summary>
     /// <param name="width">In pixels, at least 1.</param>
     /// <param name="height">In pixels, at least 1.</param>
+    /// <param name="format">What the colours are.</param>
     /// <param name="cleansUp">Whether to look for memory that the page has forgotten. That takes a while.</param>
     /// <param name="diagnostic">Why it did not work.</param>
-    private bool TryStoreDrawingBuffer(int width, int height, bool cleansUp, out string diagnostic)
+    private bool TryStoreDrawingBuffer(int width, int height, ImageFormat format, bool cleansUp, out string diagnostic)
     {
-        long bytes = _drawingBuffer.SizeOf(width, height);
+        long bytes = _drawingBuffer.SizeOf(width, height, format);
         long more = bytes - _drawingBufferCharge;
         if (!(cleansUp ? TryTakeOrCleanUp(more) : TryTake(more)))
         {
@@ -379,7 +393,7 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
 
         _drawingBufferCharge = bytes;
         KeepDriverErrors();
-        if (_drawingBuffer.TryResize(width, height, out diagnostic))
+        if (_drawingBuffer.TryResize(width, height, format, out diagnostic))
             return true;
 
         Return(bytes);
@@ -428,12 +442,12 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
     /// </summary>
     private void ReadDrawingBuffer(Span<byte> pixels, int stride)
     {
-        WebGLFramebuffer? bound = _state.Framebuffer;
-        _state.Framebuffer = null;
+        WebGLFramebuffer? bound = _state.ReadFramebuffer;
+        _state.ReadFramebuffer = null;
         BindCurrentFramebuffer();
         ReadRgba(0, 0, _drawingBuffer.Width, _drawingBuffer.Height, stride, pixels);
-        _state.Framebuffer = bound;
+        _state.ReadFramebuffer = bound;
         BindCurrentFramebuffer();
-        Texels.Flip(pixels, new TexelRows((long)_drawingBuffer.Width * BytesPerPixel, stride, _drawingBuffer.Height));
+        Texels.Flip(pixels, new TexelRows(0, (long)_drawingBuffer.Width * BytesPerPixel, stride, _drawingBuffer.Height, 0, 1));
     }
 }

@@ -8,9 +8,10 @@ using static Broiler.Native.OpenGLES.GlesConstants;
 namespace Broiler.Graphics.WebGL;
 
 // Shaders and programs.
-public sealed partial class WebGLContext
+public partial class WebGLContext
 {
-    private const int LongestName = 256;
+    /// <summary>The longest name that an operation takes (WebGL 1.0, 6.23; WebGL 2.0, 5.3.2).</summary>
+    private int LongestName => IsWebGL2 ? 1024 : 256;
 
     /// <summary><c>shaderSource</c></summary>
     public void ShaderSource(WebGLShader shader, string source)
@@ -34,7 +35,7 @@ public sealed partial class WebGLContext
             return;
 
         GlslStage stage = shader.Type == GL_VERTEX_SHADER ? GlslStage.Vertex : GlslStage.Fragment;
-        shader.Translation = GlslFrontEnd.Translate(stage, shader.Source, ShaderExtensions, _device.Limits.Shaders);
+        shader.Translation = GlslFrontEnd.Translate(stage, shader.Source, ShaderExtensions, _limits.Shaders);
     }
 
     /// <summary><c>getShaderParameter</c></summary>
@@ -139,8 +140,14 @@ public sealed partial class WebGLContext
     /// <summary><c>linkProgram</c>. If it fails, that is no error: <c>LINK_STATUS</c> and the log say so.</summary>
     public void LinkProgram(WebGLProgram program)
     {
-        if (!Begin() || !IsUsable(program, "linkProgram"))
+        const string Operation = "linkProgram";
+        if (!Begin() || !IsUsable(program, Operation))
             return;
+        if (program.Captures > 0)
+        {
+            Fail(GL_INVALID_OPERATION, Operation, "Transform feedback is running with the program.");
+            return;
+        }
 
         LinkedProgram? before = program.Linked;
         program.Linked = Link(program, out string log);
@@ -173,6 +180,12 @@ public sealed partial class WebGLContext
                 return WebGLValue.From(program.Linked?.Attributes.Count ?? 0);
             case GL_ACTIVE_UNIFORMS:
                 return WebGLValue.From(program.Linked?.Uniforms.Length ?? 0);
+            case GL_ACTIVE_UNIFORM_BLOCKS when IsWebGL2:
+                return WebGLValue.From(program.Linked?.Blocks.Length ?? 0);
+            case GL_TRANSFORM_FEEDBACK_BUFFER_MODE when IsWebGL2:
+                return WebGLValue.From(program.Linked is { CapturesSeparately: true } ? GL_SEPARATE_ATTRIBS : GL_INTERLEAVED_ATTRIBS);
+            case GL_TRANSFORM_FEEDBACK_VARYINGS when IsWebGL2:
+                return WebGLValue.From(program.Linked?.Captures.Count ?? 0);
             default:
                 Fail(GL_INVALID_ENUM, "getProgramParameter", "Programs have no such parameter.");
                 return WebGLValue.Null;
@@ -207,6 +220,12 @@ public sealed partial class WebGLContext
         if (program is { Linked: null })
         {
             Fail(GL_INVALID_OPERATION, Operation, "The program is not linked.");
+            return;
+        }
+
+        if (_state.Capture is { IsActive: true, IsPaused: false })
+        {
+            Fail(GL_INVALID_OPERATION, Operation, "Transform feedback is running with another program.");
             return;
         }
 
@@ -261,9 +280,11 @@ public sealed partial class WebGLContext
             return null;
         }
 
-        GlslProgram linked = GlslFrontEnd.Link(vertex.Translation, fragment.Translation, _device.Limits.Shaders, new GlslLinkRequest { AttributeLocations = program.WantedLocations });
+        (IReadOnlyList<string> captures, bool isSeparate) = program.WantedCaptures;
+        var request = new GlslLinkRequest { AttributeLocations = program.WantedLocations, CapturedVaryings = captures, CapturesSeparately = isSeparate };
+        GlslProgram linked = GlslFrontEnd.Link(vertex.Translation, fragment.Translation, _limits.Shaders, request);
         log = linked.InfoLog;
-        return linked.IsLinked ? LinkedProgram.TryLink(_gl, linked, out log) : null;
+        return linked.IsLinked ? LinkedProgram.TryLink(_gl, linked, isSeparate, out log) : null;
     }
 
     private static void Detach(WebGLProgram program, WebGLShader shader)
@@ -279,7 +300,7 @@ public sealed partial class WebGLContext
     /// Whether an operation can use a program or a shader. One that is deleted can still be used, as long as it
     /// is part of something.
     /// </summary>
-    private bool IsUsable([NotNull] WebGLObject? value, string operation)
+    private protected bool IsUsable([NotNull] WebGLObject? value, string operation)
     {
         if (!Belongs(value, operation))
             return false;
@@ -291,7 +312,7 @@ public sealed partial class WebGLContext
     }
 
     /// <summary>Whether it makes sense to look the name up at all.</summary>
-    private bool TryGetLinked(WebGLProgram program, string name, string operation, [NotNullWhen(true)] out LinkedProgram? linked)
+    private protected bool TryGetLinked(WebGLProgram program, string name, string operation, [NotNullWhen(true)] out LinkedProgram? linked)
     {
         ArgumentNullException.ThrowIfNull(name);
         linked = null;
@@ -306,7 +327,7 @@ public sealed partial class WebGLContext
         return false;
     }
 
-    private bool IsActive(uint index, int count, string operation)
+    private protected bool IsActive(uint index, int count, string operation)
     {
         if (index < (uint)count)
             return true;
@@ -319,7 +340,7 @@ public sealed partial class WebGLContext
     private bool IsName(string name, string operation)
     {
         if (name.Length > LongestName)
-            Fail(GL_INVALID_VALUE, operation, "The name has more than 256 characters.");
+            Fail(GL_INVALID_VALUE, operation, $"The name has more than {LongestName} characters.");
         else if (!name.All(CanBeInShader))
             Fail(GL_INVALID_VALUE, operation, "The name has a character that no shader can have.");
         else
@@ -328,7 +349,7 @@ public sealed partial class WebGLContext
     }
 
     /// <summary>These names belong to the language and to WebGL (6.17). A page cannot have declared them.</summary>
-    private static bool IsReserved(string name) =>
+    private protected static bool IsReserved(string name) =>
         name.StartsWith("gl_", StringComparison.Ordinal) || name.StartsWith("webgl_", StringComparison.Ordinal) || name.StartsWith("_webgl_", StringComparison.Ordinal);
 
     /// <summary>The characters of GLSL ES 1.00 (3.1): ASCII without <c>" $ ' @ \ `</c>, and white space.</summary>

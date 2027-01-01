@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 
 namespace Broiler.Graphics.WebGL.JSeal.Generator;
 
@@ -27,7 +28,7 @@ internal static class Program
         try
         {
             string text = BindingWriter.Write(
-                WebIdl.Read(File.ReadAllText(Path.Combine(folder, "webgl.idl")), File.ReadAllText(Path.Combine(folder, "extensions.idl"))),
+                WebIdl.Read(ReadDefinitions(folder)),
                 File.ReadAllText(Path.Combine(folder, "sources.json")));
 
             // Git may have given the file the line endings of this system.
@@ -50,6 +51,10 @@ internal static class Program
             return 1;
         }
     }
+
+    /// <summary>The texts of the definitions. What is in one of them is known in those behind it.</summary>
+    internal static string[] ReadDefinitions(string folder) =>
+        [.. new[] { "webgl.idl", "webgl2.idl", "extensions.idl" }.Select(name => File.ReadAllText(Path.Combine(folder, name)))];
 
     /// <summary>The folder with the solution, from the current one upwards.</summary>
     private static string FindRoot()

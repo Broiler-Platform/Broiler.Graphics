@@ -1,0 +1,252 @@
+{
+ "chromium": "159.0.8154.112",
+ "answers": {
+  "bindBuffer: one target for life": [
+   "ok",
+   "vertices as indices: OPERATION",
+   "indices as vertices: OPERATION",
+   "a wrong target: ENUM",
+   true,
+   true
+  ],
+  "bufferSubData: replaces a part": [
+   "ok 255,0,0,255",
+   "ok",
+   "ok 255,0,0,255"
+  ],
+  "bufferSubData: what is wrong": [
+   "good: OPERATION",
+   "end: OPERATION",
+   "negative: OPERATION",
+   "far: OPERATION",
+   "target: ENUM",
+   "target and offset: ENUM",
+   "empty",
+   "ok",
+   "good: VALUE",
+   "end: VALUE",
+   "negative: VALUE",
+   "far: OPERATION",
+   "target: ENUM",
+   "target and offset: ENUM",
+   "good: ok",
+   "end: VALUE",
+   "negative: VALUE",
+   "far: OPERATION",
+   "target: ENUM",
+   "target and offset: ENUM",
+   "TypeError",
+   "TypeError",
+   "ok"
+  ],
+  "bufferData: with a size, everything is zero": [
+   "51,51,51,51",
+   "ok"
+  ],
+  "getBufferParameter: size and usage": [
+   "size: 0 ok",
+   "usage: 35044 ok",
+   "size: 100 ok",
+   "usage: 35048 ok",
+   "size: 14 ok",
+   "usage: 35040 ok",
+   "target: null ENUM",
+   "name: null ENUM",
+   "both: null ENUM"
+  ],
+  "getBufferParameter: no buffer": [
+   "OPERATION"
+  ],
+  "getVertexAttrib: at the beginning": [
+   "VERTEX_ATTRIB_ARRAY_BUFFER_BINDING null",
+   "VERTEX_ATTRIB_ARRAY_ENABLED false",
+   "VERTEX_ATTRIB_ARRAY_SIZE 4",
+   "VERTEX_ATTRIB_ARRAY_STRIDE 0",
+   "VERTEX_ATTRIB_ARRAY_TYPE 5126",
+   "VERTEX_ATTRIB_ARRAY_NORMALIZED false",
+   "CURRENT_VERTEX_ATTRIB Float32Array(0,0,0,1)",
+   0,
+   "ok"
+  ],
+  "getVertexAttrib: what vertexAttribPointer has set": [
+   true,
+   true,
+   3,
+   10,
+   5122,
+   true,
+   12,
+   "ok"
+  ],
+  "getVertexAttrib: what is wrong": [
+   "index: null VALUE",
+   "name: null ENUM",
+   "both: null VALUE",
+   "divisor: 0 ok",
+   "pointer: null ENUM",
+   "index: 0 VALUE",
+   "name: 0 ENUM",
+   "both: 0 VALUE"
+  ],
+  "vertexAttrib: fills up with 0, 0 and 1": [
+   "Float32Array(1,2,3,4)",
+   "Float32Array(5,6,7,1)",
+   "Float32Array(8,9,0,1)",
+   "Float32Array(10,0,0,1)",
+   "Float32Array(1,2,3,4)",
+   "Float32Array(5,6,7,1)",
+   "Float32Array(8,9,0,1)",
+   "Float32Array(0.5,0,0,1)",
+   "ok"
+  ],
+  "vertexAttrib: what is wrong": [
+   "index: VALUE",
+   "index: VALUE",
+   "index: VALUE",
+   "index: VALUE",
+   "index: VALUE",
+   "short: VALUE",
+   "index: VALUE",
+   "short: VALUE",
+   "index: VALUE",
+   "short: VALUE",
+   "index: VALUE",
+   "short: VALUE",
+   "both: VALUE"
+  ],
+  "vertexAttrib: a list is anything that one can walk through": [
+   "Float32Array(1,2,3,4)",
+   "next 1 next 2 next 3 next 4 next",
+   "RangeError",
+   "",
+   "TypeError",
+   "TypeError",
+   "TypeError",
+   "TypeError",
+   "TypeError",
+   "TypeError",
+   "TypeError",
+   "TypeError",
+   "Float32Array(1,0,NaN,1)",
+   "ok"
+  ],
+  "vertexAttrib: all vertices get it if the attribute is off": [
+   "ok 0,0,0,255",
+   "ok 51,102,153,255",
+   "ok 255,0,0,255",
+   "ok 51,102,153,255",
+   "Float32Array(0.20000000298023224,0.4000000059604645,0.6000000238418579,1)"
+  ],
+  "disableVertexAttribArray: a wrong index": [
+   "good: ok",
+   "index: VALUE",
+   "last: ok",
+   "next: VALUE"
+  ],
+  "vertexAttribPointer: every type": [
+   "ok 255,0,0,255 ok 255,255,0,255 ok 255,255,255,255 ok 255,255,255,255",
+   "ok 255,0,0,255 ok 255,255,0,255 ok 255,255,255,255 ok 255,255,255,255",
+   "ok 255,0,0,255 ok 255,255,0,255 ok 255,255,255,255 ok 255,255,255,255",
+   "ok 255,0,0,255 ok 255,255,0,255 ok 255,255,255,255 ok 255,255,255,255",
+   "ok 255,0,0,255 ok 255,255,0,255 ok 255,255,255,255 ok 255,255,255,255"
+  ],
+  "vertexAttribPointer: with gaps and an offset": [
+   "ok 255,0,0,255"
+  ],
+  "drawElements: every type and an offset": [
+   "255,0,0,255 ok",
+   "255,0,0,255 ok"
+  ],
+  "drawElements: indices that change": [
+   "0,0,0,0",
+   "255,0,0,255",
+   "ok"
+  ],
+  "drawElements: what is wrong": [
+   "no buffer: OPERATION",
+   "no buffer, nothing to draw: OPERATION",
+   "empty buffer: OPERATION",
+   "nothing to draw: ok",
+   "good: ok",
+   "mode: ENUM",
+   "type: ENUM",
+   "type of an extension: OPERATION",
+   "count: VALUE",
+   "offset: VALUE",
+   "too many: OPERATION",
+   "too far: OPERATION",
+   "just fits: ok",
+   "half an index: OPERATION",
+   "far away: OPERATION",
+   "nothing, far away: ok",
+   "nothing, half an index: OPERATION",
+   "count and type: VALUE",
+   "count and mode: VALUE",
+   "mode and type: ENUM",
+   "mode and half: OPERATION",
+   "type and offset: VALUE"
+  ],
+  "drawElements: without a program": [
+   "all: OPERATION",
+   "mode: OPERATION",
+   "count: OPERATION",
+   "offset: VALUE",
+   "uint: OPERATION"
+  ],
+  "drawElements: the greatest index": [
+   "0,0,0,0",
+   "ok"
+  ],
+  "drawArrays: every mode": [
+   "POINTS 2 ok",
+   "LINES 8 ok",
+   "LINE_STRIP 8 ok",
+   "LINE_LOOP 8 ok",
+   "TRIANGLES 64 ok",
+   "TRIANGLE_STRIP 32 ok",
+   "TRIANGLE_FAN 32 ok"
+  ],
+  "drawArrays: a point has the size that the shader sets": [
+   0,
+   255,
+   255,
+   0,
+   0,
+   "ok"
+  ],
+  "drawArrays: stencil values that differ between front and back": [
+   "mask, but no test ok",
+   "mask OPERATION",
+   "bits beyond the buffer ok",
+   "reference OPERATION",
+   "both too large ok",
+   "both negative ok",
+   "value mask OPERATION",
+   "without a stencil buffer ok",
+   "with one OPERATION"
+  ],
+  "drawArrays: samplers of two types on one unit": [
+   "OPERATION false",
+   "ok true",
+   "OPERATION false"
+  ],
+  "drawArrays: into a texture that the program reads from": [
+   "same unit OPERATION",
+   "another unit ok",
+   "bound there too OPERATION",
+   "with all colours masked OPERATION",
+   "nothing to draw OPERATION",
+   "a texture that is not complete ok",
+   "into the drawing buffer ok",
+   "ok"
+  ],
+  "drawArrays: what is wrong comes in this order": [
+   "no buffer for an attribute: OPERATION",
+   "not complete and a negative number: VALUE",
+   "not complete and mode: FRAMEBUFFER",
+   "not complete, nothing to draw: FRAMEBUFFER",
+   "mode, nothing to draw: ENUM",
+   "nothing to draw, far away: ok"
+  ]
+ }
+}

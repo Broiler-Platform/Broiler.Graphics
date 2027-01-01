@@ -66,11 +66,11 @@ internal static class OperationTests
         Expect(() => gl.GetUniformLocation(program, "a$"), "INVALID_VALUE: getUniformLocation: The name has a character");
         Expect(() => gl.GetUniformLocation(program, new string('a', 257)), "INVALID_VALUE: getUniformLocation: The name has more than 256 characters.");
         Expect(() => gl.Uniform4f(another, 1, 1, 1, 1), "INVALID_OPERATION: uniform4f: The location is not one of the program in use");
-        Expect(() => gl.BindBuffer(GL_TEXTURE_2D, null), "INVALID_ENUM: bindBuffer: The target is neither");
-        Expect(() => gl.BindBuffer(GL_ARRAY_BUFFER, indices), "INVALID_OPERATION: bindBuffer: A buffer for vertices cannot hold indices");
-        Expect(() => gl.BufferData(GL_TEXTURE_2D, 4, GL_STATIC_DRAW), "INVALID_ENUM: bufferData: The target is neither");
+        Expect(() => gl.BindBuffer(GL_TEXTURE_2D, null), "INVALID_ENUM: bindBuffer: There is no such target");
+        Expect(() => gl.BindBuffer(GL_ARRAY_BUFFER, indices), "INVALID_OPERATION: bindBuffer: A buffer with indices cannot hold anything else");
+        Expect(() => gl.BufferData(GL_TEXTURE_2D, 4, GL_STATIC_DRAW), "INVALID_ENUM: bufferData: There is no such target");
         Expect(() => gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, 4, GL_STATIC_DRAW), "INVALID_OPERATION: bufferData: No buffer is bound");
-        Expect(() => gl.BufferData(GL_ARRAY_BUFFER, 4, GL_FLOAT), "INVALID_ENUM: bufferData: The usage is none of");
+        Expect(() => gl.BufferData(GL_ARRAY_BUFFER, 4, GL_FLOAT), "INVALID_ENUM: bufferData: There is no such usage.");
         Expect(() => gl.BufferData(GL_ARRAY_BUFFER, -1, GL_STATIC_DRAW), "INVALID_VALUE: bufferData: The size is negative.");
         Expect(() => gl.BufferData(GL_ARRAY_BUFFER, (IWebGLClientMemory?)null, GL_STATIC_DRAW), "INVALID_VALUE: bufferData: There is no data.");
         Expect(() => gl.EnableVertexAttribArray(tooMany), "INVALID_VALUE: enableVertexAttribArray: There are not that many");
@@ -81,15 +81,15 @@ internal static class OperationTests
         Expect(() => gl.DrawArrays(7, 0, 3), "INVALID_ENUM: drawArrays: There is no such mode.");
         Expect(() => gl.DrawArrays(GL_TRIANGLES, 1, 3), "INVALID_OPERATION: drawArrays: A buffer does not have that many vertices.");
         Expect(() => gl.DrawArrays(GL_TRIANGLES, int.MaxValue, int.MaxValue), "INVALID_OPERATION: drawArrays: A buffer does not have");
-        Expect(() => gl.ReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, new byte[3]), "INVALID_OPERATION: readPixels: The array is too small.");
-        Expect(() => gl.ReadPixels(0, 0, 1, 1, GL_RGB, GL_UNSIGNED_BYTE, new byte[4]), "INVALID_OPERATION: readPixels: The framebuffer can be read as");
-        Expect(() => gl.ReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_SHORT_4_4_4_4, new byte[4]), "INVALID_OPERATION: readPixels: The framebuffer can be read as");
+        Expect(() => gl.ReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, new byte[3]), "INVALID_OPERATION: readPixels: There is not enough room for the pixels.");
+        Expect(() => gl.ReadPixels(0, 0, 1, 1, GL_RGB, GL_UNSIGNED_BYTE, new byte[4]), "INVALID_OPERATION: readPixels: The framebuffer can be read in one usual format");
+        Expect(() => gl.ReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_SHORT_4_4_4_4, new byte[4]), "INVALID_OPERATION: readPixels: The framebuffer can be read in one usual format");
 
         // Chromium does not look at these as long as no buffer is bound. The specification says nothing of
         // the kind.
         gl.BindBuffer(GL_ARRAY_BUFFER, null);
         Expect(() => gl.VertexAttribPointer(0, 5, GL_FLOAT, false, 0, 0), "INVALID_VALUE: vertexAttribPointer: The size is not 1, 2, 3 or 4.");
-        Expect(() => gl.VertexAttribPointer(0, 4, GL_INT, false, 0, 0), "INVALID_ENUM: vertexAttribPointer: The type is none of");
+        Expect(() => gl.VertexAttribPointer(0, 4, GL_INT, false, 0, 0), "INVALID_ENUM: vertexAttribPointer: Vertex attributes cannot have this type.");
         Expect(() => gl.VertexAttribPointer(0, 4, GL_FLOAT, false, 256, 0), "INVALID_VALUE: vertexAttribPointer: The stride is negative or");
         Expect(() => gl.VertexAttribPointer(0, 4, GL_FLOAT, false, 6, 0), "INVALID_OPERATION: vertexAttribPointer: The stride and the offset have to be");
         Expect(() => gl.VertexAttribPointer(0, 4, GL_FLOAT, false, 0, 4), "INVALID_OPERATION: vertexAttribPointer: There is an offset, but");

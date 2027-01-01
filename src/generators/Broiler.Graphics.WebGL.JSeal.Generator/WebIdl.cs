@@ -20,12 +20,16 @@ internal sealed record IdlType(string Name, bool IsNullable = false, IdlType? El
     public override string ToString() => $"{Name}{(Element is null ? "" : $"<{Element}>")}{(IsNullable ? "?" : "")}";
 }
 
-internal sealed record IdlArgument(IdlType Type, string Name, bool IsOptional);
+/// <param name="Default">What counts if the page leaves it out, or null if it has to be there.</param>
+internal sealed record IdlArgument(IdlType Type, string Name, string? Default)
+{
+    public bool IsOptional => Default is not null;
+}
 
 /// <summary>What an interface has: constants, attributes, operations and sometimes a constructor.</summary>
 internal abstract record IdlMember(string Name);
 
-internal sealed record IdlConstant(string Name, uint Value) : IdlMember(Name);
+internal sealed record IdlConstant(string Name, long Value) : IdlMember(Name);
 
 internal sealed record IdlAttribute(string Name, IdlType Type, bool IsReadOnly) : IdlMember(Name);
 
@@ -37,9 +41,8 @@ internal sealed record IdlOperation(string Name, IdlType Result, IReadOnlyList<I
 
 internal sealed record IdlConstructor(IReadOnlyList<IdlArgument> Arguments) : IdlMember("constructor");
 
-/// <param name="Parent">The interface that it inherits from, or null.</param>
-/// <param name="HasObject">Whether the global object has a name for it. The interfaces of extensions have none.</param>
-internal sealed record IdlInterface(string Name, string? Parent, bool HasObject, IReadOnlyList<IdlMember> Members)
+/// <summary>Members that belong together. An interface can have several such parts, and several interfaces the same one.</summary>
+internal sealed record IdlPart(string Name, IReadOnlyList<IdlMember> Members)
 {
     public IEnumerable<IdlConstant> Constants => Members.OfType<IdlConstant>();
 
@@ -47,6 +50,18 @@ internal sealed record IdlInterface(string Name, string? Parent, bool HasObject,
 
     /// <summary>The operations. Those with the same name belong together.</summary>
     public IEnumerable<IGrouping<string, IdlOperation>> Operations => Members.OfType<IdlOperation>().GroupBy(operation => operation.Name);
+}
+
+/// <param name="Parent">The interface that it inherits from, or null.</param>
+/// <param name="HasObject">Whether the global object has a name for it. The interfaces of extensions have none.</param>
+/// <param name="Own">The members that only this interface has.</param>
+/// <param name="Mixins">The parts that it includes.</param>
+internal sealed record IdlInterface(string Name, string? Parent, bool HasObject, IdlPart Own, IReadOnlyList<IdlPart> Mixins)
+{
+    public bool HasMembers => Own.Members.Count > 0 || Mixins.Count > 0;
+
+    /// <summary>All members together.</summary>
+    public IdlPart Everything => new(Name, [.. Own.Members, .. Mixins.SelectMany(mixin => mixin.Members)]);
 }
 
 /// <param name="Default">The default in C#, such as <c>true</c>, or a text in quotation marks.</param>
@@ -63,7 +78,7 @@ internal sealed record IdlEnumeration(string Name, IReadOnlyList<string> Values)
 internal sealed partial class WebIdl
 {
     private readonly Dictionary<string, IdlType> _typedefs = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, List<IdlMember>> _mixins = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, IdlPart> _mixins = new(StringComparer.Ordinal);
     private readonly List<IdlInterface> _interfaces = [];
     private string[] _tokens = [];
     private int _next;
@@ -91,7 +106,7 @@ internal sealed partial class WebIdl
             ReadDefinition();
     }
 
-    [GeneratedRegex("""//[^\n]*|/\*.*?\*/|\s+|0[xX][0-9A-Fa-f]+|[0-9]+|"[^"]*"|[A-Za-z_][A-Za-z0-9_]*|.""", RegexOptions.Singleline)]
+    [GeneratedRegex("""//[^\n]*|/\*.*?\*/|\s+|0[xX][0-9A-Fa-f]+|-?[0-9]+|"[^"]*"|[A-Za-z_][A-Za-z0-9_]*|.""", RegexOptions.Singleline)]
     private static partial Regex Token();
 
     private void ReadDefinition()
@@ -117,15 +132,16 @@ internal sealed partial class WebIdl
                 Dictionaries.Add(ReadDictionary());
                 break;
             case "interface" when Skip("mixin"):
-                _mixins.Add(Take(), ReadMembers());
+                string mixin = Take();
+                _mixins.Add(mixin, new IdlPart(mixin, ReadMembers()));
                 break;
             case "interface":
                 string name = Take();
                 string? parent = Skip(":") ? Take() : null;
-                _interfaces.Add(new IdlInterface(name, parent, !attributes.Contains("LegacyNoInterfaceObject"), ReadMembers()));
+                _interfaces.Add(new IdlInterface(name, parent, !attributes.Contains("LegacyNoInterfaceObject"), new IdlPart(name, ReadMembers()), new List<IdlPart>()));
                 break;
             case var target when Skip("includes"):
-                ((List<IdlMember>)_interfaces.Single(it => it.Name == target).Members).AddRange(_mixins[Take()]);
+                ((List<IdlPart>)_interfaces.Single(it => it.Name == target).Mixins).Add(_mixins[Take()]);
                 break;
             case var other:
                 throw Unexpected(other);
@@ -175,7 +191,9 @@ internal sealed partial class WebIdl
             Expect("=");
             string value = Take();
             bool isHexadecimal = value.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
-            return new IdlConstant(constant, uint.Parse(isHexadecimal ? value[2..] : value, isHexadecimal ? NumberStyles.AllowHexSpecifier : NumberStyles.None, CultureInfo.InvariantCulture));
+            return new IdlConstant(constant, isHexadecimal
+                ? uint.Parse(value.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture)
+                : long.Parse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture));
         }
 
         if (Skip("constructor"))
@@ -202,12 +220,16 @@ internal sealed partial class WebIdl
         do
         {
             bool isOptional = Skip("optional");
-            arguments.Add(new IdlArgument(ReadType(), Take(), isOptional));
+            IdlType type = ReadType();
+            string name = Take();
+            string text = "";
             if (Skip("="))
             {
                 while (_tokens[_next] is not ("," or ")"))
-                    Take();
+                    text += Take();
             }
+
+            arguments.Add(new IdlArgument(type, name, isOptional ? text : null));
         }
         while (Skip(","));
         Expect(")");
