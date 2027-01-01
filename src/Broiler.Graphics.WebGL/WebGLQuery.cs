@@ -13,7 +13,7 @@ public sealed class WebGLQuery : WebGLObject
     internal bool IsActive { get; set; }
 
     /// <summary>The answer, or null if it is not there yet, or if the page may not see it yet.</summary>
-    internal uint? Result { get; set; }
+    internal ulong? Result { get; set; }
 
     /// <summary>The task in which the page has looked last, or in which the query has ended.</summary>
     internal long Task { get; set; }

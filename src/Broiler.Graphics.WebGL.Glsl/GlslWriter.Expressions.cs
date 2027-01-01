@@ -219,6 +219,7 @@ internal sealed partial class GlslWriter
                 "gl_FragColor" => IsColorCopied ? "color" : "color0",
                 "gl_FragData" => "colors",
                 "gl_FragDepthEXT" or "gl_FragDepth" => variable.IsWritten ? "gl_FragDepth" : "depth",
+                GlslBuiltIns.DrawNumberName => OwnUniform(DrawNumber),
                 _ => variable.Name,
             });
     }

@@ -18,6 +18,9 @@ public sealed partial class WebGL2Context
         TextureUnit unit = _state.TextureUnits[_state.ActiveTexture];
         switch (name)
         {
+            case Timestamp or GpuDisjoint when Has(WebGLExtensions.DisjointTimerQuery):
+                return GetClock(name);
+
             // Set by the page
             case GL_COPY_READ_BUFFER_BINDING:
                 return WebGLValue.From(_state.CopyReadBuffer);

@@ -27,14 +27,19 @@ public sealed class WebGLDevice : IDisposable
     private readonly WebGLBudget _budget;
     private bool _isDisposed;
 
-    private WebGLDevice(NativeDriver driver, GlesFunctions functions, bool isRobust, WebGLDeviceOptions options)
+    private WebGLDevice(NativeDriver driver, GlesFunctions functions, LaterCommands later, bool isRobust, WebGLDeviceOptions options)
     {
         MaxBytesPerContext = options.MaxBytesPerContext;
         _budget = options.Budget;
         Driver = driver;
         Functions = functions;
-        Limits = WebGLLimits.Read(functions);
-        LimitsOfWebGL2 = Limits.ForWebGL2(functions);
+        Later = later;
+        Limits = WebGLLimits.Read(functions, later);
+        LimitsOfWebGL2 = Limits.ForWebGL2(functions, later);
+
+        // With an exact clock, a page can find out what others do on the same graphics card, and how its memory is laid out.
+        if (options.ShaderTrust != WebGLShaderTrust.HostAuthored)
+            LimitsOfWebGL2 = LimitsOfWebGL2 with { Extensions = LimitsOfWebGL2.Extensions & ~WebGLExtensions.DisjointTimerQuery };
         IsRobust = isRobust;
         Description = $"{functions.GetString(GL_VERSION)} ({functions.GetString(GL_RENDERER)})";
     }
@@ -66,6 +71,9 @@ public sealed class WebGLDevice : IDisposable
     /// The commands. One table does for all contexts, because they are all of the same kind.
     /// </summary>
     internal GlesFunctions Functions { get; }
+
+    /// <summary>More commands, for extensions.</summary>
+    internal LaterCommands Later { get; }
 
     /// <summary>What a context of WebGL 1 has.</summary>
     internal WebGLLimits Limits { get; }
@@ -154,7 +162,7 @@ public sealed class WebGLDevice : IDisposable
             try
             {
                 GlesFunctions functions = GlesFunctions.LoadCurrentContext(driver.GetProcAddress);
-                device = new WebGLDevice(driver, functions, isRobust && functions.HasRobustness, options);
+                device = new WebGLDevice(driver, functions, LaterCommands.Load(functions, driver.GetProcAddress), isRobust && functions.HasRobustness, options);
                 return true;
             }
             catch (GlesException exception)

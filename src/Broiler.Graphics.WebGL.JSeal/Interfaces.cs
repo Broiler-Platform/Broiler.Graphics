@@ -70,7 +70,7 @@ internal readonly struct ExtensionBuilder(WebGLBinding binding, string name, JsV
     });
 
     /// <summary>
-    /// What creates something always answers with an object. It is of no use if the context is lost.
+    /// What always answers with an object, also after the context was lost: something that is of no use then, or an empty list.
     /// </summary>
     public void Creation(string operation, int required, Operation<WebGLContext> body)
     {

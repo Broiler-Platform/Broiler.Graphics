@@ -110,7 +110,7 @@ internal sealed record WebGLLimits
     public int DrawingBufferSide => Math.Min(RenderbufferSide, Math.Min(Viewport[0], Viewport[1]));
 
     /// <summary>The same driver for a context of WebGL 2.</summary>
-    public WebGLLimits ForWebGL2(GlesFunctions gl)
+    public WebGLLimits ForWebGL2(GlesFunctions gl, LaterCommands later)
     {
         GlslResources shaders = Shaders with
         {
@@ -126,11 +126,11 @@ internal sealed record WebGLLimits
             MinTexelOffset = Ask(gl, GL_MIN_PROGRAM_TEXEL_OFFSET),
             MaxTexelOffset = Ask(gl, GL_MAX_PROGRAM_TEXEL_OFFSET),
         };
-        return this with { Shaders = shaders, Extensions = WebGLExtension.FindSupported(gl, shaders) };
+        return this with { Shaders = shaders, Extensions = WebGLExtension.FindSupported(gl, later, shaders) };
     }
 
     /// <summary>Asks the driver. A context has to be current. The answer is for WebGL 1.</summary>
-    public static WebGLLimits Read(GlesFunctions gl)
+    public static WebGLLimits Read(GlesFunctions gl, LaterCommands later)
     {
         int vertexAttributes = Math.Min(Ask(gl, GL_MAX_VERTEX_ATTRIBS), MostVertexAttributes);
 
@@ -146,8 +146,8 @@ internal sealed record WebGLLimits
         {
             VertexAttribs = vertexAttributes,
 
-            // One vector is for the front end.
-            VertexUniformVectors = Math.Min(Ask(gl, GL_MAX_VERTEX_UNIFORM_VECTORS) - 1, MostUniformVectors),
+            // Two vectors are for the front end.
+            VertexUniformVectors = Math.Min(Ask(gl, GL_MAX_VERTEX_UNIFORM_VECTORS) - 2, MostUniformVectors),
             VaryingVectors = Ask(gl, GL_MAX_VARYING_VECTORS),
             VertexTextureImageUnits = Ask(gl, GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS),
             CombinedTextureImageUnits = Ask(gl, GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS),
@@ -158,7 +158,7 @@ internal sealed record WebGLLimits
             // Mesa's software driver has this name, also when another driver uses it.
             ClampsCoordinates = gl.GetString(GL_RENDERER)?.Contains("llvmpipe", StringComparison.OrdinalIgnoreCase) ?? false,
         };
-        WebGLExtensions extensions = WebGLExtension.FindSupported(gl, shaders);
+        WebGLExtensions extensions = WebGLExtension.FindSupported(gl, later, shaders);
         var anisotropy = new float[] { 1 };
         var lodBias = new float[1];
         var greatestIndex = new long[1];

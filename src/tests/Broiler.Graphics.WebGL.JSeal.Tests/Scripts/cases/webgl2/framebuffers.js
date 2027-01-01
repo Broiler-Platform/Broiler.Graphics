@@ -299,6 +299,7 @@ Object.assign(cases, {
     play("beyond the edge of the target", [0, 0, 8, 8, 4, 4, 12, 12]);
     play("nothing", [0, 0, 0, 8, 0, 0, 8, 8]);
     play("mixed, as it is", [0, 0, 8, 8, 0, 0, 8, 8], "LINEAR");
+    play("beyond the edge, both ways", [-2, 10, 6, 2, 1, 1, 7, 6]);
     gl.enable(gl.SCISSOR_TEST);
     gl.scissor(0, 0, 8, 3);
     play("in a box", [0, 0, 8, 8, 0, 0, 8, 8]);
@@ -306,6 +307,32 @@ Object.assign(cases, {
     gl.colorMask(true, false, true, true);
     play("a mask does not matter", [0, 0, 8, 8, 0, 0, 8, 8]);
     return result;
+  },
+  // Where a pixel's centre comes from outside, nothing changes, also if colours are mixed.
+  "blitFramebuffer: mixed colours at the edge": function (gl) {
+    var from = frame(gl, { 0: store(gl, "RGBA8") }), to = frame(gl, { 0: store(gl, "RGBA8") }), result = [];
+    gl.bindFramebuffer(gl.FRAMEBUFFER, from);
+    gl.clearColor(1, 1, 1, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to);
+    [[-2, -2, 4, 4, 2, 2, 10, 10], [-2, -2, 4, 4, 3, 3, 10, 10], [-2, -2, 4, 4, 10, 10, 2, 2], [-2, -2, 4, 4, 10, 10, 3, 3], [4, 4, 12, 12, 0, 0, 5, 5], [-4, 0, 12, 8, 0, 0, 8, 8], [-9, -9, -1, -1, 0, 0, 8, 8], [0, 0, 8, 8, -3, -3, 5, 5], [-1, -1, 9, 9, 0, 0, 8, 8], [12, 0, -4, 8, 8, 8, 0, 0]].forEach(function (area) {
+      ["NEAREST", "LINEAR"].forEach(function (filter) {
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from);
+        gl.blitFramebuffer.apply(gl, area.concat(gl.COLOR_BUFFER_BIT, gl[filter]));
+        var problem = error(gl);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, to);
+        result.push(area.join() + " " + filter + ": " + problem + " " + picture(gl, 8));
+      });
+    });
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(5, 1, 2, 9);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from);
+    gl.blitFramebuffer(-2, -2, 4, 4, 2, 2, 10, 10, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, to);
+    return result.concat(picture(gl, 8), Array.prototype.join.call(gl.getParameter(gl.SCISSOR_BOX)), error(gl));
   },
   "blitFramebuffer: to and from the drawing buffer": function (gl) {
     var result = [], own = frame(gl, { 0: store(gl, "RGBA8"), 1: store(gl, "RGBA8") });

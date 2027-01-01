@@ -395,7 +395,14 @@ public partial class WebGLContext
                 _extensionObjects.Remove(flag);
         }
 
-        if (_currentThread != 0)
+        // If the thread has another context, its next operation takes the thread back.
+        if (HasOpenQueries && (_currentThread != 0 || _device.Driver.TryMakeCurrent(_native, out _)))
+        {
+            BCurrentContext.Changed(this);
+            EndOpenQueries();
+            LetGo();
+        }
+        else if (_currentThread != 0)
             LetGo();
         _device.Driver.DestroyContext(_native);
         _native = default;
@@ -409,6 +416,16 @@ public partial class WebGLContext
         _driverUnpack = new PixelStore();
         _wasPresented = false;
         _surface.Changed();
+    }
+
+    /// <summary>
+    /// Whether the driver waits for the end of a query. Mesa's software driver frees such a query together with its context,
+    /// but its threads may still be drawing, and then they write into memory that belongs to somebody else by now.
+    /// </summary>
+    private protected virtual bool HasOpenQueries => false;
+
+    private protected virtual void EndOpenQueries()
+    {
     }
 
     // ---- errors ------------------------------------------------------------------------------------

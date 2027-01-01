@@ -28,16 +28,40 @@ internal static class DefinitionTests
         "extensions.OES_vertex_array_object.prototype.isVertexArrayOES",
     ];
 
+    /// <summary>What the software driver that Chromium brings along does not have.</summary>
+    private static readonly string[] s_notInChromium = ["EXT_disjoint_timer_query_webgl2", "EXT_texture_norm16", "KHR_parallel_shader_compile"];
+
     public static void Register(List<(string Name, Action Body)> tests)
     {
         tests.Add(("definition: the generated file is what the generator writes", () => Check.That(
             BindingWriter.Write(ReadDefinition(), Engines.Read("sources.json")) == Engines.Read("WebGLBinding.Interfaces.g.cs").ReplaceLineEndings("\n"),
             "the file to be up to date. Run src/generators/Broiler.Graphics.WebGL.JSeal.Generator")));
         foreach (string engine in Engines.Names)
+        {
             WebGLDevices.Add(tests, $"definition: {engine} has all interfaces, and nothing else", device => HasAll(engine, device));
+
+            // Only the driver of a phone has the last extension.
+            if (!OperatingSystem.IsWindows())
+                tests.Add(($"definition: {engine} on a phone", () => OnPhone(engine)));
+        }
     }
 
     public static WebIdl ReadDefinition() => WebIdl.Read(Engines.Read("webgl.idl"), Engines.Read("webgl2.idl"), Engines.Read("extensions.idl"));
+
+    private static void OnPhone(string engine)
+    {
+        if (WebGLDevices.Get(WebGLNativeApi.OpenGLES) is not { } real)
+            return;
+
+        StandInDriver.Before(real, out WebGLDevice device, hides: ["GL_EXT_texture_compression_s3tc", "GL_EXT_texture_compression_dxt1", "GL_EXT_texture_compression_s3tc_srgb"]);
+        using (device)
+        {
+            using (WebGLContext gl = device.CreateContext())
+            using (WebGLTurn.Enter())
+                Check.That(gl.GetSupportedExtensions()!.Contains("WEBGL_compressed_texture_etc"), "the formats of phones");
+            HasAll(engine, device);
+        }
+    }
 
     private static void HasAll(string engine, WebGLDevice device)
     {
@@ -45,17 +69,26 @@ internal static class DefinitionTests
         using IJsRealm realm = Engines.CreateRealm(engine);
         realm.EvaluateHostScript("globalThis.Event = class Event { constructor(type) { this.type = type; } };", "event.js");
         using WebGLContext gl = device.CreateContext();
-        JsValue context = WebGLBinding.Install(realm).Wrap(gl);
+        using WebGL2Context gl2 = device.CreateWebGL2Context();
+        WebGLBinding binding = WebGLBinding.Install(realm);
         realm.EvaluateHostScript(Engines.Read("shape.js"), "shape.js");
         string[] names = [.. definition.Interfaces.Where(it => it.HasObject).Select(it => it.Name)];
         string[] extensions = [.. definition.Interfaces.Where(it => !it.HasObject && it.Parent is null).Select(it => it.Name)];
-        JsonNode own = JsonNode.Parse(realm.Invoke(realm.GetProperty(realm.Global, "shape"), JsValue.Undefined, [context, ArrayOf(names), ArrayOf(extensions)]).AsString!)!;
+        string[] offered;
+        using (WebGLTurn.Enter())
+            offered = [.. gl.GetSupportedExtensions()!.Union(gl2.GetSupportedExtensions()!)];
+        Check.Equal("", string.Join(' ', offered.Except(extensions)), "extensions that are not in the definition");
+        JsonNode own = JsonNode.Parse(realm.Invoke(realm.GetProperty(realm.Global, "shape"), JsValue.Undefined, [binding.Wrap(gl), binding.Wrap(gl2), ArrayOf(names), ArrayOf(extensions)]).AsString!)!;
 
+        // Not every driver has all extensions.
+        string[] missing = [.. extensions.Except(offered)];
         Dictionary<string, string> actual = Flatten(own);
-        Compare(Flatten(Describe(definition)), actual, "the definition");
+        Compare(Without(missing, Flatten(Describe(definition))), actual, "the definition");
 
-        Dictionary<string, string> chromium = Flatten(JsonNode.Parse(Engines.Read("interface.json"))!);
+        Dictionary<string, string> chromium = Without(missing, Flatten(JsonNode.Parse(Engines.Read("interface.json"))!));
         chromium.Remove("chromium");
+        Check.Equal("", string.Join(' ', s_notInChromium.Where(name => chromium.ContainsKey($"extensions.{name}.parentOfPrototype"))), "extensions that Chromium has now");
+        actual = Without(s_notInChromium, actual);
         foreach (string name in s_differences)
         {
             Check.That(chromium.GetValueOrDefault(name) != actual.GetValueOrDefault(name), $"{name} to differ. If Chromium has changed, the list is too long");
@@ -68,6 +101,9 @@ internal static class DefinitionTests
         Compare(chromium, actual, "Chromium");
 
         JsValue ArrayOf(string[] texts) => realm.NewArray([.. texts.Select(JsValue.String)]);
+
+        static Dictionary<string, string> Without(string[] extensions, Dictionary<string, string> entries) =>
+            entries.Where(entry => !extensions.Any(name => entry.Key.StartsWith($"extensions.{name}.", StringComparison.Ordinal))).ToDictionary();
     }
 
     private static void Compare(Dictionary<string, string> expected, Dictionary<string, string> actual, string whose)

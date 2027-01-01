@@ -130,6 +130,7 @@ internal static class SyntaxText
         "GL_EXT_frag_depth" => GlslExtensions.FragmentDepth,
         "GL_EXT_shader_texture_lod" => GlslExtensions.ShaderTextureLod,
         "GL_EXT_draw_buffers" => GlslExtensions.DrawBuffers,
+        "GL_ANGLE_multi_draw" => GlslExtensions.MultiDraw,
         _ => throw new ArgumentException($"Unknown extension {name}."),
     };
 }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Linq;
 using System.Runtime.InteropServices;
 using Broiler.Native.OpenGLES;
 using static Broiler.Native.OpenGLES.GlesConstants;
@@ -25,6 +26,11 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
     private GlesFunctions? _commands;
 
     private int _created;
+
+    /// <summary>How many queries are open in each context.</summary>
+    private readonly Dictionary<NativeContext, int> _openQueries = [];
+
+    private NativeContext _current;
     private uint _error;
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
@@ -59,6 +65,15 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void GetIntegerv(uint name, nint values);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate nint GetStringi(uint name, uint index);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void BeginQuery(uint target, uint query);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void EndQuery(uint target);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void ReadPixels(int x, int y, int width, int height, uint format, uint type, nint pixels);
@@ -108,6 +123,9 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
     /// <summary>The highest viewport that it admits to, or 0 for the real one.</summary>
     public int ViewportHeight { get; init; }
 
+    /// <summary>The extensions that it does not admit to.</summary>
+    public IReadOnlyList<string> Hides { get; init; } = [];
+
     /// <summary>The masks and draws that it was asked for.</summary>
     public List<string> Commands { get; } = [];
 
@@ -127,9 +145,9 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
     public override bool HasRobustContexts => real?.HasRobustContexts ?? true;
 
     /// <summary>Opens a device that uses this driver, with a real one behind it.</summary>
-    public static StandInDriver Before(WebGLDevice real, out WebGLDevice device, WebGLDeviceOptions? options = null)
+    public static StandInDriver Before(WebGLDevice real, out WebGLDevice device, WebGLDeviceOptions? options = null, IReadOnlyList<string>? hides = null)
     {
-        var driver = new StandInDriver(real.Driver);
+        var driver = new StandInDriver(real.Driver) { Hides = hides ?? [] };
         options ??= new WebGLDeviceOptions { ShaderTrust = WebGLShaderTrust.HostAuthored };
         Check.That(WebGLDevice.TryCreate(options, driver.Open, out WebGLDevice? opened, out string diagnostic), $"a device, and not: {diagnostic}");
         device = opened!;
@@ -171,6 +189,7 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
         Switches++;
         diagnostic = "Not current.";
         IsCurrent = !RefusesThread && (real is null || real.TryMakeCurrent(context, out diagnostic));
+        _current = IsCurrent ? context : default;
         return IsCurrent;
     }
 
@@ -183,6 +202,8 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
     public override void DestroyContext(NativeContext context)
     {
         Check.That(_contexts.Remove(context), "that a context is destroyed once");
+        if (!RefusesThread)
+            Check.Equal(0, _openQueries.GetValueOrDefault(context), "queries that are open when their context goes");
         real?.DestroyContext(context);
     }
 
@@ -268,6 +289,24 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
                 command(query, values);
                 if (query == MaxViewportDims && ViewportHeight != 0)
                     Marshal.WriteInt32(values, sizeof(int), ViewportHeight);
+            }),
+            "glGetStringi" when Hides.Count > 0 => Replace<GetStringi>(address, command => (name, index) =>
+            {
+                // A name that appears twice does no harm.
+                nint text = command(name, index);
+                while (index > 0 && Hides.Contains(Marshal.PtrToStringUTF8(text)))
+                    text = command(name, --index);
+                return text;
+            }),
+            "glBeginQuery" => Replace<BeginQuery>(address, command => (target, query) =>
+            {
+                _openQueries[_current] = _openQueries.GetValueOrDefault(_current) + 1;
+                command(target, query);
+            }),
+            "glEndQuery" => Replace<EndQuery>(address, command => target =>
+            {
+                _openQueries[_current]--;
+                command(target);
             }),
             "glReadPixels" => Replace<ReadPixels>(address, command => (x, y, width, height, format, type, pixels) =>
             {

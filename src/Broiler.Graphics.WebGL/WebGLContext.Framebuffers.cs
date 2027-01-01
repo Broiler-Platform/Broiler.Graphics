@@ -136,10 +136,10 @@ public partial class WebGLContext
             case var _ when IsWebGL2 && found.IsEmpty:
                 Fail(GL_INVALID_OPERATION, Operation, "Nothing is attached there.");
                 return WebGLValue.Null;
-            case GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE when IsWebGL2 && attachment == GL_DEPTH_STENCIL_ATTACHMENT:
+            case GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE when (IsWebGL2 || Has(AnyFloatColors)) && attachment == GL_DEPTH_STENCIL_ATTACHMENT:
                 Fail(GL_INVALID_OPERATION, Operation, "Depth and stencil have different types.");
                 return WebGLValue.Null;
-            case var _ when IsWebGL2 && TryGetFormatParameter(found.Format, attachment, name, out uint value):
+            case var _ when (IsWebGL2 || (name == GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE && Has(AnyFloatColors) && !found.IsEmpty)) && TryGetFormatParameter(found.Format, attachment, name, out uint value):
                 return WebGLValue.From(value);
             default:
                 Fail(GL_INVALID_ENUM, Operation, "What is attached there has no such parameter.");
@@ -213,7 +213,8 @@ public partial class WebGLContext
             return;
         }
 
-        if (ImageFormat.FindForRenderbuffer(IsWebGL2, internalFormat, _extensions) is not { } format || !CanBeDrawnInto(format))
+        // In WebGL 1, one of the formats with floating-point numbers exists, and no framebuffer can use it.
+        if (ImageFormat.FindForRenderbuffer(IsWebGL2, internalFormat, _extensions) is not { } format || (IsWebGL2 && !CanBeDrawnInto(format)))
         {
             Fail(GL_INVALID_ENUM, operation, "Renderbuffers cannot have this format.");
             return;
@@ -315,7 +316,7 @@ public partial class WebGLContext
         : framebuffer.GetStatus(_imageVersion, _gl, framebuffer == _state.Framebuffer ? GL_DRAW_FRAMEBUFFER : GL_READ_FRAMEBUFFER, _canBeDrawnInto ??= CanBeDrawnInto);
 
     /// <summary>Whether the page can draw into images of this kind.</summary>
-    private protected bool CanBeDrawnInto(ImageFormat format) => format.IsRenderable;
+    internal bool CanBeDrawnInto(ImageFormat format) => format.CanDraw(_extensions);
 
     private protected WebGLFramebuffer? FramebufferAt(uint target) => target == GL_READ_FRAMEBUFFER ? _state.ReadFramebuffer : _state.Framebuffer;
 
@@ -500,7 +501,7 @@ public partial class WebGLContext
                     break;
             }
 
-            _gl.ColorMask(_state.ColorMask[0], _state.ColorMask[1], _state.ColorMask[2], _state.ColorMask[3]);
+            RestoreColorMask();
         }
 
         if (depth)
@@ -522,6 +523,18 @@ public partial class WebGLContext
             _gl.Enable(GL_SCISSOR_TEST);
         if (_state.Has(Capability.RasterizerDiscard))
             _gl.Enable(GL_RASTERIZER_DISCARD);
+    }
+
+    /// <summary>Lets those colours through again that the page wants.</summary>
+    private void RestoreColorMask()
+    {
+        bool[] first = _state.Writing[0].Mask;
+        _gl.ColorMask(first[0], first[1], first[2], first[3]);
+        for (int i = 1; _state.HasOwnMasks && i < _state.Writing.Length; i++)
+        {
+            bool[] mask = _state.Writing[i].Mask;
+            _device.Later.ColorMask((uint)i, mask[0], mask[1], mask[2], mask[3]);
+        }
     }
 
     /// <summary>The bits of the framebuffer that is bound, and its samples.</summary>

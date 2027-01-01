@@ -89,7 +89,16 @@ if (only === 'events') {
 
 const scripts = folder => readdirSync(new URL(`cases/${folder}`, here)).filter(it => it.endsWith('.js') && it !== 'helpers.js').map(it => folder + it.slice(0, -3)).filter(it => !only || it === only);
 const lists = [...scripts('').flatMap(topic => [[topic, false, topic], [topic, true, `${topic}.webgl2`]]), ...scripts('webgl2/').map(topic => [topic, true, topic])];
-const counts = await Promise.all(lists.map(record));
+const counts = [];
+
+// One process of the browser draws for all pages. With more of them at once, each only waits longer for its turn.
+const rest = [...lists.keys()];
+await Promise.all(Array.from({ length: 6 }, async () => {
+  while (rest.length > 0) {
+    const i = rest.shift();
+    counts[i] = await record(lists[i]);
+  }
+}));
 console.log(`Chromium ${browserVersion}: ${lists.map((it, i) => `${it[2]} ${counts[i]}`).join(', ')}.`);
 
 if (!only) {
@@ -98,7 +107,7 @@ if (!only) {
   await page.addScriptTag({ content: read('shape.js') });
   const definitions = name => read(`../../../generators/Broiler.Graphics.WebGL.JSeal.Generator/Definitions/${name}.idl`);
   const names = (...texts) => texts.flatMap(text => [...text.matchAll(/^\s*interface (?!mixin)(\w+)/gm)].map(it => it[1]));
-  const shape = JSON.parse(await page.evaluate(([names, extensions]) => shape(document.createElement('canvas').getContext('webgl'), names, extensions),
+  const shape = JSON.parse(await page.evaluate(([names, extensions]) => shape(...['webgl', 'webgl2'].map(it => document.createElement('canvas').getContext(it)), names, extensions),
     [names(definitions('webgl'), definitions('webgl2')), names(definitions('extensions')).filter(name => name !== 'WebGLVertexArrayObjectOES')]));
   write('interface.json', { chromium: browserVersion, ...shape });
   for (const [name, width, height, antialias] of [['triangle', 160, 120, false], ['cubes', 320, 240, true]]) {

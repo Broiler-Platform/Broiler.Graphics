@@ -10,6 +10,12 @@ namespace Broiler.Graphics.WebGL;
 // Shaders and programs.
 public partial class WebGLContext
 {
+    /// <summary>
+    /// <c>COMPLETION_STATUS_KHR</c> of <c>KHR_parallel_shader_compile</c>. Nothing goes on in the background yet, so the
+    /// answer is always yes. That is also what a page has to get from a lost context, or it would wait for ever.
+    /// </summary>
+    private const uint CompletionStatus = 0x91B1;
+
     /// <summary>The longest name that an operation takes (WebGL 1.0, 6.23; WebGL 2.0, 5.3.2).</summary>
     private int LongestName => IsWebGL2 ? 1024 : 256;
 
@@ -42,7 +48,7 @@ public partial class WebGLContext
     public WebGLValue GetShaderParameter(WebGLShader shader, uint name)
     {
         if (!Begin() || !IsUsable(shader, "getShaderParameter"))
-            return WebGLValue.Null;
+            return IsContextLost && name == CompletionStatus ? WebGLValue.From(true) : WebGLValue.Null;
 
         switch (name)
         {
@@ -52,6 +58,8 @@ public partial class WebGLContext
                 return WebGLValue.From(shader.Translation?.DriverSource is not null);
             case GL_DELETE_STATUS:
                 return WebGLValue.From(shader.IsDeleted);
+            case CompletionStatus when Has(WebGLExtensions.ParallelShaderCompile):
+                return WebGLValue.From(true);
             default:
                 Fail(GL_INVALID_ENUM, "getShaderParameter", "Shaders have no such parameter.");
                 return WebGLValue.Null;
@@ -164,7 +172,7 @@ public partial class WebGLContext
     public WebGLValue GetProgramParameter(WebGLProgram program, uint name)
     {
         if (!Begin() || !IsUsable(program, "getProgramParameter"))
-            return WebGLValue.Null;
+            return IsContextLost && name == CompletionStatus ? WebGLValue.From(true) : WebGLValue.Null;
 
         switch (name)
         {
@@ -186,6 +194,8 @@ public partial class WebGLContext
                 return WebGLValue.From(program.Linked is { CapturesSeparately: true } ? GL_SEPARATE_ATTRIBS : GL_INTERLEAVED_ATTRIBS);
             case GL_TRANSFORM_FEEDBACK_VARYINGS when IsWebGL2:
                 return WebGLValue.From(program.Linked?.Captures.Count ?? 0);
+            case CompletionStatus when Has(WebGLExtensions.ParallelShaderCompile):
+                return WebGLValue.From(true);
             default:
                 Fail(GL_INVALID_ENUM, "getProgramParameter", "Programs have no such parameter.");
                 return WebGLValue.Null;

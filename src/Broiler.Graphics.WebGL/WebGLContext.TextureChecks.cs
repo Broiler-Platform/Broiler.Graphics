@@ -355,16 +355,25 @@ public partial class WebGLContext
     {
         if (_state.ReadFramebuffer?.ReadAttachment == new Attachment(texture, side, level, layer))
             Fail(GL_INVALID_OPERATION, operation, "The framebuffer has this very image.");
-        else if (IsWebGL2 ? !CanConvert(source, format) : format.Bits.Alpha > 0 && source.Bits.Alpha == 0)
+        else if (IsWebGL2 ? !CanConvert(source, format) : format.Layouts[0].HasAlpha && source.Bits.Alpha == 0)
             Fail(GL_INVALID_OPERATION, operation, "The texture has something that the framebuffer does not have.");
         else
             return true;
         return false;
     }
 
-    /// <summary>Whether an image can come from the framebuffer at all. Some formats of WebGL 2 cannot.</summary>
-    private bool CanBeCopied(ImageFormat format) =>
-        !format.IsSized || (!format.IsDepth && format.ComponentType != GL_SIGNED_NORMALIZED && (format.ComponentType != GL_FLOAT || CanBeDrawnInto(format)));
+    /// <summary>
+    /// Whether an image can come from the framebuffer at all. Some formats of WebGL 2 cannot. Floating-point numbers can as soon
+    /// as a framebuffer may have such colours, also those three that no framebuffer has.
+    /// </summary>
+    private bool CanBeCopied(ImageFormat format)
+    {
+        if (!format.IsSized)
+            return true;
+        if (format.ComponentType == GL_FLOAT && !format.IsDepth)
+            return format.Storage != GL_RGB9_E5 && Has(format.Bits.Red == 16 ? AnyFloatColors : WebGLExtensions.ColorBufferFloat);
+        return !format.IsDepth && format.ComponentType != GL_SIGNED_NORMALIZED;
+    }
 
     /// <summary>
     /// Which pixels can become which texels (OpenGL ES 3.0, 3.8.5): numbers can be left out, but not added, and they stay of
@@ -380,12 +389,12 @@ public partial class WebGLContext
             GL_RGB => numbers >= 3,
             _ => numbers == 4,
         };
-        if (!hasAll || source.Kind != format.Kind || source.IsSrgb != format.IsSrgb || format.ComponentType == GL_SIGNED_NORMALIZED)
+        if (!hasAll || source.ComponentType != format.ComponentType || source.IsSrgb != format.IsSrgb)
             return false;
 
-        // Some bits would get more here, and others fewer.
+        // Without a size, there are 8 bits at most, and some would get lost.
         if (!format.IsSized)
-            return source.Storage != GL_RGB10_A2;
+            return source.Bits.Red <= 8;
         return IsLike(format.Bits.Red, source.Bits.Red) && IsLike(format.Bits.Green, source.Bits.Green) && IsLike(format.Bits.Blue, source.Bits.Blue) &&
             IsLike(format.Bits.Alpha, source.Bits.Alpha);
 

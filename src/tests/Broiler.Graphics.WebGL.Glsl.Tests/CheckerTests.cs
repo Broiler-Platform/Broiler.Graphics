@@ -246,6 +246,24 @@ internal static class CheckerTests
         AcceptShader(buffers);
         RefuseShader(buffers, 1, "'GL_EXT_draw_buffers' : extension is not enabled", GlslExtensions.DrawBuffers);
         AcceptShader("#extension GL_EXT_draw_buffers : require\n" + buffers, GlslExtensions.DrawBuffers);
+
+        // This one exists in both versions of the language, but only in vertex shaders, and nobody can change it.
+        foreach ((string action, string statement, GlslExtensions enabled, string subject) in new[]
+        {
+            ("require", "gl_Position = vec4(gl_DrawID);", GlslExtensions.MultiDraw, ""), ("warn", "int i = gl_DrawID;", GlslExtensions.MultiDraw, ""),
+            ("disable", "gl_Position = vec4(gl_DrawID);", GlslExtensions.MultiDraw, "GL_ANGLE_multi_draw"), ("warn", "gl_Position = vec4(gl_DrawID);", GlslExtensions.None, "gl_DrawID"),
+            ("require", "gl_DrawID = 1;", GlslExtensions.MultiDraw, "="), ("require", "float f = gl_DrawID;", GlslExtensions.MultiDraw, "f"),
+        })
+        {
+            foreach (string version in new[] { "", "#version 300 es\n" })
+            {
+                string source = $"{version}#extension GL_ANGLE_multi_draw : {action}\nvoid main() {{ {statement} }}";
+                GlslDiagnostic? error = Reading.FirstError(Reading.Check(GlslStage.Vertex, source, enabled, isWebGL2: version.Length > 0).Diagnostics);
+                AssertEx.AreEqual(subject, error?.Subject ?? "", $"{Reading.Quote(source)} gave {error}");
+            }
+        }
+
+        RefuseShader("#extension GL_ANGLE_multi_draw : require\nvoid main() { gl_FragColor = vec4(gl_DrawID); }", 2, "'gl_DrawID' : name is not declared", GlslExtensions.MultiDraw);
     }
 
     /// <summary>docs/webgl/architecture.md lists what Mesa did with shaders that WebGL has to refuse.</summary>

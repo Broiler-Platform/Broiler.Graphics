@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using static Broiler.Native.OpenGLES.GlesConstants;
 
 namespace Broiler.Graphics.WebGL;
@@ -42,6 +43,30 @@ internal readonly record struct PixelStore()
     public int SkipImages { get; init; }
 }
 
+/// <summary>How a draw buffer takes new colours: how they are mixed with those that are there, and which ones get through.</summary>
+internal sealed class ColorWriting
+{
+    /// <summary>Whether they are mixed at all.</summary>
+    public bool Blends { get; set; }
+
+    public uint EquationRgb { get; set; } = GL_FUNC_ADD;
+
+    public uint EquationAlpha { get; set; } = GL_FUNC_ADD;
+
+    public uint SourceRgb { get; set; } = GL_ONE;
+
+    public uint TargetRgb { get; set; } = GL_ZERO;
+
+    public uint SourceAlpha { get; set; } = GL_ONE;
+
+    public uint TargetAlpha { get; set; } = GL_ZERO;
+
+    /// <summary>Red, green, blue and alpha.</summary>
+    public bool[] Mask { get; } = [true, true, true, true];
+
+    public bool LetsAnythingThrough => Mask[0] || Mask[1] || Mask[2] || Mask[3];
+}
+
 /// <summary>
 /// Everything that a page can set in a context, except for what belongs to objects. The driver has it too, but
 /// nobody asks it: answers from here cost nothing, and they stay right while the layer uses the driver for work
@@ -66,6 +91,7 @@ internal sealed class WebGLState
         Array.Fill(CurrentAttributes, CurrentAttribute.Of(0f, 0f, 0f, 1f));
         UniformRanges = new BufferRange[limits.Shaders.IsWebGL2 ? limits.UniformBufferBindings : 0];
         Capture = DefaultCapture = new Capture(0, limits.Shaders.IsWebGL2 ? limits.CaptureBuffers : 0);
+        Writing = [.. Enumerable.Range(0, Math.Max(limits.Shaders.DrawBuffers, 1)).Select(_ => new ColorWriting())];
     }
 
     public Capability Enabled { get; set; } = Capability.Dither;
@@ -73,17 +99,13 @@ internal sealed class WebGLState
     // Blending
     public float[] BlendColor { get; } = [0, 0, 0, 0];
 
-    public uint BlendEquationRgb { get; set; } = GL_FUNC_ADD;
+    /// <summary>
+    /// How each of the draw buffers takes new colours. They are all alike, unless a page has <c>OES_draw_buffers_indexed</c>.
+    /// </summary>
+    public ColorWriting[] Writing { get; }
 
-    public uint BlendEquationAlpha { get; set; } = GL_FUNC_ADD;
-
-    public uint BlendSourceRgb { get; set; } = GL_ONE;
-
-    public uint BlendTargetRgb { get; set; } = GL_ZERO;
-
-    public uint BlendSourceAlpha { get; set; } = GL_ONE;
-
-    public uint BlendTargetAlpha { get; set; } = GL_ZERO;
+    /// <summary>Whether some of them let other colours through than the first one.</summary>
+    public bool HasOwnMasks { get; set; }
 
     // What clear writes, and what drawing may write
     public float[] ClearColor { get; } = [0, 0, 0, 0];
@@ -91,8 +113,6 @@ internal sealed class WebGLState
     public float ClearDepth { get; set; } = 1;
 
     public int ClearStencil { get; set; }
-
-    public bool[] ColorMask { get; } = [true, true, true, true];
 
     public bool DepthMask { get; set; } = true;
 
@@ -186,6 +206,9 @@ internal sealed class WebGLState
 
     /// <summary>The query that counts what transform feedback writes, or null.</summary>
     public WebGLQuery? PrimitiveQuery { get; set; }
+
+    /// <summary>The query that measures how long drawing takes, or null.</summary>
+    public WebGLQuery? TimeQuery { get; set; }
 
     /// <summary>How many queries and fences have not given their answer yet.</summary>
     public int OpenQuestions { get; set; }

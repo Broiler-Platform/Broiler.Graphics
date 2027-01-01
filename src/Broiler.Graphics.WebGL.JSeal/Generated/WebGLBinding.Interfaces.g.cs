@@ -34,9 +34,18 @@ public sealed partial class WebGLBinding
         new("WebGL2RenderingContext", null, typeof(WebGL2Context), true, DefineWebGL2RenderingContext),
         new("ANGLE_instanced_arrays", null, null, false, DefineANGLE_instanced_arrays),
         new("EXT_blend_minmax", null, null, false, DefineEXT_blend_minmax),
+        new("EXT_color_buffer_float", null, null, false, null),
+        new("EXT_color_buffer_half_float", null, null, false, DefineEXT_color_buffer_half_float),
+        new("EXT_disjoint_timer_query_webgl2", null, null, false, DefineEXT_disjoint_timer_query_webgl2),
+        new("EXT_float_blend", null, null, false, null),
         new("EXT_frag_depth", null, null, false, null),
         new("EXT_shader_texture_lod", null, null, false, null),
+        new("EXT_texture_compression_bptc", null, null, false, DefineEXT_texture_compression_bptc),
+        new("EXT_texture_compression_rgtc", null, null, false, DefineEXT_texture_compression_rgtc),
         new("EXT_texture_filter_anisotropic", null, null, false, DefineEXT_texture_filter_anisotropic),
+        new("EXT_texture_norm16", null, null, false, DefineEXT_texture_norm16),
+        new("KHR_parallel_shader_compile", null, null, false, DefineKHR_parallel_shader_compile),
+        new("OES_draw_buffers_indexed", null, null, false, DefineOES_draw_buffers_indexed),
         new("OES_element_index_uint", null, null, false, null),
         new("OES_standard_derivatives", null, null, false, DefineOES_standard_derivatives),
         new("OES_texture_float", null, null, false, null),
@@ -45,11 +54,16 @@ public sealed partial class WebGLBinding
         new("OES_texture_half_float_linear", null, null, false, null),
         new("WebGLVertexArrayObjectOES", "WebGLObject", typeof(WebGLVertexArray), false, null),
         new("OES_vertex_array_object", null, null, false, DefineOES_vertex_array_object),
+        new("WEBGL_color_buffer_float", null, null, false, DefineWEBGL_color_buffer_float),
+        new("WEBGL_compressed_texture_astc", null, null, false, DefineWEBGL_compressed_texture_astc),
+        new("WEBGL_compressed_texture_etc", null, null, false, DefineWEBGL_compressed_texture_etc),
         new("WEBGL_compressed_texture_s3tc", null, null, false, DefineWEBGL_compressed_texture_s3tc),
+        new("WEBGL_compressed_texture_s3tc_srgb", null, null, false, DefineWEBGL_compressed_texture_s3tc_srgb),
         new("WEBGL_debug_shaders", null, null, false, DefineWEBGL_debug_shaders),
         new("WEBGL_depth_texture", null, null, false, DefineWEBGL_depth_texture),
         new("WEBGL_draw_buffers", null, null, false, DefineWEBGL_draw_buffers),
         new("WEBGL_lose_context", null, null, false, DefineWEBGL_lose_context),
+        new("WEBGL_multi_draw", null, null, false, DefineWEBGL_multi_draw),
     ];
 
     private static void DefineWebGLObject(WebGLBinding binding, JsValue constructor, JsValue prototype)
@@ -104,10 +118,60 @@ public sealed partial class WebGLBinding
         of.Constants(Constant.EXT_blend_minmax);
     }
 
+    private static void DefineEXT_color_buffer_half_float(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "EXT_color_buffer_half_float", prototype);
+        of.Constants(Constant.EXT_color_buffer_half_float);
+    }
+
+    private static void DefineEXT_disjoint_timer_query_webgl2(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "EXT_disjoint_timer_query_webgl2", prototype);
+        of.Constants(Constant.EXT_disjoint_timer_query_webgl2);
+        of.Command("queryCounterEXT", 2, static (gl, in a) => ((WebGL2Context)gl).QueryCounter(a.Object<WebGLQuery>(0), a.UInt32(1)));
+    }
+
+    private static void DefineEXT_texture_compression_bptc(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "EXT_texture_compression_bptc", prototype);
+        of.Constants(Constant.EXT_texture_compression_bptc);
+    }
+
+    private static void DefineEXT_texture_compression_rgtc(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "EXT_texture_compression_rgtc", prototype);
+        of.Constants(Constant.EXT_texture_compression_rgtc);
+    }
+
     private static void DefineEXT_texture_filter_anisotropic(WebGLBinding binding, JsValue constructor, JsValue prototype)
     {
         var of = new ExtensionBuilder(binding, "EXT_texture_filter_anisotropic", prototype);
         of.Constants(Constant.EXT_texture_filter_anisotropic);
+    }
+
+    private static void DefineEXT_texture_norm16(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "EXT_texture_norm16", prototype);
+        of.Constants(Constant.EXT_texture_norm16);
+    }
+
+    private static void DefineKHR_parallel_shader_compile(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "KHR_parallel_shader_compile", prototype);
+        of.Constants(Constant.KHR_parallel_shader_compile);
+    }
+
+    private static void DefineOES_draw_buffers_indexed(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "OES_draw_buffers_indexed", prototype);
+        of.Command("enableiOES", 2, static (gl, in a) => ((WebGL2Context)gl).Enablei(a.UInt32(0), a.UInt32(1)));
+        of.Command("disableiOES", 2, static (gl, in a) => ((WebGL2Context)gl).Disablei(a.UInt32(0), a.UInt32(1)));
+        of.Command("blendEquationiOES", 2, static (gl, in a) => ((WebGL2Context)gl).BlendEquationi(a.UInt32(0), a.UInt32(1)));
+        of.Command("blendEquationSeparateiOES", 3, static (gl, in a) => ((WebGL2Context)gl).BlendEquationSeparatei(a.UInt32(0), a.UInt32(1), a.UInt32(2)));
+        of.Command("blendFunciOES", 3, static (gl, in a) => ((WebGL2Context)gl).BlendFunci(a.UInt32(0), a.UInt32(1), a.UInt32(2)));
+        of.Command("blendFuncSeparateiOES", 5, static (gl, in a) =>
+            ((WebGL2Context)gl).BlendFuncSeparatei(a.UInt32(0), a.UInt32(1), a.UInt32(2), a.UInt32(3), a.UInt32(4)));
+        of.Command("colorMaskiOES", 5, static (gl, in a) => ((WebGL2Context)gl).ColorMaski(a.UInt32(0), a.Boolean(1), a.Boolean(2), a.Boolean(3), a.Boolean(4)));
     }
 
     private static void DefineOES_standard_derivatives(WebGLBinding binding, JsValue constructor, JsValue prototype)
@@ -132,10 +196,35 @@ public sealed partial class WebGLBinding
         of.Command("bindVertexArrayOES", 1, static (gl, in a) => gl.BindVertexArray(a.ObjectOrNull<WebGLVertexArray>(0)));
     }
 
+    private static void DefineWEBGL_color_buffer_float(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "WEBGL_color_buffer_float", prototype);
+        of.Constants(Constant.WEBGL_color_buffer_float);
+    }
+
+    private static void DefineWEBGL_compressed_texture_astc(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "WEBGL_compressed_texture_astc", prototype);
+        of.Constants(Constant.WEBGL_compressed_texture_astc);
+        of.Creation("getSupportedProfiles", 0, static (gl, in a) => a.Texts(gl.GetSupportedProfiles()));
+    }
+
+    private static void DefineWEBGL_compressed_texture_etc(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "WEBGL_compressed_texture_etc", prototype);
+        of.Constants(Constant.WEBGL_compressed_texture_etc);
+    }
+
     private static void DefineWEBGL_compressed_texture_s3tc(WebGLBinding binding, JsValue constructor, JsValue prototype)
     {
         var of = new ExtensionBuilder(binding, "WEBGL_compressed_texture_s3tc", prototype);
         of.Constants(Constant.WEBGL_compressed_texture_s3tc);
+    }
+
+    private static void DefineWEBGL_compressed_texture_s3tc_srgb(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "WEBGL_compressed_texture_s3tc_srgb", prototype);
+        of.Constants(Constant.WEBGL_compressed_texture_s3tc_srgb);
     }
 
     private static void DefineWEBGL_debug_shaders(WebGLBinding binding, JsValue constructor, JsValue prototype)
@@ -163,6 +252,19 @@ public sealed partial class WebGLBinding
         var of = new ExtensionBuilder(binding, "WEBGL_lose_context", prototype);
         of.Command("loseContext", 0, static (gl, in a) => gl.LoseContext());
         of.Command("restoreContext", 0, static (gl, in a) => gl.RestoreContext());
+    }
+
+    private static void DefineWEBGL_multi_draw(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "WEBGL_multi_draw", prototype);
+        of.Command("multiDrawArraysWEBGL", 6, static (gl, in a) =>
+            gl.MultiDrawArrays(a.UInt32(0), a.Integers(1), a.UInt64(2), a.Integers(3), a.UInt64(4), a.Int32(5)));
+        of.Command("multiDrawElementsWEBGL", 7, static (gl, in a) =>
+            gl.MultiDrawElements(a.UInt32(0), a.Integers(1), a.UInt64(2), a.UInt32(3), a.Integers(4), a.UInt64(5), a.Int32(6)));
+        of.Command("multiDrawArraysInstancedWEBGL", 8, static (gl, in a) =>
+            gl.MultiDrawArraysInstanced(a.UInt32(0), a.Integers(1), a.UInt64(2), a.Integers(3), a.UInt64(4), a.Integers(5), a.UInt64(6), a.Int32(7)));
+        of.Command("multiDrawElementsInstancedWEBGL", 9, static (gl, in a) =>
+            gl.MultiDrawElementsInstanced(a.UInt32(0), a.Integers(1), a.UInt64(2), a.UInt32(3), a.Integers(4), a.UInt64(5), a.Integers(6), a.UInt64(7), a.Int32(8)));
     }
 
     private static void DefineWebGLRenderingContextBase<T>(InterfaceBuilder<T> of) where T : WebGLContext
@@ -646,7 +748,7 @@ public sealed partial class WebGLBinding
         of.Operation("isQuery", 1, static (gl, in a) => JsValue.Boolean(gl.IsQuery(a.ObjectOrNull<WebGLQuery>(0))));
         of.Command("beginQuery", 2, static (gl, in a) => gl.BeginQuery(a.UInt32(0), a.Object<WebGLQuery>(1)));
         of.Command("endQuery", 1, static (gl, in a) => gl.EndQuery(a.UInt32(0)));
-        of.Operation("getQuery", 2, static (gl, in a) => a.Wrap<WebGLQuery>(gl.GetQuery(a.UInt32(0), a.UInt32(1))));
+        of.Operation("getQuery", 2, static (gl, in a) => a.Any(gl.GetQuery(a.UInt32(0), a.UInt32(1))));
         of.Operation("getQueryParameter", 2, static (gl, in a) => a.Any(gl.GetQueryParameter(a.Object<WebGLQuery>(0), a.UInt32(1))));
         of.Operation("createSampler", 0, static (gl, in a) => a.Wrap<WebGLSampler>(gl.CreateSampler()));
         of.Command("deleteSampler", 1, static (gl, in a) => gl.DeleteSampler(a.ObjectOrNull<WebGLSampler>(0)));
@@ -1061,9 +1163,43 @@ public sealed partial class WebGLBinding
             ("MIN_EXT", 0x8007), ("MAX_EXT", 0x8008),
         ];
 
+        internal static readonly (string Name, long Value)[] EXT_color_buffer_half_float =
+        [
+            ("RGBA16F_EXT", 0x881A), ("RGB16F_EXT", 0x881B), ("FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE_EXT", 0x8211),
+            ("UNSIGNED_NORMALIZED_EXT", 0x8C17),
+        ];
+
+        internal static readonly (string Name, long Value)[] EXT_disjoint_timer_query_webgl2 =
+        [
+            ("QUERY_COUNTER_BITS_EXT", 0x8864), ("TIME_ELAPSED_EXT", 0x88BF), ("TIMESTAMP_EXT", 0x8E28), ("GPU_DISJOINT_EXT", 0x8FBB),
+        ];
+
+        internal static readonly (string Name, long Value)[] EXT_texture_compression_bptc =
+        [
+            ("COMPRESSED_RGBA_BPTC_UNORM_EXT", 0x8E8C), ("COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT", 0x8E8D),
+            ("COMPRESSED_RGB_BPTC_SIGNED_FLOAT_EXT", 0x8E8E), ("COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT_EXT", 0x8E8F),
+        ];
+
+        internal static readonly (string Name, long Value)[] EXT_texture_compression_rgtc =
+        [
+            ("COMPRESSED_RED_RGTC1_EXT", 0x8DBB), ("COMPRESSED_SIGNED_RED_RGTC1_EXT", 0x8DBC), ("COMPRESSED_RED_GREEN_RGTC2_EXT", 0x8DBD),
+            ("COMPRESSED_SIGNED_RED_GREEN_RGTC2_EXT", 0x8DBE),
+        ];
+
         internal static readonly (string Name, long Value)[] EXT_texture_filter_anisotropic =
         [
             ("TEXTURE_MAX_ANISOTROPY_EXT", 0x84FE), ("MAX_TEXTURE_MAX_ANISOTROPY_EXT", 0x84FF),
+        ];
+
+        internal static readonly (string Name, long Value)[] EXT_texture_norm16 =
+        [
+            ("R16_EXT", 0x822A), ("RG16_EXT", 0x822C), ("RGB16_EXT", 0x8054), ("RGBA16_EXT", 0x805B), ("R16_SNORM_EXT", 0x8F98),
+            ("RG16_SNORM_EXT", 0x8F99), ("RGB16_SNORM_EXT", 0x8F9A), ("RGBA16_SNORM_EXT", 0x8F9B),
+        ];
+
+        internal static readonly (string Name, long Value)[] KHR_parallel_shader_compile =
+        [
+            ("COMPLETION_STATUS_KHR", 0x91B1),
         ];
 
         internal static readonly (string Name, long Value)[] OES_standard_derivatives =
@@ -1081,10 +1217,45 @@ public sealed partial class WebGLBinding
             ("VERTEX_ARRAY_BINDING_OES", 0x85B5),
         ];
 
+        internal static readonly (string Name, long Value)[] WEBGL_color_buffer_float =
+        [
+            ("RGBA32F_EXT", 0x8814), ("FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE_EXT", 0x8211), ("UNSIGNED_NORMALIZED_EXT", 0x8C17),
+        ];
+
+        internal static readonly (string Name, long Value)[] WEBGL_compressed_texture_astc =
+        [
+            ("COMPRESSED_RGBA_ASTC_4x4_KHR", 0x93B0), ("COMPRESSED_RGBA_ASTC_5x4_KHR", 0x93B1), ("COMPRESSED_RGBA_ASTC_5x5_KHR", 0x93B2),
+            ("COMPRESSED_RGBA_ASTC_6x5_KHR", 0x93B3), ("COMPRESSED_RGBA_ASTC_6x6_KHR", 0x93B4), ("COMPRESSED_RGBA_ASTC_8x5_KHR", 0x93B5),
+            ("COMPRESSED_RGBA_ASTC_8x6_KHR", 0x93B6), ("COMPRESSED_RGBA_ASTC_8x8_KHR", 0x93B7), ("COMPRESSED_RGBA_ASTC_10x5_KHR", 0x93B8),
+            ("COMPRESSED_RGBA_ASTC_10x6_KHR", 0x93B9), ("COMPRESSED_RGBA_ASTC_10x8_KHR", 0x93BA), ("COMPRESSED_RGBA_ASTC_10x10_KHR", 0x93BB),
+            ("COMPRESSED_RGBA_ASTC_12x10_KHR", 0x93BC), ("COMPRESSED_RGBA_ASTC_12x12_KHR", 0x93BD), ("COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR", 0x93D0),
+            ("COMPRESSED_SRGB8_ALPHA8_ASTC_5x4_KHR", 0x93D1), ("COMPRESSED_SRGB8_ALPHA8_ASTC_5x5_KHR", 0x93D2),
+            ("COMPRESSED_SRGB8_ALPHA8_ASTC_6x5_KHR", 0x93D3), ("COMPRESSED_SRGB8_ALPHA8_ASTC_6x6_KHR", 0x93D4),
+            ("COMPRESSED_SRGB8_ALPHA8_ASTC_8x5_KHR", 0x93D5), ("COMPRESSED_SRGB8_ALPHA8_ASTC_8x6_KHR", 0x93D6),
+            ("COMPRESSED_SRGB8_ALPHA8_ASTC_8x8_KHR", 0x93D7), ("COMPRESSED_SRGB8_ALPHA8_ASTC_10x5_KHR", 0x93D8),
+            ("COMPRESSED_SRGB8_ALPHA8_ASTC_10x6_KHR", 0x93D9), ("COMPRESSED_SRGB8_ALPHA8_ASTC_10x8_KHR", 0x93DA),
+            ("COMPRESSED_SRGB8_ALPHA8_ASTC_10x10_KHR", 0x93DB), ("COMPRESSED_SRGB8_ALPHA8_ASTC_12x10_KHR", 0x93DC),
+            ("COMPRESSED_SRGB8_ALPHA8_ASTC_12x12_KHR", 0x93DD),
+        ];
+
+        internal static readonly (string Name, long Value)[] WEBGL_compressed_texture_etc =
+        [
+            ("COMPRESSED_R11_EAC", 0x9270), ("COMPRESSED_SIGNED_R11_EAC", 0x9271), ("COMPRESSED_RG11_EAC", 0x9272),
+            ("COMPRESSED_SIGNED_RG11_EAC", 0x9273), ("COMPRESSED_RGB8_ETC2", 0x9274), ("COMPRESSED_SRGB8_ETC2", 0x9275),
+            ("COMPRESSED_RGB8_PUNCHTHROUGH_ALPHA1_ETC2", 0x9276), ("COMPRESSED_SRGB8_PUNCHTHROUGH_ALPHA1_ETC2", 0x9277),
+            ("COMPRESSED_RGBA8_ETC2_EAC", 0x9278), ("COMPRESSED_SRGB8_ALPHA8_ETC2_EAC", 0x9279),
+        ];
+
         internal static readonly (string Name, long Value)[] WEBGL_compressed_texture_s3tc =
         [
             ("COMPRESSED_RGB_S3TC_DXT1_EXT", 0x83F0), ("COMPRESSED_RGBA_S3TC_DXT1_EXT", 0x83F1), ("COMPRESSED_RGBA_S3TC_DXT3_EXT", 0x83F2),
             ("COMPRESSED_RGBA_S3TC_DXT5_EXT", 0x83F3),
+        ];
+
+        internal static readonly (string Name, long Value)[] WEBGL_compressed_texture_s3tc_srgb =
+        [
+            ("COMPRESSED_SRGB_S3TC_DXT1_EXT", 0x8C4C), ("COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT", 0x8C4D),
+            ("COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT", 0x8C4E), ("COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT", 0x8C4F),
         ];
 
         internal static readonly (string Name, long Value)[] WEBGL_depth_texture =

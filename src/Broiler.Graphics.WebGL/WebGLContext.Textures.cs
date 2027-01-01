@@ -160,7 +160,7 @@ public partial class WebGLContext
         }
 
         FillWithZeros(target, level, new TexelBox(width, height), format);
-        Copy(target, level, 0, 0, 0, x, y, width, height, format);
+        Copy(target, level, 0, 0, 0, x, y, width, height, format, source);
     }
 
     /// <summary><c>copyTexSubImage2D</c>. What lies outside of the framebuffer stays as it is.</summary>
@@ -182,7 +182,7 @@ public partial class WebGLContext
         else if (format.IsCompressed || format.IsDepth)
             Fail(GL_INVALID_OPERATION, operation, "Nothing can be copied into this kind of texture.");
         else if (IsInside(image, new TexelBox(x, y, z, width, height, 1), operation) && CanCopy(texture, side, level, z, format, source, operation))
-            Copy(target, level, x, y, z, sourceX, sourceY, width, height, format);
+            Copy(target, level, x, y, z, sourceX, sourceY, width, height, format, source);
     }
 
     /// <summary><c>generateMipmap</c>: the smaller versions of the first level.</summary>
@@ -360,9 +360,9 @@ public partial class WebGLContext
             return;
         }
 
-        if (target == GL_TEXTURE_3D)
+        if (target == GL_TEXTURE_3D && !format.CanBeDeep)
         {
-            Fail(GL_INVALID_OPERATION, operation, "Blocks are flat, and the texture has three dimensions.");
+            Fail(GL_INVALID_OPERATION, operation, "These blocks are flat, and the texture has three dimensions.");
             return;
         }
 
@@ -372,10 +372,9 @@ public partial class WebGLContext
             return;
         }
 
-        // The first level consists of whole blocks. Smaller ones can also have no texels, one or two in a row.
-        if (!IsWhole(box.Width) || !IsWhole(box.Height))
+        if (!format.HasWholeBlocks(level, box.Width, box.Height))
         {
-            Fail(GL_INVALID_OPERATION, operation, "The width or the height is no multiple of 4.");
+            Fail(GL_INVALID_OPERATION, operation, "The first level would not consist of whole blocks.");
             return;
         }
 
@@ -418,8 +417,6 @@ public partial class WebGLContext
 
         if (level == texture.FirstLevel)
             SetUp(texture);
-
-        bool IsWhole(int length) => length % 4 == 0 || (level > 0 && length < 3);
     }
 
     private protected void SetCompressedPart(string operation, uint target, int level, TexelBox box, uint format, ClientBytes data, bool isVolume = false)
@@ -439,7 +436,8 @@ public partial class WebGLContext
             return;
         else if (image.Format.Name != format)
             Fail(GL_INVALID_OPERATION, operation, "The texture has another format.");
-        else if (box.X % 4 != 0 || box.Y % 4 != 0 || (box.Width % 4 != 0 && box.X + box.Width != image.Width) || (box.Height % 4 != 0 && box.Y + box.Height != image.Height))
+        else if (box.X % image.Format.BlockWidth != 0 || box.Y % image.Format.BlockHeight != 0 || (box.Width % image.Format.BlockWidth != 0 && box.X + box.Width != image.Width) ||
+            (box.Height % image.Format.BlockHeight != 0 && box.Y + box.Height != image.Height))
             Fail(GL_INVALID_OPERATION, operation, "The part does not consist of whole blocks.");
         else if (HasBlocks(data, image.Format.SizeOf(box.Width, box.Height, box.Depth), operation) && !box.IsEmpty)
             UploadBlocks(target, level, box, image.Format, data, isVolume);

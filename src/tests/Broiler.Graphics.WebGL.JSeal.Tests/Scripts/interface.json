@@ -2370,6 +2370,28 @@
     "Symbol(Symbol.toStringTag)": "EXTBlendMinMax c"
    }
   },
+  "EXT_color_buffer_float": {
+   "parentOfPrototype": true,
+   "prototype": {
+    "Symbol(Symbol.toStringTag)": "EXTColorBufferFloat c"
+   }
+  },
+  "EXT_color_buffer_half_float": {
+   "parentOfPrototype": true,
+   "prototype": {
+    "FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE_EXT": "33297 e",
+    "RGB16F_EXT": "34843 e",
+    "RGBA16F_EXT": "34842 e",
+    "UNSIGNED_NORMALIZED_EXT": "35863 e",
+    "Symbol(Symbol.toStringTag)": "EXTColorBufferHalfFloat c"
+   }
+  },
+  "EXT_float_blend": {
+   "parentOfPrototype": true,
+   "prototype": {
+    "Symbol(Symbol.toStringTag)": "EXTFloatBlend c"
+   }
+  },
   "EXT_frag_depth": {
    "parentOfPrototype": true,
    "prototype": {
@@ -2382,12 +2404,45 @@
     "Symbol(Symbol.toStringTag)": "EXTShaderTextureLOD c"
    }
   },
+  "EXT_texture_compression_bptc": {
+   "parentOfPrototype": true,
+   "prototype": {
+    "COMPRESSED_RGBA_BPTC_UNORM_EXT": "36492 e",
+    "COMPRESSED_RGB_BPTC_SIGNED_FLOAT_EXT": "36494 e",
+    "COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT_EXT": "36495 e",
+    "COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT": "36493 e",
+    "Symbol(Symbol.toStringTag)": "EXTTextureCompressionBPTC c"
+   }
+  },
+  "EXT_texture_compression_rgtc": {
+   "parentOfPrototype": true,
+   "prototype": {
+    "COMPRESSED_RED_GREEN_RGTC2_EXT": "36285 e",
+    "COMPRESSED_RED_RGTC1_EXT": "36283 e",
+    "COMPRESSED_SIGNED_RED_GREEN_RGTC2_EXT": "36286 e",
+    "COMPRESSED_SIGNED_RED_RGTC1_EXT": "36284 e",
+    "Symbol(Symbol.toStringTag)": "EXTTextureCompressionRGTC c"
+   }
+  },
   "EXT_texture_filter_anisotropic": {
    "parentOfPrototype": true,
    "prototype": {
     "MAX_TEXTURE_MAX_ANISOTROPY_EXT": "34047 e",
     "TEXTURE_MAX_ANISOTROPY_EXT": "34046 e",
     "Symbol(Symbol.toStringTag)": "EXTTextureFilterAnisotropic c"
+   }
+  },
+  "OES_draw_buffers_indexed": {
+   "parentOfPrototype": true,
+   "prototype": {
+    "blendEquationSeparateiOES": "method blendEquationSeparateiOES 3 wec",
+    "blendEquationiOES": "method blendEquationiOES 2 wec",
+    "blendFuncSeparateiOES": "method blendFuncSeparateiOES 5 wec",
+    "blendFunciOES": "method blendFunciOES 3 wec",
+    "colorMaskiOES": "method colorMaskiOES 5 wec",
+    "disableiOES": "method disableiOES 2 wec",
+    "enableiOES": "method enableiOES 2 wec",
+    "Symbol(Symbol.toStringTag)": "OESDrawBuffersIndexed c"
    }
   },
   "OES_element_index_uint": {
@@ -2439,6 +2494,66 @@
     "Symbol(Symbol.toStringTag)": "OESVertexArrayObject c"
    }
   },
+  "WEBGL_color_buffer_float": {
+   "parentOfPrototype": true,
+   "prototype": {
+    "FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE_EXT": "33297 e",
+    "RGBA32F_EXT": "34836 e",
+    "UNSIGNED_NORMALIZED_EXT": "35863 e",
+    "Symbol(Symbol.toStringTag)": "WebGLColorBufferFloat c"
+   }
+  },
+  "WEBGL_compressed_texture_astc": {
+   "parentOfPrototype": true,
+   "prototype": {
+    "COMPRESSED_RGBA_ASTC_10x10_KHR": "37819 e",
+    "COMPRESSED_RGBA_ASTC_10x5_KHR": "37816 e",
+    "COMPRESSED_RGBA_ASTC_10x6_KHR": "37817 e",
+    "COMPRESSED_RGBA_ASTC_10x8_KHR": "37818 e",
+    "COMPRESSED_RGBA_ASTC_12x10_KHR": "37820 e",
+    "COMPRESSED_RGBA_ASTC_12x12_KHR": "37821 e",
+    "COMPRESSED_RGBA_ASTC_4x4_KHR": "37808 e",
+    "COMPRESSED_RGBA_ASTC_5x4_KHR": "37809 e",
+    "COMPRESSED_RGBA_ASTC_5x5_KHR": "37810 e",
+    "COMPRESSED_RGBA_ASTC_6x5_KHR": "37811 e",
+    "COMPRESSED_RGBA_ASTC_6x6_KHR": "37812 e",
+    "COMPRESSED_RGBA_ASTC_8x5_KHR": "37813 e",
+    "COMPRESSED_RGBA_ASTC_8x6_KHR": "37814 e",
+    "COMPRESSED_RGBA_ASTC_8x8_KHR": "37815 e",
+    "COMPRESSED_SRGB8_ALPHA8_ASTC_10x10_KHR": "37851 e",
+    "COMPRESSED_SRGB8_ALPHA8_ASTC_10x5_KHR": "37848 e",
+    "COMPRESSED_SRGB8_ALPHA8_ASTC_10x6_KHR": "37849 e",
+    "COMPRESSED_SRGB8_ALPHA8_ASTC_10x8_KHR": "37850 e",
+    "COMPRESSED_SRGB8_ALPHA8_ASTC_12x10_KHR": "37852 e",
+    "COMPRESSED_SRGB8_ALPHA8_ASTC_12x12_KHR": "37853 e",
+    "COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR": "37840 e",
+    "COMPRESSED_SRGB8_ALPHA8_ASTC_5x4_KHR": "37841 e",
+    "COMPRESSED_SRGB8_ALPHA8_ASTC_5x5_KHR": "37842 e",
+    "COMPRESSED_SRGB8_ALPHA8_ASTC_6x5_KHR": "37843 e",
+    "COMPRESSED_SRGB8_ALPHA8_ASTC_6x6_KHR": "37844 e",
+    "COMPRESSED_SRGB8_ALPHA8_ASTC_8x5_KHR": "37845 e",
+    "COMPRESSED_SRGB8_ALPHA8_ASTC_8x6_KHR": "37846 e",
+    "COMPRESSED_SRGB8_ALPHA8_ASTC_8x8_KHR": "37847 e",
+    "getSupportedProfiles": "method getSupportedProfiles 0 wec",
+    "Symbol(Symbol.toStringTag)": "WebGLCompressedTextureASTC c"
+   }
+  },
+  "WEBGL_compressed_texture_etc": {
+   "parentOfPrototype": true,
+   "prototype": {
+    "COMPRESSED_R11_EAC": "37488 e",
+    "COMPRESSED_RG11_EAC": "37490 e",
+    "COMPRESSED_RGB8_ETC2": "37492 e",
+    "COMPRESSED_RGB8_PUNCHTHROUGH_ALPHA1_ETC2": "37494 e",
+    "COMPRESSED_RGBA8_ETC2_EAC": "37496 e",
+    "COMPRESSED_SIGNED_R11_EAC": "37489 e",
+    "COMPRESSED_SIGNED_RG11_EAC": "37491 e",
+    "COMPRESSED_SRGB8_ALPHA8_ETC2_EAC": "37497 e",
+    "COMPRESSED_SRGB8_ETC2": "37493 e",
+    "COMPRESSED_SRGB8_PUNCHTHROUGH_ALPHA1_ETC2": "37495 e",
+    "Symbol(Symbol.toStringTag)": "WebGLCompressedTextureETC c"
+   }
+  },
   "WEBGL_compressed_texture_s3tc": {
    "parentOfPrototype": true,
    "prototype": {
@@ -2447,6 +2562,16 @@
     "COMPRESSED_RGBA_S3TC_DXT5_EXT": "33779 e",
     "COMPRESSED_RGB_S3TC_DXT1_EXT": "33776 e",
     "Symbol(Symbol.toStringTag)": "WebGLCompressedTextureS3TC c"
+   }
+  },
+  "WEBGL_compressed_texture_s3tc_srgb": {
+   "parentOfPrototype": true,
+   "prototype": {
+    "COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT": "35917 e",
+    "COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT": "35918 e",
+    "COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT": "35919 e",
+    "COMPRESSED_SRGB_S3TC_DXT1_EXT": "35916 e",
+    "Symbol(Symbol.toStringTag)": "WebGLCompressedTextureS3TCsRGB c"
    }
   },
   "WEBGL_debug_shaders": {
@@ -2510,6 +2635,16 @@
     "loseContext": "method loseContext 0 wec",
     "restoreContext": "method restoreContext 0 wec",
     "Symbol(Symbol.toStringTag)": "WebGLLoseContext c"
+   }
+  },
+  "WEBGL_multi_draw": {
+   "parentOfPrototype": true,
+   "prototype": {
+    "multiDrawArraysInstancedWEBGL": "method multiDrawArraysInstancedWEBGL 8 wec",
+    "multiDrawArraysWEBGL": "method multiDrawArraysWEBGL 6 wec",
+    "multiDrawElementsInstancedWEBGL": "method multiDrawElementsInstancedWEBGL 9 wec",
+    "multiDrawElementsWEBGL": "method multiDrawElementsWEBGL 7 wec",
+    "Symbol(Symbol.toStringTag)": "WebGLMultiDraw c"
    }
   },
   "WebGLVertexArrayObjectOES": {

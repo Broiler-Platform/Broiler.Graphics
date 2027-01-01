@@ -30,7 +30,8 @@ public partial class WebGLContext
         if (!Begin())
             return;
 
-        ReadOnlySpan<float> color = IsWebGL2 ? [red, green, blue, alpha] : [Clamp(red), Clamp(green), Clamp(blue), Clamp(alpha)];
+        // Without floating-point colours, nobody could do anything with other numbers.
+        ReadOnlySpan<float> color = IsWebGL2 || Has(AnyFloatColors) ? [red, green, blue, alpha] : [Clamp(red), Clamp(green), Clamp(blue), Clamp(alpha)];
         color.CopyTo(_state.BlendColor);
         _gl.BlendColor(OrZero(color[0]), OrZero(color[1]), OrZero(color[2]), OrZero(color[3]));
     }
@@ -95,7 +96,9 @@ public partial class WebGLContext
             return;
 
         ReadOnlySpan<bool> mask = [red, green, blue, alpha];
-        mask.CopyTo(_state.ColorMask);
+        foreach (ColorWriting writing in _state.Writing)
+            mask.CopyTo(writing.Mask);
+        _state.HasOwnMasks = false;
         _gl.ColorMask(red, green, blue, alpha);
     }
 
@@ -375,21 +378,21 @@ public partial class WebGLContext
             case GL_BLEND_COLOR:
                 return WebGLValue.List(_state.BlendColor);
             case GL_BLEND_DST_ALPHA:
-                return WebGLValue.From(_state.BlendTargetAlpha);
+                return WebGLValue.From(_state.Writing[0].TargetAlpha);
             case GL_BLEND_DST_RGB:
-                return WebGLValue.From(_state.BlendTargetRgb);
+                return WebGLValue.From(_state.Writing[0].TargetRgb);
             case GL_BLEND_EQUATION_ALPHA:
-                return WebGLValue.From(_state.BlendEquationAlpha);
+                return WebGLValue.From(_state.Writing[0].EquationAlpha);
             case GL_BLEND_EQUATION_RGB:
-                return WebGLValue.From(_state.BlendEquationRgb);
+                return WebGLValue.From(_state.Writing[0].EquationRgb);
             case GL_BLEND_SRC_ALPHA:
-                return WebGLValue.From(_state.BlendSourceAlpha);
+                return WebGLValue.From(_state.Writing[0].SourceAlpha);
             case GL_BLEND_SRC_RGB:
-                return WebGLValue.From(_state.BlendSourceRgb);
+                return WebGLValue.From(_state.Writing[0].SourceRgb);
             case GL_COLOR_CLEAR_VALUE:
                 return WebGLValue.List(_state.ClearColor);
             case GL_COLOR_WRITEMASK:
-                return WebGLValue.List(_state.ColorMask);
+                return WebGLValue.List(_state.Writing[0].Mask);
             case GL_CULL_FACE_MODE:
                 return WebGLValue.From(_state.CullFaceMode);
             case GL_CURRENT_PROGRAM:
@@ -539,6 +542,8 @@ public partial class WebGLContext
         }
 
         _state.Enabled = on ? _state.Enabled | known : _state.Enabled & ~known;
+        for (int i = 0; known == Capability.Blend && i < _state.Writing.Length; i++)
+            _state.Writing[i].Blends = on;
         if (on)
             _gl.Enable(capability);
         else
@@ -547,12 +552,12 @@ public partial class WebGLContext
 
     private void SetBlendEquation(uint modeRgb, uint modeAlpha)
     {
-        _state.BlendEquationRgb = modeRgb;
-        _state.BlendEquationAlpha = modeAlpha;
+        foreach (ColorWriting writing in _state.Writing)
+            (writing.EquationRgb, writing.EquationAlpha) = (modeRgb, modeAlpha);
         _gl.BlendEquationSeparate(modeRgb, modeAlpha);
     }
 
-    private bool IsBlendEquation(uint mode, string operation)
+    private protected bool IsBlendEquation(uint mode, string operation)
     {
         if (mode is GL_FUNC_ADD or GL_FUNC_SUBTRACT or GL_FUNC_REVERSE_SUBTRACT || (mode is GL_MIN or GL_MAX && Has(WebGLExtensions.BlendMinMax)))
             return true;
@@ -561,43 +566,42 @@ public partial class WebGLContext
         return false;
     }
 
-    private void SetBlendFunc(uint sourceRgb, uint targetRgb, uint sourceAlpha, uint targetAlpha, string operation)
+    private protected bool AreBlendFactors(uint sourceRgb, uint targetRgb, uint sourceAlpha, uint targetAlpha, string operation)
     {
-        if (!Begin())
-            return;
-
         // Some interfaces below OpenGL have only one constant for both (WebGL 1.0, 6.15).
         if ((IsConstantColor(sourceRgb) && IsConstantAlpha(targetRgb)) || (IsConstantAlpha(sourceRgb) && IsConstantColor(targetRgb)))
-        {
             Fail(GL_INVALID_OPERATION, operation, "The constant colour and the constant alpha cannot be used together.");
-            return;
-        }
-
-        if (!IsBlendFactor(sourceRgb, true, IsWebGL2) || !IsBlendFactor(targetRgb, false, IsWebGL2) ||
+        else if (!IsBlendFactor(sourceRgb, true, IsWebGL2) || !IsBlendFactor(targetRgb, false, IsWebGL2) ||
             !IsBlendFactor(sourceAlpha, true, IsWebGL2) || !IsBlendFactor(targetAlpha, false, IsWebGL2))
         {
             Fail(GL_INVALID_ENUM, operation, "There is no such factor.");
-            return;
         }
-
-        _state.BlendSourceRgb = sourceRgb;
-        _state.BlendTargetRgb = targetRgb;
-        _state.BlendSourceAlpha = sourceAlpha;
-        _state.BlendTargetAlpha = targetAlpha;
-        _gl.BlendFuncSeparate(sourceRgb, targetRgb, sourceAlpha, targetAlpha);
-
-        static bool IsConstantColor(uint factor) => factor is GL_CONSTANT_COLOR or GL_ONE_MINUS_CONSTANT_COLOR;
-
-        static bool IsConstantAlpha(uint factor) => factor is GL_CONSTANT_ALPHA or GL_ONE_MINUS_CONSTANT_ALPHA;
-
-        static bool IsBlendFactor(uint factor, bool isSource, bool isWebGL2) => factor switch
-        {
-            GL_ZERO or GL_ONE or GL_SRC_COLOR or GL_ONE_MINUS_SRC_COLOR or GL_DST_COLOR or GL_ONE_MINUS_DST_COLOR or GL_SRC_ALPHA or
-                GL_ONE_MINUS_SRC_ALPHA or GL_DST_ALPHA or GL_ONE_MINUS_DST_ALPHA => true,
-            GL_SRC_ALPHA_SATURATE => isSource || isWebGL2,
-            _ => IsConstantColor(factor) || IsConstantAlpha(factor),
-        };
+        else
+            return true;
+        return false;
     }
+
+    private void SetBlendFunc(uint sourceRgb, uint targetRgb, uint sourceAlpha, uint targetAlpha, string operation)
+    {
+        if (!Begin() || !AreBlendFactors(sourceRgb, targetRgb, sourceAlpha, targetAlpha, operation))
+            return;
+
+        foreach (ColorWriting writing in _state.Writing)
+            (writing.SourceRgb, writing.TargetRgb, writing.SourceAlpha, writing.TargetAlpha) = (sourceRgb, targetRgb, sourceAlpha, targetAlpha);
+        _gl.BlendFuncSeparate(sourceRgb, targetRgb, sourceAlpha, targetAlpha);
+    }
+
+    private protected static bool IsConstantColor(uint factor) => factor is GL_CONSTANT_COLOR or GL_ONE_MINUS_CONSTANT_COLOR;
+
+    private protected static bool IsConstantAlpha(uint factor) => factor is GL_CONSTANT_ALPHA or GL_ONE_MINUS_CONSTANT_ALPHA;
+
+    private static bool IsBlendFactor(uint factor, bool isSource, bool isWebGL2) => factor switch
+    {
+        GL_ZERO or GL_ONE or GL_SRC_COLOR or GL_ONE_MINUS_SRC_COLOR or GL_DST_COLOR or GL_ONE_MINUS_DST_COLOR or GL_SRC_ALPHA or
+            GL_ONE_MINUS_SRC_ALPHA or GL_DST_ALPHA or GL_ONE_MINUS_DST_ALPHA => true,
+        GL_SRC_ALPHA_SATURATE => isSource || isWebGL2,
+        _ => IsConstantColor(factor) || IsConstantAlpha(factor),
+    };
 
     private void SetStencilFunc(uint face, uint func, int reference, uint mask, string operation)
     {

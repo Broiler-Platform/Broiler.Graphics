@@ -223,7 +223,7 @@ internal static class TextureTests
         SetUpPainter(gl);
         AskDriverAlways(true, () =>
         {
-            foreach (ImageFormat format in ImageFormat.All(isWebGL2: false))
+            foreach (ImageFormat format in ImageFormat.All(isWebGL2: false).Where(format => (format.Needs & ~device.Limits.Extensions) == 0))
             {
                 uint type = format.Layouts[0].Type;
                 string label = $"format 0x{format.Name:X} and type 0x{type:X}";
@@ -243,8 +243,10 @@ internal static class TextureTests
                 gl.Clear(GL_COLOR_BUFFER_BIT);
                 gl.DrawArrays(GL_TRIANGLES, 0, 3);
 
-                // Only alpha tells a black texel from none. Depths start at 1.
-                string expected = format.IsDepth ? "255,255,255,255" : format.Name is GL_LUMINANCE or GL_RGB or 0x83F0 ? "0,0,0,255" : format.Name is 0x83F1 ? "0,0,0,255" : "0,0,0,0";
+                // Only alpha tells a black texel from none. Depths start at 1. For ASTC, a block full of zeros is a mistake, which
+                // is violet. S3TC with one bit for alpha has black as its first colour. In other formats with alpha, it is 0.
+                string expected = format.IsDepth ? "255,255,255,255" : format.Needs == WebGLExtensions.CompressedTextureAstc ? "255,0,255,255" :
+                    format.Name is GL_LUMINANCE or GL_RGB or 0x83F0 or 0x83F1 or 0x8C4C or 0x8C4D or 0x8E8E or 0x8E8F || format.Needs == WebGLExtensions.CompressedTextureRgtc ? "0,0,0,255" : "0,0,0,0";
                 Check.Equal(expected, Pixel(gl, 4, 4), $"pixel with {label}");
                 Check.Errors(gl);
             }

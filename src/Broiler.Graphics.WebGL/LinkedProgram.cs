@@ -24,6 +24,9 @@ internal sealed class LinkedProgram
     private readonly Dictionary<string, int> _attributeLocations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, LinkedUniform> _uniforms;
 
+    /// <summary>Where the driver has <c>gl_DrawID</c>, or -1 if it does without. Null before somebody wants to know.</summary>
+    private int? _drawNumber;
+
     private bool? _hasSamplerConflict;
 
     private LinkedProgram(GlesFunctions gl, uint name, GlslProgram @interface)
@@ -41,6 +44,17 @@ internal sealed class LinkedProgram
     public uint Name { get; }
 
     public IReadOnlyList<GlslActiveVariable> Attributes => _interface.Attributes;
+
+    /// <summary>Tells the vertex shader which of many draws comes next. The program has to be in use.</summary>
+    public void SetDrawNumber(int number)
+    {
+        if (_interface.DrawNumber is not { } name)
+            return;
+
+        int location = _drawNumber ??= _gl.GetUniformLocation(Name, name);
+        if (location >= 0)
+            _gl.Uniform1i(location, number);
+    }
 
     public LinkedUniform[] Uniforms { get; }
 

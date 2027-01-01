@@ -25,6 +25,9 @@ internal sealed record GlslBuiltInFunction(
 /// </summary>
 internal static partial class GlslBuiltIns
 {
+    /// <summary><c>gl_DrawID</c> of <c>GL_ANGLE_multi_draw</c></summary>
+    public const string DrawNumberName = "gl_DrawID";
+
     private static readonly GlslType Vec2 = GlslType.Vector(GlslBasicType.Float, 2);
     private static readonly GlslType Vec3 = GlslType.Vector(GlslBasicType.Float, 3);
     private static readonly GlslType Vec4 = GlslType.Vector(GlslBasicType.Float, 4);
@@ -64,7 +67,8 @@ internal static partial class GlslBuiltIns
     /// <summary>The variables of the language that exist for a shader.</summary>
     /// <param name="available">The extensions that the page has enabled.</param>
     public static IEnumerable<GlslVariable> Variables(GlslStage stage, GlslVersion version, GlslExtensions available, GlslResources resources) =>
-        (version == GlslVersion.Es300 ? VariablesOfEs300(stage, resources) : VariablesOfEs100(stage, available, resources)).Append(DepthRange());
+        (version == GlslVersion.Es300 ? VariablesOfEs300(stage, resources) : VariablesOfEs100(stage, available, resources)).Append(DepthRange())
+            .Concat(stage == GlslStage.Vertex && available.HasFlag(GlslExtensions.MultiDraw) ? [DrawNumber()] : []);
 
     private static IEnumerable<GlslVariable> VariablesOfEs100(GlslStage stage, GlslExtensions available, GlslResources resources)
     {
@@ -129,6 +133,10 @@ internal static partial class GlslBuiltIns
         yield return Constant("gl_MinProgramTexelOffset", resources.MinTexelOffset);
         yield return Constant("gl_MaxProgramTexelOffset", resources.MaxTexelOffset);
     }
+
+    /// <summary>Which of many draws in one call this is. The layer sets it, because OpenGL ES 3.0 has no such thing.</summary>
+    private static GlslVariable DrawNumber() =>
+        new(DrawNumberName, GlslType.Int, GlslPrecision.High, GlslVariableKind.BuiltInInput) { Extension = GlslExtensions.MultiDraw };
 
     private static GlslVariable DepthRange()
     {

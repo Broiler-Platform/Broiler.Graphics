@@ -44,10 +44,14 @@ internal static class DeviceTests
         tests.Add(("device: Mesa without robust contexts", () => Says(WebGLNativeApi.OpenGLES, "MESA_EXTENSION_OVERRIDE=-GL_KHR_robustness", 0, "without robust buffer access")));
         foreach (WebGLNativeApi kind in WebGLDevices.Kinds)
         {
-            // Desktop OpenGL can always mix texels of floating-point numbers.
-            string floats = kind == WebGLNativeApi.OpenGLES ? "OES_texture_float_linear " : "";
+            // Graphics cards of PCs unpack the formats of phones, so nobody is to use them there.
+            tests.Add(($"device: Mesa has all extensions but one ({kind})", () => Says(kind, "BROILER_NOTHING=1", 0, "WebGL is without WEBGL_compressed_texture_etc.", "WebGL 2 is without WEBGL_compressed_texture_etc.")));
+
+            // Desktop OpenGL can always mix texels of floating-point numbers. Without S3TC, Mesa passes for the driver of a phone.
+            bool isPhone = kind == WebGLNativeApi.OpenGLES;
+            string rest = (isPhone ? "OES_texture_float_linear WEBGL_" : "WEBGL_compressed_texture_etc WEBGL_") + "compressed_texture_s3tc WEBGL_compressed_texture_s3tc_srgb.";
             tests.Add(($"device: Mesa with fewer extensions ({kind})", () => Says(kind, "MESA_EXTENSION_OVERRIDE=-GL_EXT_texture_filter_anisotropic -GL_ARB_texture_filter_anisotropic " +
-                "-GL_OES_texture_float_linear -GL_EXT_texture_compression_s3tc -GL_EXT_texture_compression_dxt1", 0, $"without EXT_texture_filter_anisotropic {floats}WEBGL_compressed_texture_s3tc.")));
+                "-GL_OES_texture_float_linear -GL_EXT_texture_compression_s3tc -GL_EXT_texture_compression_dxt1", 0, "WebGL is without EXT_texture_filter_anisotropic " + rest, "WebGL 2 is without EXT_texture_filter_anisotropic " + rest)));
         }
 
         WebGLDevices.Add(tests, "device: extensions that need more than a name", FewDrawBuffers);
@@ -63,7 +67,11 @@ internal static class DeviceTests
         bool isThere = WebGLDevice.TryCreate(WebGLDevices.Options(Enum.Parse<WebGLNativeApi>(kind)), out WebGLDevice? device, out string diagnostic);
         Console.WriteLine(diagnostic);
         if (device is not null)
-            Console.WriteLine($"It is without {string.Join(' ', WebGLExtension.NamesOf(~device.Limits.Extensions))}.");
+        {
+            Console.WriteLine($"WebGL is without {string.Join(' ', WebGLExtension.NamesOf(~device.Limits.Extensions, isWebGL2: false))}.");
+            Console.WriteLine($"WebGL 2 is without {string.Join(' ', WebGLExtension.NamesOf(~device.LimitsOfWebGL2.Extensions, isWebGL2: true))}.");
+        }
+
         device?.Dispose();
         return isThere ? 0 : 1;
     }
@@ -76,8 +84,8 @@ internal static class DeviceTests
         gl.Finish();
         foreach ((int count, string missing) in new[] { (4, ""), (3, "WEBGL_draw_buffers") })
         {
-            WebGLExtensions found = WebGLExtension.FindSupported(device.Functions, device.Limits.Shaders with { DrawBuffers = count });
-            Check.Equal(missing, string.Join(' ', WebGLExtension.NamesOf(device.Limits.Extensions & ~found)), $"extensions that are missing with {count} draw buffers");
+            WebGLExtensions found = WebGLExtension.FindSupported(device.Functions, device.Later, device.Limits.Shaders with { DrawBuffers = count });
+            Check.Equal(missing, string.Join(' ', WebGLExtension.NamesOf(device.Limits.Extensions & ~found, isWebGL2: false)), $"extensions that are missing with {count} draw buffers");
         }
     }
 
@@ -194,7 +202,7 @@ internal static class DeviceTests
 
     private static void Refused(WebGLNativeApi kind, string setting, string reason) => Says(kind, setting, 1, reason);
 
-    private static void Says(WebGLNativeApi kind, string setting, int exitCode, string text)
+    private static void Says(WebGLNativeApi kind, string setting, int exitCode, params string[] texts)
     {
         if (WebGLDevices.Get(kind) is not { } device)
             return;
@@ -212,7 +220,8 @@ internal static class DeviceTests
         process.BeginErrorReadLine();
         string output = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
-        Check.Contains(text, output);
+        foreach (string text in texts)
+            Check.Contains(text, output);
         Check.Equal(exitCode, process.ExitCode, "exit code");
     }
 

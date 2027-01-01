@@ -20,7 +20,8 @@ internal static class TableTests
     private const string PartOfWebGL2 = "\n## WebGL 2\n";
 
     /// <summary>
-    /// What Chromium cannot answer: it has no budget, and it restores a context only after the script has ended.
+    /// What Chromium cannot answer: it has no budget, its software driver has no clock, and it restores a context only after
+    /// the script has ended.
     /// </summary>
     private const string OwnCases = """
         (function () {
@@ -45,6 +46,11 @@ internal static class TableTests
             gl.compressedTexImage3D(L, 0, 0x83F0, 1024, 1024, 1, 0, all);
             gl.texStorage2D(T, 1, gl.RGBA8, 1024, 1024);
             gl.texStorage3D(L, 1, gl.RGBA8, 256, 256, 4);
+            var clock = gl.getExtension("EXT_disjoint_timer_query_webgl2"), query = gl.createQuery();
+            clock.queryCounterEXT(query, clock.TIMESTAMP_EXT);
+            clock.queryCounterEXT(query, clock.TIME_ELAPSED_EXT);
+            gl.deleteQuery(query);
+            clock.queryCounterEXT(query, clock.TIMESTAMP_EXT);
           }
           var ext = gl.getExtension("WEBGL_lose_context");
           ext.loseContext();

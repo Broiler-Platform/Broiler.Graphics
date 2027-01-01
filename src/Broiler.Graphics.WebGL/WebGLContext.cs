@@ -2,6 +2,7 @@ using Broiler.Graphics.Imaging;
 using Broiler.Graphics.Rendering;
 using Broiler.Native.OpenGLES;
 using System;
+using System.Buffers;
 using System.Runtime.InteropServices;
 using static Broiler.Native.OpenGLES.GlesConstants;
 
@@ -152,7 +153,9 @@ public partial class WebGLContext : IDisposable, IBCurrentContextOwner
     /// <summary>
     /// <c>drawingBufferStorage</c>: a new size and a new format for the drawing buffer. It is empty afterwards.
     /// </summary>
-    /// <param name="sizedFormat"><c>RGBA8</c>, and in WebGL 2 also <c>SRGB8_ALPHA8</c></param>
+    /// <param name="sizedFormat">
+    /// <c>RGBA8</c>, in WebGL 2 also <c>SRGB8_ALPHA8</c>, and with an extension for floating-point colours <c>RGBA16F</c>
+    /// </param>
     public void DrawingBufferStorage(uint sizedFormat, uint width, uint height)
     {
         const string Operation = "drawingBufferStorage";
@@ -162,9 +165,9 @@ public partial class WebGLContext : IDisposable, IBCurrentContextOwner
             Fail(GL_INVALID_VALUE, Operation, "The width or the height is 0 or greater than MAX_RENDERBUFFER_SIZE.");
         else if (!Attributes.Alpha)
             Fail(GL_INVALID_OPERATION, Operation, "The drawing buffer has no alpha.");
-        else if (sizedFormat is not (GL_RGBA8 or GL_SRGB8_ALPHA8) || (sizedFormat != GL_RGBA8 && !IsWebGL2))
+        else if (FindDrawingBufferFormat(sizedFormat) is not { } format)
             Fail(GL_INVALID_ENUM, Operation, "The drawing buffer cannot have this format.");
-        else if (TryStoreDrawingBuffer((int)width, (int)height, ImageFormat.FindSized(sizedFormat, _extensions)!, cleansUp: true, out string diagnostic))
+        else if (TryStoreDrawingBuffer((int)width, (int)height, format, cleansUp: true, out string diagnostic))
             StartDrawingBuffer();
         else
         {
@@ -178,6 +181,18 @@ public partial class WebGLContext : IDisposable, IBCurrentContextOwner
             else
                 Lose(isByPage: false, diagnostic);
         }
+    }
+
+    private ImageFormat? FindDrawingBufferFormat(uint name)
+    {
+        ImageFormat? format = name switch
+        {
+            GL_RGBA8 => ImageFormat.FindSized(name, _extensions),
+            GL_SRGB8_ALPHA8 when IsWebGL2 => ImageFormat.FindSized(name, _extensions),
+            GL_RGBA16F => ImageFormat.FindForRenderbuffer(IsWebGL2, name, _extensions),
+            _ => null,
+        };
+        return format is not null && CanBeDrawnInto(format) ? format : null;
     }
 
     /// <summary>
@@ -445,9 +460,34 @@ public partial class WebGLContext : IDisposable, IBCurrentContextOwner
         WebGLFramebuffer? bound = _state.ReadFramebuffer;
         _state.ReadFramebuffer = null;
         BindCurrentFramebuffer();
-        ReadRgba(0, 0, _drawingBuffer.Width, _drawingBuffer.Height, stride, pixels);
+        if (_drawingBuffer.Format.ComponentType == GL_FLOAT)
+            ReadFloatsAsBytes(_drawingBuffer.Width, _drawingBuffer.Height, stride, pixels);
+        else
+            ReadRgba(0, 0, _drawingBuffer.Width, _drawingBuffer.Height, stride, pixels);
         _state.ReadFramebuffer = bound;
         BindCurrentFramebuffer();
         Texels.Flip(pixels, new TexelRows(0, (long)_drawingBuffer.Width * BytesPerPixel, stride, _drawingBuffer.Height, 0, 1));
+    }
+
+    /// <summary>The colours of a drawing buffer with floating-point numbers, as far as a screen with bytes can show them.</summary>
+    private void ReadFloatsAsBytes(int width, int height, int stride, Span<byte> pixels)
+    {
+        int length = width * BytesPerPixel * sizeof(float);
+        int step = Math.Clamp(LongestCopy / length, 1, height);
+        byte[] block = ArrayPool<byte>.Shared.Rent(step * length);
+        try
+        {
+            for (int first = 0; first < height; first += step)
+            {
+                int some = Math.Min(step, height - first);
+                Read(0, first, width, some, GL_RGBA, GL_FLOAT, length, block.AsSpan(0, some * length));
+                for (int row = 0; row < some; row++)
+                    Texels.ToBytes(MemoryMarshal.Cast<byte, float>(block.AsSpan(row * length, length)), pixels.Slice((first + row) * stride, width * BytesPerPixel));
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(block);
+        }
     }
 }

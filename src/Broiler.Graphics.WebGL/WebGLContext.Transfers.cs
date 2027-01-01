@@ -179,9 +179,9 @@ public partial class WebGLContext
         TexelLayout layout = format.Layouts[0];
         bool isVolume = IsVolume(target);
 
-        // Blocks count as rows that are four times as high.
-        int lines = format.IsCompressed ? (box.Height + 3) / 4 : box.Height;
-        int lineLength = format.IsCompressed ? (box.Width + 3) / 4 * format.BlockLength : box.Width * layout.DriverByteLength;
+        // Blocks count as rows that are as high as a block.
+        int lines = (box.Height + format.BlockHeight - 1) / format.BlockHeight;
+        int lineLength = format.IsCompressed ? (box.Width + format.BlockWidth - 1) / format.BlockWidth * format.BlockLength : box.Width * layout.DriverByteLength;
         int step = Math.Clamp(s_zeros.Length / lineLength, 1, lines);
         int layers = step < lines ? 1 : (int)Math.Clamp(s_zeros.Length / ((long)lineLength * lines), 1, box.Depth);
         byte[]? block = format.IsDepth ? ArrayPool<byte>.Shared.Rent(lineLength * step * layers) : null;
@@ -198,8 +198,8 @@ public partial class WebGLContext
                     ReadOnlySpan<byte> texels = (block ?? s_zeros).AsSpan(0, count * lineLength * depth);
                     if (format.IsCompressed)
                     {
-                        int y = line * 4;
-                        int height = Math.Min(count * 4, box.Height - y);
+                        int y = line * format.BlockHeight;
+                        int height = Math.Min(count * format.BlockHeight, box.Height - y);
                         if (isVolume)
                             _gl.CompressedTexSubImage3D(target, level, 0, y, layer, box.Width, height, depth, format.Storage, texels);
                         else
@@ -220,7 +220,8 @@ public partial class WebGLContext
     }
 
     /// <summary>Copies pixels of the framebuffer into an image, as far as there are any.</summary>
-    private void Copy(uint target, int level, int x, int y, int z, int sourceX, int sourceY, int width, int height, ImageFormat format)
+    /// <param name="source">The colours of the framebuffer.</param>
+    private void Copy(uint target, int level, int x, int y, int z, int sourceX, int sourceY, int width, int height, ImageFormat format, ImageFormat source)
     {
         (int sourceWidth, int sourceHeight) = SourceSize;
         int left = Math.Max(sourceX, 0);
@@ -233,7 +234,7 @@ public partial class WebGLContext
         x += left - sourceX;
         y += bottom - sourceY;
         TexelLayout layout = format.Layouts[0];
-        if (format.Name is not (GL_ALPHA or GL_LUMINANCE_ALPHA) && (IsWebGL2 || layout.Type is not (GL_FLOAT or TexelLayout.HalfFloatOes)))
+        if (IsCopiedByDriver(format, source))
         {
             bool isResolved = BindForReading();
             if (IsVolume(target))
@@ -245,9 +246,9 @@ public partial class WebGLContext
             return;
         }
 
-        // The driver keeps alpha as green or red, so it cannot find it by itself.
-        int step = Math.Clamp(LongestCopy / (columns * BytesPerPixel), 1, rows);
-        byte[] pixels = ArrayPool<byte>.Shared.Rent(step * columns * BytesPerPixel);
+        (uint type, int pixelSize) = source.ComponentType == GL_FLOAT ? (GL_FLOAT, 4 * sizeof(float)) : (GL_UNSIGNED_BYTE, BytesPerPixel);
+        int step = Math.Clamp(LongestCopy / (columns * pixelSize), 1, rows);
+        byte[] pixels = ArrayPool<byte>.Shared.Rent(step * columns * pixelSize);
         byte[] texels = ArrayPool<byte>.Shared.Rent(step * columns * layout.ByteLength);
         try
         {
@@ -255,10 +256,13 @@ public partial class WebGLContext
             for (int row = 0; row < rows; row += step)
             {
                 int count = Math.Min(step, rows - row);
-                Span<byte> from = pixels.AsSpan(0, count * columns * BytesPerPixel);
+                Span<byte> from = pixels.AsSpan(0, count * columns * pixelSize);
                 Span<byte> to = texels.AsSpan(0, count * columns * layout.ByteLength);
-                ReadRgba(left, bottom + row, columns, count, columns * BytesPerPixel, from);
-                Texels.Convert(from, layout, multiplies: false, to);
+                Read(left, bottom + row, columns, count, GL_RGBA, type, columns * pixelSize, from);
+                if (type == GL_FLOAT)
+                    Texels.ConvertFloats(from, layout, to);
+                else
+                    Texels.Convert(from, layout, multiplies: false, to);
                 Send(target, level, new TexelBox(x, y + row, z, columns, count, 1), layout, TexelRows.Packed(columns, count, layout.ByteLength), to);
             }
         }
@@ -267,6 +271,18 @@ public partial class WebGLContext
             ArrayPool<byte>.Shared.Return(pixels);
             ArrayPool<byte>.Shared.Return(texels);
         }
+    }
+
+    /// <summary>
+    /// Whether every driver can make the copy. It keeps alpha as green or red, so it does not find that by itself. In WebGL 1,
+    /// floating-point numbers can also become bytes, and the other way round, which is not for OpenGL ES 3.0.
+    /// </summary>
+    private bool IsCopiedByDriver(ImageFormat format, ImageFormat source)
+    {
+        if (format.Name is GL_ALPHA or GL_LUMINANCE_ALPHA)
+            return false;
+        uint type = format.Layouts[0].DriverType;
+        return IsWebGL2 || (type is GL_FLOAT or GL_HALF_FLOAT ? type == source.Layouts[0].DriverType : source.ComponentType != GL_FLOAT);
     }
 
     /// <summary>Tells the driver how texels lie in memory.</summary>

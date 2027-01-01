@@ -29,6 +29,9 @@ internal sealed partial class GlslWriter
     private const int LargestConstructor = 64;
     private const int LongArray = 4;
 
+    /// <summary>The uniform in place of <c>gl_DrawID</c>.</summary>
+    public const string DrawNumber = "draw";
+
     // Deeper blocks are not indented any further. A thousand lines two hundred levels deep would otherwise
     // be mostly spaces.
     private const int DeepestIndent = 8;
@@ -41,6 +44,7 @@ internal sealed partial class GlslWriter
     private readonly Dictionary<GlslStructure, string> _structures = [];
     private readonly HashSet<string> _structuresWritten = new(StringComparer.Ordinal);
     private readonly HashSet<string> _builtInsInUse;
+    private readonly HashSet<string> _ownUniforms = new(StringComparer.Ordinal);
 
     /// <summary>The loops around what is being written, the outermost one first.</summary>
     private readonly List<GlslLoopStatement> _loops = [];
@@ -56,7 +60,6 @@ internal sealed partial class GlslWriter
     private int _indent;
     private int _madeUpNames;
     private int _hiddenOnes;
-    private bool _hasZero;
 
     private GlslWriter(GlslShader shader, GlslResources resources, GlslLimits limits, GlslDiagnostics diagnostics, bool samplersAreHigh)
     {
@@ -476,18 +479,20 @@ internal sealed partial class GlslWriter
     private string HiddenFalse() => Invariant($"{Zero()} > {++_hiddenOnes}");
 
     /// <summary>A uniform that nobody sets, so it is always zero. The driver does not know that.</summary>
-    private string Zero()
+    private string Zero() => OwnUniform("zero");
+
+    /// <summary>A whole number that the page does not know of. It is declared when something needs it for the first time.</summary>
+    private string OwnUniform(string name)
     {
-        if (!_hasZero)
+        if (_ownUniforms.Add(name))
         {
-            _hasZero = true;
             (StringBuilder text, int indent) = (_text, _indent);
             (_text, _indent) = (_shaderText, 0);
-            WriteLine("uniform highp int zero;");
+            WriteLine($"uniform highp int {name};");
             (_text, _indent) = (text, indent);
         }
 
-        return "zero";
+        return name;
     }
 
     /// <summary>Writes something to the start of <c>main</c>.</summary>

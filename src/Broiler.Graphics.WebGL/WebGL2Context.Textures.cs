@@ -202,15 +202,15 @@ public sealed partial class WebGL2Context
             return;
         }
 
-        if (target == GL_TEXTURE_3D && (format.IsDepth || format.IsCompressed))
+        if (target == GL_TEXTURE_3D && (format.IsDepth || (format.IsCompressed && !format.CanBeDeep)))
         {
             Fail(GL_INVALID_OPERATION, operation, "A texture with three dimensions cannot have this format.");
             return;
         }
 
-        if (format.IsCompressed && (box.Width % 4 != 0 || box.Height % 4 != 0))
+        if (!format.HasWholeBlocks(0, box.Width, box.Height))
         {
-            Fail(GL_INVALID_OPERATION, operation, "The width or the height is no multiple of 4.");
+            Fail(GL_INVALID_OPERATION, operation, "The texture would not consist of whole blocks.");
             return;
         }
 

@@ -1,7 +1,38 @@
-// Extensions, and what changes when a page asks for one (M3-12).
+// Extensions, and what changes when a page asks for one (M3-12, M8-11). Chromium's software driver does not have all that the
+// layer has: EXT_disjoint_timer_query_webgl2, EXT_texture_norm16 and KHR_parallel_shader_compile have their tests in C#, and so
+// has WEBGL_compressed_texture_etc, which the layer offers only where the graphics card is one of a phone.
 
-var EXTENSION_NAMES = ["ANGLE_instanced_arrays", "EXT_blend_minmax", "EXT_frag_depth", "EXT_shader_texture_lod", "EXT_texture_filter_anisotropic", "OES_element_index_uint", "OES_standard_derivatives", "OES_texture_float", "OES_texture_float_linear",
-  "OES_texture_half_float", "OES_texture_half_float_linear", "OES_vertex_array_object", "WEBGL_compressed_texture_s3tc", "WEBGL_debug_shaders", "WEBGL_depth_texture", "WEBGL_draw_buffers", "WEBGL_lose_context"];
+var EXTENSION_NAMES = (isWebGL2 ? ["EXT_color_buffer_float", "OES_draw_buffers_indexed"]
+  : ["ANGLE_instanced_arrays", "EXT_blend_minmax", "EXT_frag_depth", "EXT_shader_texture_lod", "OES_element_index_uint", "OES_standard_derivatives", "OES_texture_float", "OES_texture_half_float", "OES_texture_half_float_linear", "OES_vertex_array_object", "WEBGL_color_buffer_float", "WEBGL_depth_texture", "WEBGL_draw_buffers"])
+  .concat("EXT_color_buffer_half_float", "EXT_float_blend", "EXT_texture_compression_bptc", "EXT_texture_compression_rgtc", "EXT_texture_filter_anisotropic", "OES_texture_float_linear", "WEBGL_compressed_texture_astc", "WEBGL_compressed_texture_s3tc", "WEBGL_compressed_texture_s3tc_srgb", "WEBGL_debug_shaders", "WEBGL_lose_context", "WEBGL_multi_draw").sort();
+
+// Draws everything in one colour, whatever the version
+function plain(gl, r, g, b, a) {
+  var it = program(gl);
+  gl.useProgram(it);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.uniform4f(gl.getUniformLocation(it, "colour"), r, g, b, a);
+}
+
+function floats(gl, x, y) {
+  var it = new Float32Array(4);
+  gl.readPixels(x, y, 1, 1, gl.RGBA, gl.FLOAT, it);
+  return Array.prototype.map.call(it, function (v) { return Math.round(v * 1000) / 1000; }).join();
+}
+
+// The blocks of every family, with the names of their formats, the width and the height of a block and its bytes
+var BLOCKS = {
+  WEBGL_compressed_texture_s3tc: [["COMPRESSED_RGB_S3TC_DXT1_EXT", 4, 4, 8], ["COMPRESSED_RGBA_S3TC_DXT1_EXT", 4, 4, 8], ["COMPRESSED_RGBA_S3TC_DXT3_EXT", 4, 4, 16], ["COMPRESSED_RGBA_S3TC_DXT5_EXT", 4, 4, 16]],
+  WEBGL_compressed_texture_s3tc_srgb: [["COMPRESSED_SRGB_S3TC_DXT1_EXT", 4, 4, 8], ["COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT", 4, 4, 8], ["COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT", 4, 4, 16], ["COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT", 4, 4, 16]],
+  EXT_texture_compression_bptc: [["COMPRESSED_RGBA_BPTC_UNORM_EXT", 4, 4, 16], ["COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT", 4, 4, 16], ["COMPRESSED_RGB_BPTC_SIGNED_FLOAT_EXT", 4, 4, 16], ["COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT_EXT", 4, 4, 16]],
+  EXT_texture_compression_rgtc: [["COMPRESSED_RED_RGTC1_EXT", 4, 4, 8], ["COMPRESSED_SIGNED_RED_RGTC1_EXT", 4, 4, 8], ["COMPRESSED_RED_GREEN_RGTC2_EXT", 4, 4, 16], ["COMPRESSED_SIGNED_RED_GREEN_RGTC2_EXT", 4, 4, 16]],
+  WEBGL_compressed_texture_astc: [[4, 4], [5, 4], [5, 5], [6, 5], [6, 6], [8, 5], [8, 6], [8, 8], [10, 5], [10, 6], [10, 8], [10, 10], [12, 10], [12, 12]].reduce(function (all, it) { return all.concat([["COMPRESSED_RGBA_ASTC_" + it.join("x") + "_KHR", it[0], it[1], 16], ["COMPRESSED_SRGB8_ALPHA8_ASTC_" + it.join("x") + "_KHR", it[0], it[1], 16]]); }, [])
+};
+
+function blocksOf(family, width, height) { return new Uint8Array(Math.ceil(width / family[1]) * Math.ceil(height / family[2]) * family[3]); }
 
 Object.assign(cases, {
   "getSupportedExtensions: the ones of this layer": function (gl) {
@@ -465,5 +496,233 @@ Object.assign(cases, {
       result.push(drawn(gl));
     });
     return result;
+  },
+
+  // ---- colours with floating-point numbers ----------------------------------------------------------
+  // In WebGL 1, a page gets these along with the textures.
+  "EXT_color_buffer_half_float: drawing, clearing and reading": function (gl) {
+    var half = isWebGL2 ? gl.HALF_FLOAT : gl.getExtension("OES_texture_half_float").HALF_FLOAT_OES, T = gl.TEXTURE_2D, C = gl.COLOR_ATTACHMENT0, result = [], own = gl.createTexture();
+    var ext = gl.getExtension("EXT_color_buffer_half_float");
+    gl.bindTexture(T, own);
+    gl.texImage2D(T, 0, isWebGL2 ? gl.RGBA16F : gl.RGBA, 4, 4, 0, gl.RGBA, half, null);
+    framebuffer(gl, own);
+    result.push(status(gl), gl.getParameter(gl.RED_BITS), gl.getParameter(gl.ALPHA_BITS), floats(gl, 1, 1));
+    gl.viewport(0, 0, 4, 4);
+    plain(gl, 2.5, -1, 0.5, 3);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    result.push(error(gl) + " " + floats(gl, 1, 1));
+    gl.clearColor(7, -2, 0.25, 9);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(0, 0, 2, 4);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.disable(gl.SCISSOR_TEST);
+    result.push(floats(gl, 1, 1), floats(gl, 3, 1));
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    result.push(error(gl) + " " + floats(gl, 1, 1));
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    result.push(error(gl));
+    gl.readPixels(0, 0, 1, 1, gl.RGB, gl.FLOAT, new Float32Array(4));
+    result.push(error(gl), gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_FORMAT) === gl.RGBA, gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_TYPE) === half);
+    var halves = new Uint16Array(4);
+    gl.readPixels(3, 1, 1, 1, gl.RGBA, half, halves);
+    result.push(show(halves), error(gl), gl.getFramebufferAttachmentParameter(gl.FRAMEBUFFER, C, ext.FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE_EXT || gl.FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE), error(gl));
+    gl.blendColor(2, -1, 0.5, 3);
+    return result.concat(show(gl.getParameter(gl.BLEND_COLOR)), error(gl));
+  },
+  "EXT_color_buffer_half_float: renderbuffers": function (gl) {
+    var R = gl.RENDERBUFFER, play = function (label) { gl.bindRenderbuffer(R, gl.createRenderbuffer()); gl.renderbufferStorage(R, 0x881A, 4, 4); return label + ": " + error(gl) + " " + gl.getRenderbufferParameter(R, gl.RENDERBUFFER_INTERNAL_FORMAT) + " " + gl.getRenderbufferParameter(R, gl.RENDERBUFFER_GREEN_SIZE); }, result = [play("before")];
+    if (!isWebGL2) gl.getExtension("OES_texture_half_float");
+    gl.getExtension("EXT_color_buffer_half_float");
+    result.push(play("after"));
+    framebuffer(gl, gl.getParameter(gl.RENDERBUFFER_BINDING));
+    result.push(status(gl));
+    gl.clearColor(-3, 4, 0.5, 2);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    return result.concat(floats(gl, 0, 0), error(gl));
+  },
+  "WEBGL_color_buffer_float: what comes along with textures": function (gl) {
+    if (isWebGL2) return [String(gl.getExtension("WEBGL_color_buffer_float"))];
+    var T = gl.TEXTURE_2D, own = texture(gl), result = [], R = gl.RENDERBUFFER;
+    gl.getExtension("OES_texture_float");
+    gl.texImage2D(T, 0, gl.RGBA, 4, 4, 0, gl.RGBA, gl.FLOAT, null);
+    framebuffer(gl, own);
+    gl.viewport(0, 0, 4, 4);
+    result.push(status(gl), gl.getParameter(gl.RED_BITS));
+    plain(gl, 2.5, -1, 0.1, 3);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    result.push(error(gl) + " " + floats(gl, 1, 1), gl.getFramebufferAttachmentParameter(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, 0x8211), error(gl));
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, R, renderbuffer(gl, gl.DEPTH_STENCIL, 4, 4));
+    result.push(gl.getFramebufferAttachmentParameter(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, 0x8211), error(gl));
+    gl.bindRenderbuffer(R, gl.createRenderbuffer());
+    gl.renderbufferStorage(R, 0x8814, 4, 4);
+    result.push(error(gl), gl.getRenderbufferParameter(R, gl.RENDERBUFFER_INTERNAL_FORMAT));
+    ["ALPHA", "LUMINANCE", "LUMINANCE_ALPHA"].forEach(function (name) { var it = texture(gl, 4, 4, gl[name], gl.FLOAT); framebuffer(gl, it); result.push(name + " " + status(gl)); });
+    return result;
+  },
+
+  // RGB with floating-point numbers is no colour of a framebuffer here, but it is in Chromium.
+  "WEBGL_color_buffer_float: which images the colours can become": function (gl) {
+    if (isWebGL2) return [];
+    var T = gl.TEXTURE_2D, TYPES = { bytes: gl.UNSIGNED_BYTE, halves: gl.getExtension("OES_texture_half_float").HALF_FLOAT_OES, floats: gl.FLOAT };
+    gl.getExtension("OES_texture_float");
+    var it = program(gl, "attribute vec4 position; void main() { gl_Position = position; }", "precision highp float; uniform sampler2D image; void main() { gl_FragColor = texture2D(image, vec2(0.5)) / 4.0; }");
+    gl.useProgram(it);
+    triangle(gl, 0);
+    return [["RGBA", "bytes"], ["RGB", "bytes"], ["RGBA", "halves"], ["RGBA", "floats"]].map(function (source) {
+      var own = texture(gl, 4, 4, gl[source[0]], TYPES[source[1]]), from = framebuffer(gl, own);
+      gl.clearColor(0.5, 2, -1, 3);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      var draw = function () { sharp(gl); gl.bindFramebuffer(gl.FRAMEBUFFER, null); var it = error(gl) + " " + drawn(gl); gl.bindFramebuffer(gl.FRAMEBUFFER, from); return it; };
+      return source.join(" ") + ": " + ["RGBA", "RGB", "ALPHA", "LUMINANCE", "LUMINANCE_ALPHA"].map(function (format) {
+        gl.bindTexture(T, gl.createTexture());
+        gl.copyTexImage2D(T, 0, gl[format], 0, 0, 4, 4, 0);
+        return format + " " + draw() + Object.keys(TYPES).map(function (type) {
+          texture(gl, 4, 4, gl[format], TYPES[type]);
+          gl.copyTexSubImage2D(T, 0, 0, 0, 0, 0, 4, 4);
+          return ", " + type + " " + draw();
+        }).join("");
+      }).join("; ");
+    });
+  },
+
+  // ---- blocks ---------------------------------------------------------------------------------------
+  "compressed formats: none before the page asks, and then a list": function (gl) {
+    var list = function () { return Array.prototype.map.call(gl.getParameter(gl.COMPRESSED_TEXTURE_FORMATS), function (it) { return it.toString(16); }).sort().join(" "); }, result = [list()];
+    texture(gl);
+    Object.keys(BLOCKS).forEach(function (name) {
+      var first = BLOCKS[name][0], before, ext;
+      // The names are not there either.
+      gl.compressedTexImage2D(gl.TEXTURE_2D, 0, { s: 0x83F0, r: 0x8DBB, b: 0x8E8C, a: 0x93B0 }[/rgtc/.test(name) ? "r" : /bptc/.test(name) ? "b" : /astc/.test(name) ? "a" : "s"], 4, 4, 0, blocksOf(first, 4, 4));
+      before = error(gl);
+      ext = gl.getExtension(name);
+      result.push(name + ": " + before + " " + BLOCKS[name].filter(function (it) { return typeof ext[it[0]] !== "number"; }).length);
+    });
+    return result.concat(list());
+  },
+  "compressed formats: sizes of images": function (gl) {
+    return Object.keys(BLOCKS).map(function (name) {
+      var ext = gl.getExtension(name), it = BLOCKS[name][2], X = ext[it[0]];
+      return name + ": " + [[0, 0, 0], [0, 1, 1], [0, 2, 2], [0, 3, 3], [0, 4, 4], [0, 5, 4], [0, 5, 5], [0, 6, 6], [0, 8, 12], [0, 10, 8], [1, 0, 0], [1, 1, 1], [1, 2, 2], [1, 3, 3], [1, 2, 4], [1, 4, 4], [1, 5, 5], [1, 6, 6], [2, 1, 1], [2, 3, 3], [2, 5, 5], [3, 1, 1]].map(function (size) {
+        gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+        gl.compressedTexImage2D(gl.TEXTURE_2D, size[0], X, size[1], size[2], 0, blocksOf(it, size[1], size[2]));
+        return size.join("/") + " " + error(gl);
+      }).join(", ");
+    });
+  },
+  "compressed formats: parts of images": function (gl) {
+    return Object.keys(BLOCKS).map(function (name) {
+      var ext = gl.getExtension(name), it = BLOCKS[name][1], X = ext[it[0]], w = it[1], h = it[2], isWhole = name !== "WEBGL_compressed_texture_astc", W = isWhole ? 12 : 3 * w + 1, H = isWhole ? 12 : 3 * h + 1, T = gl.TEXTURE_2D;
+      gl.bindTexture(T, gl.createTexture());
+      gl.compressedTexImage2D(T, 0, X, W, H, 0, blocksOf(it, W, H));
+      return name + ": " + error(gl) + " " + [[0, 0, w, h], [0, 0, W, H], [1, 0, w, h], [0, 1, w, h], [w, h, w, h], [0, 0, w - 1, h], [0, 0, 1, 1], [2 * w, 2 * h, W - 2 * w, H - 2 * h], [3 * w, 0, 1, h], [0, 0, 0, 0], [1, 1, 0, 0], [0, 0, W + w, h], [w, 0, W - w - 1, h]].map(function (area) {
+        gl.compressedTexSubImage2D(T, 0, area[0], area[1], area[2], area[3], X, blocksOf(it, Math.max(area[2], 0), Math.max(area[3], 0)));
+        return area.join("/") + " " + error(gl);
+      }).join(", ") + ", too much " + (gl.compressedTexSubImage2D(T, 0, 0, 0, w, h, X, new Uint8Array(it[3] + 1)), error(gl)) + ", generateMipmap " + (gl.generateMipmap(T), error(gl)) + ", copyTexSubImage2D " + (gl.copyTexSubImage2D(T, 0, 0, 0, 0, 0, 1, 1), error(gl));
+    });
+  },
+  // Blocks that have one colour everywhere
+  "compressed formats: what a shader gets": function (gl) {
+    var red = [0x00, 0xF8, 0x00, 0xF8, 0, 0, 0, 0], grey = [0xEF, 0x7B, 0xEF, 0x7B, 0, 0, 0, 0], half = [0xFF, 0x80, 0, 0, 0, 0, 0, 0], astc = [0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
+    var draws = {
+      WEBGL_compressed_texture_s3tc: [["COMPRESSED_RGB_S3TC_DXT1_EXT", grey], ["COMPRESSED_RGBA_S3TC_DXT1_EXT", red], ["COMPRESSED_RGBA_S3TC_DXT3_EXT", [0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77].concat(red)], ["COMPRESSED_RGBA_S3TC_DXT5_EXT", half.concat(red)]],
+      WEBGL_compressed_texture_s3tc_srgb: [["COMPRESSED_SRGB_S3TC_DXT1_EXT", grey], ["COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT", grey], ["COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT", [0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77].concat(grey)], ["COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT", half.concat(grey)]],
+      EXT_texture_compression_rgtc: [["COMPRESSED_RED_RGTC1_EXT", [0x80, 0x80, 0, 0, 0, 0, 0, 0]], ["COMPRESSED_SIGNED_RED_RGTC1_EXT", [0x20, 0x20, 0, 0, 0, 0, 0, 0]], ["COMPRESSED_RED_GREEN_RGTC2_EXT", [0x80, 0x80, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0]], ["COMPRESSED_SIGNED_RED_GREEN_RGTC2_EXT", [0x20, 0x20, 0, 0, 0, 0, 0, 0, 0x7F, 0x7F, 0, 0, 0, 0, 0, 0]]],
+      // Mode 5 of BC7 has seven bits for each colour and eight for alpha. Mode 3 of BC6H has ten bits.
+      EXT_texture_compression_bptc: [["COMPRESSED_RGBA_BPTC_UNORM_EXT", bc7(127, 64, 0, 128)], ["COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT", bc7(127, 64, 0, 128)], ["COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT_EXT", bc6(960, 480, 0)]],
+      // A block that is one colour, with 16 bits for each number
+      WEBGL_compressed_texture_astc: [["COMPRESSED_RGBA_ASTC_4x4_KHR", astc.concat(0xFF, 0xFF, 0x00, 0x80, 0, 0, 0xFF, 0xFF)], ["COMPRESSED_RGBA_ASTC_12x10_KHR", astc.concat(0xFF, 0xFF, 0x00, 0x80, 0, 0, 0xFF, 0xFF)], ["COMPRESSED_SRGB8_ALPHA8_ASTC_5x4_KHR", astc.concat(0xFF, 0xFF, 0x00, 0x80, 0, 0, 0xFF, 0xFF)]]
+    };
+    function bits(all, at, count, value) { for (var i = 0; i < count; i++) if (value >> i & 1) all[at + i >> 3] |= 1 << (at + i & 7); }
+    function bc7(r, g, b, a) { var all = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; bits(all, 5, 1, 1); [r, r, g, g, b, b].forEach(function (it, i) { bits(all, 8 + 7 * i, 7, it); }); bits(all, 50, 8, a); bits(all, 58, 8, a); return all; }
+    function bc6(r, g, b) { var all = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; bits(all, 0, 5, 3); [r, g, b, r, g, b].forEach(function (it, i) { bits(all, 5 + 10 * i, 10, it); }); return all; }
+    painter(gl);
+    return Object.keys(draws).map(function (name) {
+      var ext = gl.getExtension(name);
+      return name + ": " + draws[name].map(function (it) {
+        var size = BLOCKS[name].filter(function (one) { return one[0] === it[0]; })[0];
+        texture(gl);
+        gl.compressedTexImage2D(gl.TEXTURE_2D, 0, ext[it[0]], size[1], size[2], 0, new Uint8Array(it[1]));
+        sharp(gl);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        return it[0].replace(/COMPRESSED_|_EXT|_KHR/g, "") + " " + error(gl) + " " + drawn(gl);
+      }).join(", ");
+    });
+  },
+  "WEBGL_compressed_texture_astc: getSupportedProfiles": function (gl) {
+    var ext = gl.getExtension("WEBGL_compressed_texture_astc"), all = ext.getSupportedProfiles();
+    return [Array.isArray(all), all.indexOf("ldr") >= 0, all !== ext.getSupportedProfiles(), error(gl)];
+  },
+
+  // ---- many draws -----------------------------------------------------------------------------------
+  "WEBGL_multi_draw: everything or nothing": function (gl) {
+    var ext = gl.getExtension("WEBGL_multi_draw"), T = gl.TRIANGLES, U = gl.UNSIGNED_BYTE, result = [], corners = [];
+    var it = program(gl, "#extension GL_ANGLE_multi_draw : require\nattribute vec2 position; varying float number; void main() { number = float(gl_DrawID); gl_Position = vec4(position, 0, 1); }", "precision mediump float; varying float number; void main() { gl_FragColor = vec4(number / 5.0, 1, 0, 1); }");
+    result.push(gl.getProgramParameter(it, gl.LINK_STATUS));
+    gl.useProgram(it);
+    for (var i = 0; i < 8; i++) corners.push(-1, -1, 3, -1, -1, 3);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(corners), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint8Array([0, 1, 2, 3, 4, 5, 0, 1, 2]), gl.STATIC_DRAW);
+    var A = "multiDrawArraysWEBGL", E = "multiDrawElementsWEBGL", AI = "multiDrawArraysInstancedWEBGL", EI = "multiDrawElementsInstancedWEBGL";
+    var play = function (label, name) { gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); ext[name].apply(ext, Array.prototype.slice.call(arguments, 2)); result.push(label + ": " + error(gl) + " " + pixel(gl, 1, 1)); };
+    play("two", A, T, [0, 3], 0, [3, 3], 0, 2);
+    play("four", A, T, new Int32Array([0, 3, 6, 9]), 0, new Int32Array([3, 3, 3, 3]), 0, 4);
+    play("offsets", A, T, [9, 0, 3], 1, [9, 9, 3, 3], 2, 2);
+    play("no lists", A, T, [], 0, [], 0, 0);
+    play("less than none", A, T, [0], 0, [3], 0, -1);
+    play("a list too short", A, T, [0], 0, [3, 3], 0, 2);
+    play("the other one", A, T, [0, 0], 0, [3], 0, 2);
+    play("an offset at the end", A, T, [0], 1, [3], 0, 0);
+    play("an offset beyond", A, T, [0], 2, [3], 0, 0);
+    play("no such mode", A, 99, [0], 0, [3], 0, 1);
+    play("no such mode, and no draws", A, 99, [0], 0, [3], 0, 0);
+    play("one is wrong", A, T, [0, 3], 0, [3, -3], 0, 2);
+    play("one starts too early", A, T, [0, -3], 0, [3, 3], 0, 2);
+    play("nothing to draw", A, T, [0, 3], 0, [0, 0], 0, 2);
+    play("the last one is empty", A, T, [0, 3], 0, [3, 0], 0, 2);
+    play("two mistakes", A, T, [], 0, [], 0, -1);
+    play("indices", E, T, [3, 3], 0, U, [0, 3], 0, 2);
+    play("indices beyond the buffer", E, T, [3, 3], 0, U, [0, 30], 0, 2);
+    play("indices of a wrong type", E, T, [3], 0, gl.FLOAT, [0], 0, 1);
+    play("indices of a wrong type, and no draws", E, T, [3], 0, gl.FLOAT, [0], 0, 0);
+    play("indices at an odd place", E, T, [3], 0, gl.UNSIGNED_SHORT, [1], 0, 1);
+    play("instances", AI, T, [0, 3], 0, [3, 3], 0, [1, 2], 0, 2);
+    play("the last one has no instances", AI, T, [0, 3], 0, [3, 3], 0, [1, 0], 0, 2);
+    play("less than no instances", AI, T, [0, 3], 0, [3, 3], 0, [1, -1], 0, 2);
+    play("too few numbers of instances", AI, T, [0, 3], 0, [3, 3], 0, [1], 0, 2);
+    play("indices and instances", EI, T, [3, 3], 0, U, [0, 3], 0, [1, 1], 0, 2);
+    play("indices and no instances", EI, T, [3, 3], 0, U, [0, 3], 0, [0, 0], 0, 2);
+    play("less than no indices", EI, T, [-3, 3], 0, U, [0, 3], 0, [1, 1], 0, 2);
+    play("less than no indices, once", E, T, [3, -3], 0, U, [0, 3], 0, 2);
+    play("no such mode with instances", AI, 99, [0], 0, [3], 0, [1], 0, 1);
+    play("no such mode with indices", EI, 99, [3], 0, U, [0], 0, [1], 0, 1);
+    play("indices, and one list too short", EI, T, [3, 3], 0, U, [0, 3], 0, [1], 0, 2);
+    framebuffer(gl);
+    [[A, T, [0], 0, [3], 0, 1], [AI, T, [0], 0, [3], 0, [1], 0, 1], [E, T, [3], 0, U, [0], 0, 1], [EI, T, [3], 0, U, [0], 0, [1], 0, 1]].forEach(function (it) { ext[it[0]].apply(ext, it.slice(1)); result.push(it[0] + " " + error(gl)); });
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.drawArrays(T, 0, 3);
+    result.push("another draw: " + error(gl) + " " + pixel(gl, 1, 1));
+    gl.useProgram(null);
+    play("no program", A, T, [0], 0, [3], 0, 1);
+    play("no program, and no draws", A, T, [0], 0, [3], 0, 0);
+    return result.concat(thrown(function () { ext[A](T, null, 0, [3], 0, 1); }), thrown(function () { ext[A](T, new Uint32Array(1), 0, [3], 0, 1); }), thrown(function () { ext[A](T, [0], 0, [3], 0); }), gl.getError());
+  },
+  "WEBGL_multi_draw: gl_DrawID in shaders": function (gl) {
+    var V = gl.VERTEX_SHADER, F = gl.FRAGMENT_SHADER, head = "#extension GL_ANGLE_multi_draw : ", use = "void main() { gl_Position = vec4(gl_DrawID); }", good = function (type, source) { return gl.getShaderParameter(shader(gl, type, source), gl.COMPILE_STATUS); };
+    var all = function () {
+      return [good(V, head + "require\n" + use), good(V, head + "enable\n" + use), good(V, head + "warn\n" + use), good(V, head + "disable\n" + use), good(V, use), good(F, head + "require\nvoid main() { gl_FragColor = vec4(gl_DrawID); }"), good(F, head + "require\nvoid main() { }"), good(V, head + "require\nvoid main() { gl_DrawID = 1; gl_Position = vec4(0); }"), good(V, head + "require\nvoid main() { float a = gl_DrawID; gl_Position = vec4(a); }"),
+        good(V, "#ifndef GL_ANGLE_multi_draw\n#error none\n#endif\n#if GL_ANGLE_multi_draw != 1\n#error other\n#endif\nvoid main() { gl_Position = vec4(0); }"), good(V, "#extension GL_WEBGL_multi_draw : require\nvoid main() { gl_Position = vec4(0); }"), !isWebGL2 || good(V, "#version 300 es\n" + head + "require\nvoid main() { gl_Position = vec4(gl_DrawID, gl_VertexID, 0, 1); }"), !isWebGL2 || good(V, "#version 300 es\n" + use)].join();
+    }, before = all();
+    gl.getExtension("WEBGL_multi_draw");
+    return [before, all(), error(gl)];
   }
 });

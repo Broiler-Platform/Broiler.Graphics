@@ -7,6 +7,11 @@ namespace Broiler.Graphics.WebGL;
 // (6.23, 6.39).
 public sealed partial class WebGL2Context
 {
+    private const uint QueryCounterBits = 0x8864;
+    private const uint TimeElapsed = 0x88BF;
+    private const uint Timestamp = 0x8E28;
+    private const uint GpuDisjoint = 0x8FBB;
+
     /// <summary>
     /// Whether the page waits for the answer of a query or a fence. It can come as soon as the script is done. Whoever uses
     /// <see cref="WebGLTurn.EnterCall"/> then has to call <see cref="EndTask"/>.
@@ -44,8 +49,8 @@ public sealed partial class WebGL2Context
 
     /// <summary><c>beginQuery</c></summary>
     /// <param name="target">
-    /// <c>ANY_SAMPLES_PASSED</c> or <c>ANY_SAMPLES_PASSED_CONSERVATIVE</c> for whether anything can be seen, or
-    /// <c>TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN</c>
+    /// <c>ANY_SAMPLES_PASSED</c> or <c>ANY_SAMPLES_PASSED_CONSERVATIVE</c> for whether anything can be seen,
+    /// <c>TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN</c>, or with an extension <c>TIME_ELAPSED_EXT</c>
     /// </param>
     public void BeginQuery(uint target, WebGLQuery query)
     {
@@ -64,10 +69,7 @@ public sealed partial class WebGL2Context
             query.Target = target;
             query.IsActive = true;
             Answer(query, null);
-            if (target == GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN)
-                _state.PrimitiveQuery = query;
-            else
-                _state.SampleQuery = query;
+            SetQuery(target, query);
             _gl.BeginQuery(target, query.Name);
         }
     }
@@ -84,17 +86,54 @@ public sealed partial class WebGL2Context
             Fail(GL_INVALID_OPERATION, Operation, "There is no active query for the target.");
     }
 
-    /// <summary><c>getQuery</c> with <c>CURRENT_QUERY</c>: the query that is active, or null.</summary>
-    public WebGLQuery? GetQuery(uint target, uint name)
+    /// <summary>
+    /// <c>queryCounterEXT</c> of <c>EXT_disjoint_timer_query_webgl2</c>: the query gets the time at which the graphics card
+    /// has come that far.
+    /// </summary>
+    /// <param name="target"><c>TIMESTAMP_EXT</c></param>
+    public void QueryCounter(WebGLQuery query, uint target)
+    {
+        const string Operation = "queryCounterEXT";
+        ArgumentNullException.ThrowIfNull(query);
+        if (!Begin() || !HasAskedFor(WebGLExtensions.DisjointTimerQuery, Operation) || !CanBind(query, Operation))
+            return;
+        if (target != Timestamp)
+            Fail(GL_INVALID_ENUM, Operation, "The target is not TIMESTAMP_EXT.");
+        else if (query.IsActive || (query.Target != 0 && query.Target != target))
+            Fail(GL_INVALID_OPERATION, Operation, "The query is active, or it was used for another target before.");
+        else
+        {
+            query.Target = target;
+            Answer(query, null);
+            _device.Later.QueryCounter(query.Name, target);
+        }
+    }
+
+    /// <summary>
+    /// <c>getQuery</c>: with <c>CURRENT_QUERY</c> the query that is active, or null. With <c>QUERY_COUNTER_BITS_EXT</c>, how
+    /// far a clock can count.
+    /// </summary>
+    public WebGLValue GetQuery(uint target, uint name)
     {
         const string Operation = "getQuery";
         if (!Begin())
-            return null;
+            return WebGLValue.Null;
+        if (Has(WebGLExtensions.DisjointTimerQuery) && target is TimeElapsed or Timestamp && name is QueryCounterBits or GL_CURRENT_QUERY)
+        {
+            // Nothing is ever active for the other target, because it marks a moment.
+            if (name == GL_CURRENT_QUERY)
+                return WebGLValue.From(target == TimeElapsed ? _state.TimeQuery : null);
+
+            Span<int> bits = [0];
+            _gl.GetQueryiv(target, name, bits);
+            return WebGLValue.From(bits[0]);
+        }
+
         if (name != GL_CURRENT_QUERY)
             Fail(GL_INVALID_ENUM, Operation, "The name is not CURRENT_QUERY.");
         else if (IsQueryTarget(target, Operation) && QueryAt(target) is { } query && query.Target == target)
-            return query;
-        return null;
+            return WebGLValue.From(query);
+        return WebGLValue.Null;
     }
 
     /// <summary><c>getQueryParameter</c>: whether there is an answer, or the answer itself. Before there is one, it is 0.</summary>
@@ -121,14 +160,16 @@ public sealed partial class WebGL2Context
             query.Task = _task;
             Span<uint> value = [0];
             _gl.GetQueryObjectuiv(query.Name, GL_QUERY_RESULT_AVAILABLE, value);
-            if (value[0] != 0)
+            if (value[0] != 0 && query.Target is TimeElapsed or Timestamp)
+                Answer(query, _device.Later.GetQueryObject(query.Name, GL_QUERY_RESULT));
+            else if (value[0] != 0)
             {
                 _gl.GetQueryObjectuiv(query.Name, GL_QUERY_RESULT, value);
                 Answer(query, value[0]);
             }
         }
 
-        return name == GL_QUERY_RESULT ? WebGLValue.From(query.Result ?? 0) : WebGLValue.From(query.Result is not null);
+        return name == GL_QUERY_RESULT ? WebGLValue.From((long)(query.Result ?? 0)) : WebGLValue.From(query.Result is not null);
     }
 
     /// <summary><c>fenceSync</c>: marks a place in the commands. The answer is null after an error.</summary>
@@ -248,19 +289,27 @@ public sealed partial class WebGL2Context
         return sync.IsSignaled;
     }
 
+    private protected override bool HasOpenQueries => (_state.SampleQuery ?? _state.PrimitiveQuery ?? _state.TimeQuery) is not null;
+
+    private protected override void EndOpenQueries()
+    {
+        foreach (WebGLQuery? query in (WebGLQuery?[])[_state.SampleQuery, _state.PrimitiveQuery, _state.TimeQuery])
+        {
+            if (query is not null)
+                End(query);
+        }
+    }
+
     private void End(WebGLQuery query)
     {
         query.IsActive = false;
         query.Task = _task;
-        if (query.Target == GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN)
-            _state.PrimitiveQuery = null;
-        else
-            _state.SampleQuery = null;
+        SetQuery(query.Target, null);
         _gl.EndQuery(query.Target);
     }
 
     /// <summary>Notes the answer of a query, or with null that it is open.</summary>
-    private void Answer(WebGLQuery query, uint? result)
+    private void Answer(WebGLQuery query, ulong? result)
     {
         bool wasOpen = query is { Target: not 0, Result: null, Task: > 0 };
         if (wasOpen && result is not null)
@@ -272,12 +321,47 @@ public sealed partial class WebGL2Context
     }
 
     /// <summary>Only one of the two targets for samples can have a query at a time.</summary>
-    private WebGLQuery? QueryAt(uint target) => target == GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN ? _state.PrimitiveQuery : _state.SampleQuery;
+    private WebGLQuery? QueryAt(uint target) => target switch
+    {
+        GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN => _state.PrimitiveQuery,
+        TimeElapsed => _state.TimeQuery,
+        _ => _state.SampleQuery,
+    };
+
+    private void SetQuery(uint target, WebGLQuery? query)
+    {
+        if (target == GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN)
+            _state.PrimitiveQuery = query;
+        else if (target == TimeElapsed)
+            _state.TimeQuery = query;
+        else
+            _state.SampleQuery = query;
+    }
+
+    /// <summary>What <c>EXT_disjoint_timer_query_webgl2</c> adds to <c>getParameter</c>.</summary>
+    private WebGLValue GetClock(uint name)
+    {
+        if (name == Timestamp)
+        {
+            Span<long> now = [0];
+            _gl.GetInteger64v(name, now);
+            return WebGLValue.From(now[0]);
+        }
+
+        // Where the driver cannot tell, nothing has disturbed the clock as far as anybody knows.
+        Span<int> isDisjoint = [0];
+        if (_device.Later.TellsDisturbances)
+            _gl.GetIntegerv(name, isDisjoint);
+        return WebGLValue.From(isDisjoint[0] != 0);
+    }
 
     private bool IsQueryTarget(uint target, string operation)
     {
-        if (target is GL_ANY_SAMPLES_PASSED or GL_ANY_SAMPLES_PASSED_CONSERVATIVE or GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN)
+        if (target is GL_ANY_SAMPLES_PASSED or GL_ANY_SAMPLES_PASSED_CONSERVATIVE or GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN ||
+            (target == TimeElapsed && Has(WebGLExtensions.DisjointTimerQuery)))
+        {
             return true;
+        }
 
         Fail(GL_INVALID_ENUM, operation, "There is no such query.");
         return false;

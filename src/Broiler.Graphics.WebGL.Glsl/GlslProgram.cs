@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Broiler.Graphics.WebGL.Glsl;
 
@@ -73,6 +74,12 @@ public sealed class GlslProgram
     /// </summary>
     public int ColorOutputs { get; private init; }
 
+    /// <summary>
+    /// The driver's name of a uniform that has to hold <c>gl_DrawID</c>, or null if the vertex shader does not ask for that.
+    /// Whoever makes many draws of one call sets it before each of them, and to 0 afterwards. No page learns of it.
+    /// </summary>
+    public string? DrawNumber { get; private init; }
+
     internal static GlslProgram Failed(IEnumerable<string> reasons) => new() { InfoLog = string.Join('\n', reasons) };
 
     internal static GlslProgram Linked(
@@ -93,6 +100,7 @@ public sealed class GlslProgram
             Outputs = outputs,
             CapturedVaryings = captured,
             ColorOutputs = fragment.Interface!.ColorOutputs,
+            DrawNumber = vertex.Interface!.BuiltIns.Any(variable => variable is { IsActive: true, Name: GlslBuiltIns.DrawNumberName }) ? GlslWriter.DrawNumber : null,
         };
 }
 

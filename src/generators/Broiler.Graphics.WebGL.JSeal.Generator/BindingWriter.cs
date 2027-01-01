@@ -30,6 +30,12 @@ internal sealed class BindingWriter
     /// <summary>The operations that are a property in the core.</summary>
     private static readonly string[] s_properties = ["isContextLost"];
 
+    /// <summary>The operations that answer with other things, too, once the page has asked for an extension. No definition says so.</summary>
+    private static readonly string[] s_any = ["getQuery"];
+
+    /// <summary>The extensions whose operations only the class for WebGL 2 has. That a page needs WebGL 2 for them is not in the definition either.</summary>
+    private static readonly string[] s_onlyWebGL2 = ["EXT_disjoint_timer_query_webgl2", "OES_draw_buffers_indexed"];
+
     /// <summary>An argument that is a name of OpenGL, and that the definition calls a number with a sign.</summary>
     private const string InternalFormat = "internalformat";
 
@@ -141,7 +147,7 @@ internal sealed class BindingWriter
         foreach (IdlAttribute attribute in part.Attributes)
             Write(attribute, receiver);
         foreach (IGrouping<string, IdlOperation> operations in part.Operations)
-            Write([.. operations], receiver, isExtension);
+            Write([.. operations], receiver, isExtension, s_onlyWebGL2.Contains(part.Name) ? $"(({s_names["WebGL2RenderingContext"]}){receiver})" : receiver);
     }
 
     private void Write(IdlAttribute attribute, string receiver)
@@ -166,15 +172,16 @@ internal sealed class BindingWriter
         _text.Append($"        of.Attribute(\"{attribute.Name}\", {read}{write});\n");
     }
 
-    private void Write(IReadOnlyList<IdlOperation> overloads, string receiver, bool isExtension)
+    /// <param name="target">What the operation is called on. This is the receiver, maybe as another type.</param>
+    private void Write(IReadOnlyList<IdlOperation> overloads, string receiver, bool isExtension, string target)
     {
         IdlOperation first = overloads[0];
         if (overloads.Any(it => it.Result != first.Result))
             throw new GeneratorException($"The operations with the name {first.Name} have different results.");
 
         string method = isExtension && s_vendors.FirstOrDefault(vendor => first.Name.EndsWith(vendor, StringComparison.Ordinal)) is { } end ? first.Name[..^end.Length] : first.Name;
-        string call = $"{receiver}.{Pascal(method)}";
-        string kind = first.Result.Name == "undefined" ? "Command" : isExtension && !first.Result.IsNullable && IsInterface(first.Result.Name) ? "Creation" : "Operation";
+        string call = $"{target}.{Pascal(method)}";
+        string kind = first.Result.Name == "undefined" ? "Command" : isExtension && !first.Result.IsNullable && (IsInterface(first.Result.Name) || first.Result.Element is not null) ? "Creation" : "Operation";
         string otherwise = isExtension && kind == "Operation" ? $"{Nothing(first)}, " : "";
         string head = $"        of.{kind}(\"{first.Name}\", {overloads.Min(it => it.Required)}, {otherwise}static ({receiver}, in a) =>";
         _text.Append(head);
@@ -349,7 +356,7 @@ internal sealed class BindingWriter
             { Name: "ArrayBufferView" } => $"a.View{orNull}({index})",
             { Name: "AllowSharedBufferSource" } => $"a.Memory{orNull}({index})",
             { Name: "Float32List" } => $"a.Floats({index})",
-            { Name: "Int32List" } => $"a.Integers({index})",
+            { Name: "Int32List" or "Int32Array or sequence<long>" } => $"a.Integers({index})",
             { Name: "Uint32List" } => $"a.UnsignedIntegers({index})",
             { Name: "TexImageSource" } => $"a.Image(gl, {index})",
             { Name: "sequence", Element.Name: "unsigned long" } => $"a.Sequence({index})",
@@ -361,6 +368,7 @@ internal sealed class BindingWriter
 
     private string Result(IdlOperation operation, string call) => operation.Result switch
     {
+        _ when s_any.Contains(operation.Name) => $"a.Any({call})",
         { Name: "undefined" } => call,
         { Name: "boolean" } => $"JsValue.Boolean({call})",
         { Name: "DOMString" } => $"JsValue.String({call})",

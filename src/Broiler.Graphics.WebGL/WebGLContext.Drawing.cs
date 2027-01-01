@@ -70,53 +70,92 @@ public partial class WebGLContext
     /// <param name="instances">How often everything is drawn, or null for an operation that does not say.</param>
     private void DrawArrays(uint mode, int first, int count, int? instances, string operation)
     {
-        if (!Begin() || !HasProgram(operation, out LinkedProgram? program))
+        bool isReady = false;
+        if (!Begin() || !HasProgram(operation, out LinkedProgram? program) || CheckArrays(program, mode, first, count, instances, operation, ref isReady) != DrawCheck.Good)
             return;
-        if (count < 0 || instances < 0 || (first < 0 && instances != 0))
-        {
-            Fail(GL_INVALID_VALUE, operation, "The first vertex or a number is negative.");
-            return;
-        }
-
-        // Chromium does not look at the rest if nothing is to be drawn.
-        if (instances == 0 || !CanDraw(program, mode, instances, operation) || count == 0 ||
-            !HasVertices(program, (long)first + count - 1, instances ?? 1, operation) || !HasRoom(count, instances ?? 1, operation))
-        {
-            return;
-        }
 
         Prepare(program, isBefore: true);
+        PutArrays(mode, first, count, instances);
+        Prepare(program, isBefore: false);
+        PictureChanged();
+    }
+
+    private void PutArrays(uint mode, int first, int count, int? instances)
+    {
         if (instances is { } number)
             _gl.DrawArraysInstanced(mode, first, count, number);
         else
             _gl.DrawArrays(mode, first, count);
-        Prepare(program, isBefore: false);
-        PictureChanged();
+    }
+
+    /// <summary>What has to be right for vertices in the order of their buffers.</summary>
+    /// <param name="isReady">
+    /// Whether everything is checked already that does not depend on the numbers of this draw. Of many draws in one call,
+    /// only the first one has to do that.
+    /// </param>
+    private DrawCheck CheckArrays(LinkedProgram program, uint mode, int first, int count, int? instances, string operation, ref bool isReady)
+    {
+        if (count < 0 || instances < 0 || (first < 0 && instances != 0))
+        {
+            Fail(GL_INVALID_VALUE, operation, "The first vertex or a number is negative.");
+            return DrawCheck.Wrong;
+        }
+
+        // Chromium does not look at the rest if nothing is to be drawn.
+        if (instances == 0)
+            return DrawCheck.Empty;
+        if (!isReady && !CanDraw(program, mode, instances, operation))
+            return DrawCheck.Wrong;
+        isReady = true;
+        if (count == 0)
+            return DrawCheck.Empty;
+        return HasVertices(program, (long)first + count - 1, instances ?? 1, operation) && HasRoom(count, instances ?? 1, operation) ? DrawCheck.Good : DrawCheck.Wrong;
     }
 
     /// <param name="hasRange">Whether the greatest index that the page has announced is not less than the smallest one.</param>
     private protected void DrawElements(uint mode, int count, uint type, long offset, int? instances, string operation, bool hasRange = true)
     {
-        if (!Begin())
+        bool isReady = false;
+        LinkedProgram? program = null;
+        if (!Begin() || CheckElements(ref program, mode, count, type, offset, instances, operation, hasRange, ref isReady) != DrawCheck.Good)
             return;
+
+        // A driver that keeps to its buffers makes something up for a vertex that is not there.
+        Prepare(program!, isBefore: true);
+        PutElements(mode, count, type, offset, instances);
+        Prepare(program!, isBefore: false);
+        PictureChanged();
+    }
+
+    private void PutElements(uint mode, int count, uint type, long offset, int? instances)
+    {
+        if (instances is { } number)
+            _gl.DrawElementsInstanced(mode, count, type, (nint)offset, number);
+        else
+            _gl.DrawElements(mode, count, type, (nint)offset);
+    }
+
+    /// <summary>The same as <see cref="CheckArrays"/> for vertices in the order of an element buffer.</summary>
+    private DrawCheck CheckElements(ref LinkedProgram? program, uint mode, int count, uint type, long offset, int? instances, string operation, bool hasRange, ref bool isReady)
+    {
         if (type == GL_UNSIGNED_INT && !Has(WebGLExtensions.ElementIndexUint))
         {
             Fail(GL_INVALID_ENUM, operation, "UNSIGNED_INT needs the extension OES_element_index_uint.");
-            return;
+            return DrawCheck.Wrong;
         }
 
         if (offset is < 0 or > int.MaxValue)
         {
             Fail(offset < 0 ? GL_INVALID_VALUE : GL_INVALID_OPERATION, operation, "The offset is negative, or no buffer is that long.");
-            return;
+            return DrawCheck.Wrong;
         }
 
-        if (!HasProgram(operation, out LinkedProgram? program))
-            return;
+        if (program is null && !HasProgram(operation, out program))
+            return DrawCheck.Wrong;
         if (count < 0 || instances < 0 || !hasRange)
         {
             Fail(GL_INVALID_VALUE, operation, hasRange ? "A number is negative." : "The range ends before it starts.");
-            return;
+            return DrawCheck.Wrong;
         }
 
         int size = type switch
@@ -135,21 +174,32 @@ public partial class WebGLContext
             Fail(GL_INVALID_OPERATION, operation, "No buffer is bound to ELEMENT_ARRAY_BUFFER.");
         else if (_state.Capture is { IsActive: true, IsPaused: false })
             Fail(GL_INVALID_OPERATION, operation, "Transform feedback takes vertices only in the order of the buffer, as drawArrays gives them.");
-        else if (!CanDraw(program, mode, instances, operation) || count == 0 || instances == 0)
-            return;
-        else if (offset > indices.ByteLength - ((long)count * size))
-            Fail(GL_INVALID_OPERATION, operation, "The element buffer does not have that many indices (6.7).");
-        else if (indices.Indices is null || HasIndices(program, indices.Indices.GreatestIn(type, offset, count), instances ?? 1, operation))
+        else if (!isReady && !CanDraw(program!, mode, instances, operation))
+            return DrawCheck.Wrong;
+        else
         {
-            // A driver that keeps to its buffers makes something up for a vertex that is not there.
-            Prepare(program, isBefore: true);
-            if (instances is { } number)
-                _gl.DrawElementsInstanced(mode, count, type, (nint)offset, number);
-            else
-                _gl.DrawElements(mode, count, type, (nint)offset);
-            Prepare(program, isBefore: false);
-            PictureChanged();
+            isReady = true;
+            if (count == 0 || instances == 0)
+                return DrawCheck.Empty;
+            if (offset > indices.ByteLength - ((long)count * size))
+                Fail(GL_INVALID_OPERATION, operation, "The element buffer does not have that many indices (6.7).");
+            else if (indices.Indices is null || HasIndices(program!, indices.Indices.GreatestIn(type, offset, count), instances ?? 1, operation))
+                return DrawCheck.Good;
         }
+
+        return DrawCheck.Wrong;
+    }
+
+    /// <summary>What came of looking at a draw.</summary>
+    private enum DrawCheck
+    {
+        /// <summary>It is an error, and that is recorded already.</summary>
+        Wrong,
+
+        /// <summary>Nothing is wrong, but there is nothing to draw either.</summary>
+        Empty,
+
+        Good,
     }
 
     /// <summary>Whether there is a program, and a buffer for each attribute that is enabled.</summary>
@@ -182,6 +232,8 @@ public partial class WebGLContext
             Fail(GL_INVALID_OPERATION, operation, "The program reads from a texture that it draws into (6.27).");
         else if (!HasColors(program))
             Fail(GL_INVALID_OPERATION, operation, "The fragment shader does not have a colour for each of the draw buffers.");
+        else if (!CanMixColors())
+            Fail(GL_INVALID_OPERATION, operation, "Colours with 32 bits can only be mixed with EXT_float_blend.");
         else if (!CanCapture(mode, operation))
             return false;
         else if (mode > GL_TRIANGLE_FAN)
@@ -254,12 +306,27 @@ public partial class WebGLContext
     private bool HasColors(LinkedProgram program)
     {
         // WebGL 2 has its own rules for this. They are in HasRightTypes.
-        if (IsWebGL2 || _state.Framebuffer is not { } framebuffer || program.ColorOutputs == 0 || !_state.ColorMask.AsSpan().Contains(true))
+        if (IsWebGL2 || _state.Framebuffer is not { } framebuffer || program.ColorOutputs == 0 || !_state.Writing[0].LetsAnythingThrough)
             return true;
 
         for (int i = program.ColorOutputs; i < framebuffer.DrawBuffers.Length; i++)
         {
             if (framebuffer.DrawBuffers[i] != GL_NONE && !framebuffer.Colors[i].IsEmpty)
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Whether the graphics card can mix the colours that are there with new ones, if the page wants that.</summary>
+    private bool CanMixColors()
+    {
+        if (_state.Framebuffer is not { } framebuffer || Has(WebGLExtensions.FloatBlend) || !Has(WebGLExtensions.ColorBufferFloat))
+            return true;
+
+        for (int i = 0; i < framebuffer.DrawBuffers.Length; i++)
+        {
+            if (_state.Writing[i].Blends && framebuffer.Target(i).Format is { ComponentType: GL_FLOAT, Bits.Red: 32 })
                 return false;
         }
 
@@ -314,8 +381,10 @@ public partial class WebGLContext
         // A shader that sets no colour leaves the pixels alone (6.38). Drivers may write anything then.
         if (program.ColorOutputs == 0)
         {
-            bool[] mask = _state.ColorMask;
-            _gl.ColorMask(!isBefore && mask[0], !isBefore && mask[1], !isBefore && mask[2], !isBefore && mask[3]);
+            if (isBefore)
+                _gl.ColorMask(false, false, false, false);
+            else
+                RestoreColorMask();
         }
 
         // A texture that is not complete is black, and so is none. Drivers have other ideas of that.

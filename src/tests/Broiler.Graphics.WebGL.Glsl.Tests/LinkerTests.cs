@@ -32,6 +32,7 @@ internal static class LinkerTests
         tests.Add(("linker: blocks, outputs and captured varyings have them as well", BlocksHaveTwoNames));
         tests.Add(("linker: a sampler of two precisions gets the higher one in both shaders", SamplersOfTwoPrecisionsFit));
         tests.Add(("linker: the program says how many colours it has", ColorsAreCounted));
+        tests.Add(("linker: many draws in one call have numbers", DrawsHaveNumbers));
         tests.Add(("linker: a shader with errors, or in the wrong place, is noticed", WrongShadersAreNoticed));
         tests.Add(("linker: varyings are packed as the specification says", VaryingsArePacked));
         tests.Add(("limits: structures of thousands of fields and samplers are linked or refused at once", LargeStructuresAreHarmless));
@@ -295,6 +296,23 @@ internal static class LinkerTests
         }
 
         AssertEx.AreEqual(8, Link("void main() { }", "#extension GL_EXT_draw_buffers : enable\nvoid main() { gl_FragColor = vec4(1.0); }", GlslExtensions.DrawBuffers).ColorOutputs);
+    }
+
+    /// <summary>What stands for gl_DrawID is a uniform of the layer. Pages do not get to see it, and it is only there if a shader uses it.</summary>
+    private static void DrawsHaveNumbers()
+    {
+        const string enable = "#extension GL_ANGLE_multi_draw : enable\n";
+        foreach ((string vertex, string? name) in new[]
+        {
+            (enable + "uniform float draw; void main() { gl_Position = vec4(float(gl_DrawID) + draw); }", "draw"), (enable + "uniform float draw; void main() { gl_Position = vec4(draw); }", null),
+            (enable + "uniform float draw; void main() { gl_Position = vec4(draw); if (false) gl_Position.x = float(gl_DrawID); }", null),
+        })
+        {
+            GlslProgram program = Link(vertex, "void main() { }", GlslExtensions.MultiDraw);
+            AssertEx.AreEqual(name, program.DrawNumber, vertex);
+            AssertEx.AreEqual("draw", string.Join(' ', program.Uniforms.Select(uniform => uniform.Name)), vertex);
+            AssertEx.AreEqual(name is not null, program.VertexSource.Contains("uniform highp int draw;\n", StringComparison.Ordinal), program.VertexSource);
+        }
     }
 
     private static void WrongShadersAreNoticed()

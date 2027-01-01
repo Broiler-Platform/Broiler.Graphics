@@ -27,10 +27,19 @@ internal readonly record struct PixelBits(int Red, int Green, int Blue, int Alph
 /// <param name="Layouts">How texels for it can lie in memory. The first one is the usual one.</param>
 internal sealed record ImageFormat(uint Name, uint Storage, PixelBits Bits, params TexelLayout[] Layouts)
 {
-    private const uint DxtRgb1 = 0x83F0;
-    private const uint DxtRgba1 = 0x83F1;
-    private const uint DxtRgba3 = 0x83F2;
-    private const uint DxtRgba5 = 0x83F3;
+    private const WebGLExtensions AnyFloats = WebGLExtensions.ColorBufferFloat | WebGLExtensions.ColorBufferHalfFloat;
+
+    private const uint R16 = 0x822A;
+    private const uint Rg16 = 0x822C;
+    private const uint Rgb16 = 0x8054;
+    private const uint Rgba16 = 0x805B;
+    private const uint R16Snorm = 0x8F98;
+    private const uint Rg16Snorm = 0x8F99;
+    private const uint Rgb16Snorm = 0x8F9A;
+    private const uint Rgba16Snorm = 0x8F9B;
+
+    private static readonly (int Width, int Height)[] s_sizesOfAstc =
+        [(4, 4), (5, 4), (5, 5), (6, 5), (6, 6), (8, 5), (8, 6), (8, 8), (10, 5), (10, 6), (10, 8), (10, 10), (12, 10), (12, 12)];
 
     /// <summary>The textures of WebGL 1. There, a name stands for several formats, and the type decides.</summary>
     private static readonly ImageFormat[] s_ofWebGL1 =
@@ -48,12 +57,12 @@ internal sealed record ImageFormat(uint Name, uint Storage, PixelBits Bits, para
         Floats(GL_LUMINANCE, GL_R32F, new TexelLayout(GL_LUMINANCE, GL_FLOAT, 4, GL_RED)),
         Floats(GL_LUMINANCE_ALPHA, GL_RG32F, new TexelLayout(GL_LUMINANCE_ALPHA, GL_FLOAT, 8, GL_RG)),
         Floats(GL_RGB, GL_RGBA32F, new TexelLayout(GL_RGB, GL_FLOAT, 12, GL_RGBA)),
-        Floats(GL_RGBA, GL_RGBA32F, new TexelLayout(GL_RGBA, GL_FLOAT, 16, GL_RGBA)),
+        Floats(GL_RGBA, GL_RGBA32F, new TexelLayout(GL_RGBA, GL_FLOAT, 16, GL_RGBA)) with { Bits = new PixelBits(32, 32, 32, 32), DrawnBy = WebGLExtensions.ColorBufferFloat },
         Halves(GL_ALPHA, GL_R16F, new TexelLayout(GL_ALPHA, TexelLayout.HalfFloatOes, 2, GL_RED)),
         Halves(GL_LUMINANCE, GL_R16F, new TexelLayout(GL_LUMINANCE, TexelLayout.HalfFloatOes, 2, GL_RED)),
         Halves(GL_LUMINANCE_ALPHA, GL_RG16F, new TexelLayout(GL_LUMINANCE_ALPHA, TexelLayout.HalfFloatOes, 4, GL_RG)),
         Halves(GL_RGB, GL_RGBA16F, new TexelLayout(GL_RGB, TexelLayout.HalfFloatOes, 6, GL_RGBA)),
-        Halves(GL_RGBA, GL_RGBA16F, new TexelLayout(GL_RGBA, TexelLayout.HalfFloatOes, 8, GL_RGBA)),
+        Halves(GL_RGBA, GL_RGBA16F, new TexelLayout(GL_RGBA, TexelLayout.HalfFloatOes, 8, GL_RGBA)) with { Bits = new PixelBits(16, 16, 16, 16), DrawnBy = WebGLExtensions.ColorBufferHalfFloat },
 
         Depths(GL_DEPTH_COMPONENT, GL_DEPTH_COMPONENT16, new PixelBits(0, 0, 0, 0, 16), GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT) with { Needs = WebGLExtensions.DepthTexture },
         Depths(GL_DEPTH_COMPONENT, GL_DEPTH_COMPONENT24, new PixelBits(0, 0, 0, 0, 24), GL_DEPTH_COMPONENT, GL_UNSIGNED_INT) with { Needs = WebGLExtensions.DepthTexture },
@@ -82,16 +91,21 @@ internal sealed record ImageFormat(uint Name, uint Storage, PixelBits Bits, para
         Sized(GL_RGB5_A1, new PixelBits(5, 5, 5, 1), GL_RGBA, GL_UNSIGNED_SHORT_5_5_5_1, GL_UNSIGNED_BYTE, GL_UNSIGNED_INT_2_10_10_10_REV) with { IsFilterable = true, IsRenderable = true },
         Sized(GL_RGB10_A2, new PixelBits(10, 10, 10, 2), GL_RGBA, GL_UNSIGNED_INT_2_10_10_10_REV) with { IsFilterable = true, IsRenderable = true },
 
-        Numbers(GL_R16F, GL_RED, 16, GL_HALF_FLOAT, GL_FLOAT) with { IsFilterable = true, ComponentType = GL_FLOAT },
-        Numbers(GL_RG16F, GL_RG, 16, GL_HALF_FLOAT, GL_FLOAT) with { IsFilterable = true, ComponentType = GL_FLOAT },
+        Numbers(GL_R16F, GL_RED, 16, GL_HALF_FLOAT, GL_FLOAT) with { IsFilterable = true, ComponentType = GL_FLOAT, DrawnBy = AnyFloats },
+        Numbers(GL_RG16F, GL_RG, 16, GL_HALF_FLOAT, GL_FLOAT) with { IsFilterable = true, ComponentType = GL_FLOAT, DrawnBy = AnyFloats },
         Numbers(GL_RGB16F, GL_RGB, 16, GL_HALF_FLOAT, GL_FLOAT) with { IsFilterable = true, ComponentType = GL_FLOAT },
-        Numbers(GL_RGBA16F, GL_RGBA, 16, GL_HALF_FLOAT, GL_FLOAT) with { IsFilterable = true, ComponentType = GL_FLOAT },
-        Numbers(GL_R32F, GL_RED, 32, GL_FLOAT) with { FilteredBy = WebGLExtensions.TextureFloatLinear, ComponentType = GL_FLOAT },
-        Numbers(GL_RG32F, GL_RG, 32, GL_FLOAT) with { FilteredBy = WebGLExtensions.TextureFloatLinear, ComponentType = GL_FLOAT },
+        Numbers(GL_RGBA16F, GL_RGBA, 16, GL_HALF_FLOAT, GL_FLOAT) with { IsFilterable = true, ComponentType = GL_FLOAT, DrawnBy = AnyFloats },
+        Numbers(GL_R32F, GL_RED, 32, GL_FLOAT) with { FilteredBy = WebGLExtensions.TextureFloatLinear, ComponentType = GL_FLOAT, DrawnBy = WebGLExtensions.ColorBufferFloat },
+        Numbers(GL_RG32F, GL_RG, 32, GL_FLOAT) with { FilteredBy = WebGLExtensions.TextureFloatLinear, ComponentType = GL_FLOAT, DrawnBy = WebGLExtensions.ColorBufferFloat },
         Numbers(GL_RGB32F, GL_RGB, 32, GL_FLOAT) with { FilteredBy = WebGLExtensions.TextureFloatLinear, ComponentType = GL_FLOAT },
-        Numbers(GL_RGBA32F, GL_RGBA, 32, GL_FLOAT) with { FilteredBy = WebGLExtensions.TextureFloatLinear, ComponentType = GL_FLOAT },
-        Sized(GL_R11F_G11F_B10F, new PixelBits(11, 11, 10, 0), GL_RGB, GL_UNSIGNED_INT_10F_11F_11F_REV, GL_HALF_FLOAT, GL_FLOAT) with { IsFilterable = true, ComponentType = GL_FLOAT },
+        Numbers(GL_RGBA32F, GL_RGBA, 32, GL_FLOAT) with { FilteredBy = WebGLExtensions.TextureFloatLinear, ComponentType = GL_FLOAT, DrawnBy = WebGLExtensions.ColorBufferFloat },
+        Sized(GL_R11F_G11F_B10F, new PixelBits(11, 11, 10, 0), GL_RGB, GL_UNSIGNED_INT_10F_11F_11F_REV, GL_HALF_FLOAT, GL_FLOAT) with { IsFilterable = true, ComponentType = GL_FLOAT, DrawnBy = WebGLExtensions.ColorBufferFloat },
         Sized(GL_RGB9_E5, new PixelBits(9, 9, 9, 0), GL_RGB, GL_UNSIGNED_INT_5_9_9_9_REV, GL_HALF_FLOAT, GL_FLOAT) with { IsFilterable = true, ComponentType = GL_FLOAT },
+
+        .. Fractions16(R16, R16Snorm, GL_RED),
+        .. Fractions16(Rg16, Rg16Snorm, GL_RG),
+        .. Fractions16(Rgb16, Rgb16Snorm, GL_RGB),
+        .. Fractions16(Rgba16, Rgba16Snorm, GL_RGBA),
 
         .. Integers(GL_R8I, GL_R8UI, GL_RED_INTEGER, 8, GL_BYTE, GL_UNSIGNED_BYTE),
         .. Integers(GL_R16I, GL_R16UI, GL_RED_INTEGER, 16, GL_SHORT, GL_UNSIGNED_SHORT),
@@ -116,13 +130,39 @@ internal sealed record ImageFormat(uint Name, uint Storage, PixelBits Bits, para
         .. s_ofWebGL1.Where(it => it.Needs == WebGLExtensions.None),
     ];
 
-    /// <summary>Blocks of 4 x 4 texels. Both versions of WebGL have the same ones.</summary>
+    /// <summary>Blocks of texels. Both versions of WebGL have the same ones.</summary>
     private static readonly ImageFormat[] s_compressed =
     [
-        Blocks(DxtRgb1, 8, WebGLExtensions.CompressedTextureS3tc),
-        Blocks(DxtRgba1, 8, WebGLExtensions.CompressedTextureS3tc),
-        Blocks(DxtRgba3, 16, WebGLExtensions.CompressedTextureS3tc),
-        Blocks(DxtRgba5, 16, WebGLExtensions.CompressedTextureS3tc),
+        // S3TC: red, green and blue, then with one bit, four bits or eight bits for alpha. The second four are sRGB.
+        Blocks(0x83F0, 8, WebGLExtensions.CompressedTextureS3tc) with { NeedsWholeBlocks = true },
+        Blocks(0x83F1, 8, WebGLExtensions.CompressedTextureS3tc) with { NeedsWholeBlocks = true },
+        Blocks(0x83F2, 16, WebGLExtensions.CompressedTextureS3tc) with { NeedsWholeBlocks = true },
+        Blocks(0x83F3, 16, WebGLExtensions.CompressedTextureS3tc) with { NeedsWholeBlocks = true },
+        Blocks(0x8C4C, 8, WebGLExtensions.CompressedTextureS3tcSrgb) with { NeedsWholeBlocks = true },
+        Blocks(0x8C4D, 8, WebGLExtensions.CompressedTextureS3tcSrgb) with { NeedsWholeBlocks = true },
+        Blocks(0x8C4E, 16, WebGLExtensions.CompressedTextureS3tcSrgb) with { NeedsWholeBlocks = true },
+        Blocks(0x8C4F, 16, WebGLExtensions.CompressedTextureS3tcSrgb) with { NeedsWholeBlocks = true },
+
+        // BPTC: four numbers, the same as sRGB, and three floats with a sign and without
+        Blocks(0x8E8C, 16, WebGLExtensions.CompressedTextureBptc) with { NeedsWholeBlocks = true, CanBeDeep = true },
+        Blocks(0x8E8D, 16, WebGLExtensions.CompressedTextureBptc) with { NeedsWholeBlocks = true, CanBeDeep = true },
+        Blocks(0x8E8E, 16, WebGLExtensions.CompressedTextureBptc) with { NeedsWholeBlocks = true, CanBeDeep = true },
+        Blocks(0x8E8F, 16, WebGLExtensions.CompressedTextureBptc) with { NeedsWholeBlocks = true, CanBeDeep = true },
+
+        // RGTC: one number without a sign and with one, and two of them
+        Blocks(0x8DBB, 8, WebGLExtensions.CompressedTextureRgtc) with { NeedsWholeBlocks = true },
+        Blocks(0x8DBC, 8, WebGLExtensions.CompressedTextureRgtc) with { NeedsWholeBlocks = true },
+        Blocks(0x8DBD, 16, WebGLExtensions.CompressedTextureRgtc) with { NeedsWholeBlocks = true },
+        Blocks(0x8DBE, 16, WebGLExtensions.CompressedTextureRgtc) with { NeedsWholeBlocks = true },
+
+        // ETC2 and EAC: one number, two, three, three with one bit for alpha, and four
+        .. ((uint[])[GL_COMPRESSED_R11_EAC, GL_COMPRESSED_SIGNED_R11_EAC, GL_COMPRESSED_RGB8_ETC2, GL_COMPRESSED_SRGB8_ETC2, GL_COMPRESSED_RGB8_PUNCHTHROUGH_ALPHA1_ETC2, GL_COMPRESSED_SRGB8_PUNCHTHROUGH_ALPHA1_ETC2])
+            .Select(it => Blocks(it, 8, WebGLExtensions.CompressedTextureEtc)),
+        .. ((uint[])[GL_COMPRESSED_RG11_EAC, GL_COMPRESSED_SIGNED_RG11_EAC, GL_COMPRESSED_RGBA8_ETC2_EAC, GL_COMPRESSED_SRGB8_ALPHA8_ETC2_EAC])
+            .Select(it => Blocks(it, 16, WebGLExtensions.CompressedTextureEtc)),
+
+        // ASTC: blocks of many sizes that all take 16 bytes, once more as sRGB
+        .. ((uint[])[0x93B0, 0x93D0]).SelectMany(first => s_sizesOfAstc.Select((size, i) => Blocks(first + (uint)i, 16, WebGLExtensions.CompressedTextureAstc, size.Width, size.Height))),
     ];
 
     /// <summary>
@@ -137,6 +177,11 @@ internal sealed record ImageFormat(uint Name, uint Storage, PixelBits Bits, para
         new(GL_DEPTH_COMPONENT16, GL_DEPTH_COMPONENT16, new PixelBits(0, 0, 0, 0, 16)) { IsRenderable = true },
         new(GL_STENCIL_INDEX8, GL_DEPTH24_STENCIL8, new PixelBits(0, 0, 0, 0, 0, 8)) { IsRenderable = true },
         new(GL_DEPTH_STENCIL, GL_DEPTH24_STENCIL8, new PixelBits(0, 0, 0, 0, 24, 8)) { IsRenderable = true },
+        Sized(GL_RGBA16F, new PixelBits(16, 16, 16, 16), GL_RGBA, TexelLayout.HalfFloatOes) with { Needs = WebGLExtensions.ColorBufferHalfFloat, IsRenderable = true, ComponentType = GL_FLOAT },
+        Sized(GL_RGBA32F, new PixelBits(32, 32, 32, 32), GL_RGBA, GL_FLOAT) with { Needs = WebGLExtensions.ColorBufferFloat, IsRenderable = true, ComponentType = GL_FLOAT },
+
+        // A page can ask for this, but has to find out whether it can draw into it. It cannot, as not all drivers can.
+        new(GL_RGB16F, GL_RGBA16F, new PixelBits(16, 16, 16, 0), new TexelLayout(GL_RGB, TexelLayout.HalfFloatOes, 6, GL_RGBA)) { Needs = WebGLExtensions.ColorBufferHalfFloat, ComponentType = GL_FLOAT },
     ];
 
     /// <summary>In WebGL 2, these are everything that can be drawn into and has a size in its name, and two names of old.</summary>
@@ -148,6 +193,9 @@ internal sealed record ImageFormat(uint Name, uint Storage, PixelBits Bits, para
 
     /// <summary>Whether a framebuffer can use it at all, as colours or as depths and stencil values.</summary>
     public bool IsRenderable { get; init; }
+
+    /// <summary>The extensions with which it can, if it cannot by itself. One of them is enough.</summary>
+    public WebGLExtensions DrawnBy { get; init; }
 
     /// <summary>Whether a shader can get a mixture of texels.</summary>
     public bool IsFilterable { get; init; }
@@ -161,10 +209,22 @@ internal sealed record ImageFormat(uint Name, uint Storage, PixelBits Bits, para
     /// <summary>The extension that a page has to ask for first.</summary>
     public WebGLExtensions Needs { get; init; }
 
-    /// <summary>The bytes of a block of 4 x 4 texels, or 0 if the texels are not compressed.</summary>
+    /// <summary>The bytes of a block of texels, or 0 if the texels are not compressed.</summary>
     public int BlockLength { get; private init; }
 
+    /// <summary>How many texels lie beside each other in a block.</summary>
+    public int BlockWidth { get; private init; } = 1;
+
+    /// <summary>How many lie above each other.</summary>
+    public int BlockHeight { get; private init; } = 1;
+
     public bool IsCompressed => BlockLength > 0;
+
+    /// <summary>Whether the first level has to consist of whole blocks. Formats for phones do not want that.</summary>
+    public bool NeedsWholeBlocks { get; private init; }
+
+    /// <summary>Whether a texture with three dimensions can have these blocks.</summary>
+    public bool CanBeDeep { get; private init; }
 
     /// <summary>Whether it holds depths, and maybe stencil values. These have rules of their own.</summary>
     public bool IsDepth => Bits.Depth > 0 || Bits.Stencil > 0;
@@ -205,8 +265,11 @@ internal sealed record ImageFormat(uint Name, uint Storage, PixelBits Bits, para
         GL_INT => (GL_RGBA_INTEGER, GL_INT),
         GL_UNSIGNED_INT => (GL_RGBA_INTEGER, GL_UNSIGNED_INT),
         GL_FLOAT => (GL_RGBA, GL_FLOAT),
-        _ => (GL_RGBA, GL_UNSIGNED_BYTE),
+        _ => (GL_RGBA, HasLongFractions ? GL_UNSIGNED_SHORT : GL_UNSIGNED_BYTE),
     };
+
+    /// <summary>Whether it has fractions with 16 bits. These can also be read as bytes.</summary>
+    public bool HasLongFractions => ComponentType == GL_UNSIGNED_NORMALIZED && Bits.Red == 16;
 
     /// <summary>
     /// Which of the driver's numbers a shader gets as red, green, blue and alpha. In WebGL 1, depths come as a grey.
@@ -229,9 +292,19 @@ internal sealed record ImageFormat(uint Name, uint Storage, PixelBits Bits, para
     /// <summary>Whether a shader can get a mixture of texels on a context with these extensions.</summary>
     public bool CanFilter(WebGLExtensions enabled) => IsFilterable || (FilteredBy & enabled) != 0;
 
+    /// <summary>Whether a framebuffer can use it on a context with these extensions.</summary>
+    public bool CanDraw(WebGLExtensions enabled) => IsRenderable || (DrawnBy & enabled) != 0;
+
+    /// <summary>
+    /// Whether an image on a level can have this width and this height, as far as the blocks are concerned. A smaller version
+    /// belongs to a first level, and that one has to consist of whole blocks.
+    /// </summary>
+    public bool HasWholeBlocks(int level, int width, int height) =>
+        !NeedsWholeBlocks || (((long)width << level) % BlockWidth == 0 && ((long)height << level) % BlockHeight == 0);
+
     /// <summary>How many bytes an image of this size takes.</summary>
     public long SizeOf(int width, int height, int depth = 1) => IsCompressed
-        ? (width + 3L) / 4 * ((height + 3L) / 4) * depth * BlockLength
+        ? (width + BlockWidth - 1L) / BlockWidth * ((height + BlockHeight - 1L) / BlockHeight) * depth * BlockLength
         : (long)width * height * depth * (Layouts.Length > 0 ? Layouts[0].ByteLength : Storage == GL_DEPTH24_STENCIL8 ? 4 : 2);
 
     /// <summary>How texels with these names lie in memory, or null if the format cannot have any like that.</summary>
@@ -353,6 +426,13 @@ internal sealed record ImageFormat(uint Name, uint Storage, PixelBits Bits, para
 
     private static ImageFormat Halves(uint name, uint storage, TexelLayout layout) => new(name, storage, default, layout) { Needs = WebGLExtensions.TextureHalfFloat, FilteredBy = WebGLExtensions.TextureHalfFloatLinear, ComponentType = GL_FLOAT };
 
-    private static ImageFormat Blocks(uint name, int length, WebGLExtensions needs) =>
-        new(name, name, default, new TexelLayout(name, 0, length, name)) { BlockLength = length, IsFilterable = true, Needs = needs };
+    /// <summary>Fractions with 16 bits, without a sign and with one. Only some of the first kind can be drawn into.</summary>
+    private static ImageFormat[] Fractions16(uint unsigned, uint signed, uint format) =>
+    [
+        Numbers(unsigned, format, 16, GL_UNSIGNED_SHORT) with { Needs = WebGLExtensions.TextureNorm16, IsFilterable = true, IsRenderable = format != GL_RGB },
+        Numbers(signed, format, 16, GL_SHORT) with { Needs = WebGLExtensions.TextureNorm16, IsFilterable = true, ComponentType = GL_SIGNED_NORMALIZED },
+    ];
+
+    private static ImageFormat Blocks(uint name, int length, WebGLExtensions needs, int width = 4, int height = 4) =>
+        new(name, name, default, new TexelLayout(name, 0, length, name)) { BlockLength = length, BlockWidth = width, BlockHeight = height, IsFilterable = true, Needs = needs };
 }

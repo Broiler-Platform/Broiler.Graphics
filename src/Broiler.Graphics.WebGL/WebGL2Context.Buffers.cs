@@ -153,11 +153,7 @@ public sealed partial class WebGL2Context
             _ => null,
         };
         if (places is null)
-        {
-            Fail(GL_INVALID_ENUM, Operation, "There is no such parameter.");
-            return WebGLValue.Null;
-        }
-
+            return GetDrawBufferParameter(target, index, Operation);
         if (!IsPlace(index, places, Operation))
             return WebGLValue.Null;
         return target switch

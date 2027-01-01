@@ -58,7 +58,7 @@ internal readonly record struct Attachment(WebGLObject? Object, int Side = 0, in
     public int Samples => Object is WebGLRenderbuffer renderbuffer ? renderbuffer.Samples : 0;
 
     /// <summary>The bits of a pixel, if there are any that one can draw.</summary>
-    public PixelBits Bits => HasPixels && Format is { IsRenderable: true } format ? format.Bits : default;
+    public PixelBits Bits => HasPixels && Format is { } format && Object!.Context.CanBeDrawnInto(format) ? format.Bits : default;
 
     public bool HasPixels => Size is { Width: > 0, Height: > 0 };
 }

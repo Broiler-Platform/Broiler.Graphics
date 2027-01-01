@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace Broiler.Graphics.WebGL.Glsl;
 
-/// <summary>The extensions of WebGL 1 that change what a shader may say.</summary>
+/// <summary>The extensions that change what a shader may say. Only the last one is for WebGL 2 as well.</summary>
 [Flags]
 public enum GlslExtensions
 {
@@ -22,8 +22,11 @@ public enum GlslExtensions
     /// <summary><c>WEBGL_draw_buffers</c>: more than one element of <c>gl_FragData</c>.</summary>
     DrawBuffers = 8,
 
+    /// <summary><c>WEBGL_multi_draw</c>: <c>gl_DrawID</c> in vertex shaders.</summary>
+    MultiDraw = 16,
+
     /// <summary>All of these.</summary>
-    All = StandardDerivatives | FragmentDepth | ShaderTextureLod | DrawBuffers,
+    All = StandardDerivatives | FragmentDepth | ShaderTextureLod | DrawBuffers | MultiDraw,
 }
 
 /// <summary>What a <c>#extension</c> directive asks for.</summary>
@@ -43,8 +46,8 @@ internal enum GlslExtensionBehavior : byte
 internal sealed class GlslExtensionSet(GlslExtensions available)
 {
     /// <summary>
-    /// The names that shaders use. WebGL's <c>WEBGL_draw_buffers</c> keeps the name of the OpenGL ES
-    /// extension it is made from.
+    /// The names that shaders use. WebGL's <c>WEBGL_draw_buffers</c> and <c>WEBGL_multi_draw</c> keep the names of the
+    /// OpenGL ES extensions they are made from.
     /// </summary>
     private static readonly (GlslExtensions Extension, string Name)[] Names =
     [
@@ -52,6 +55,7 @@ internal sealed class GlslExtensionSet(GlslExtensions available)
         (GlslExtensions.FragmentDepth, "GL_EXT_frag_depth"),
         (GlslExtensions.ShaderTextureLod, "GL_EXT_shader_texture_lod"),
         (GlslExtensions.DrawBuffers, "GL_EXT_draw_buffers"),
+        (GlslExtensions.MultiDraw, "GL_ANGLE_multi_draw"),
     ];
 
     private readonly Dictionary<GlslExtensions, GlslExtensionBehavior> _behaviors = [];

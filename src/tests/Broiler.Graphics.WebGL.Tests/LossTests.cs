@@ -27,6 +27,59 @@ internal static class LossTests
         WebGLDevices.Add(tests, "loss: the driver has no context to restore", NothingToRestore);
         WebGLDevices.Add(tests, "loss: the other contexts stay", OthersStay);
         WebGLDevices.Add(tests, "loss: what the host must not do", WrongCalls);
+        WebGLDevices.Add(tests, "loss: queries end before their context goes", EndsQueries);
+    }
+
+    /// <summary>
+    /// Mesa's software driver frees an open query together with its context, while its threads still write into it. So a page
+    /// could damage the memory of the application by leaving a query open. The driver of this test looks for that whenever a
+    /// context goes.
+    /// </summary>
+    private static void EndsQueries(WebGLDevice real)
+    {
+        StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device);
+        using (device)
+        using (WebGLContext other = device.CreateContext())
+        {
+            WebGLProgram program;
+            using (WebGLTurn.Enter())
+                program = Prepare(other);
+
+            // The page does it, or the host while the page is at work or later, or a thread that never had the context.
+            Go(gl => gl.LoseContext());
+            Go(gl => gl.Dispose());
+            WebGL2Context later = Go(_ => { });
+            later.Dispose();
+            later = Go(_ => { });
+            var thread = new Thread(later.Dispose);
+            thread.Start();
+            thread.Join();
+            Check.Equal(1, driver.Contexts, "contexts that are left");
+
+            // Another context of the same thread goes on as if nothing had happened, also in the middle of a turn.
+            using WebGL2Context last = Go(_ => { });
+            using WebGLTurn turn = WebGLTurn.Enter();
+            Fill(other, program, 0, 0, 8, 8, 0, 1, 0);
+            last.Dispose();
+            Check.Equal("0,255,0,255", Pixel(other, 1, 1), "a pixel of the other context");
+            Check.Errors(other);
+        }
+
+        WebGL2Context Go(Action<WebGL2Context> how)
+        {
+            WebGL2Context gl = device.CreateWebGL2Context(64, 64);
+            using WebGLTurn turn = WebGLTurn.Enter();
+            gl.GetExtension("WEBGL_lose_context");
+            bool hasClock = gl.GetExtension("EXT_disjoint_timer_query_webgl2") is not null;
+            Prepare(gl);
+            foreach (uint target in hasClock ? [GL_ANY_SAMPLES_PASSED, GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN, 0x88BFu] : new[] { GL_ANY_SAMPLES_PASSED, GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN })
+                gl.BeginQuery(target, gl.CreateQuery());
+            for (int i = 0; i < 20; i++)
+                gl.DrawArrays(GL_TRIANGLES, 0, 3);
+            Check.Errors(gl);
+            how(gl);
+            return gl;
+        }
     }
 
     private static void Reset(WebGLDevice real)

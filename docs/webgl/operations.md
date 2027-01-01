@@ -229,10 +229,15 @@ What the table leaves out, because it is the same everywhere:
 | `createVertexArrayOES` | `OES_vertex_array_object` | none |
 | `deleteVertexArrayOES` | `OES_vertex_array_object` | `OPERATION` |
 | `isVertexArrayOES` | `OES_vertex_array_object` | none |
+| `getSupportedProfiles` | `WEBGL_compressed_texture_astc` | none |
 | `getTranslatedShaderSource` | `WEBGL_debug_shaders` | `OPERATION` |
 | `drawBuffersWEBGL` | `WEBGL_draw_buffers` | `VALUE`, `OPERATION` |
 | `loseContext` | `WEBGL_lose_context` | `OPERATION` |
 | `restoreContext` | `WEBGL_lose_context` | `OPERATION` |
+| `multiDrawArraysWEBGL` | `WEBGL_multi_draw` | `VALUE`, `ENUM`, `OPERATION`, `FRAMEBUFFER` |
+| `multiDrawArraysInstancedWEBGL` | `WEBGL_multi_draw` | `VALUE`, `ENUM`, `OPERATION`, `FRAMEBUFFER` |
+| `multiDrawElementsWEBGL` | `WEBGL_multi_draw` | `VALUE`, `ENUM`, `OPERATION`, `FRAMEBUFFER` |
+| `multiDrawElementsInstancedWEBGL` | `WEBGL_multi_draw` | `VALUE`, `ENUM`, `OPERATION`, `FRAMEBUFFER` |
 
 ## WebGL 2
 
@@ -377,6 +382,21 @@ ES 3.0. Another test fails if one of the 47 is missing.
 | `pauseTransformFeedback` | 4.7.15 | `OPERATION` |
 | `resumeTransformFeedback` | 4.7.15 | `OPERATION` |
 | `transformFeedbackVaryings` | 4.7.15 | `VALUE`, `ENUM`, `OPERATION` |
+
+### Extensions
+
+Some extensions above are only for WebGL 1, because WebGL 2 has what they bring. These operations are only for WebGL 2.
+
+| Operation | Extension | Errors |
+| --- | --- | --- |
+| `queryCounterEXT` | `EXT_disjoint_timer_query_webgl2` | `ENUM`, `OPERATION` |
+| `blendEquationiOES` | `OES_draw_buffers_indexed` | `VALUE`, `ENUM` |
+| `blendEquationSeparateiOES` | `OES_draw_buffers_indexed` | `VALUE`, `ENUM` |
+| `blendFunciOES` | `OES_draw_buffers_indexed` | `VALUE`, `ENUM`, `OPERATION` |
+| `blendFuncSeparateiOES` | `OES_draw_buffers_indexed` | `VALUE`, `ENUM`, `OPERATION` |
+| `colorMaskiOES` | `OES_draw_buffers_indexed` | `VALUE` |
+| `disableiOES` | `OES_draw_buffers_indexed` | `VALUE`, `ENUM` |
+| `enableiOES` | `OES_draw_buffers_indexed` | `VALUE`, `ENUM` |
 
 ### What has new rules and the same errors
 

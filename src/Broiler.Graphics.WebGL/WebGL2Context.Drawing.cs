@@ -23,7 +23,9 @@ public sealed partial class WebGL2Context
             return false;
         else if (!HasRightAttributes(program))
             Fail(GL_INVALID_OPERATION, operation, "A vertex attribute gets another type of numbers than the shader wants (6.31).");
-        else if (!_state.Has(Capability.RasterizerDiscard) && _state.ColorMask.AsSpan().Contains(true) && !HasRightOutputs(program))
+        else if (HasBothConstants())
+            Fail(GL_INVALID_OPERATION, operation, "One draw buffer is mixed with the constant colour, and another one with the constant alpha.");
+        else if (!_state.Has(Capability.RasterizerDiscard) && !HasRightOutputs(program))
             Fail(GL_INVALID_OPERATION, operation, "The fragment shader has no output for a colour that is drawn into, or one with another type of numbers (6.4, 6.21).");
         else
             return true;
@@ -123,11 +125,11 @@ public sealed partial class WebGL2Context
     private bool HasRightOutputs(LinkedProgram program)
     {
         if (_state.Framebuffer is not { } framebuffer)
-            return _state.DrawBuffer == GL_NONE || IsRight(0, NumberKind.Float);
+            return _state.DrawBuffer == GL_NONE || !_state.Writing[0].LetsAnythingThrough || IsRight(0, NumberKind.Float);
 
         for (int i = 0; i < framebuffer.DrawBuffers.Length; i++)
         {
-            if (framebuffer.Target(i).Format is { } format && !IsRight(i, format.Kind))
+            if (_state.Writing[i].LetsAnythingThrough && framebuffer.Target(i).Format is { } format && !IsRight(i, format.Kind))
                 return false;
         }
 

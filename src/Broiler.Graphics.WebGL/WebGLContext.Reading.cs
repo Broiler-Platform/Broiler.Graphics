@@ -11,6 +11,9 @@ public partial class WebGLContext
 {
     private const int BytesPerPixel = 4;
 
+    /// <summary>With one of these, colours can be floating-point numbers.</summary>
+    private const WebGLExtensions AnyFloatColors = WebGLExtensions.ColorBufferFloat | WebGLExtensions.ColorBufferHalfFloat;
+
     /// <summary>
     /// <c>readPixels</c> into memory of the script. Null is an error. Pixels that lie outside of the
     /// framebuffer are left out, and the memory keeps there what it has.
@@ -61,7 +64,7 @@ public partial class WebGLContext
     }
 
     /// <summary>The size of the framebuffer that is read from.</summary>
-    private (int Width, int Height) SourceSize => _state.ReadFramebuffer?.Size ?? (_drawingBuffer.Width, _drawingBuffer.Height);
+    private protected (int Width, int Height) SourceSize => _state.ReadFramebuffer?.Size ?? (_drawingBuffer.Width, _drawingBuffer.Height);
 
     /// <summary>The colours that an operation can read, if there are any.</summary>
     private bool TryGetSource(string operation, [NotNullWhen(true)] out ImageFormat? source)
@@ -109,7 +112,7 @@ public partial class WebGLContext
                 Fail(GL_INVALID_OPERATION, Operation, "What PACK_SKIP_PIXELS skips leaves too little of a row.");
             else if (!HasCompleteReadFramebuffer(Operation) || !TryGetSource(Operation, out source))
                 return false;
-            else if ((format, type) != source.UsualReadFormat && (format, type) != source.ReadFormat)
+            else if ((format, type) != source.UsualReadFormat && (format, type) != source.ReadFormat && !(source.HasLongFractions && (format, type) == (GL_RGBA, GL_UNSIGNED_BYTE)))
                 Fail(GL_INVALID_OPERATION, Operation, "The framebuffer can be read in one usual format, or as IMPLEMENTATION_COLOR_READ_FORMAT and _TYPE say.");
             else if (rows.End > Array.MaxLength || (long)width * height * SizeOf(source.UsualReadFormat) > Array.MaxLength)
                 Fail(GL_OUT_OF_MEMORY, Operation, "The area is too large.");
@@ -126,7 +129,8 @@ public partial class WebGLContext
 
     private bool IsReadType(uint type) => type is GL_UNSIGNED_BYTE or GL_UNSIGNED_SHORT_5_6_5 or GL_UNSIGNED_SHORT_4_4_4_4 or GL_UNSIGNED_SHORT_5_5_5_1 ||
         (IsWebGL2 && type is GL_BYTE or GL_SHORT or GL_UNSIGNED_SHORT or GL_INT or GL_UNSIGNED_INT or GL_HALF_FLOAT or GL_FLOAT or GL_UNSIGNED_INT_2_10_10_10_REV or
-            GL_UNSIGNED_INT_10F_11F_11F_REV or GL_UNSIGNED_INT_5_9_9_9_REV);
+            GL_UNSIGNED_INT_10F_11F_11F_REV or GL_UNSIGNED_INT_5_9_9_9_REV) ||
+        (type == GL_FLOAT && Has(AnyFloatColors)) || (type == TexelLayout.HalfFloatOes && Has(WebGLExtensions.ColorBufferHalfFloat));
 
     private protected bool HasNoPackBuffer(string operation)
     {
@@ -199,7 +203,7 @@ public partial class WebGLContext
                 read.Clear();
                 Read(left, bottom + first, columns, some, usual.Format, usual.Type, columns * usualSize, read);
                 for (int row = 0; row < some; row++)
-                    Texels.Narrow(read.Slice(row * columns * usualSize, columns * usualSize), format, type, pixels.Slice((int)(start + ((first + row) * rows.Stride)), columns * pixelSize));
+                    Texels.Narrow(read.Slice(row * columns * usualSize, columns * usualSize), usual.Type, format, type, pixels.Slice((int)(start + ((first + row) * rows.Stride)), columns * pixelSize));
             }
         }
         finally
@@ -210,7 +214,8 @@ public partial class WebGLContext
 
     /// <summary>Whether all drivers read in this format. Everything else is for the layer to do.</summary>
     private protected static bool IsReadByDriver(uint format, uint type, ImageFormat source) =>
-        (format, type) == source.UsualReadFormat || (source.Storage == GL_RGB10_A2 && (format, type) == source.ReadFormat);
+        (format, type) == source.UsualReadFormat || (source.Storage == GL_RGB10_A2 && (format, type) == source.ReadFormat) ||
+        (source.HasLongFractions && (format, type) == (GL_RGBA, GL_UNSIGNED_BYTE));
 
     private void ReadRgba(int x, int y, int width, int height, int stride, Span<byte> pixels) => Read(x, y, width, height, GL_RGBA, GL_UNSIGNED_BYTE, stride, pixels);
 

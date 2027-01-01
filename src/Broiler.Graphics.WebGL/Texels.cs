@@ -125,15 +125,7 @@ internal static class Texels
                 return;
         }
 
-        ReadOnlySpan<byte> channels = layout.Format switch
-        {
-            GL_ALPHA => [3],
-            GL_LUMINANCE or GL_RED or GL_RED_INTEGER => [0],
-            GL_LUMINANCE_ALPHA => [0, 3],
-            GL_RG or GL_RG_INTEGER => [0, 1],
-            GL_RGB or GL_RGB_INTEGER => [0, 1, 2],
-            _ => [0, 1, 2, 3],
-        };
+        ReadOnlySpan<byte> channels = ChannelsOf(layout.Format);
         if (layout.Type == GL_UNSIGNED_BYTE)
             Pick(rgba, channels, texels);
         else if (layout.Type == GL_FLOAT)
@@ -142,6 +134,49 @@ internal static class Texels
             PickFractions(rgba, channels, multiplies, MemoryMarshal.Cast<byte, Half>(texels));
 
         static uint Widen(byte value, uint greatest) => value * greatest / byte.MaxValue;
+    }
+
+    /// <summary>The same for colours that are floating-point numbers. They can lie outside of 0 to 1.</summary>
+    /// <param name="rgba">Four <c>float</c> for each texel. This can change them.</param>
+    public static void ConvertFloats(Span<byte> rgba, TexelLayout layout, Span<byte> texels)
+    {
+        ReadOnlySpan<float> numbers = MemoryMarshal.Cast<byte, float>(rgba);
+        switch (layout.DriverType)
+        {
+            case GL_FLOAT:
+                PickFloats(numbers, ChannelsOf(layout.Format), MemoryMarshal.Cast<byte, float>(texels));
+                break;
+            case GL_HALF_FLOAT:
+                PickFloats(numbers, ChannelsOf(layout.Format), MemoryMarshal.Cast<byte, Half>(texels));
+                break;
+            default:
+                // The bytes take the place of the numbers. They are shorter, so none gets lost before its turn.
+                Span<byte> bytes = rgba[..numbers.Length];
+                ToBytes(numbers, bytes);
+                Convert(bytes, layout, multiplies: false, texels);
+                break;
+        }
+    }
+
+    /// <summary>Which of red, green, blue and alpha a texel has.</summary>
+    private static ReadOnlySpan<byte> ChannelsOf(uint format) => format switch
+    {
+        GL_ALPHA => [3],
+        GL_LUMINANCE or GL_RED or GL_RED_INTEGER => [0],
+        GL_LUMINANCE_ALPHA => [0, 3],
+        GL_RG or GL_RG_INTEGER => [0, 1],
+        GL_RGB or GL_RGB_INTEGER => [0, 1, 2],
+        _ => [0, 1, 2, 3],
+    };
+
+    private static void PickFloats<T>(ReadOnlySpan<float> rgba, ReadOnlySpan<byte> channels, Span<T> texels) where T : unmanaged, IFloatingPoint<T>
+    {
+        int next = 0;
+        for (int i = 0; i < rgba.Length; i += 4)
+        {
+            foreach (byte channel in channels)
+                texels[next++] = T.CreateTruncating(rgba[i + channel]);
+        }
     }
 
     private static void Pick(ReadOnlySpan<byte> rgba, ReadOnlySpan<byte> channels, Span<byte> texels)
@@ -200,11 +235,24 @@ internal static class Texels
     /// bits. The framebuffer has no more bits than that, so nothing gets lost.
     /// </summary>
     /// <param name="pixels">Bytes, or whole numbers of 32 bits if the format is one for integers.</param>
-    public static void Narrow(ReadOnlySpan<byte> pixels, uint format, uint type, Span<byte> narrow)
+    public static void Narrow(ReadOnlySpan<byte> pixels, uint usualType, uint format, uint type, Span<byte> narrow)
     {
         int count = TexelLayout.NumbersOf(format);
         switch (type)
         {
+            case GL_UNSIGNED_SHORT when usualType == GL_UNSIGNED_SHORT:
+                Pick(MemoryMarshal.Cast<byte, ushort>(pixels), count, MemoryMarshal.Cast<byte, ushort>(narrow));
+                break;
+            case GL_HALF_FLOAT or TexelLayout.HalfFloatOes:
+                PickHalves(MemoryMarshal.Cast<byte, float>(pixels), count, MemoryMarshal.Cast<byte, Half>(narrow));
+                break;
+            case GL_UNSIGNED_INT_10F_11F_11F_REV:
+                // A half float has the same exponent, and more bits after it. None of these numbers has a sign.
+                ReadOnlySpan<float> wide = MemoryMarshal.Cast<byte, float>(pixels);
+                Span<uint> floats = MemoryMarshal.Cast<byte, uint>(narrow);
+                for (int i = 0; i < floats.Length; i++)
+                    floats[i] = (BitsOf(wide[i * 4]) >> 4) | (BitsOf(wide[(i * 4) + 1]) >> 4 << 11) | (BitsOf(wide[(i * 4) + 2]) >> 5 << 22);
+                break;
             case GL_UNSIGNED_SHORT_5_6_5 or GL_UNSIGNED_SHORT_4_4_4_4 or GL_UNSIGNED_SHORT_5_5_5_1:
                 Pack(pixels, type, MemoryMarshal.Cast<byte, ushort>(narrow));
                 break;
@@ -226,6 +274,29 @@ internal static class Texels
             default:
                 Pick(MemoryMarshal.Cast<byte, uint>(pixels), count, MemoryMarshal.Cast<byte, uint>(narrow));
                 break;
+        }
+    }
+
+    private static uint BitsOf(float value) => BitConverter.HalfToUInt16Bits((Half)MathF.Max(value, 0));
+
+    private static void PickHalves(ReadOnlySpan<float> numbers, int count, Span<Half> picked)
+    {
+        int next = 0;
+        for (int i = 0; i < numbers.Length; i += 4)
+        {
+            for (int j = i; j < i + count; j++)
+                picked[next++] = (Half)numbers[j];
+        }
+    }
+
+    /// <summary>Makes bytes of floating-point numbers, for a screen. Everything above 1 is as bright as it gets.</summary>
+    public static void ToBytes(ReadOnlySpan<float> numbers, Span<byte> bytes)
+    {
+        for (int i = 0; i < bytes.Length; i++)
+        {
+            // What is no number counts as 0.
+            float number = numbers[i];
+            bytes[i] = number > 0 ? (byte)((MathF.Min(number, 1) * byte.MaxValue) + 0.5f) : (byte)0;
         }
     }
 

@@ -18,8 +18,8 @@ function members(of) {
   return result;
 }
 
-// "gl" is a context that has all extensions that are in "extensions".
-function shape(gl, names, extensions) {
+// "gl" is a context for WebGL 1, and "gl2" one for WebGL 2. Extensions that neither of them has are left out.
+function shape(gl, gl2, names, extensions) {
   var result = { interfaces: {}, extensions: {} };
   names.forEach(function (name) {
     var it = globalThis[name], here = Object.getOwnPropertyDescriptor(globalThis, name), parent = Object.getPrototypeOf(it);
@@ -31,8 +31,8 @@ function shape(gl, names, extensions) {
     };
   });
   extensions.forEach(function (name) {
-    var prototype = Object.getPrototypeOf(gl.getExtension(name));
-    result.extensions[name] = { parentOfPrototype: Object.getPrototypeOf(prototype) === Object.prototype, prototype: members(prototype) };
+    var it = gl.getExtension(name) || gl2.getExtension(name), prototype = it && Object.getPrototypeOf(it);
+    if (it) result.extensions[name] = { parentOfPrototype: Object.getPrototypeOf(prototype) === Object.prototype, prototype: members(prototype) };
   });
   var array = gl.getExtension("OES_vertex_array_object").createVertexArrayOES(), prototype = Object.getPrototypeOf(array);
   result.extensions.WebGLVertexArrayObjectOES = { parentOfPrototype: Object.getPrototypeOf(prototype) === WebGLObject.prototype, prototype: members(prototype) };

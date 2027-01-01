@@ -16,7 +16,7 @@ public partial class WebGLContext
     private protected WebGLExtensions _extensions;
 
     /// <summary><c>getSupportedExtensions</c>. The answer is null if the context is lost.</summary>
-    public IReadOnlyList<string>? GetSupportedExtensions() => Begin() ? WebGLExtension.NamesOf(_limits.Extensions) : null;
+    public IReadOnlyList<string>? GetSupportedExtensions() => Begin() ? WebGLExtension.NamesOf(_limits.Extensions, IsWebGL2) : null;
 
     /// <summary>
     /// <c>getExtension</c>. From now on the page may use it. The answer is null if there is no such extension,
@@ -28,11 +28,14 @@ public partial class WebGLContext
         if (!Begin())
             return null;
 
-        (string found, WebGLExtensions flag) = WebGLExtension.Find(name);
+        (string found, WebGLExtensions flag) = WebGLExtension.Find(name, IsWebGL2);
         if (flag == WebGLExtensions.None || (_limits.Extensions & flag) == 0)
             return null;
 
-        _extensions |= flag;
+        _extensions |= flag | (WebGLExtension.BroughtBy(flag) & _limits.Extensions);
+
+        // Framebuffers may be complete now that were not before.
+        ImagesChanged();
         if (!_extensionObjects.TryGetValue(flag, out WebGLExtension? extension))
             _extensionObjects.Add(flag, extension = new WebGLExtension(this, found, flag));
         return extension;
@@ -158,13 +161,24 @@ public partial class WebGLContext
             : "";
     }
 
-    /// <summary>What a shader may contain now.</summary>
-    private GlslExtensions ShaderExtensions => IsWebGL2 ? GlslExtensions.None : WebGLExtension.InShaders(_extensions);
+    /// <summary>
+    /// <c>getSupportedProfiles</c> of <c>WEBGL_compressed_texture_astc</c>: <c>ldr</c> for colours up to 1, and maybe
+    /// <c>hdr</c> for greater ones.
+    /// </summary>
+    public IReadOnlyList<string> GetSupportedProfiles()
+    {
+        if (!Begin() || !HasAskedFor(WebGLExtensions.CompressedTextureAstc, "getSupportedProfiles"))
+            return [];
+        return _gl.Extensions.Contains("GL_KHR_texture_compression_astc_hdr") ? ["ldr", "hdr"] : ["ldr"];
+    }
 
-    private bool Has(WebGLExtensions extension) => (_extensions & extension) != 0;
+    /// <summary>What a shader may contain now. What WebGL 2 has by itself is only in GLSL ES 3.00, and there without an extension.</summary>
+    private GlslExtensions ShaderExtensions => WebGLExtension.InShaders(_extensions) & (IsWebGL2 ? GlslExtensions.MultiDraw : GlslExtensions.All);
+
+    private protected bool Has(WebGLExtensions extension) => (_extensions & extension) != 0;
 
     /// <summary>Whether the page may use an operation of an extension.</summary>
-    private bool HasAskedFor(WebGLExtensions extension, string operation)
+    private protected bool HasAskedFor(WebGLExtensions extension, string operation)
     {
         if (Has(extension))
             return true;
