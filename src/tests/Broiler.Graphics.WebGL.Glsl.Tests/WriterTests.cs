@@ -9,7 +9,7 @@ namespace Broiler.Graphics.WebGL.Glsl.Tests;
 /// What the front end writes for the driver (roadmap M4-7 and M4-8), as text. Whether a driver takes it,
 /// and whether it then does the right thing, is a question for <see cref="DriverTests"/>.
 /// </summary>
-internal static class WriterTests
+internal static partial class WriterTests
 {
     /// <summary>Something of every type. What a test does not use is not written, so none of this gets in its way.</summary>
     private const string Before =
@@ -40,6 +40,9 @@ internal static class WriterTests
         tests.Add(("writer: a counter that chooses a sampler", SamplersAreChosen));
         tests.Add(("writer: colours and depth", OutputsAreWritten));
         tests.Add(("writer: what is invariant", InvarianceIsWritten));
+        tests.Add(("writer: shaders in GLSL ES 3.00", ShadersOfEs300AreWritten));
+        tests.Add(("writer: statements of GLSL ES 3.00", StatementsOfEs300AreWritten));
+        tests.Add(("writer: expressions of GLSL ES 3.00", ExpressionsOfEs300AreWritten));
         tests.Add(("limits: a short shader that becomes a long one ends in a message", LongResultsAreRefused));
         tests.Add(("limits: deep trees are pruned and written with little stack left", LittleStackIsEnough));
     }
@@ -463,6 +466,13 @@ internal static class WriterTests
         string[] drivers = [.. pages.Select(GlslNames.ForDriver)];
         AssertEx.AreEqual(pages.Length, drivers.Distinct().Count());
         AssertEx.IsTrue(drivers.All(name => name[0] == '_' && !name.Contains("__", StringComparison.Ordinal)));
+
+        // A page can use all the characters that a driver allows, or nearly all. Ours have to be different, but not longer.
+        string longest = new('a', 1024), escaped = string.Concat(Enumerable.Repeat("a__", 341));
+        string[] shortened = [GlslNames.ForDriver(longest), GlslNames.ForDriver(longest[1..]), GlslNames.ForDriver(escaped), GlslNames.ForDriver(escaped + "b")];
+        AssertEx.AreEqual(4, shortened.Distinct().Count());
+        AssertEx.IsTrue(shortened.All(name => name.Length < 100 && name.StartsWith("_9", StringComparison.Ordinal) && !name.Contains("__", StringComparison.Ordinal)));
+        AssertEx.AreEqual("_" + longest[..900], GlslNames.ForDriver(longest[..900]));
 
         // Words of newer languages, and functions of this one that the page adds a variant to.
         string shader = Write(GlslStage.Fragment, "precision mediump float; uniform float sample, buffer; float sin(int layout) { return sin(float(layout)); } void main() { float texture = sample + buffer; gl_FragColor = vec4(sin(1) + texture); }");

@@ -6,14 +6,14 @@ using System.Text;
 namespace Broiler.Graphics.WebGL.Glsl.Tests;
 
 /// <summary>
-/// Writes a syntax tree as GLSL ES 1.00. Every operator gets its own parentheses, so the text shows how
+/// Writes a syntax tree as a shader of the same version. Every operator gets its own parentheses, so the text shows how
 /// the parser understood the shader: <c>a + b * c</c> comes out as <c>(a + (b * c))</c>.
 /// </summary>
 internal static class SyntaxText
 {
     public static string Of(GlslShaderSyntax shader)
     {
-        var text = new StringBuilder();
+        var text = new StringBuilder(shader.Version == GlslVersion.Es300 ? "#version 300 es\n" : "");
         foreach (string name in new GlslExtensionSet(GlslExtensions.All).AvailableNames)
         {
             GlslExtensionBehavior behavior = shader.Extensions[ExtensionOf(name)];
@@ -21,7 +21,7 @@ internal static class SyntaxText
                 text.Append($"#extension {name} : {behavior.ToString().ToLowerInvariant()}\n");
         }
 
-        if (shader.InvariantVaryings)
+        if (shader.InvariantPragma is not null)
             text.Append("#pragma STDGL invariant(all)\n");
         foreach (GlslDeclaration declaration in shader.Declarations)
             text.Append(Of(declaration)).Append('\n');
@@ -31,7 +31,10 @@ internal static class SyntaxText
     public static string Of(GlslDeclaration declaration) => declaration switch
     {
         GlslPrecisionDeclaration precision => $"precision {Of(precision.Type)};",
-        GlslInvariantDeclaration invariant => $"invariant {invariant.Name};",
+        GlslInvariantDeclaration invariant => $"invariant {string.Join(", ", invariant.Names.Select(Of))};",
+        GlslLayoutDeclaration layout => Of(layout.Qualifiers).TrimEnd() + ";",
+        GlslBlockDeclaration block =>
+            $"{Of(block.Qualifiers)}{block.Name} {{ {string.Join(" ", block.Fields.Select(Of))} }}{(block.Instance is null ? "" : " " + block.Instance.Name)}{Of(block.Array)};",
         GlslVariableDeclaration variables => VariablesWithoutEnd(variables) + ";",
         GlslFunctionDeclaration function =>
             $"{Of(function.ReturnType)} {function.Name}({string.Join(", ", function.Parameters.Select(Of))}){(function.Body is null ? ";" : " " + Of(function.Body))}",
@@ -42,10 +45,13 @@ internal static class SyntaxText
     {
         GlslBlock { Statements.Count: 0 } => "{ }",
         GlslBlock block => "{ " + string.Join(" ", block.Statements.Select(Of)) + " }",
+        GlslExpressionStatement { EmptyBrackets: not null, Declaration: { } declaration } => Of(declaration),
         GlslExpressionStatement expression => (expression.Expression is null ? "" : Of(expression.Expression)) + ";",
         GlslDeclarationStatement declaration => Of(declaration.Declaration),
         GlslIfStatement choice =>
             $"if ({Of(choice.Condition)}) {Of(choice.Then)}{(choice.Otherwise is null ? "" : " else " + Of(choice.Otherwise))}",
+        GlslSwitchStatement choice => $"switch ({Of(choice.Value)}) {Of(choice.Body)}",
+        GlslLabel label => label.Value is null ? "default:" : $"case {Of(label.Value)}:",
         GlslForStatement loop =>
             $"for ({Of(loop.Initializer)} {(loop.Condition is { } condition ? Of(condition) : "")}; {(loop.Step is null ? "" : Of(loop.Step))}) {Of(loop.Body)}",
         GlslWhileStatement loop => $"while ({Of(loop.Condition)}) {Of(loop.Body)}",
@@ -58,7 +64,8 @@ internal static class SyntaxText
     {
         GlslLiteral literal => literal.Text,
         GlslNameExpression name => name.Name,
-        GlslCallExpression call => $"{call.Name}({string.Join(", ", call.Arguments.Select(Of))})",
+        GlslCallExpression call => $"{call.Name}{Of(call.Array)}({string.Join(", ", call.Arguments.Select(Of))})",
+        GlslLengthExpression length => $"{Of(length.Operand)}.length()",
         GlslIndexExpression index => $"{Of(index.Operand)}[{Of(index.Index)}]",
         // Without parentheses, a number would swallow the point after it.
         GlslFieldExpression { Operand: GlslLiteral literal } field => $"({literal.Text}).{field.Field}",
@@ -76,15 +83,29 @@ internal static class SyntaxText
 
     private static string VariablesWithoutEnd(GlslVariableDeclaration declaration)
     {
-        string storage = declaration.Storage == GlslStorage.None ? "" : declaration.Storage.ToString().ToLowerInvariant() + " ";
         IEnumerable<string> variables = declaration.Variables.Select(variable =>
-            variable.Name + ArrayPart(variable.ArraySize) + (variable.Initializer is null ? "" : " = " + Of(variable.Initializer)));
-        return $"{(declaration.IsInvariant ? "invariant " : "")}{storage}{Of(declaration.Type)} {string.Join(", ", variables)}".TrimEnd();
+            variable.Name + Of(variable.Array) + (variable.Initializer is null ? "" : " = " + Of(variable.Initializer)));
+        return $"{Of(declaration.Qualifiers)}{Of(declaration.Type)}{(declaration.StartsEmpty ? "," : "")} {string.Join(", ", variables)}".TrimEnd();
+    }
+
+    /// <summary>Everything before the type, with a space after each word.</summary>
+    private static string Of(GlslQualifiers qualifiers)
+    {
+        string layout = string.Join(", ", qualifiers.Layout.Select(item => item.Name + (item.Value is null ? "" : " = " + item.Value)));
+        string?[] words =
+        [
+            layout.Length > 0 ? $"layout({layout})" : null,
+            qualifiers.IsInvariant ? "invariant" : null,
+            qualifiers.Interpolation == GlslInterpolation.None ? null : qualifiers.Interpolation.ToString().ToLowerInvariant(),
+            qualifiers.IsCentroid ? "centroid" : null,
+            qualifiers.Storage == GlslStorage.None ? null : qualifiers.Storage.ToString().ToLowerInvariant(),
+        ];
+        return string.Concat(words.OfType<string>().Select(word => word + " "));
     }
 
     private static string Of(GlslParameterSyntax parameter) =>
         $"{(parameter.IsConst ? "const " : "")}{parameter.Direction.ToString().ToLowerInvariant()} {Of(parameter.Type)}"
-        + (parameter.Name is null ? "" : " " + parameter.Name) + ArrayPart(parameter.ArraySize);
+        + (parameter.Name is null ? "" : " " + parameter.Name) + Of(parameter.Array);
 
     private static string Of(GlslTypeSyntax type)
     {
@@ -95,13 +116,13 @@ internal static class SyntaxText
             GlslPrecision.High => "highp ",
             _ => "",
         };
-        if (type.Fields is null)
-            return precision + type.Name;
-        IEnumerable<string> fields = type.Fields.Select(field => $"{Of(field.Type)} {field.Name}{ArrayPart(field.ArraySize)};");
-        return $"{precision}struct{(type.Name.Length == 0 ? "" : " " + type.Name)} {{ {string.Join(" ", fields)} }}";
+        string name = type.Fields is null ? type.Name : $"struct{(type.Name.Length == 0 ? "" : " " + type.Name)} {{ {string.Join(" ", type.Fields.Select(Of))} }}";
+        return precision + name + Of(type.Array);
     }
 
-    private static string ArrayPart(GlslExpression? size) => size is null ? "" : $"[{Of(size)}]";
+    private static string Of(GlslFieldSyntax field) => $"{Of(field.Qualifiers)}{Of(field.Type)} {field.Name}{Of(field.Array)};";
+
+    private static string Of(GlslArraySyntax? array) => array is null ? "" : $"[{(array.Size is null ? "" : Of(array.Size))}]";
 
     private static GlslExtensions ExtensionOf(string name) => name switch
     {

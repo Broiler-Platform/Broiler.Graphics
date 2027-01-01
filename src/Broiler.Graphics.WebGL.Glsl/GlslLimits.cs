@@ -10,15 +10,18 @@ namespace Broiler.Graphics.WebGL.Glsl;
 /// </summary>
 internal sealed record GlslLimits
 {
-    /// <summary>What a page gets unless a host asks for something else.</summary>
+    /// <summary>What a page gets in WebGL 1.</summary>
     public static GlslLimits Default { get; } = new();
+
+    /// <summary>What a page gets in WebGL 2.</summary>
+    public static GlslLimits WebGL2 { get; } = new() { TokenLength = 1024 };
 
     /// <summary>Characters in the source. The largest shader of the conformance suite has 1.3 million.</summary>
     public int SourceLength { get; init; } = 1 << 22;
 
     /// <summary>
     /// Characters in one name or number. WebGL 1 fixes this at 256: longer ones have to be refused,
-    /// and shorter ones have to be accepted (WebGL 1.0, 6.20).
+    /// and shorter ones have to be accepted (WebGL 1.0, 6.20). In WebGL 2 it is 1,024 (WebGL 2.0, 5.3.1).
     /// </summary>
     public int TokenLength { get; init; } = 256;
 

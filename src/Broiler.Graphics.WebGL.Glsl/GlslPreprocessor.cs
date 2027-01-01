@@ -6,9 +6,9 @@ using System.Text;
 namespace Broiler.Graphics.WebGL.Glsl;
 
 /// <summary>
-/// Carries out the directives of a shader, replaces its macros (GLSL ES 1.00, 3.4) and hands out what
-/// is left, token by token. What the specification leaves open is done as browsers do it, because that
-/// is what shaders were tested with.
+/// Carries out the directives of a shader, replaces its macros (GLSL ES 1.00, 3.4; GLSL ES 3.00, 3.5) and
+/// hands out what is left, token by token. What the specification leaves open is done as browsers do it,
+/// because that is what shaders were tested with.
 /// </summary>
 internal sealed class GlslPreprocessor
 {
@@ -17,6 +17,7 @@ internal sealed class GlslPreprocessor
     private readonly GlslScanner _scanner;
     private readonly GlslMacroTable _macros;
     private readonly GlslMacroReader _reader;
+    private readonly GlslVersion _newest;
     private readonly List<Condition> _conditions = [];
 
     private bool _hasContent;
@@ -25,7 +26,8 @@ internal sealed class GlslPreprocessor
     private int _count;
 
     /// <param name="available">The extensions that the page has enabled on its context.</param>
-    public GlslPreprocessor(string source, GlslExtensions available, GlslLimits limits, GlslDiagnostics diagnostics)
+    /// <param name="newest">The newest version of the language that the context knows.</param>
+    public GlslPreprocessor(string source, GlslExtensions available, GlslVersion newest, GlslLimits limits, GlslDiagnostics diagnostics)
     {
         if (source.Length > limits.SourceLength)
         {
@@ -33,6 +35,7 @@ internal sealed class GlslPreprocessor
             source = "";
         }
 
+        _newest = newest;
         _limits = limits;
         _diagnostics = diagnostics;
         _scanner = new GlslScanner(source, limits, diagnostics);
@@ -42,18 +45,21 @@ internal sealed class GlslPreprocessor
 
         _macros.AddBuiltIn("GL_ES", 1);
         _macros.AddBuiltIn("GL_FRAGMENT_PRECISION_HIGH", 1);
-        _macros.AddBuiltIn("__VERSION__", 100);
+        _macros.AddBuiltIn("__VERSION__", (int)Version);
         _macros.AddBuiltIn("__LINE__", 0);
         _macros.AddBuiltIn("__FILE__", 0);
         foreach (string name in Extensions.AvailableNames)
             _macros.AddBuiltIn(name, 1);
     }
 
+    /// <summary>The version of the shader. Final once the first token is out.</summary>
+    public GlslVersion Version { get; private set; } = GlslVersion.Es100;
+
     /// <summary>What the directives so far say about extensions. Final once the last token is out.</summary>
     public GlslExtensionSet Extensions { get; }
 
-    /// <summary>The shader asks for all its varyings to be invariant.</summary>
-    public bool InvariantVaryings { get; private set; }
+    /// <summary>Where the shader asks for everything that leaves it to be invariant, or null.</summary>
+    public GlslPosition? InvariantPragma { get; private set; }
 
     private bool IsSkipping => _conditions.Count > 0 && _conditions[^1].IsSkipping;
 
@@ -86,7 +92,7 @@ internal sealed class GlslPreprocessor
 
             if (++_count > _limits.Tokens)
                 throw _macros.Stop(token, $"shader has more than {_limits.Tokens} tokens");
-            return token.Kind == GlslTokenKind.Identifier ? token with { Kind = GlslWords.KindOf(token.Text) } : token;
+            return token.Kind == GlslTokenKind.Identifier ? token with { Kind = GlslWords.KindOf(token.Text, Version) } : token;
         }
     }
 
@@ -94,12 +100,12 @@ internal sealed class GlslPreprocessor
     /// What makes a token impossible in a shader, or null. Characters are judged only here, when they
     /// have turned out to be part of the shader itself (WebGL 1.0, 6.21).
     /// </summary>
-    private static string? ProblemWith(GlslToken token) => token.Kind switch
+    private string? ProblemWith(GlslToken token) => token.Kind switch
     {
         GlslTokenKind.InvalidCharacter or GlslTokenKind.Hash => "character is not allowed in a shader",
         GlslTokenKind.InvalidNumber => "invalid number",
-        GlslTokenKind.IntegerLiteral when token.Text[^1] is 'u' or 'U' => "unsigned numbers need GLSL ES 3.00",
-        GlslTokenKind.FloatLiteral when token.Text[^1] is 'f' or 'F' => "the suffix f needs GLSL ES 3.00",
+        GlslTokenKind.IntegerLiteral when Version == GlslVersion.Es100 && token.Text[^1] is 'u' or 'U' => "unsigned numbers need GLSL ES 3.00",
+        GlslTokenKind.FloatLiteral when Version == GlslVersion.Es100 && token.Text[^1] is 'f' or 'F' => "the suffix f needs GLSL ES 3.00",
         _ => null,
     };
 
@@ -165,7 +171,7 @@ internal sealed class GlslPreprocessor
             case "error": Error(name); break;
             case "pragma": Pragma(); break;
             case "extension": Extension(name); break;
-            case "version": Version(name, isFirst); break;
+            case "version": ReadVersion(name, isFirst); break;
             case "line": Line(); break;
             default:
                 _diagnostics.Error(name.Position, name.Text, "unknown directive");
@@ -296,8 +302,12 @@ internal sealed class GlslPreprocessor
         GlslToken name = tokens[0];
         if (name.IsNamed("STDGL"))
         {
-            InvariantVaryings |= tokens.Count == 5 && tokens[1].IsNamed("invariant") && tokens[2].Kind == GlslTokenKind.LeftParenthesis
-                && tokens[3].IsNamed("all") && tokens[4].Kind == GlslTokenKind.RightParenthesis;
+            if (InvariantPragma is null && tokens.Count == 5 && tokens[1].IsNamed("invariant") && tokens[2].Kind == GlslTokenKind.LeftParenthesis
+                && tokens[3].IsNamed("all") && tokens[4].Kind == GlslTokenKind.RightParenthesis)
+            {
+                InvariantPragma = name.Position;
+            }
+
             return;
         }
 
@@ -343,10 +353,11 @@ internal sealed class GlslPreprocessor
         if (!ExpectEndOfLine())
             return;
 
-        // The language wants this before any code. WebGL only insists on it for disable (1.0, 6.35).
-        if (_hasCode && behavior == GlslExtensionBehavior.Disable)
+        // The language wants this before any code. For GLSL ES 1.00, WebGL only insists on it for disable (WebGL
+        // 1.0, 6.35; WebGL 2.0, 6.24).
+        if (_hasCode && (behavior == GlslExtensionBehavior.Disable || Version == GlslVersion.Es300))
         {
-            _diagnostics.Error(directive.Position, name.Text, "an extension can only be disabled before any code");
+            _diagnostics.Error(directive.Position, name.Text, $"an extension can only be {(behavior == GlslExtensionBehavior.Disable ? "disabled" : "enabled")} before any code");
             return;
         }
 
@@ -369,7 +380,11 @@ internal sealed class GlslPreprocessor
         }
     }
 
-    private void Version(GlslToken directive, bool isFirst)
+    /// <summary>
+    /// Reads <c>#version 100</c> or <c>#version 300 es</c>. The second has to stand on the first line, and a line end
+    /// with a backslash before it ends that, too (GLSL ES 3.00, 3.4).
+    /// </summary>
+    private void ReadVersion(GlslToken directive, bool isFirst)
     {
         if (!isFirst)
         {
@@ -385,11 +400,27 @@ internal sealed class GlslPreprocessor
             return;
         }
 
-        if (!GlslNumbers.TryReadInteger(number.Text, out uint version) || version != 100)
+        var version = GlslNumbers.TryReadInteger(number.Text, out uint value) ? (GlslVersion)value : 0;
+        if (version is not (GlslVersion.Es100 or GlslVersion.Es300) || version > _newest)
         {
             // Nothing in a shader of another version is sure to mean the same, so this ends the work.
-            _diagnostics.Error(number.Position, number.Text, "a WebGL 1 shader has to be of version 100");
+            _diagnostics.Error(number.Position, number.Text, _newest == GlslVersion.Es100 ? "a WebGL 1 shader has to be of version 100" : "a shader has to be of version 100 or 300 es");
             throw new GlslStopException();
+        }
+
+        if (version == GlslVersion.Es300)
+        {
+            GlslToken word = _scanner.Next();
+            if (!word.IsNamed("es") || word.Position.Line != directive.Position.Line)
+            {
+                _diagnostics.Error(word.Position, word.Text, "expected \"es\" after the number, as in \"#version 300 es\"");
+                throw new GlslStopException();
+            }
+
+            if (directive.Position.Line != 1)
+                _diagnostics.Error(directive.Position, "#version", "\"#version 300 es\" must be on the first line");
+            Version = version;
+            _macros.AddBuiltIn("__VERSION__", (int)version);
         }
 
         ExpectEndOfLine();

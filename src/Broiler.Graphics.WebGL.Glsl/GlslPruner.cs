@@ -85,6 +85,62 @@ internal sealed class GlslPruner
         _ => false,
     };
 
+    /// <summary>
+    /// Prunes what is in a <c>switch</c>. A label can be reached even if what stands before it never ends there. So the
+    /// statements after a <c>break</c> are left out only up to the next label.
+    /// </summary>
+    private GlslBlock PruneSwitch(GlslBlock block)
+    {
+        var isReached = new bool[block.Statements.Count];
+        bool isOpen = false;
+        for (int i = 0; i < isReached.Length; i++)
+        {
+            isReached[i] = isOpen |= block.Statements[i] is GlslLabel;
+            isOpen &= !IsEnd(block.Statements[i]);
+        }
+
+        var kept = new List<GlslStatement>();
+        for (int i = isReached.Length - 1; i >= 0; i--)
+        {
+            GlslStatement statement = block.Statements[i];
+            if (isReached[i])
+                Prune(statement, kept);
+            else if (VariablesIn(statement) is { } variables)
+                KeepNames(variables, kept);
+        }
+
+        // Something has to follow the last label. Labels alone do nothing.
+        if (kept.All(statement => statement is GlslLabel))
+            return new GlslBlock(block.Position, []);
+        if (kept is [GlslLabel last, ..])
+            kept.Insert(0, new GlslJumpStatement(last.Position, GlslTokenKind.Break, null));
+        kept.Reverse();
+        return new GlslBlock(block.Position, kept);
+    }
+
+    /// <summary>The variables that a statement declares, if it does nothing else.</summary>
+    public static GlslVariableDeclaration? VariablesIn(GlslStatement statement) => statement switch
+    {
+        GlslExpressionStatement { IsDeclaration: true } other => other.Declaration,
+        GlslDeclarationStatement { Declaration: GlslVariableDeclaration declaration } => declaration,
+        _ => null,
+    };
+
+    /// <summary>
+    /// Keeps variables whose declaration is never reached, but which something behind the next label uses. Their first
+    /// values are gone, as they never get them.
+    /// </summary>
+    private static void KeepNames(GlslVariableDeclaration declaration, List<GlslStatement> kept)
+    {
+        GlslVariableSyntax[] variables =
+        [
+            .. declaration.Variables.Where(variable => variable.Variable!.IsActive).Select(variable =>
+                variable.Variable!.Kind == GlslVariableKind.Constant ? variable : new GlslVariableSyntax(variable.Position, variable.Name, variable.Array, null) { Variable = variable.Variable }),
+        ];
+        if (variables.Length > 0)
+            kept.Add(new GlslDeclarationStatement(new GlslVariableDeclaration(declaration.Position, declaration.Qualifiers, declaration.Type, variables)));
+    }
+
     /// <summary>The same for what may or may not be a block already.</summary>
     private GlslBlock PruneBranch(GlslStatement statement) => Prune(statement as GlslBlock ?? new GlslBlock(statement.Position, [statement]));
 
@@ -97,14 +153,25 @@ internal sealed class GlslPruner
             case GlslBlock block:
                 AddBlock(Prune(block), kept);
                 break;
-            case GlslExpressionStatement { IsDeclaration: true } other:
-                KeepVariables(other.Declaration!, kept);
+            case var _ when VariablesIn(statement) is { } declaration:
+                KeepVariables(declaration, kept);
                 break;
             case GlslExpressionStatement { Expression: { } expression }:
                 KeepEffects(expression, kept);
                 break;
-            case GlslDeclarationStatement { Declaration: GlslVariableDeclaration declaration }:
-                KeepVariables(declaration, kept);
+            case GlslLabel:
+                kept.Add(statement);
+                break;
+            case GlslSwitchStatement choice:
+                GlslBlock cases = PruneSwitch(choice.Body);
+                if (cases.Statements.Count == 0)
+                {
+                    KeepEffects(choice.Value, kept);
+                    break;
+                }
+
+                Use(choice.Value);
+                kept.Add(new GlslSwitchStatement(choice.Position, choice.Value, cases));
                 break;
             case GlslIfStatement { Condition.Value: { } condition } choice:
                 if ((condition.Bool(0) ? choice.Then : choice.Otherwise) is { } chosen)
@@ -122,12 +189,8 @@ internal sealed class GlslPruner
                 Use(choice.Condition);
                 kept.Add(new GlslIfStatement(choice.Position, choice.Condition, then, otherwise));
                 break;
-            case GlslForStatement loop:
-                GlslBlock body = PruneBranch(loop.Body);
-                Use(loop.Step!);
-                Use(loop.Condition!.Value.Expression!);
-                Use(((GlslVariableDeclaration)((GlslDeclarationStatement)loop.Initializer).Declaration).Variables[0].Initializer!);
-                kept.Add(new GlslForStatement(loop.Position, loop.Initializer, loop.Condition, loop.Step, body));
+            case GlslLoopStatement loop:
+                PruneLoop(loop, kept);
                 break;
             case GlslJumpStatement jump:
                 if (jump.Value is not null)
@@ -135,6 +198,53 @@ internal sealed class GlslPruner
                 kept.Add(jump);
                 break;
         }
+    }
+
+    private void PruneLoop(GlslLoopStatement loop, List<GlslStatement> kept)
+    {
+        switch (loop)
+        {
+            case GlslForStatement { Counter: { } counter } counting:
+                GlslBlock body = PruneBranch(loop.Body);
+                Use(counting.Step!);
+                Use(counting.Condition!.Value.Expression!);
+                Use(counter.Initializer!);
+                kept.Add(new GlslForStatement(loop.Position, counting.Initializer, counting.Condition, counting.Step, body) { Counter = counter });
+                break;
+            case GlslForStatement free:
+                // What comes before the first round can become several statements, or none. A block around them and the
+                // loop keeps the names of the variables to themselves.
+                var start = new List<GlslStatement>();
+                GlslBlock repeated = PruneBranch(loop.Body);
+                if (free.Step is not null)
+                    Use(free.Step);
+                Use(free.Condition);
+                GlslExpression? step = free.Step is not null && HasEffects(free.Step) ? free.Step : null;
+                start.Add(new GlslForStatement(loop.Position, new GlslExpressionStatement(loop.Position, null), free.Condition, step, repeated));
+                Prune(free.Initializer, start);
+                start.Reverse();
+                kept.Add(start is [GlslForStatement alone] ? alone : new GlslBlock(loop.Position, start));
+                break;
+            case GlslWhileStatement again:
+                GlslBlock whileBody = PruneBranch(loop.Body);
+                Use(again.Condition);
+                kept.Add(new GlslWhileStatement(loop.Position, again.Condition, whileBody));
+                break;
+            case GlslDoStatement again:
+                Use(again.Condition);
+                kept.Add(new GlslDoStatement(loop.Position, PruneBranch(loop.Body), again.Condition));
+                break;
+        }
+    }
+
+    private void Use(GlslCondition? condition)
+    {
+        if (condition is null)
+            return;
+        foreach (GlslVariableSyntax variable in condition.Value.Variable?.Variables ?? [])
+            Use(variable.Initializer!);
+        if (condition.Value.Expression is not null)
+            Use(condition.Value.Expression);
     }
 
     private static void AddBlock(GlslBlock block, List<GlslStatement> kept)
@@ -158,7 +268,7 @@ internal sealed class GlslPruner
         if (variables.Count == 0)
             return;
         variables.Reverse();
-        kept.Add(new GlslDeclarationStatement(new GlslVariableDeclaration(declaration.Position, false, declaration.Storage, declaration.Type, variables)));
+        kept.Add(new GlslDeclarationStatement(new GlslVariableDeclaration(declaration.Position, declaration.Qualifiers, declaration.Type, variables)));
     }
 
     /// <summary>
@@ -179,6 +289,9 @@ internal sealed class GlslPruner
             case GlslIndexExpression index:
                 KeepEffects(index.Index, kept);
                 KeepEffects(index.Operand, kept);
+                break;
+            case GlslLengthExpression length:
+                KeepEffects(length.Operand, kept);
                 break;
             case GlslSequenceExpression sequence:
                 foreach (GlslExpression item in sequence.Items.Reverse())
@@ -201,9 +314,10 @@ internal sealed class GlslPruner
     /// <summary>Whether working out an expression changes something. A function of the shader might always do so.</summary>
     public static bool HasEffects(GlslExpression expression) => expression switch
     {
-        GlslCallExpression call => call.Function is not null || call.Arguments.Any(HasEffects),
+        GlslCallExpression call => call.Function is not null || call.HasOutput || call.Arguments.Any(HasEffects),
         GlslIndexExpression index => HasEffects(index.Operand) || HasEffects(index.Index),
         GlslFieldExpression field => HasEffects(field.Operand),
+        GlslLengthExpression length => HasEffects(length.Operand),
         GlslUnaryExpression unary => unary.Sign is GlslTokenKind.Increment or GlslTokenKind.Decrement || HasEffects(unary.Operand),
         GlslBinaryExpression binary => binary.Sign is >= GlslTokenKind.Assign and <= GlslTokenKind.XorAssign || HasEffects(binary.Left) || HasEffects(binary.Right),
         GlslConditionalExpression { Condition.Value: { } condition } choice => HasEffects(condition.Bool(0) ? choice.WhenTrue : choice.WhenFalse),
@@ -262,6 +376,9 @@ internal sealed class GlslPruner
                 break;
             case GlslFieldExpression field:
                 Use(field.Operand);
+                break;
+            case GlslLengthExpression { Value: null } length:
+                Use(length.Operand);
                 break;
             case GlslUnaryExpression unary:
                 Use(unary.Operand);

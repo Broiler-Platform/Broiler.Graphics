@@ -231,9 +231,9 @@ internal static class PreprocessorTests
 
     private static void PragmaIsRead()
     {
-        AssertEx.IsTrue(Reading.Accept("#pragma STDGL invariant(all)" + Reading.Main).InvariantVaryings);
+        AssertEx.IsTrue(Reading.Accept("#pragma STDGL invariant(all)" + Reading.Main).InvariantPragma is not null);
         foreach (string pragma in new[] { "", "STDGL invariant", "STDGL other(all)", "optimize(on)", "debug(off)", "invariant(all)", "@ $" })
-            AssertEx.IsFalse(Reading.Accept($"#pragma {pragma}" + Reading.Main).InvariantVaryings, pragma);
+            AssertEx.IsFalse(Reading.Accept($"#pragma {pragma}" + Reading.Main).InvariantPragma is not null, pragma);
         Reading.Refuse("#pragma optimize(maybe)" + Reading.Main, 1, "on or off");
     }
 

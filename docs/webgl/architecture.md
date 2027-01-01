@@ -1,12 +1,12 @@
 # WebGL layer: architecture
 
-**Status: proposal, with WebGL 1 in the code.** The shader front end and the core are complete for
-WebGL 1, and scripts on both engines find the whole interface, with images, canvases and events. Their
-buffers still take a slow way (U-3). D-1, D-3 and D-4 are decided. The other decisions below are
-recommendations until the owner takes them. The [roadmap](roadmap.md) plans the
-work. Statements about other repositories were read on 2026-12-30 at the revisions in
-[Sources](#sources), and the numbers in [Measurements](#measurements) were taken that day, unless they
-say otherwise.
+**Status: proposal, with WebGL 1 in the code.** The core is complete for WebGL 1, and scripts on
+both engines find the whole interface, with images, canvases and events. Their buffers still take a
+slow way (U-3). The shader front end is complete for WebGL 2 as well. D-1, D-3 and D-4 are decided.
+The other decisions below are recommendations until the owner takes them. The [roadmap](roadmap.md)
+plans the work. Statements about other repositories were read on 2026-12-30 at the revisions in
+[Sources](#sources), and the numbers in [Measurements](#measurements) were taken that day, unless
+they say otherwise.
 
 - [What it is](#what-it-is)
 - [What the code says today](#what-the-code-says-today)
@@ -188,6 +188,24 @@ front end also keeps from it what would stall it or end the process:
   The front end writes something else for the coordinates and the divisions. And it hides from the
   driver what ends a loop early, unless that only compares the counter with a small constant.
   Nothing of this harms Chromium with its own driver.
+- **Mistakes that stop the driver.** A page can run into one with a few ordinary lines. In Mesa
+  25.2.8, `continue` inside two nested `switch` statements starts the outer one again, so this loop
+  never ends:
+
+  ```glsl
+  for (int i = 0; i < 3; i++) switch (a) { case 1: switch (b) { case 1: continue; } }
+  ```
+
+  And `list[i].a = a;` with whole arrays ends the process if the index is `mediump`. The worst one
+  needs no more than WebGL 1. If a shader exchanges two matrices and reads `v[i]` somewhere, Mesa
+  either never finishes it, or loses one of the two:
+
+  ```glsl
+  mat2 v[2]; mat2 t = v[0]; v[0] = v[1]; v[1] = t;
+  ```
+
+  The front end says all of them in another way. The [list of such mistakes][mistakes] has the rest,
+  with those that only make a wrong colour.
 
 What it cannot prevent is a fault in the compiler behind a driver. Mesa's software driver uses LLVM,
 and version 20.1 crashes for a few large shaders with loops, also for the page's own text. Of about
@@ -195,11 +213,13 @@ and version 20.1 crashes for a few large shaders with loops, also for the page's
 than 8,000 shaders of the conformance suite and of five engines makes it crash. Only a process of
 its own protects from such faults (L-3 in the roadmap).
 
-For WebGL 1 the front end exists. The core has limits on memory, and the front end has them on the
-work for the driver. There is none yet on the time that a drawing takes (M11-2), and the nightly
-runs of both have not begun. Until then, there is a device only for hosts that declare their shaders
-their own (`WebGLShaderTrust.HostAuthored`). The same goes for WebGL 2 until the front end can read
-GLSL ES 3.00. No page may reach such a context.
+The front end reads both versions of the language. The core has limits on memory, and the front end has
+them on the work for the driver. There is none yet on the time that a drawing takes (M11-2), and in
+WebGL 2 a page can write a loop that never ends. The nightly runs of both have not begun either. Until
+then, there is a device only for hosts that declare their shaders their own
+(`WebGLShaderTrust.HostAuthored`). No page may reach such a context.
+
+[mistakes]: ../../src/tests/Broiler.Graphics.WebGL.Glsl.Tests/Fuzzing/README.md#mistakes-of-drivers
 
 ### D-5. JavaScript binds at JSeal, not at the VM's host surface
 
@@ -443,7 +463,7 @@ something else by then.
 
 ### Shader front end
 
-This part exists, for WebGL 1:
+This part exists. `GlslResources` says how much the driver has room for, and whether it is for WebGL 2:
 
 ```csharp
 namespace Broiler.Graphics.WebGL.Glsl;
@@ -451,7 +471,14 @@ namespace Broiler.Graphics.WebGL.Glsl;
 public static class GlslFrontEnd
 {
     public static GlslTranslation Translate(GlslStage stage, string source, GlslExtensions extensions, GlslResources resources);
-    public static GlslProgram Link(GlslTranslation vertex, GlslTranslation fragment, GlslResources resources);
+    public static GlslProgram Link(GlslTranslation vertex, GlslTranslation fragment, GlslResources resources, GlslLinkRequest? request = null);
+}
+
+public sealed record GlslLinkRequest               // what the page has asked for before it links
+{
+    public IReadOnlyDictionary<string, uint> AttributeLocations { get; init; }
+    public IReadOnlyList<string> CapturedVaryings { get; init; }
+    public bool CapturesSeparately { get; init; }
 }
 
 public sealed class GlslTranslation
@@ -469,16 +496,28 @@ public sealed class GlslProgram
     public string FragmentSource { get; }
     public IReadOnlyList<GlslActiveVariable> Attributes { get; }
     public IReadOnlyList<GlslActiveVariable> Uniforms { get; }
+    public IReadOnlyList<GlslActiveBlock> Blocks { get; }
+    public IReadOnlyList<GlslActiveVariable> Outputs { get; }
+    public IReadOnlyList<GlslActiveVariable> CapturedVaryings { get; }
     public int ColorOutputs { get; }               // 0 if the shader gives no colour
 }
 
-public sealed record GlslActiveVariable(string Name, string DriverName, uint Type, int Size);
+public sealed record GlslActiveVariable(string Name, string DriverName, uint Type, int Size)
+{
+    public int? Location { get; init; }            // of an attribute or an output
+    public GlslBlockPlace? Place { get; init; }    // of a uniform in a block
+}
+
+public sealed record GlslActiveBlock(string Name, string DriverName, int Size, bool IsInVertexShader, bool IsInFragmentShader);
+public readonly record struct GlslBlockPlace(int Block, int Offset, int ArrayStride, int MatrixStride, bool IsRowMajor);
 ```
 
 `compileShader` calls `Translate`, and the driver compiles what comes out. `linkProgram` calls `Link`.
 If the shaders fit together, the driver links the two sources of the program. The core answers
-questions about attributes and uniforms from these lists instead of trusting the driver's reflection,
-which depends on how much the driver optimizes.
+questions about attributes, uniforms, blocks and outputs from these lists instead of trusting the
+driver's reflection, which depends on how much the driver optimizes. It also tells the driver where the
+attributes go, as `Link` has chosen. A block of uniforms that no shader uses is in the list, because
+WebGL 2 wants a buffer for it, but the driver never gets to see it.
 
 What the driver gets does the same as the page's shader, with three additions: an index that is not
 constant is clamped, every variable starts with a value, and what the language leaves open in constant

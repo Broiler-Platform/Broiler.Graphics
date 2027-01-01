@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Broiler.Graphics.WebGL.Glsl;
 
@@ -32,6 +33,9 @@ internal enum GlslVariableKind : byte
     Attribute,
     Uniform,
     Varying,
+
+    /// <summary>What a fragment shader in GLSL ES 3.00 gives to a buffer.</summary>
+    Output,
 
     /// <summary>A variable of the language that can only be read, such as <c>gl_FragCoord</c>.</summary>
     BuiltInInput,
@@ -69,8 +73,25 @@ internal sealed class GlslVariable(string name, GlslType type, GlslPrecision pre
     /// <summary>A varying or an output that has to come out the same in every program that calculates it alike.</summary>
     public bool IsInvariant { get; set; }
 
+    /// <summary>How a varying gets its value for a pixel. <see cref="GlslInterpolation.None"/> if the shader does not say.</summary>
+    public GlslInterpolation Interpolation { get; init; }
+
+    public bool IsCentroid { get; init; }
+
+    /// <summary>The place that the shader gives to an attribute or an output, or null.</summary>
+    public int? Location { get; init; }
+
+    /// <summary>The block that this uniform is part of, or that this is the shader's name for.</summary>
+    public GlslUniformBlock? Block { get; init; }
+
+    /// <summary>Something writes to it, even if nothing ever gets there.</summary>
+    public bool IsWritten { get; set; }
+
     /// <summary>The initial value of a variable outside of functions.</summary>
     public GlslExpression? InitialValue { get; init; }
+
+    /// <summary>What a variable begins with, if that is constant.</summary>
+    public GlslConstant? FirstValue { get; init; }
 
     /// <summary>
     /// The shader names it somewhere, even if nothing ever gets there. This is the "static use" of the
@@ -82,6 +103,31 @@ internal sealed class GlslVariable(string name, GlslType type, GlslPrecision pre
     public bool IsActive { get; set; }
 }
 
+/// <summary>The name of a block of uniforms. A shader cannot do anything with it.</summary>
+internal sealed class GlslBlockName(string name) : GlslSymbol(name);
+
+/// <summary>Uniforms that get their values together, from a buffer (GLSL ES 3.00, 4.3.7).</summary>
+/// <param name="name">What the page calls it.</param>
+/// <param name="fields">The uniforms in it, in order.</param>
+/// <param name="arraySize">How many such blocks there are, or 0 if this is a single one. Each has a buffer of its own.</param>
+internal sealed class GlslUniformBlock(string name, GlslStructure fields, int arraySize)
+{
+    public string Name { get; } = name;
+
+    public GlslStructure Fields { get; } = fields;
+
+    public int ArraySize { get; } = arraySize;
+
+    /// <summary>The shader uses the uniforms through a name for the whole block, as in <c>light.color</c>.</summary>
+    public bool HasInstanceName { get; init; }
+
+    /// <summary>The variable of that name or, if there is none, the uniforms themselves.</summary>
+    public IReadOnlyList<GlslVariable> Variables { get; set; } = [];
+
+    /// <summary>Something that can happen uses one of its uniforms.</summary>
+    public bool IsActive => Variables.Any(variable => variable.IsActive);
+}
+
 /// <param name="IsConst">Written with <c>const</c>. Whether a function is the same as one declared
 /// earlier depends on this too.</param>
 internal readonly record struct GlslParameter(GlslType Type, GlslDirection Direction = GlslDirection.In, bool IsConst = false);
@@ -89,8 +135,9 @@ internal readonly record struct GlslParameter(GlslType Type, GlslDirection Direc
 /// <summary>The name and the types of the arguments, which together say which function is meant.</summary>
 internal readonly struct GlslSignature(string name, IReadOnlyList<GlslType> types) : IEquatable<GlslSignature>
 {
-    private readonly string _name = name;
     private readonly IReadOnlyList<GlslType> _types = types;
+
+    public string Name { get; } = name;
 
     public bool HasUnknownTypes
     {
@@ -108,7 +155,7 @@ internal readonly struct GlslSignature(string name, IReadOnlyList<GlslType> type
 
     public bool Equals(GlslSignature other)
     {
-        if (_name != other._name || _types.Count != other._types.Count)
+        if (Name != other.Name || _types.Count != other._types.Count)
             return false;
         for (int i = 0; i < _types.Count; i++)
         {
@@ -124,14 +171,14 @@ internal readonly struct GlslSignature(string name, IReadOnlyList<GlslType> type
     public override int GetHashCode()
     {
         var hash = default(HashCode);
-        hash.Add(_name, StringComparer.Ordinal);
+        hash.Add(Name, StringComparer.Ordinal);
         foreach (GlslType type in _types)
             hash.Add(type);
         return hash.ToHashCode();
     }
 
     /// <summary>Such as <c>mix(vec3, vec3, float)</c>.</summary>
-    public override string ToString() => $"{_name}({string.Join(", ", _types)})";
+    public override string ToString() => $"{Name}({string.Join(", ", _types)})";
 }
 
 /// <summary>A function of the shader.</summary>
@@ -241,22 +288,29 @@ internal sealed class GlslScopes
     }
 }
 
-/// <summary>The default precision of each type that has one (GLSL ES 1.00, 4.5.3).</summary>
+/// <summary>The default precision of each type that can have one (GLSL ES 1.00, 4.5.3; GLSL ES 3.00, 4.5.4).</summary>
 internal struct GlslPrecisions
 {
+    private const int BitsForOne = 2;
+
     private GlslPrecision _float;
     private GlslPrecision _int;
-    private GlslPrecision _sampler2D;
-    private GlslPrecision _samplerCube;
 
-    public static GlslPrecisions For(GlslStage stage) => new()
+    /// <summary>Those of the samplers, two bits for each.</summary>
+    private uint _samplers;
+
+    public static GlslPrecisions For(GlslStage stage)
     {
-        // A fragment shader has to say what precision it wants for floating point numbers.
-        _float = stage == GlslStage.Vertex ? GlslPrecision.High : GlslPrecision.None,
-        _int = stage == GlslStage.Vertex ? GlslPrecision.High : GlslPrecision.Medium,
-        _sampler2D = GlslPrecision.Low,
-        _samplerCube = GlslPrecision.Low,
-    };
+        // A fragment shader has to say what precision it wants for floating point numbers, and every shader has to
+        // say it for the samplers that came with GLSL ES 3.00.
+        return new GlslPrecisions
+        {
+            [GlslBasicType.Float] = stage == GlslStage.Vertex ? GlslPrecision.High : GlslPrecision.None,
+            [GlslBasicType.Int] = stage == GlslStage.Vertex ? GlslPrecision.High : GlslPrecision.Medium,
+            [GlslBasicType.Sampler2D] = GlslPrecision.Low,
+            [GlslBasicType.SamplerCube] = GlslPrecision.Low,
+        };
+    }
 
     /// <summary><see cref="GlslPrecision.None"/> if there is no default, or if the type has no precision at all.</summary>
     public GlslPrecision this[GlslBasicType basic]
@@ -264,21 +318,22 @@ internal struct GlslPrecisions
         readonly get => basic switch
         {
             GlslBasicType.Float => _float,
-            GlslBasicType.Int => _int,
-            GlslBasicType.Sampler2D => _sampler2D,
-            GlslBasicType.SamplerCube => _samplerCube,
+            GlslBasicType.Int or GlslBasicType.UInt => _int,
+            _ when new GlslType(basic).IsSampler => (GlslPrecision)((_samplers >> ShiftFor(basic)) & ((1 << BitsForOne) - 1)),
             _ => GlslPrecision.None,
         };
         set
         {
-            switch (basic)
-            {
-                case GlslBasicType.Float: _float = value; break;
-                case GlslBasicType.Int: _int = value; break;
-                case GlslBasicType.Sampler2D: _sampler2D = value; break;
-                case GlslBasicType.SamplerCube: _samplerCube = value; break;
-                default: throw new ArgumentOutOfRangeException(nameof(basic), basic, "This type has no precision.");
-            }
+            if (basic == GlslBasicType.Float)
+                _float = value;
+            else if (basic == GlslBasicType.Int)
+                _int = value;
+            else if (new GlslType(basic).IsSampler)
+                _samplers = (_samplers & ~(((1u << BitsForOne) - 1) << ShiftFor(basic))) | ((uint)value << ShiftFor(basic));
+            else
+                throw new ArgumentOutOfRangeException(nameof(basic), basic, "This type has no default precision.");
         }
     }
+
+    private static int ShiftFor(GlslBasicType sampler) => BitsForOne * (sampler - GlslBasicType.Sampler2D);
 }

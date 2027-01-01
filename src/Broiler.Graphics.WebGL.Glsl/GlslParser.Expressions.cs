@@ -106,7 +106,7 @@ internal sealed partial class GlslParser
     /// <summary>The grammar of GLSL ES 1.00 lists these signs, but keeps them for later (5.1).</summary>
     private void CheckSign(GlslToken sign)
     {
-        if (sign.Kind is GlslTokenKind.Percent or GlslTokenKind.RemainderAssign
+        if (!IsEs300 && sign.Kind is GlslTokenKind.Percent or GlslTokenKind.RemainderAssign
             or GlslTokenKind.ShiftLeft or GlslTokenKind.ShiftLeftAssign or GlslTokenKind.ShiftRight or GlslTokenKind.ShiftRightAssign
             or GlslTokenKind.And or GlslTokenKind.AndAssign or GlslTokenKind.Or or GlslTokenKind.OrAssign
             or GlslTokenKind.Xor or GlslTokenKind.XorAssign or GlslTokenKind.Tilde)
@@ -142,14 +142,26 @@ internal sealed partial class GlslParser
             {
                 case GlslTokenKind.LeftBracket:
                     Take();
+                    if (IsEs300 && result is GlslNameExpression name && Current.Kind == GlslTokenKind.RightBracket)
+                    {
+                        // Nothing but the type of a new array can look like this.
+                        Take();
+                        result = ParseCall(name, new GlslArraySyntax(token.Position, null));
+                        break;
+                    }
+
                     GlslExpression index = ParseExpression();
                     Expect(GlslTokenKind.RightBracket);
-                    result = Limited(new GlslIndexExpression(token.Position, result, index));
+                    result = IsEs300 && result is GlslNameExpression type && Current.Kind == GlslTokenKind.LeftParenthesis
+                        ? ParseCall(type, new GlslArraySyntax(token.Position, index))
+                        : Limited(new GlslIndexExpression(token.Position, result, index));
                     break;
                 case GlslTokenKind.Dot:
                     Take();
                     GlslToken field = Expect(GlslTokenKind.Identifier);
-                    result = Limited(new GlslFieldExpression(field.Position, result, field.Text));
+                    result = IsEs300 && Current.Kind == GlslTokenKind.LeftParenthesis
+                        ? ParseMethod(field, result)
+                        : Limited(new GlslFieldExpression(field.Position, result, field.Text));
                     break;
                 case GlslTokenKind.Increment:
                 case GlslTokenKind.Decrement:
@@ -187,17 +199,37 @@ internal sealed partial class GlslParser
                 return new GlslNameExpression(token.Position, token.Text);
 
             case GlslTokenKind.Identifier:
-            case >= GlslTokenKind.Float and <= GlslTokenKind.Mat4:
                 Take();
-                return ParseCall(token);
+                return ParseCall(token, null);
+
+            case var _ when token.IsConstructor:
+                Take();
+                return ParseCall(token, IsEs300 ? ParseArray() : null);
 
             default:
                 throw SyntaxError();
         }
     }
 
+    private GlslCallExpression ParseCall(GlslNameExpression type, GlslArraySyntax array) =>
+        ParseCall(new GlslToken(GlslTokenKind.Identifier, type.Name, type.Position), array);
+
+    /// <param name="array">The brackets after the name of a type. Null if this makes no array.</param>
+    private GlslCallExpression ParseCall(GlslToken name, GlslArraySyntax? array) =>
+        Limited(new GlslCallExpression(name.Position, name.Kind, name.Text, array, ParseArguments()));
+
+    /// <summary>GLSL ES 3.00 has one thing that is called like this, <c>a.length()</c> for the size of an array.</summary>
+    private GlslLengthExpression ParseMethod(GlslToken name, GlslExpression operand)
+    {
+        if (name.Text != "length")
+            _diagnostics.Error(name.Position, name.Text, "there is no such method; the only one is length() of an array");
+        if (ParseArguments().Count > 0)
+            _diagnostics.Error(name.Position, name.Text, "the method takes no values");
+        return Limited(new GlslLengthExpression(name.Position, operand));
+    }
+
     /// <summary>Reads the arguments of a call. <c>f(void)</c> is the same as <c>f()</c>.</summary>
-    private GlslCallExpression ParseCall(GlslToken name)
+    private List<GlslExpression> ParseArguments()
     {
         Expect(GlslTokenKind.LeftParenthesis);
         var arguments = new List<GlslExpression>();
@@ -213,7 +245,7 @@ internal sealed partial class GlslParser
         }
 
         Expect(GlslTokenKind.RightParenthesis);
-        return Limited(new GlslCallExpression(name.Position, name.Kind, name.Text, arguments));
+        return arguments;
     }
 
     /// <summary>

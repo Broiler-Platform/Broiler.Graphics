@@ -2,7 +2,7 @@
 // front end say. compare.mjs changes words at random and can miss a rare case for a long time. This misses none, so
 // it is for the day after a change of the parser or the checker.
 //
-//   node compare-pieces.mjs [--changes move,replace,insert] [--part 0/1]
+//   node compare-pieces.mjs [--webgl 1|2] [--changes move,replace,insert] [--part 0/1]
 //
 //   move     leaves a word out, doubles it, or puts it behind the next one, two or three
 //   replace  puts each of the words below in its place
@@ -16,13 +16,19 @@ import { parseArgs } from 'node:util';
 import { openBothSides, summarize, whyAllowed } from './both-sides.mjs';
 
 const { values: options } = parseArgs({
-  options: { changes: { type: 'string', default: 'move,replace,insert' }, part: { type: 'string', default: '0/1' }, app: { type: 'string' } },
+  options: { webgl: { type: 'string', default: '1' }, changes: { type: 'string', default: 'move,replace,insert' }, part: { type: 'string', default: '0/1' }, app: { type: 'string' } },
 });
+const webgl = Number(options.webgl);
 
 // Something of every kind: types, qualifiers, statements, signs, numbers and names.
-const WORDS = `void float int bool vec3 ivec3 bvec3 mat3 sampler2D struct S const uniform varying attribute in out inout highp invariant
-  precision if else for while do return break continue discard ( ) [ ] { } , ; : ? = += * / + - ++ ! == < && ^^ . 0 1 2. true f a
-  gl_FragColor gl_Position texture2D vec4 switch #`.split(/\s+/);
+const WORDS = {
+  1: `void float int bool vec3 ivec3 bvec3 mat3 sampler2D struct S const uniform varying attribute in out inout highp invariant
+    precision if else for while do return break continue discard ( ) [ ] { } , ; : ? = += * / + - ++ ! == < && ^^ . 0 1 2. true f a
+    gl_FragColor gl_Position texture2D vec4 switch #`,
+  2: `void float int uint bool vec3 uvec3 mat2x3 sampler3D struct S const uniform in out flat centroid layout highp invariant
+    precision if for while do switch case default return break continue discard ( ) [ ] { } , ; : ? = %= * << + - ++ ~ == < && | . 0 1u 2.
+    true f a length location std140 gl_Position texture vec4 varying #`,
+}[webgl].split(/\s+/);
 
 const CHANGES = {
   * move(words) {
@@ -50,8 +56,9 @@ function readPieces() {
     const key = JSON.stringify([stage === 'vertex' ? 'Vertex' : 'Fragment', before, after]);
     groups.set(key, (groups.get(key) ?? new Set()).add(piece));
   };
-  for (const { stage, before, after, accepted, refused } of read('snippets.json').groups) for (const piece of [...accepted, ...refused]) add(stage, before, after, piece);
-  for (const { name, stage, extensions, source } of read('corner-cases.json').cases) {
+  const isMine = it => (it.webgl ?? 1) === webgl;
+  for (const { stage, before, after, accepted, refused } of read('snippets.json').groups.filter(isMine)) for (const piece of [...accepted, ...refused]) add(stage, before, after, piece);
+  for (const { name, stage, extensions, source } of read('corner-cases.json').cases.filter(isMine)) {
     // The name of such a case ends with the piece.
     const piece = name.slice(name.indexOf(': ') + 2).replace(/^\{ (.*) \}$/, '$1'), around = source.split(piece);
     if (!extensions && around.length === 2) add(stage, ...around, piece);
@@ -59,7 +66,7 @@ function readPieces() {
   return groups;
 }
 
-const WORD = /[A-Za-z_]\w*|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|<<=|>>=|\+\+|--|&&|\|\||\^\^|[-+*/<>=!]=|\S/g;
+const WORD = /[A-Za-z_]\w*|0[xX]\w+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?[uUfF]?|<<=?|>>=?|\+\+|--|&&|\|\||\^\^|[-+*/%&|^<>=!]=|\S/g;
 function* questions() {
   for (const [key, pieces] of readPieces()) {
     const [stage, before, after] = JSON.parse(key), seen = new Set();
@@ -69,7 +76,7 @@ function* questions() {
           const text = words.join(' ');
           if (seen.has(text)) continue;
           seen.add(text);
-          yield { kind: 'Words', stage, text: before + text + after, piece: text };
+          yield { kind: 'Words', webgl, stage, text: before + text + after, piece: text };
         }
       }
     }
@@ -98,7 +105,7 @@ for (const question of questions()) {
 await compare();
 
 for (const [what, pieces] of differences) console.log(`${pieces.length} times: ${what}\n${pieces.slice(0, 20).map(it => `    ${it}`).join('\n')}`);
-console.log(`${all} shaders, ${accepted} accepted, ${[...differences.values()].flat().length} differences that nothing explains.`);
+console.log(`WebGL ${webgl}: ${all} shaders, ${accepted} accepted, ${[...differences.values()].flat().length} differences that nothing explains.`);
 const isUseful = summarize(explained, all);
 await close();
 process.exitCode = differences.size > 0 || !isUseful ? 1 : 0;

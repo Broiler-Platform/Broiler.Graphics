@@ -52,17 +52,12 @@ internal sealed class LinkedProgram
 
     /// <summary>Gives the shaders to the driver, or says why that is not possible.</summary>
     /// <param name="interface">Two shaders that fit together.</param>
-    /// <param name="wanted">The numbers that the page wants for attributes.</param>
-    /// <param name="limit">How many vertex attributes there are.</param>
-    public static LinkedProgram? TryLink(GlesFunctions gl, GlslProgram @interface, IReadOnlyDictionary<string, uint> wanted, int limit, out string log)
+    public static LinkedProgram? TryLink(GlesFunctions gl, GlslProgram @interface, out string log)
     {
         uint name = gl.CreateProgram();
         var linked = new LinkedProgram(gl, name, @interface);
-        if (!linked.PlaceAttributes(wanted, limit, out log))
-        {
-            linked.Delete();
-            return null;
-        }
+        linked.PlaceAttributes();
+        log = "";
 
         uint vertex = Compile(gl, GL_VERTEX_SHADER, @interface.VertexSource);
         uint fragment = Compile(gl, GL_FRAGMENT_SHADER, @interface.FragmentSource);
@@ -136,59 +131,19 @@ internal sealed class LinkedProgram
     public void Delete() => _gl.DeleteProgram(Name);
 
     /// <summary>
-    /// Gives each attribute the number that the page wants, and the others the first ones that are left.
-    /// Without this every driver does it in its own way, and leaves out those that it can do without. A matrix
-    /// takes one place for each column.
+    /// Gives each attribute the number that the front end has chosen for it. Without this every driver does it in its own
+    /// way, and leaves out those that it can do without. A matrix takes one place for each column.
     /// </summary>
-    private bool PlaceAttributes(IReadOnlyDictionary<string, uint> wanted, int limit, out string log)
+    private void PlaceAttributes()
     {
         foreach (GlslActiveVariable attribute in Attributes)
         {
-            if (!wanted.TryGetValue(attribute.Name, out uint place))
+            if (attribute.Location is not { } place)
                 continue;
-            if (place + (uint)ColumnsOf(attribute.Type) > (uint)limit)
-            {
-                log = $"The attribute '{attribute.Name}' does not fit at {place}. The driver has {limit} places.";
-                return false;
-            }
-
-            // OpenGL ES would let two of them share a place, and WebGL does not (6.31).
-            if (!TryPlace(attribute, (int)place))
-            {
-                log = $"The attribute '{attribute.Name}' is bound to a place that another one has.";
-                return false;
-            }
+            AttributeMask |= ((1u << ColumnsOf(attribute.Type)) - 1) << place;
+            _attributeLocations.Add(attribute.Name, place);
+            _gl.BindAttribLocation(Name, (uint)place, attribute.DriverName);
         }
-
-        foreach (GlslActiveVariable attribute in Attributes)
-        {
-            if (_attributeLocations.ContainsKey(attribute.Name))
-                continue;
-
-            int place = 0;
-            while (place + ColumnsOf(attribute.Type) <= limit && !TryPlace(attribute, place))
-                place++;
-            if (!_attributeLocations.ContainsKey(attribute.Name))
-            {
-                log = $"There is no place left for the attribute '{attribute.Name}'.";
-                return false;
-            }
-        }
-
-        log = "";
-        return true;
-    }
-
-    private bool TryPlace(GlslActiveVariable attribute, int place)
-    {
-        uint bits = ((1u << ColumnsOf(attribute.Type)) - 1) << place;
-        if ((AttributeMask & bits) != 0)
-            return false;
-
-        AttributeMask |= bits;
-        _attributeLocations.Add(attribute.Name, place);
-        _gl.BindAttribLocation(Name, (uint)place, attribute.DriverName);
-        return true;
     }
 
     private static int ColumnsOf(uint type) => type switch

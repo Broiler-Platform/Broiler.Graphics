@@ -26,13 +26,18 @@ internal sealed class GlslEstimator
     private const long Operation = 4;
     private const long MatrixOperation = 6;
     private const long WholeDivision = 32;
+    private const long Conversion = 40;
     private const long OpenIndex = 24;
+    private const long OpenBlockRead = 60;
     private const long TextureRead = 384;
     private const long Call = 32;
     private const long Branch = 16;
     private const long Jump = 256;
     private const long Loop = 320;
     private const long ArrayElement = 12;
+
+    /// <summary>More rounds than drivers put one after the other.</summary>
+    private const int LongestShortLoop = 32;
 
     /// <summary>A few nested calls can ask for more than any number type holds, so nothing here grows any further.</summary>
     private const long Most = long.MaxValue / 4;
@@ -138,7 +143,14 @@ internal sealed class GlslEstimator
                 AddStatement(choice.Then);
                 AddStatement(choice.Otherwise);
                 break;
-            case GlslForStatement loop:
+            case GlslSwitchStatement choice:
+                AddExpression(choice.Value);
+                AddStatement(choice.Body);
+                break;
+            case GlslLabel:
+                Add(Branch);
+                break;
+            case GlslLoopStatement loop:
                 AddLoop(loop);
                 break;
             case GlslJumpStatement jump:
@@ -160,12 +172,18 @@ internal sealed class GlslEstimator
     private static long WorkOfZeros(GlslType type) =>
         Sum(Product(type.ContainsArray ? ArrayElement : 1, type.Size), Product(Loop, GlslWriter.LoopsForZeros(type)));
 
-    private void AddLoop(GlslForStatement loop)
+    private void AddLoop(GlslLoopStatement loop)
     {
         long before = _work;
         _work = 0;
-        AddExpression(loop.Condition!.Value.Expression!);
-        AddExpression(loop.Step!);
+        AddCondition(loop switch
+        {
+            GlslForStatement counting => counting.Condition,
+            GlslWhileStatement again => again.Condition,
+            _ => new GlslCondition(((GlslDoStatement)loop).Condition, null),
+        });
+        if (loop is GlslForStatement { Step: { } step })
+            AddExpression(step);
         AddStatement(loop.Body);
 
         long one = _work, all = Product(one, RoundsOf(loop));
@@ -180,16 +198,32 @@ internal sealed class GlslEstimator
         Add(Math.Max(all, one));
     }
 
+    private void AddCondition(GlslCondition? condition)
+    {
+        if (condition?.Expression is { } expression)
+            AddExpression(expression);
+        foreach (GlslVariableSyntax variable in condition?.Variable?.Variables ?? [])
+            AddVariable(variable.Variable!.Type, variable.Initializer);
+    }
+
     /// <summary>
     /// How often a loop repeats its body, if nothing ends it before. It counts from one constant to another by
-    /// a third (GLSL ES 1.00, Appendix A, 4). What never gets there takes more rounds than any number says.
+    /// a third (GLSL ES 1.00, Appendix A, 4). What never gets there takes more rounds than any number says, and so does a
+    /// loop of GLSL ES 3.00 that counts in another way or not at all.
     /// </summary>
-    private static long RoundsOf(GlslForStatement loop)
+    private static long RoundsOf(GlslLoopStatement anyLoop)
     {
-        static double Number(GlslExpression expression) => expression.Type.Basic == GlslBasicType.Int ? expression.Value!.Int(0) : expression.Value!.Float(0);
+        static double Number(GlslExpression expression) => expression.Type.Basic switch
+        {
+            GlslBasicType.Int => expression.Value!.Int(0),
+            GlslBasicType.UInt => expression.Value!.UInt(0),
+            _ => expression.Value!.Float(0),
+        };
 
+        if (anyLoop is not GlslForStatement { Counter: { } counter } loop)
+            return Most;
         var condition = (GlslBinaryExpression)loop.Condition!.Value.Expression!;
-        double start = Number(((GlslVariableDeclaration)((GlslDeclarationStatement)loop.Initializer).Declaration).Variables[0].Initializer!);
+        double start = Number(counter.Initializer!);
         double end = Number(condition.Right);
         double step = loop.Step switch
         {
@@ -224,6 +258,7 @@ internal sealed class GlslEstimator
         if (expression is GlslNameExpression || expression.Value is { Type.IsPlain: true })
         {
             Add(WorkOfCopy(expression.Type));
+            Add(expression.HidesIndex ? WorkOfHiddenCopy(expression.Type) : 0);
             return;
         }
 
@@ -232,6 +267,9 @@ internal sealed class GlslEstimator
         {
             case GlslIndexExpression or GlslFieldExpression:
                 AddPath(expression);
+                break;
+            case GlslLengthExpression length:
+                AddExpression(length.Operand);
                 break;
             case GlslCallExpression call:
                 foreach (GlslExpression argument in call.Arguments)
@@ -260,18 +298,21 @@ internal sealed class GlslEstimator
 
     /// <summary>
     /// The way to a part of something larger, of which nothing but that part is copied. For an index that is
-    /// not constant, some drivers make a branch for each element, unless it is a uniform.
+    /// not constant, some drivers make a branch for each element, unless it is a uniform. In a block, they compare the
+    /// place of each number with the size of the buffer. And what has no name has to be put somewhere first.
     /// </summary>
     private void AddPath(GlslExpression expression)
     {
-        long branches = 0, open = 0;
+        long branches = 0, open = 0, numbers = expression.Type.Size;
+        bool isHidden = expression.HidesIndex;
+        Add(isHidden ? WorkOfHiddenCopy(expression.Type) : 0);
         while (true)
         {
             switch (expression)
             {
                 case GlslIndexExpression index:
                     AddExpression(index.Index);
-                    if (index.Index.Value is null)
+                    if (index.Index.Value is null || (isHidden && !index.Operand.Type.IsVector))
                         (branches, open) = (branches + index.Operand.Type.IndexCount, open + OpenIndex);
                     expression = GlslPruner.ActivePart(index.Operand);
                     break;
@@ -280,9 +321,11 @@ internal sealed class GlslEstimator
                     break;
                 case GlslNameExpression name:
                     Add(open + (name.Variable!.Kind == GlslVariableKind.Uniform ? 1 : branches));
+                    Add(open > 0 && name.Variable.Block is not null ? Product(OpenBlockRead, numbers) : 0);
                     return;
                 default:
                     Add(open + branches);
+                    Add(open > 0 ? Product(ArrayElement, expression.Type.Size) : 0);
                     AddExpression(expression);
                     return;
             }
@@ -303,16 +346,21 @@ internal sealed class GlslEstimator
             Add(Product(times, TextureRead));
         else if (!call.IsConstructor)
             Add(Product(WorkOfBuiltIn(call.Name), call.Arguments.Max(argument => argument.Type.Size)));
+        else if (call.Type.Basic is GlslBasicType.Int or GlslBasicType.UInt or GlslBasicType.Bool)
+            Add(Conversion * call.Arguments.Where(argument => argument.Type.Basic == GlslBasicType.Float).Sum(argument => (long)argument.Type.Size));
     }
 
     /// <summary>What a function of the language takes for each number that it calculates with.</summary>
     private static long WorkOfBuiltIn(string name) => name switch
     {
-        "pow" => 192,
+        "packHalf2x16" => 200,
+        "pow" or "sinh" or "cosh" or "tanh" or "asinh" or "acosh" or "atanh" => 192,
         "tan" or "atan" => 144,
-        "sin" or "cos" or "asin" or "acos" or "exp" or "log" or "exp2" or "log2" => 96,
-        "mix" => 48,
-        "min" or "max" or "clamp" or "refract" => 32,
+        "sin" or "cos" or "asin" or "acos" or "exp" or "log" or "exp2" or "log2" or "unpackHalf2x16" => 96,
+        "inverse" => 64,
+        "mix" or "determinant" => 48,
+        "packSnorm2x16" or "packUnorm2x16" => 40,
+        "min" or "max" or "clamp" or "refract" or "fwidth" => 32,
         _ => 16,
     };
 
@@ -320,7 +368,7 @@ internal sealed class GlslEstimator
     private static long WorkOfOperator(GlslBinaryExpression binary)
     {
         GlslType left = binary.Left.Type, right = binary.Right.Type;
-        if (binary.Sign is GlslTokenKind.Slash or GlslTokenKind.DivideAssign && left.Basic == GlslBasicType.Int)
+        if (binary.Sign is GlslTokenKind.Slash or GlslTokenKind.DivideAssign or GlslTokenKind.Percent or GlslTokenKind.RemainderAssign && left.IsWhole)
             return WholeDivision * binary.Type.Size;
         if (binary.Sign is not (GlslTokenKind.Star or GlslTokenKind.MultiplyAssign) || left.IsScalar || right.IsScalar)
             return 0;
@@ -335,6 +383,20 @@ internal sealed class GlslEstimator
     /// </summary>
     private static long WorkOfCopy(GlslType type) =>
         type.IsScalar || type.IsVector ? 1 : Math.Max(Sum(type.Size, Product(type.Size, type.Size) / 256), 1);
+
+    /// <summary>
+    /// What it takes more if the driver cannot see that this is a copy (<see cref="GlslArrayCopies"/>). Every element is
+    /// read with an index of its own then, in a loop that drivers repeat if it is short.
+    /// </summary>
+    private static long WorkOfHiddenCopy(GlslType type)
+    {
+        if (!type.HasElements)
+            return 0;
+        long inside = type.IsArray ? WorkOfHiddenCopy(type.Element) : 0;
+        return type.Structure is { } structure && !type.IsArray
+            ? structure.Fields.Aggregate(0L, (sum, field) => Sum(sum, WorkOfHiddenCopy(field.Type)))
+            : Sum(Loop, Product(Math.Min(type.IndexCount, LongestShortLoop), Sum(OpenIndex + type.IndexCount, inside)));
+    }
 
     private void Add(long work) => _work = Sum(_work, work);
 

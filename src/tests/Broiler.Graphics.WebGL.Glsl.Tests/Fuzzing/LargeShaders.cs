@@ -10,7 +10,7 @@ namespace Broiler.Graphics.WebGL.Glsl.Tests;
 /// (roadmap M4-11). They are what a page would try that wants to keep the application busy. If all uniforms
 /// are zero, it does not take long to run them.
 /// </summary>
-internal static class LargeShaders
+internal static partial class LargeShaders
 {
     private const string Head = "precision highp float; uniform float u; uniform int k; uniform vec4 w;\n";
 
@@ -167,7 +167,7 @@ internal static class LargeShaders
     /// </summary>
     public static int LargestAccepted(Func<int, string> make, GlslLimits limits)
     {
-        bool IsAccepted(int size) => !Reading.Check(GlslStage.Fragment, make(size), GlslExtensions.None, limits).Diagnostics.HasErrors;
+        bool IsAccepted(int size) => !Check(make(size), limits).HasErrors;
         int low = 1, high = 2;
         while (high < 1_000_000 && IsAccepted(high))
             (low, high) = (high, high * 2);
@@ -182,6 +182,11 @@ internal static class LargeShaders
 
         return low;
     }
+
+    public static bool IsForWebGL2(string source) => source.StartsWith("#version 300 es", StringComparison.Ordinal);
+
+    public static GlslDiagnostics Check(string source, GlslLimits? limits = null) =>
+        Reading.Check(GlslStage.Fragment, source, GlslExtensions.None, limits, IsForWebGL2(source)).Diagnostics;
 
     private static string Shader(string statements) => Head + "void main() { " + statements + " }";
 

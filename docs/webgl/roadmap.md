@@ -4,10 +4,11 @@
 JavaScript engines and on both kinds of OpenGL context ([M2](#m2-one-triangle-through-every-layer),
 [M3](#m3-the-webgl-1-core)): all 137 operations and 17 extensions, with the errors that Chromium
 gives. The shader front end ([M4](#m4-the-glsl-es-front-end)) checks shaders and writes them for the
-driver, and random shaders have been through it. Both still have to show that they hold for a week
-of nights. Scripts have the whole interface, with images, canvases and events
-([M5](#m5-webgl-1-for-javascript)). Two of its tasks wait for an efficient way to a script's buffers,
-which Broiler.JSeal has to open (U-3). All of it stands on the OpenGL ES bindings
+driver, and random shaders have been through it. It reads the shaders of WebGL 2 as well, which is
+the first piece of [M8](#m8-webgl-2). Both still have to show that they hold for a week of nights.
+Scripts have the whole interface, with images, canvases and events
+([M5](#m5-webgl-1-for-javascript)). Two of its tasks wait for an efficient way to a script's
+buffers, which Broiler.JSeal has to open (U-3). All of it stands on the OpenGL ES bindings
 ([M1](#m1-opengl-es-bindings-in-broilernative)), which are written, on a branch of Broiler.Native.
 Until that is merged and published, this repository cannot restore its packages, and no nightly run
 can begin. What nobody has tried yet is a Windows PC with a graphics driver.
@@ -320,7 +321,7 @@ to M4-4 build on each other. Fuzzing (M4-11) starts with the parser.
 | M4-8 | Extensions in shaders: derivatives, fragment depth, texture level of detail, several draw buffers, `WEBGL_debug_shaders`. | M | **Done.** They work on Mesa, which lacks one of the driver extensions |
 | M4-9 | Messages in the form that browsers use (`ERROR: 0:1: 'while' : …`). Pages parse them. | S | **Done.** Line numbers equal Chromium's for every failing shader of the corpus, except for two that have two mistakes, where Chromium names the second one first |
 | M4-10 | A corpus from the pinned suite, with Chromium's verdicts written down. | M | **Done**, with 9,963 shaders from 540 pages. It runs without a GPU and without a browser on every pull request |
-| M4-11 | Fuzzing by changing valid shaders, with limits on time and memory. | M | **Done.** Three jobs try random shaders every night, two with a driver and one with Chromium, and the tests take the first 800. They begin when the bindings are published |
+| M4-11 | Fuzzing by changing valid shaders, with limits on time and memory. | M | **Done.** Three jobs try random shaders every night, two with a driver and one with Chromium, and the tests take the first 1,600. They begin when the bindings are published |
 
 **M4-4 splits into** types, conversions and scopes; built-in functions and variables; constant
 expressions; precision.
@@ -535,11 +536,11 @@ needs M6 and M8-1 to M8-10, but not the full lists of pages.
 | M8-2 | Copying and reading buffers, indexed binding points (5). | M | 13 pages pass |
 | M8-3 | Textures with fixed storage, 3D and array textures, samplers (14). | XL | 1,339 pages pass. 884 of them upload from 13 kinds of image, so M5-6 decides much of this |
 | M8-4 | Several render targets, multisampling, blits, invalidation (12). | L | 181 pages pass |
-| M8-5 | Unsigned and non-square uniforms, uniform blocks (21). A draw fails if a block's buffer is too small (6.7). | L | 23 pages pass |
+| M8-5 | Unsigned and non-square uniforms, uniform blocks (21). A draw fails if a block's buffer is too small (6.7). M8-9 already says how large each block is and where its uniforms are. | L | 23 pages pass |
 | M8-6 | Queries and sync objects (13). Results never appear within the same frame (6.23, 6.39). | M | 4 pages pass |
-| M8-7 | Transform feedback, and no buffer in two roles at once (10; 6.3). | L | 39 pages pass |
+| M8-7 | Transform feedback, and no buffer in two roles at once (10; 6.3). M8-9 already checks what a program captures. | L | 39 pages pass |
 | M8-8 | Rules that belong to no single family: shader outputs match the target (6.21), samplers match the texture (6.22), primitive restart is always on (6.18), and the rest of section 6. | M | Every subsection has a test |
-| M8-9 | GLSL ES 3.00 in the front end, with `std140` as the only block layout (6.25). | XL | 187 pages pass |
+| M8-9 | GLSL ES 3.00 in the front end, with `std140` as the only block layout (6.25). | XL | 187 pages pass. **Done in Chromium**, with these shaders in place of the pages' own. Three of the pages wait for other tasks, or fail there anyway (see below) |
 | M8-10 | The JavaScript binding, with 128 overloads and the `srcOffset` and `length` forms. | M | The interface equals the definition |
 | M8-11 | Extensions of WebGL 2 ([Appendix B](#appendix-b-extensions)). Those that became core disappear from the list. | L | 30 pages pass |
 | M8-12 | The rest of the suite: context, state, the mixed pages of `deqp`, and `wasm`. | L | 109 pages pass |
@@ -548,6 +549,62 @@ needs M6 and M8-1 to M8-10, but not the full lists of pages.
 **M8-3 splits into** fixed storage and its formats; 3D and array textures; samplers and completeness;
 uploads from each kind of image; compressed formats. **M8-9 splits into** syntax, with integers and
 `switch`; layouts and blocks; new built-in functions and samplers; output.
+
+**Where M8-9 stands:** the front end and Chromium agree on the shaders and programs that the suite has
+for WebGL 2, on 6,400 pieces of shaders, on 352 pairs of small ones, and on every combination of types
+for operators, constructors and built-in functions. Where they do not, it is on purpose, and
+[the same list][differences] has the section. Programs also have the same uniforms at the same places
+in their blocks. The checks for this are the ones of M4: a corpus that runs on every pull request, and
+random shaders every night.
+
+Five engines have shown that this holds for real pages, too. The current versions of three.js,
+Babylon.js, PlayCanvas, PixiJS and MapLibre GL, and some older ones, built 2,406 shaders and 1,338
+programs for many materials and settings. Both sides give the same verdict about all of them, Mesa
+links every one that Chromium links, and the heaviest needs a tenth of the work that the front end
+allows. That was on 2027-01-01, by hand.
+
+**How the output was checked.** All of this was done on 2027-01-01, by hand, except for the first:
+
+- On every pull request, Mesa compiles all recorded shaders and links their programs, with both kinds
+  of context. Wherever the driver has an opinion, it agrees with the front end about names, types and
+  places.
+- The 1,065 pages of the suite that compile shaders for WebGL 2 ran in Chromium with the front end in
+  charge of every shader and program. About a billion checks passed. 37 pages have failures, among
+  them three of this task. Of the 37, 22 fail in the same way with the pages' own shaders, 12 need an
+  extension that the front end does not have (M8-11), and 3 are about what the operations do with
+  names that are too long or unknown.
+- Random shaders for WebGL 2 took the same ways as those of M4-11. About 43,000 shaders and programs
+  went to the front end and then to Mesa, with both kinds of context. Chromium got 170,000 shaders with
+  a few other words, 130,000 pairs that may or may not fit together, and 2,700 programs to draw. The
+  list of known differences explains all that is left.
+- A script changed one word of each recorded piece in every way and asked both sides, as in M4-11. For
+  WebGL 2, that makes 7.5 million shaders. The two sides agree about all of them, or the difference is
+  on the list.
+- Another 60,000 pairs had varyings that nearly fill all the room. There, every browser and driver is
+  free to find room where the specification does not. Only two of these pairs fit in Chromium and not
+  in the front end.
+
+**What random shaders found.** Mesa gets six more things wrong, and three of them stop the application.
+Two nested `switch` statements keep the driver busy forever, a line that copies an array ends the
+process, and after the usual three statements that exchange two matrices of an array, Mesa does not
+finish the shader. The last one goes for WebGL 1 as well, and for all of Mesa's drivers. Of the 3,300
+shaders that the engines have built for both versions, none does this. The front end writes something
+else for all three, and for two that make a wrong colour. The sixth has no remedy yet: if a function
+has more than about 80 `return` statements in a row, as some palettes do, the colour is wrong, also
+for the page's own text. The [list of such mistakes][faults] has them all.
+
+**What the output does differently** for GLSL ES 3.00, beyond what [M4](#m4-the-glsl-es-front-end)
+lists:
+
+- The variables of a `switch` stand before it, because a label can jump over their first value.
+- Loops of any form hide from the driver when they end, for the same reason as the long ones of
+  WebGL 1.
+- A block of uniforms is complete or not there at all. The driver does not get to see one that nobody
+  uses, although a page can ask about it and has to give it a buffer.
+- An output that the shader never names is not there either. A page that draws into its buffer gets an
+  error (6.4).
+- Of a name that gets longer than 1,000 characters, only a hash is left. A page may use 1,024, and a
+  driver takes no more.
 
 **Exit gate:** a WebGL 2 run of the suite passes on the terms of M7. It has 2,865 pages: the 1,977
 above, and 888 of M7's, run again on a WebGL 2 context. Six pages of `conformance2/wasm` fail wherever
@@ -614,7 +671,7 @@ without them, with the setting off by default.
 | --- | --- | --- | --- |
 | M11-1 | Fuzz three surfaces all the time: shaders, call sequences, sizes. Keep what they find. | M | Two weeks without a new finding |
 | M11-2 | Watch GPU time with a fence at the end of each turn. A context that goes over is lost, and its page gets no new one until it is loaded again. | L | A shader that never ends does not stop the application |
-| M11-3 | A list of known bad drivers and their remedies, as data. M4-11 has found the first four: two in Mesa and two in the LLVM behind it. | M | Every entry names driver, versions and the test that shows the fault |
+| M11-3 | A list of known bad drivers and their remedies, as data. M4-11 and M8-9 have found the [first ten][faults]: eight in Mesa and two in the LLVM behind it. | M | Every entry names driver, versions and the test that shows the fault |
 | M11-4 | Speed: drop calls that change nothing, keep compiled programs per driver, compile in parallel. | L | Measured on the pages of M6-11 and M8-13, before and after |
 | M11-5 | Long runs: an hour of animation, 10,000 contexts, pausing and resuming on Android. | M | Memory and handles stay level |
 | M11-6 | Documents: a guide for hosts, limits, a support table, what happens on a PC without a graphics driver, and the statement about the driver inside the process. | M | A host can turn WebGL on by following the guide alone |
@@ -665,7 +722,7 @@ tests fail instead of skipping, and the new lanes use it too.
 | **R-2** | WA-6 does not start, and M9 waits. | No issue in progress when M5 is done | M9 is on no other milestone's path. Ship without it |
 | **R-3** | The VM's allowances stay as they are. | U-4 is open when M5 starts | Broiler.JS is the engine pages use, so M6 to M8 go on. WebGL on the VM stays a test |
 | **R-4** | The frame path crosses five repositories and stalls. | M6-5 is merged and M6-6 is not | Each step keeps the PNG route working until M6-9 removes it |
-| **R-5** | A driver bug becomes a hole in the application. | Fuzzing or a public report. **It has happened:** M4-11 found four, and for WebGL 1 the front end avoids three of them | Off by default until M11, limits and driver list there, a process of its own in L-3 |
+| **R-5** | A driver bug becomes a hole in the application. | Fuzzing or a public report. **It has happened:** random shaders found ten. The front end avoids seven of them, and one more in WebGL 1 | Off by default until M11, limits and driver list there, a process of its own in L-3 |
 | **R-6** | Conformance cannot be claimed: nobody runs real GPUs, or video (U-9) does not come. | Q-7 has no names when M6 ends | WebGL stays behind the setting. Everything else can be released |
 | **R-7** | Human review cannot follow. In Broiler.Native 878 of 1,008 units were waiting before M1, and it adds 174. | Generated files show up as unreviewed units | Q-4: review the generator, not its output |
 | **R-8** | Graphics drivers on Windows are missing, too old or too different. | M2-10 finds PCs that fail, or the suite fails on one maker's driver only | The driver list (M11-3) first. If that is not enough, reopen Q-3: an OpenGL ES library fits below the same table |

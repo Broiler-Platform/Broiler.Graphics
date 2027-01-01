@@ -261,9 +261,9 @@ public sealed partial class WebGLContext
             return null;
         }
 
-        GlslProgram linked = GlslFrontEnd.Link(vertex.Translation, fragment.Translation, _device.Limits.Shaders);
+        GlslProgram linked = GlslFrontEnd.Link(vertex.Translation, fragment.Translation, _device.Limits.Shaders, new GlslLinkRequest { AttributeLocations = program.WantedLocations });
         log = linked.InfoLog;
-        return linked.IsLinked ? LinkedProgram.TryLink(_gl, linked, program.WantedLocations, _device.Limits.VertexAttributes, out log) : null;
+        return linked.IsLinked ? LinkedProgram.TryLink(_gl, linked, out log) : null;
     }
 
     private static void Detach(WebGLProgram program, WebGLShader shader)

@@ -8,7 +8,7 @@ using System.Text;
 namespace Broiler.Graphics.WebGL.Glsl;
 
 /// <summary>
-/// Writes a checked WebGL 1 shader for a driver (roadmap M4-7), as GLSL ES 3.00. Drivers for OpenGL ES 3
+/// Writes a checked shader for a driver (roadmap M4-7 and M8-9), as GLSL ES 3.00. Drivers for OpenGL ES 3
 /// and those for desktop OpenGL 4.3 take that language alike. The driver never sees what the page wrote,
 /// and nothing that has been pruned.
 /// <para>
@@ -43,7 +43,7 @@ internal sealed partial class GlslWriter
     private readonly HashSet<string> _builtInsInUse;
 
     /// <summary>The loops around what is being written, the outermost one first.</summary>
-    private readonly List<GlslForStatement> _loops = [];
+    private readonly List<GlslLoopStatement> _loops = [];
 
     /// <summary>The whole shader, except for the function that is being written.</summary>
     private readonly StringBuilder _shaderText = new();
@@ -56,6 +56,7 @@ internal sealed partial class GlslWriter
     private int _indent;
     private int _madeUpNames;
     private int _hiddenOnes;
+    private bool _hasZero;
 
     private GlslWriter(GlslShader shader, GlslResources resources, GlslLimits limits, GlslDiagnostics diagnostics, bool samplersAreHigh)
     {
@@ -79,8 +80,15 @@ internal sealed partial class GlslWriter
         try
         {
             writer.WriteHead();
+            int blocks = 0;
             foreach (GlslDeclaration declaration in shader.Syntax.Declarations)
-                writer.WriteGlobalDeclaration(declaration);
+            {
+                if (declaration is GlslBlockDeclaration)
+                    writer.WriteUniformBlock(shader.Blocks[blocks++]);
+                else
+                    writer.WriteGlobalDeclaration(declaration);
+            }
+
             writer.WriteMain();
             return writer._shaderText.ToString();
         }
@@ -92,7 +100,12 @@ internal sealed partial class GlslWriter
 
     // ---- the frame ---------------------------------------------------------------------------------
 
+    private bool IsEs300 => _shader.Syntax.Version == GlslVersion.Es300;
+
     private int DrawBuffers => _shader.DrawBuffers(_resources);
+
+    /// <summary>The depth of a pixel, if the shader uses it. It has another name as an extension of GLSL ES 1.00.</summary>
+    private GlslVariable? Depth => _shader.BuiltIns.FirstOrDefault(variable => variable is { IsActive: true, Name: "gl_FragDepth" or "gl_FragDepthEXT" });
 
     /// <summary>
     /// <c>gl_FragColor</c> goes to every buffer (EXT_draw_buffers), so it is a variable that is copied at the end.
@@ -140,8 +153,14 @@ internal sealed partial class GlslWriter
             WriteStart("color0 = vec4(0.0);");
         }
 
-        if (_builtInsInUse.Contains("gl_FragDepthEXT"))
-            WriteStart("gl_FragDepth = gl_FragCoord.z;");
+        // A driver takes the usual depth only as long as nothing writes to this variable. So if the shader just reads it,
+        // it reads another one. Otherwise it starts with what would be there (EXT_frag_depth), or at zero (WebGL 2.0, 6.33).
+        if (Depth is { IsWritten: true } depth)
+            WriteStart($"gl_FragDepth = {(depth.Name == "gl_FragDepth" ? "0.0" : "gl_FragCoord.z")};");
+        else if (Depth is not null)
+            WriteLine("highp float depth = 0.0;");
+        if (Depth is { IsInvariant: true, IsWritten: true })
+            WriteLine("invariant gl_FragDepth;");
     }
 
     /// <summary>
@@ -186,24 +205,35 @@ internal sealed partial class GlslWriter
         GlslVariable variable = syntax.Variable!;
 
         // The other shader may read a varying that this one never sets.
-        bool isOutput = variable.Kind == GlslVariableKind.Varying && _shader.Stage == GlslStage.Vertex;
-        if (!variable.IsActive && !isOutput)
+        if (!variable.IsActive && !(variable.Kind == GlslVariableKind.Varying && _shader.Stage == GlslStage.Vertex))
             return;
         string name = GlslNames.ForDriver(variable);
         switch (variable.Kind)
         {
             case GlslVariableKind.Attribute:
-                WriteLine($"in {Declare(variable, name)};");
+                WriteLine($"{(variable.Location is { } place ? Invariant($"layout(location = {place}) ") : "")}in {Declare(variable, name)};");
                 break;
             case GlslVariableKind.Uniform:
                 WriteLine($"uniform {Declare(variable, name)};");
                 break;
             case GlslVariableKind.Varying when _shader.Stage == GlslStage.Fragment:
-                WriteLine($"in {Declare(variable, name)};");
+                WriteLine($"{InterpolationOf(variable)}in {Declare(variable, name)};");
                 break;
             case GlslVariableKind.Varying:
-                WriteLine($"{(variable.IsInvariant ? "invariant " : "")}out {Declare(variable, name)};");
+                WriteLine($"{(variable.IsInvariant ? "invariant " : "")}{InterpolationOf(variable)}out {Declare(variable, name)};");
                 WriteAtStart(() => WriteZero(name, variable.Type));
+                break;
+            case GlslVariableKind.Output:
+                WriteLine(Invariant($"layout(location = {variable.Location ?? 0}) out {Declare(variable, name)};"));
+                if (variable.IsInvariant)
+                    WriteLine($"invariant {name};");
+
+                // The buffer gets zeros if nothing else happens (WebGL 2.0, 6.4). An array of outputs can only be reached
+                // with constant numbers, so no loop can do this.
+                for (int i = 0; i < variable.Type.ArraySize; i++)
+                    WriteStart(Invariant($"{name}[{i}] = {ZeroOf(variable.Type.Element)};"));
+                if (!variable.Type.IsArray)
+                    WriteStart($"{name} = {ZeroOf(variable.Type)};");
                 break;
             case GlslVariableKind.Constant:
                 WriteLine($"const {Declare(variable, name)} = {Written(syntax.Initializer!)};");
@@ -233,6 +263,33 @@ internal sealed partial class GlslWriter
 
                 break;
         }
+    }
+
+    private static string InterpolationOf(GlslVariable variable) => variable.Interpolation switch
+    {
+        GlslInterpolation.Flat => "flat ",
+        GlslInterpolation.Smooth => "smooth ",
+        _ => "",
+    } + (variable.IsCentroid ? "centroid " : "");
+
+    /// <summary>
+    /// Writes a block of uniforms, if the shader uses anything in it. It has all its uniforms then, because the place
+    /// of each depends on those before it.
+    /// </summary>
+    private void WriteUniformBlock(GlslUniformBlock block)
+    {
+        if (!block.IsActive)
+            return;
+        string[] fields =
+        [
+            .. block.Fields.Fields.Select(field => $"{(field.IsRowMajor ? "layout(row_major) " : "")}{Declare(field.Precision, field.Type, GlslNames.ForDriver(field.Name))};"),
+        ];
+        WriteLine($"layout(std140) uniform {GlslNames.ForDriver(block)} {{");
+        _indent++;
+        foreach (string field in fields)
+            WriteLine(field);
+        _indent--;
+        WriteLine(block.HasInstanceName ? $"}} {GlslNames.ForDriver(block.Variables[0])}{SizeOf(block.Variables[0].Type)};" : "};");
     }
 
     /// <summary>
@@ -282,7 +339,7 @@ internal sealed partial class GlslWriter
         GlslType type = function.ReturnType;
         IEnumerable<string> parameters = syntax.Parameters.Select((parameter, i) =>
             DirectionOf(parameter.Direction) + Declare(function.Precisions[i + 1], parameter.Variable!.Type, ParameterName(parameter, i)));
-        string head = $"{PrecisionOf(function.Precisions[0], type)}{NameOf(type)} {GlslNames.ForDriver(function.Name)}({string.Join(", ", parameters)})";
+        string head = $"{PrecisionOf(function.Precisions[0], type)}{NameOf(type)}{SizeOf(type)} {GlslNames.ForDriver(function.Name)}({string.Join(", ", parameters)})";
         if (syntax.Body is null)
         {
             WriteLine(head + ";");
@@ -352,6 +409,7 @@ internal sealed partial class GlslWriter
         {
             GlslBasicType.Float => "0.0",
             GlslBasicType.Int => "0",
+            GlslBasicType.UInt => "0u",
             _ => "false",
         };
         return type.IsScalar ? zero : $"{NameOf(type)}({zero})";
@@ -415,17 +473,21 @@ internal sealed partial class GlslWriter
     /// would otherwise know it for all others.
     /// </para>
     /// </summary>
-    private string HiddenFalse()
+    private string HiddenFalse() => Invariant($"{Zero()} > {++_hiddenOnes}");
+
+    /// <summary>A uniform that nobody sets, so it is always zero. The driver does not know that.</summary>
+    private string Zero()
     {
-        if (_hiddenOnes++ == 0)
+        if (!_hasZero)
         {
+            _hasZero = true;
             (StringBuilder text, int indent) = (_text, _indent);
             (_text, _indent) = (_shaderText, 0);
             WriteLine("uniform highp int zero;");
             (_text, _indent) = (text, indent);
         }
 
-        return Invariant($"zero > {_hiddenOnes}");
+        return "zero";
     }
 
     /// <summary>Writes something to the start of <c>main</c>.</summary>

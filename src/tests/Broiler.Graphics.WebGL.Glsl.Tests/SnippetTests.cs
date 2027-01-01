@@ -24,7 +24,7 @@ internal static class SnippetTests
         var wrong = new List<string>();
         foreach ((string snippet, bool isAccepted) in group.Accepted.Select(snippet => (snippet, true)).Concat(group.Refused.Select(snippet => (snippet, false))))
         {
-            GlslDiagnostics diagnostics = Reading.Check(group.Stage, group.Before + snippet + group.After).Diagnostics;
+            GlslDiagnostics diagnostics = Reading.Check(group.Stage, group.Before + snippet + group.After, isWebGL2: group.IsWebGL2).Diagnostics;
             bool shouldBeAccepted = isAccepted != group.Different.ContainsKey(snippet);
             if (diagnostics.HasErrors == shouldBeAccepted)
                 wrong.Add($"{snippet}   {Reading.FirstError(diagnostics)?.ToString() ?? "is accepted"}");

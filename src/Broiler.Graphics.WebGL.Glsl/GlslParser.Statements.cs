@@ -39,6 +39,13 @@ internal sealed partial class GlslParser
                 return ParseWhile();
             case GlslTokenKind.Do:
                 return ParseDo();
+            case GlslTokenKind.Switch:
+                return ParseSwitch();
+            case GlslTokenKind.Case or GlslTokenKind.Default:
+                Take();
+                GlslExpression? label = start.Kind == GlslTokenKind.Case ? ParseExpression() : null;
+                Expect(GlslTokenKind.Colon);
+                return new GlslLabel(start.Position, label);
             case GlslTokenKind.Break:
             case GlslTokenKind.Continue:
             case GlslTokenKind.Discard:
@@ -63,18 +70,23 @@ internal sealed partial class GlslParser
             return new GlslDeclarationStatement(ParsePrecision());
         if (StartsDeclaration())
         {
-            (bool isInvariant, GlslStorage storage) = ParseLocalStorage();
+            GlslQualifiers qualifiers = ParseLocalQualifiers();
             GlslTypeSyntax type = ParseType();
             if (Current.Kind != GlslTokenKind.Identifier || NextKind != GlslTokenKind.LeftParenthesis)
-                return new GlslDeclarationStatement(ParseVariables(start.Position, isInvariant, storage, type));
+                return new GlslDeclarationStatement(ParseVariables(qualifiers, type));
 
             GlslFunctionDeclaration function = ParseFunction(type, canHaveBody: false);
             _diagnostics.Error(function.Position, function.Name, "a function cannot be declared inside a function");
             return new GlslDeclarationStatement(function);
         }
 
-        if (start.Kind == GlslTokenKind.Identifier && NextKind is GlslTokenKind.Comma or GlslTokenKind.Semicolon)
-            return ParseFromName();
+        if (start.Kind == GlslTokenKind.Identifier)
+        {
+            GlslTokenKind next = IsEs300 && NextKind == GlslTokenKind.LeftBracket ? KindAfterBrackets() : NextKind;
+            if (next is GlslTokenKind.Comma or GlslTokenKind.Semicolon)
+                return ParseFromName();
+        }
+
         GlslExpression? expression = start.Kind == GlslTokenKind.Semicolon ? null : ParseExpression();
         Expect(GlslTokenKind.Semicolon);
         return new GlslExpressionStatement(start.Position, expression);
@@ -82,51 +94,88 @@ internal sealed partial class GlslParser
 
     /// <summary>
     /// Reads <c>Light, a, b = c;</c> or <c>Light;</c> both as an expression and as a declaration, which it is if
-    /// <c>Light</c> is a structure.
+    /// <c>Light</c> is a structure. In GLSL ES 3.00, brackets can follow the first name.
     /// </summary>
     private GlslExpressionStatement ParseFromName()
     {
-        GlslToken first = Take();
-        GlslPosition position = Current.Position;
-        var items = new List<GlslExpression> { new GlslNameExpression(first.Position, first.Text) };
+        GlslNameExpression first = ParseName();
+        var items = new List<GlslExpression> { first };
         List<GlslVariableSyntax>? variables = [];
+        GlslArraySyntax? array = null;
+        if (Current.Kind == GlslTokenKind.LeftBracket)
+        {
+            GlslPosition bracket = Take().Position;
+            GlslExpression? size = Current.Kind == GlslTokenKind.RightBracket ? null : ParseExpression();
+            Expect(GlslTokenKind.RightBracket);
+            array = new GlslArraySyntax(bracket, size);
+            if (size is not null)
+                items[0] = Limited(new GlslIndexExpression(bracket, first, size));
+            if (size is GlslSequenceExpression { IsInParentheses: false })
+                variables = null;
+        }
+
+        var type = new GlslTypeSyntax(first.Position, GlslPrecision.None, GlslTokenKind.Identifier, first.Name) { Array = array };
+        GlslPosition? emptyBrackets = array is { Size: null } ? array.Position : null;
+        GlslPosition position = Current.Position;
+        bool startsEmpty = Current.Kind == GlslTokenKind.Comma;
         while (TryTake(GlslTokenKind.Comma))
         {
+            if (IsEs300 && Current.Kind == GlslTokenKind.Identifier && NextKind == GlslTokenKind.LeftBracket && KindAt(2) == GlslTokenKind.RightBracket)
+            {
+                // No expression can have such brackets, so the checker only needs to know where they are.
+                GlslVariableSyntax open = ParseVariable(type);
+                emptyBrackets ??= open.Array!.Position;
+                variables?.Add(open);
+                continue;
+            }
+
             bool isInParentheses = Current.Kind == GlslTokenKind.LeftParenthesis;
             GlslExpression item = ParseAssignment();
             items.Add(item);
-            if (!isInParentheses && AsVariable(item) is { } variable)
+            if (!isInParentheses && AsVariable(item) is { } variable && (array is null || variable.Array is null))
                 variables?.Add(variable);
             else
                 variables = null;
         }
 
         Expect(GlslTokenKind.Semicolon);
-        var type = new GlslTypeSyntax(first.Position, GlslPrecision.None, first.Kind, first.Text);
         return new GlslExpressionStatement(
             first.Position,
             items.Count == 1 ? items[0] : new GlslSequenceExpression(position, items),
-            variables is null ? null : new GlslVariableDeclaration(first.Position, false, GlslStorage.None, type, variables));
+            variables is null ? null : new GlslVariableDeclaration(first.Position, new GlslQualifiers(first.Position), type, variables) { StartsEmpty = startsEmpty })
+        {
+            EmptyBrackets = emptyBrackets,
+        };
     }
 
-    /// <summary>Reads <c>a</c>, <c>a[2]</c> or <c>a = b</c> as a part of a declaration. Nothing else can be one.</summary>
-    private static GlslVariableSyntax? AsVariable(GlslExpression expression) => expression switch
+    /// <summary>Reads <c>a</c>, <c>a[2]</c>, <c>a = b</c> or <c>a[2] = b</c> as a part of a declaration. Nothing else can be one.</summary>
+    private GlslVariableSyntax? AsVariable(GlslExpression expression)
     {
-        GlslNameExpression name => new GlslVariableSyntax(name.Position, name.Name, null, null),
-        GlslIndexExpression { Index: GlslSequenceExpression { IsInParentheses: false } } => null,
-        GlslIndexExpression { Operand: GlslNameExpression name, Index: var size } => new GlslVariableSyntax(name.Position, name.Name, size, null),
-        GlslBinaryExpression { Sign: GlslTokenKind.Assign, Left: GlslNameExpression name, Right: var value } => new GlslVariableSyntax(name.Position, name.Name, null, value),
-        _ => null,
-    };
+        GlslExpression? value = null;
+        if (expression is GlslBinaryExpression { Sign: GlslTokenKind.Assign } assignment)
+            (expression, value) = (assignment.Left, assignment.Right);
+        return expression switch
+        {
+            GlslNameExpression name => new GlslVariableSyntax(name.Position, name.Name, null, value),
+            GlslIndexExpression { Index: GlslSequenceExpression { IsInParentheses: false } } => null,
+            GlslIndexExpression { Operand: GlslNameExpression name, Index: var size } index when IsEs300 || value is null =>
+                new GlslVariableSyntax(name.Position, name.Name, new GlslArraySyntax(index.Position, size), value),
+            _ => null,
+        };
+    }
 
     /// <summary>Inside a function there is only <c>const</c>.</summary>
-    private (bool IsInvariant, GlslStorage Storage) ParseLocalStorage()
+    private GlslQualifiers ParseLocalQualifiers()
     {
         GlslToken start = Current;
-        (bool isInvariant, GlslStorage storage) = ParseStorage();
-        if (storage is not (GlslStorage.None or GlslStorage.Const))
+        GlslQualifiers qualifiers = ParseQualifiers();
+        if (qualifiers is { Storage: not (GlslStorage.None or GlslStorage.Const) } or { Layout.Count: > 0 } or { Interpolation: not GlslInterpolation.None }
+            or { IsCentroid: true } || (IsEs300 && qualifiers.IsInvariant))
+        {
             _diagnostics.Error(start.Position, start.Text, "is only possible outside of functions");
-        return (isInvariant, storage);
+        }
+
+        return qualifiers;
     }
 
     private GlslIfStatement ParseIf()
@@ -155,6 +204,21 @@ internal sealed partial class GlslParser
         GlslStatement body = ParseStatement();
         Leave();
         return new GlslForStatement(position, initializer, condition, step, body);
+    }
+
+    /// <summary>The labels can stand anywhere among the statements, as far as the grammar is concerned.</summary>
+    private GlslSwitchStatement ParseSwitch()
+    {
+        Enter();
+        GlslPosition position = Expect(GlslTokenKind.Switch).Position;
+        Expect(GlslTokenKind.LeftParenthesis);
+        GlslExpression value = ParseExpression();
+        Expect(GlslTokenKind.RightParenthesis);
+        if (Current.Kind != GlslTokenKind.LeftBrace)
+            throw SyntaxError();
+        GlslBlock body = ParseBlock();
+        Leave();
+        return new GlslSwitchStatement(position, value, body);
     }
 
     private GlslWhileStatement ParseWhile()
@@ -189,12 +253,11 @@ internal sealed partial class GlslParser
         if (!StartsDeclaration())
             return new GlslCondition(ParseExpression(), null);
 
-        GlslPosition position = Current.Position;
-        (bool isInvariant, GlslStorage storage) = ParseLocalStorage();
+        GlslQualifiers qualifiers = ParseLocalQualifiers();
         GlslTypeSyntax type = ParseType();
         GlslToken name = Expect(GlslTokenKind.Identifier);
         Expect(GlslTokenKind.Assign);
         var variable = new GlslVariableSyntax(name.Position, name.Text, null, ParseAssignment());
-        return new GlslCondition(null, new GlslVariableDeclaration(position, isInvariant, storage, type, [variable]));
+        return new GlslCondition(null, new GlslVariableDeclaration(qualifiers.Position, qualifiers, type, [variable]));
     }
 }

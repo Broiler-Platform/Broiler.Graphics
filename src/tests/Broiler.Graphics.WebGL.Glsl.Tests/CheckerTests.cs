@@ -141,7 +141,7 @@ internal static class CheckerTests
             ("struct S { float c, c; };", "'c' : structure has a field of this name already"),
             ("struct A { float a; }; struct B { A a; }; struct C { B a; }; struct D { C a; }; struct E { D a; };", "'a' : structures cannot be nested more than 4 levels deep"),
             ("mediump bool c;", "'bool' : only numbers and samplers have a precision"),
-            ("precision mediump vec2;", "'vec2' : only float, int, sampler2D and samplerCube have a default precision"),
+            ("precision mediump vec2;", "'vec2' : only float, int and the types of samplers have a default precision"),
             ("float c; invariant c;", "'c' : only a varying can be invariant"),
         })
         {

@@ -85,7 +85,7 @@ internal static class ParserTests
             ("precision highp sampler2D;", ""),
             ("float a;", ""),
             ("float;", ""),
-            ("float, a;", "float a;"),
+            ("float, a;", ""),
             ("const mediump vec2 a = vec2(1.), b = a;", ""),
             ("attribute vec4 a, b[2];", ""),
             ("uniform highp mat4 a[1 + 2];", "uniform highp mat4 a[(1 + 2)];"),
@@ -99,7 +99,7 @@ internal static class ParserTests
             ("float f();", ""),
             ("highp vec2 f(void);", "highp vec2 f();"),
             ("void f(float, in vec2 a, out lowp int b, inout S c, const mat2 d);", "void f(in float, in vec2 a, out lowp int b, inout S c, const in mat2 d);"),
-            ("void f(float a[2], float[3], float[4] b);", "void f(in float a[2], in float[3], in float b[4]);"),
+            ("void f(float a[2], float[3], float[4] b);", "void f(in float a[2], in float[3], in float[4] b);"),
             ("float f(float a) { return a; }", "float f(in float a) { return a; }"),
         })
         {
@@ -143,7 +143,7 @@ internal static class ParserTests
         {
             ";", "float a;;", "float a, ;", "float a b;", "float a = ;", "float a = 1., 2.;", "a = 1.;", "}", "{ }", "if (true) { }", "1.;", "float a : 2;",
             "struct S;", "struct S { };", "struct S { float a }", "struct S { ; };", "struct S { float; };", "struct S { float a = 1.; };", "struct S { float a; } const b;",
-            "precision float;", "precision highp;", "precision highp float a;", "highp precision float;", "invariant;", "invariant a, b;", "uniform;",
+            "precision float;", "precision highp;", "precision highp float a;", "highp precision float;", "invariant;", "invariant a b;", "uniform;",
             "float a[];", "float a[1, 2];", "float a[1][2];", "float[2] a;", "float a[2] = 1.;",
             "f() { }", "float f(", "float f(float a,);", "float f(,);", "float f(), g();", "float f() return 1.;", "float f() { };", "float f(float a = 1.);",
         })

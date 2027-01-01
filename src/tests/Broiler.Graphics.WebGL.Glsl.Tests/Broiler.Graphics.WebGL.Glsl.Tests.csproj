@@ -24,10 +24,13 @@
     <!-- Shaders with Chromium's verdicts; see Corpus/README.md. -->
     <EmbeddedResource Include="Corpus\shaders.jsonl.br" LogicalName="shaders.jsonl.br" />
     <EmbeddedResource Include="Corpus\programs.jsonl.br" LogicalName="programs.jsonl.br" />
+    <EmbeddedResource Include="Corpus\shaders-webgl2.jsonl.br" LogicalName="shaders-webgl2.jsonl.br" />
+    <EmbeddedResource Include="Corpus\programs-webgl2.jsonl.br" LogicalName="programs-webgl2.jsonl.br" />
     <EmbeddedResource Include="Corpus\links.json" LogicalName="links.json" />
     <EmbeddedResource Include="Corpus\corner-cases.json" LogicalName="corner-cases.json" />
     <EmbeddedResource Include="Corpus\snippets.json" LogicalName="snippets.json" />
     <EmbeddedResource Include="Corpus\tables.json" LogicalName="tables.json" />
+    <EmbeddedResource Include="Corpus\tables-webgl2.json" LogicalName="tables-webgl2.json" />
   </ItemGroup>
 
 </Project>

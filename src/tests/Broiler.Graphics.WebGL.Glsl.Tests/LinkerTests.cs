@@ -16,14 +16,20 @@ internal static class LinkerTests
     {
         [0x1404] = "int", [0x1406] = "float", [0x8B50] = "vec2", [0x8B51] = "vec3", [0x8B52] = "vec4", [0x8B53] = "ivec2", [0x8B54] = "ivec3", [0x8B55] = "ivec4",
         [0x8B56] = "bool", [0x8B57] = "bvec2", [0x8B58] = "bvec3", [0x8B59] = "bvec4", [0x8B5A] = "mat2", [0x8B5B] = "mat3", [0x8B5C] = "mat4", [0x8B5E] = "sampler2D", [0x8B60] = "samplerCube",
+        [0x1405] = "uint", [0x8DC6] = "uvec2", [0x8DC7] = "uvec3", [0x8DC8] = "uvec4", [0x8B65] = "mat2x3", [0x8B66] = "mat2x4", [0x8B67] = "mat3x2", [0x8B68] = "mat3x4", [0x8B69] = "mat4x2", [0x8B6A] = "mat4x3",
+        [0x8B5F] = "sampler3D", [0x8B62] = "sampler2DShadow", [0x8DC1] = "sampler2DArray", [0x8DC4] = "sampler2DArrayShadow", [0x8DC5] = "samplerCubeShadow",
+        [0x8DCA] = "isampler2D", [0x8DCB] = "isampler3D", [0x8DCC] = "isamplerCube", [0x8DCF] = "isampler2DArray", [0x8DD2] = "usampler2D", [0x8DD3] = "usampler3D", [0x8DD4] = "usamplerCube", [0x8DD7] = "usampler2DArray",
     };
 
     public static void Register(List<(string Name, Action Body)> tests)
     {
         tests.Add(("linker: programs of the suite are judged as in Chromium", () => ProgramsAreTheSame(ShaderCorpus.Programs, fewest: 6300)));
+        tests.Add(("linker: programs of the suite for WebGL 2 are judged as in Chromium", () => ProgramsAreTheSame(ShaderCorpus.ProgramsOfWebGL2, fewest: 16_700)));
         tests.Add(("linker: pairs of small shaders are judged as in Chromium", () => ProgramsAreTheSame(ShaderCorpus.Pairs, fewest: 340)));
         tests.Add(("linker: messages say what does not fit", MessagesSayWhatIsWrong));
+        tests.Add(("linker: messages say what does not fit in GLSL ES 3.00", MessagesOfEs300SayWhatIsWrong));
         tests.Add(("linker: attributes and uniforms have a name for the page and one for the driver", VariablesHaveTwoNames));
+        tests.Add(("linker: blocks, outputs and captured varyings have them as well", BlocksHaveTwoNames));
         tests.Add(("linker: a sampler of two precisions gets the higher one in both shaders", SamplersOfTwoPrecisionsFit));
         tests.Add(("linker: the program says how many colours it has", ColorsAreCounted));
         tests.Add(("linker: a shader with errors, or in the wrong place, is noticed", WrongShadersAreNoticed));
@@ -35,15 +41,17 @@ internal static class LinkerTests
     public static GlslProgram? Link(RecordedProgram program) =>
         program.Vertex.Extensions is null || program.Fragment.Extensions is null
             ? null
-            : GlslFrontEnd.Link(ShaderCorpus.Translate(program.Vertex), ShaderCorpus.Translate(program.Fragment), Reading.ChromiumResources);
+            : GlslFrontEnd.Link(ShaderCorpus.Translate(program.Vertex), ShaderCorpus.Translate(program.Fragment), Reading.ResourcesFor(program.Vertex.IsWebGL2), program.Request);
 
     /// <summary>Links two shaders that have no errors of their own.</summary>
-    public static GlslProgram Link(string vertex, string fragment, GlslExtensions extensions = GlslExtensions.None) =>
-        GlslFrontEnd.Link(Translate(GlslStage.Vertex, vertex, extensions), Translate(GlslStage.Fragment, fragment, extensions), Reading.ChromiumResources);
+    public static GlslProgram Link(string vertex, string fragment, GlslExtensions extensions = GlslExtensions.None) => Link(vertex, fragment, Reading.ChromiumResources, extensions);
 
-    private static GlslTranslation Translate(GlslStage stage, string source, GlslExtensions extensions = GlslExtensions.None)
+    public static GlslProgram Link(string vertex, string fragment, GlslResources resources, GlslExtensions extensions = GlslExtensions.None, GlslLinkRequest? request = null) =>
+        GlslFrontEnd.Link(Translate(GlslStage.Vertex, vertex, extensions, resources), Translate(GlslStage.Fragment, fragment, extensions, resources), resources, request);
+
+    private static GlslTranslation Translate(GlslStage stage, string source, GlslExtensions extensions = GlslExtensions.None, GlslResources? resources = null)
     {
-        GlslTranslation translation = GlslFrontEnd.Translate(stage, source, extensions, Reading.ChromiumResources);
+        GlslTranslation translation = GlslFrontEnd.Translate(stage, source, extensions, resources ?? Reading.ChromiumResources);
         AssertEx.IsTrue(translation.DriverSource is not null, $"Expected no error in {Reading.Quote(source)}, but got {translation.InfoLog}");
         return translation;
     }
@@ -62,10 +70,25 @@ internal static class LinkerTests
             if (!linked.IsLinked || !program.Linked)
                 continue;
 
-            foreach ((IReadOnlyList<GlslActiveVariable> actual, IReadOnlyList<string> expected) in new[] { (linked.Attributes, program.Attributes), (linked.Uniforms, program.Uniforms) })
+            foreach ((IEnumerable<string> actual, IReadOnlyList<string> expected) in new[]
             {
-                if (FindDifference(actual, expected) is { } difference)
+                (linked.Attributes.Select(Describe), program.Attributes),
+                (linked.Uniforms.Select(uniform => Describe(uniform, linked.Blocks)), program.Uniforms),
+                (linked.Blocks.Select(Describe), program.Blocks),
+                (linked.CapturedVaryings.Select(Describe), program.Captured.Count > 0 ? program.Captured : [.. linked.CapturedVaryings.Select(Describe)]),
+            })
+            {
+                if (FindDifference([.. actual], expected) is { } difference)
                     wrong.Add($"{program.Name}: {difference}");
+            }
+
+            foreach ((IReadOnlyList<GlslActiveVariable> variables, IReadOnlyDictionary<string, int> places) in new[] { (linked.Attributes, program.Places), (linked.Outputs, program.Outputs) })
+            {
+                foreach ((string name, int place) in places)
+                {
+                    if (PlaceOf(name, variables) is var own && own != place)
+                        wrong.Add($"{program.Name}: '{name}' should be at {place}, and is at {own}");
+                }
             }
         }
 
@@ -73,15 +96,35 @@ internal static class LinkerTests
         AssertEx.IsTrue(wrong.Count == 0, CorpusTests.Describe(wrong, "programs are judged differently"));
     }
 
-    private static string? FindDifference(IReadOnlyList<GlslActiveVariable> actual, IReadOnlyList<string> expected)
+    /// <summary>Finds a variable or an element of an array, as <c>getAttribLocation</c> and <c>getFragDataLocation</c> do. Answers -1 if there is none.</summary>
+    private static int PlaceOf(string name, IReadOnlyList<GlslActiveVariable> variables)
     {
-        string[] texts = [.. actual.Select(Describe)];
-        string[] missing = [.. expected.Except(texts)];
-        string[] extra = [.. texts.Except(expected)];
-        return missing.Length + extra.Length == 0 && texts.Length == expected.Count ? null : $"[{string.Join(", ", missing.Take(5))}] should be there, and [{string.Join(", ", extra.Take(5))}] should not";
+        foreach (GlslActiveVariable variable in variables)
+        {
+            for (int i = 0; i < variable.Size; i++)
+            {
+                if (name == variable.Name.Replace("[0]", $"[{i}]", StringComparison.Ordinal) || (i == 0 && name + "[0]" == variable.Name))
+                    return variable.Location!.Value + i;
+            }
+        }
+
+        return -1;
     }
 
-    private static string Describe(GlslActiveVariable variable) => $"{TypeNames[variable.Type]} {variable.Name} {variable.Size}";
+    private static string? FindDifference(string[] actual, IReadOnlyList<string> expected)
+    {
+        string[] missing = [.. expected.Except(actual)];
+        string[] extra = [.. actual.Except(expected)];
+        return missing.Length + extra.Length == 0 && actual.Length == expected.Count ? null : $"[{string.Join(", ", missing.Take(5))}] should be there, and [{string.Join(", ", extra.Take(5))}] should not";
+    }
+
+    public static string Describe(GlslActiveVariable variable) => $"{TypeNames[variable.Type]} {variable.Name} {variable.Size}";
+
+    public static string Describe(GlslActiveVariable uniform, IReadOnlyList<GlslActiveBlock> blocks) => Describe(uniform) + (uniform.Place is not { } place
+        ? ""
+        : $" in {blocks[place.Block].Name} at {place.Offset} {place.ArrayStride} {place.MatrixStride}{(place.IsRowMajor ? " row_major" : "")}");
+
+    public static string Describe(GlslActiveBlock block) => $"{block.Name} {block.Size}{(block.IsInVertexShader ? " vertex" : "")}{(block.IsInFragmentShader ? " fragment" : "")}";
 
     private static void MessagesSayWhatIsWrong()
     {
@@ -114,6 +157,94 @@ internal static class LinkerTests
         // Every problem has a line of its own.
         GlslProgram two = Link("uniform int b; void main() { gl_Position = vec4(0.0); }", "precision mediump float; varying float a; uniform bool b; void main() { gl_FragColor = vec4(a); }");
         AssertEx.AreEqual("varying 'a' is not declared in the vertex shader\nuniform 'b' is of type 'int' in the vertex shader and 'bool' in the fragment shader", two.InfoLog);
+    }
+
+    private static void MessagesOfEs300SayWhatIsWrong()
+    {
+        string blocks = string.Concat(Enumerable.Range(0, 15).Select(i => $"uniform B{i} {{ float a{i}; }}; "));
+        foreach ((string vertex, string fragment, string use, string message) in new[]
+        {
+            ("", "in float a;", "a", "varying 'a' is not declared in the vertex shader"),
+            ("flat out float a;", "in float a;", "a", "varying 'a' is flat in only one of the shaders"),
+            ("flat out int a;", "flat in uint a;", "a", "varying 'a' is of type 'int' in the vertex shader and 'uint' in the fragment shader"),
+            ("struct S { vec2 b; }; out S a;", "struct S { vec3 b; }; in S a;", "a.b.x", "varying 'a.b' is of type 'vec2' in the vertex shader and 'vec3' in the fragment shader"),
+            ("out vec4 a[32];", "in vec4 a[32];", "a[0].x", "varying 'a' does not fit; the driver has room for 31 vectors"),
+            ("uniform mat2x3 a;", "uniform mat3x2 a;", "0", "uniform 'a' is of type 'mat2x3' in the vertex shader and 'mat3x2' in the fragment shader"),
+            ("", "uniform float a[4097];", "a[0]", "uniform 'a' does not fit; the driver has room for 4096 vectors in a fragment shader"),
+            ("uniform B { float a; } b;", "uniform B { highp float a; };", "0", "uniform block 'B' has an instance name in only one of the shaders"),
+            ("uniform B { float a; } b[2];", "uniform B { highp float a; } b[3];", "0", "uniform block 'B' is of type 'B[2]' in the vertex shader and 'B[3]' in the fragment shader"),
+            ("uniform B { float a; };", "uniform B { float a; };", "0", "uniform block 'B.a' is highp in the vertex shader and mediump in the fragment shader"),
+            ("uniform B { mat2 a; };", "uniform B { layout(row_major) highp mat2 a; };", "0", "uniform block 'B.a' is row_major in only one of the shaders"),
+            ("uniform B { float a; };", "uniform B { highp float a, b; };", "0", "uniform block 'B' has 1 fields in the vertex shader and 2 in the fragment shader"),
+            ("uniform B { float a; };", "uniform highp float a;", "a", "uniform 'a' is in block 'B' in the vertex shader and in no block in the fragment shader"),
+            ("uniform B { float a; };", "uniform C { highp float a; };", "a", "uniform 'a' is in block 'B' in the vertex shader and in block 'C' in the fragment shader"),
+            ("", blocks, "0", "the fragment shader has 15 blocks of uniforms; the driver has room for 14"),
+            ("", "uniform B { vec4 a[4096]; float b; };", "0", "uniform block 'B' takes 65540 bytes; the driver has room for 65536"),
+            ("layout(location = 1) in mat2 a; layout(location = 2) in vec4 b;", "", "0", "attribute 'b' cannot be at 2, where 'a' is"),
+            ("layout(location = 14) in mat3 a;", "", "0", "attribute 'a' does not fit at 14; the driver has 16 places"),
+            ("layout(location = 3) in vec4 a; layout(location = 7) in vec4 b; layout(location = 11) in vec4 c; in mat4 d, e;", "", "0", "there is no place left for attribute 'e'"),
+            ("in mat4 a, b, c, d; in float e;", "", "0", "the attributes need 17 places; the driver has 16"),
+        })
+        {
+            GlslProgram program = LinkEs300(vertex, "", fragment, use);
+            AssertEx.IsFalse(program.IsLinked, $"Expected a message for {vertex} and {fragment}");
+            AssertEx.AreEqual(message, program.InfoLog);
+        }
+
+        foreach ((string captured, bool isSeparate, string message) in new[]
+        {
+            ("a a", false, "'a' cannot be captured twice"),
+            ("b", false, "'b' cannot be captured, because it is an array"),
+            ("b[1]", false, "'b[1]' cannot be captured, because it is part of an array"),
+            ("s", false, "'s' cannot be captured, because it is a structure"),
+            ("s.z gl_VertexID p", false, "'s.z' cannot be captured, because the vertex shader has no such output\n'gl_VertexID' cannot be captured, because the vertex shader has no such output\n'p' cannot be captured, because the vertex shader has no such output"),
+            ("m", true, "'m' cannot be captured into a buffer of its own, because it has more than 4 components"),
+            ("l0 l1 l2 l3 l4 l5 l6 l7 a", false, "132 components are to be captured; the driver has room for 128"),
+        })
+        {
+            string list = string.Concat(Enumerable.Range(0, 8).Select(i => $"out mat4 l{i}; "));
+            var request = new GlslLinkRequest { CapturedVaryings = captured.Split(' '), CapturesSeparately = isSeparate };
+            string outputs = (captured.Contains("l7", StringComparison.Ordinal) ? list : "") + "in vec4 p; out vec4 a; out float b[2]; struct S { vec3 x; }; out S s; out mat2x3 m;";
+            string log = LinkEs300(outputs, "gl_Position += p;", "", "0", request).InfoLog;
+            AssertEx.IsTrue(log == message || log.StartsWith(message + "\n", StringComparison.Ordinal), $"Expected {message}, but got {log}");
+        }
+
+        GlslTranslation old = Translate(GlslStage.Vertex, "void main() { }", resources: Reading.ChromiumResourcesOfWebGL2), current = Translate(GlslStage.Fragment, "#version 300 es\nvoid main() { }", resources: Reading.ChromiumResourcesOfWebGL2);
+        AssertEx.AreEqual("the two shaders are not written in the same version of the language", GlslFrontEnd.Link(old, current, Reading.ChromiumResourcesOfWebGL2).InfoLog);
+    }
+
+    /// <summary>Links two shaders in GLSL ES 3.00 that consist of little more than these declarations.</summary>
+    /// <param name="use">A number that the fragment shader puts into its colour.</param>
+    private static GlslProgram LinkEs300(string vertex, string statements, string fragment, string use, GlslLinkRequest? request = null) => Link(
+        $"#version 300 es\n{vertex} void main() {{ gl_Position = vec4(0.0); {statements} }}",
+        $"#version 300 es\nprecision mediump float; layout(location = 0) out vec4 color; {fragment} void main() {{ color = vec4({use}); }}",
+        Reading.ChromiumResourcesOfWebGL2,
+        request: request);
+
+    private static void BlocksHaveTwoNames()
+    {
+        const string vertex = "struct Light { vec3 color; float power; }; uniform Room { Light lights[2]; bool __open; } room[2]; layout(row_major) uniform Shape { mat2x3 turn; float sizes[3]; };"
+            + "in vec4 place; layout(location = 1) in mat2 texture; out vec4 passed; out Light shine; uniform float own;";
+        GlslProgram program = LinkEs300(
+            vertex, "gl_Position += place * texture[0].x * room[1].lights[0].power * own;", "layout(location = 2) out vec4 more[2]; layout(location = 1) out ivec2 __last; in highp vec4 passed;", "passed",
+            new GlslLinkRequest { CapturedVaryings = ["shine.power", "gl_Position", "passed"], AttributeLocations = new Dictionary<string, uint> { ["place"] = 5, ["texture"] = 9 } });
+        AssertEx.AreEqual("", program.InfoLog);
+        AssertEx.AreEqual("place=attribute_place at 5, texture=attribute_texture at 1", string.Join(", ", program.Attributes.Select(variable => $"{variable.Name}={variable.DriverName} at {variable.Location}")));
+        AssertEx.AreEqual("Room[0]=block_Room[0], Room[1]=block_Room[1], Shape=block_Shape", string.Join(", ", program.Blocks.Select(block => $"{block.Name}={block.DriverName}")));
+        AssertEx.AreEqual("Room[0] 36 vertex, Room[1] 36 vertex, Shape 96", string.Join(", ", program.Blocks.Select(Describe)));
+        AssertEx.AreEqual(
+            "own=_own Room.lights[0].color=block_Room._lights[0]._color Room.lights[0].power=block_Room._lights[0]._power Room.lights[1].color=block_Room._lights[1]._color "
+            + "Room.lights[1].power=block_Room._lights[1]._power Room.__open=block_Room._0_1_1open turn=_turn sizes[0]=_sizes[0]",
+            string.Join(' ', program.Uniforms.Select(variable => $"{variable.Name}={variable.DriverName}")));
+        AssertEx.AreEqual("mat2x3 turn 1 in Shape at 0 0 16 row_major, float sizes[0] 3 in Shape at 48 16 0", string.Join(", ", program.Uniforms.Where(variable => variable.Place?.Block == 2).Select(uniform => Describe(uniform, program.Blocks))));
+        AssertEx.AreEqual("float shine.power 1, vec4 gl_Position 1, vec4 passed 1", string.Join(", ", program.CapturedVaryings.Select(Describe)));
+        AssertEx.AreEqual("varying_shine._power gl_Position varying_passed", string.Join(' ', program.CapturedVaryings.Select(variable => variable.DriverName)));
+
+        // The outputs that the shader never names are not there.
+        AssertEx.AreEqual("color=output_color at 0", string.Join(", ", program.Outputs.Select(variable => $"{variable.Name}={variable.DriverName} at {variable.Location}")));
+        program = LinkEs300("", "", "layout(location = 2) out vec4 more[2]; layout(location = 1) out highp ivec2 __last;", "(more[1].x = 1.0, __last.y = 3)");
+        AssertEx.AreEqual("ivec2 __last 1 at 1, vec4 color 1 at 0, vec4 more[0] 2 at 2", string.Join(", ", program.Outputs.Select(variable => $"{Describe(variable)} at {variable.Location}").Order(StringComparer.Ordinal)));
+        AssertEx.AreEqual(4, program.ColorOutputs);
     }
 
     private static void VariablesHaveTwoNames()

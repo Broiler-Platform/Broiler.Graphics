@@ -108,7 +108,7 @@ internal static class SourceTextTests
         {
             // Only the preprocessor runs here, because the parser would stop before it gets that far.
             var diagnostics = new GlslDiagnostics(GlslLimits.Default);
-            var preprocessor = new GlslPreprocessor(text, GlslExtensions.None, GlslLimits.Default, diagnostics);
+            var preprocessor = new GlslPreprocessor(text, GlslExtensions.None, GlslVersion.Es100, GlslLimits.Default, diagnostics);
             while (preprocessor.Next().Kind != GlslTokenKind.EndOfFile)
             {
             }

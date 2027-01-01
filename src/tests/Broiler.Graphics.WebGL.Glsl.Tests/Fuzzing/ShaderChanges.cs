@@ -41,10 +41,49 @@ internal static class ShaderChanges
         "for (int q=0;q<3;q++) {", "}", "{", "if (true) {", "return;", "discard;", "break;", "continue;", "float q;", "int q=1;", "const float q=1.;", "return 1.;", "while(true){", "else {", "struct S { float a; };", "precision highp float;", "q++;", "vec4 q=vec4(1.);",
     ];
 
+    // The same lists for GLSL ES 3.00.
+    private static readonly string[] PiecesOfEs300 =
+    [
+        .. Pieces, "\n#version 300 es\n", "\n#version 300 es\n", " uint ", " 3u ", " 4294967295u ", " 08u ", " case 1: ", " case i: ", " default: ", " switch (1) { ", " layout(location = 1) ", " layout(std140) uniform B { float b; vec2 c[2]; } d; ",
+        " layout(row_major) uniform; ", " uniform C { mat2x3 m; ", " flat ", " centroid ", " smooth ", " in vec4 ", " out vec4 ", " uvec3(", " mat2x3 ", " sampler3D ", " isampler2DArray ", " float[2](1., 2.) ", " float[](1) ", " int[2] ", "[]", ".length()",
+        " texture(", " textureOffset(", " <<= ", " %= ", " >> ", " b ", " d.b ", " d.c[i] ", " d[1] ", " gl_FragDepth ", " gl_VertexID ", " attribute ", " while (i < 3) ", " do i++; while (i < 3); ",
+    ];
+
+    private static readonly string[] TypesOfEs300 =
+    [
+        .. Types, "uint", "uvec2", "uvec3", "uvec4", "mat2x2", "mat2x3", "mat2x4", "mat3x2", "mat3x4", "mat4x2", "mat4x3", "sampler3D", "sampler2DShadow", "sampler2DArray", "isampler2D", "usamplerCube", "float[2]", "int[]", "vec2[3]",
+    ];
+
+    private static readonly string[] QualifiersOfEs300 =
+    [
+        .. Qualifiers.Except(["attribute", "varying"]), "flat", "smooth", "centroid", "flat in", "centroid out", "smooth centroid in", "layout(location = 0)", "layout(location = 3) out", "layout(std140)", "layout(row_major)", "invariant out", "attribute",
+    ];
+
+    private static readonly string[] LiteralsOfEs300 = [.. Literals, "0u", "1u", "3u", "0xFu", "2147483648", "4294967295u", "-1u", "31"];
+    private static readonly string[] OperatorsOfEs300 = [.. Operators, "%", "&", "|", "^", "<<", ">>", "%=", "&=", "|=", "^=", "<<=", ">>="];
+    private static readonly string[] FieldsOfEs300 = [.. Fields, "length()", "xyyx", "zw"];
+
+    private static readonly string[] FunctionsOfEs300 =
+    [
+        .. Functions.Except(["texture2D", "textureCube", "texture2DLod", "texture2DProj"]), "texture", "textureLod", "textureProj", "textureGrad", "textureOffset", "texelFetch", "texelFetchOffset", "textureSize", "textureProjLodOffset", "transpose", "inverse",
+        "determinant", "outerProduct", "trunc", "round", "roundEven", "modf", "isnan", "floatBitsToInt", "uintBitsToFloat", "packHalf2x16", "unpackSnorm2x16", "dFdy", "fwidth", "sinh", "uint", "uvec2", "uvec4", "mat2x3", "mat4x2", "float[2]", "vec2[]",
+    ];
+
+    private static readonly string[] NamesOfEs300 =
+    [
+        .. Names.Except(["gl_FragColor", "gl_FragData"]), "gl_FragColor", "gl_VertexID", "gl_InstanceID", "gl_FragDepth", "gl_MaxVertexOutputVectors", "gl_MinProgramTexelOffset", "ui", "iv2", "uv3", "m2", "a",
+    ];
+
+    private static readonly string[] StatementsOfEs300 =
+    [
+        .. Statements, "switch (1) {", "case 0:", "case 1u:", "default:", "do {", "} while (true);", "while (q < 3) {", "uint q=1u;", "float[2] q=float[2](1.,2.);", "float q[]=float[](1.);", "q<<=1;", "for (;;) {", "layout(std140) uniform QB { float qb; };", "int q; q.length();",
+    ];
+
     /// <summary>Changes characters anywhere, so the result seldom makes sense.</summary>
     /// <param name="others">Shaders to take pieces from.</param>
-    public static string Damage(string source, IReadOnlyList<string> others, Random random)
+    public static string Damage(string source, IReadOnlyList<string> others, Random random, bool isEs300 = false)
     {
+        string[] pieces = isEs300 ? PiecesOfEs300 : Pieces;
         var text = new StringBuilder(source);
         for (int changes = random.Next(1, 5); changes > 0; changes--)
         {
@@ -56,7 +95,7 @@ internal static class ShaderChanges
                     text.Remove(at, length);
                     break;
                 case 1:
-                    text.Insert(at, Pieces[random.Next(Pieces.Length)]);
+                    text.Insert(at, pieces[random.Next(pieces.Length)]);
                     break;
                 case 2:
                     text.Insert(at, text.ToString(at, length), random.Next(1, 4));
@@ -77,11 +116,13 @@ internal static class ShaderChanges
     }
 
     /// <summary>Puts a shader together from pieces that seldom fit.</summary>
-    public static string Pile(Random random)
+    public static string Pile(Random random, bool isEs300 = false)
     {
-        var text = new StringBuilder(random.Next(2) == 0 ? "void main() { " : "");
+        string[] pieces = isEs300 ? PiecesOfEs300 : Pieces;
+        var text = new StringBuilder(isEs300 && random.Next(5) > 0 ? "#version 300 es\n" : "");
+        text.Append(random.Next(2) == 0 ? "void main() { " : "");
         for (int i = random.Next(1, 40); i > 0; i--)
-            text.Append(Pieces[random.Next(Pieces.Length)]);
+            text.Append(pieces[random.Next(pieces.Length)]);
         return text.ToString();
     }
 
@@ -89,9 +130,10 @@ internal static class ShaderChanges
     /// Changes a word, or two or three: a type into another type, a sign into another sign, a name into another
     /// one of this shader. Many of the results are still in order, and those that are not break one rule.
     /// </summary>
-    public static string Change(string source, Random random)
+    public static string Change(string source, Random random, bool isWebGL2 = false)
     {
-        var scanner = new GlslScanner(source, GlslLimits.Default, new GlslDiagnostics(GlslLimits.Default));
+        GlslLimits limits = isWebGL2 ? GlslLimits.WebGL2 : GlslLimits.Default;
+        var scanner = new GlslScanner(source, limits, new GlslDiagnostics(limits));
         var tokens = new List<GlslToken>();
         for (GlslToken token = scanner.Next(); token.Kind != GlslTokenKind.EndOfFile; token = scanner.Next())
             tokens.Add(token);
@@ -101,32 +143,39 @@ internal static class ShaderChanges
         string[] words = [.. tokens.Select(token => token.Kind == GlslTokenKind.EndOfLine ? "\n" : token.Text)];
         string[] names = [.. tokens.Where(token => token.Kind == GlslTokenKind.Identifier).Select(token => token.Text).Distinct(), "a"];
         string Pick(string[] list) => list[random.Next(list.Length)];
+
+        // The line with the version stays as it is, or nearly everything would be refused for the same reason.
+        bool isEs300 = isWebGL2 && words is ["#", "version", "300", ..];
+        int first = isEs300 ? Math.Min(tokens.FindIndex(token => token.Kind == GlslTokenKind.EndOfLine) + 1, tokens.Count - 1) : 0;
+        string[] Either(string[] old, string[] ofEs300) => isEs300 ? ofEs300 : old;
+        string[] types = Either(Types, TypesOfEs300), qualifiers = Either(Qualifiers, QualifiersOfEs300), literals = Either(Literals, LiteralsOfEs300), operators = Either(Operators, OperatorsOfEs300), fields = Either(Fields, FieldsOfEs300);
+        string[] functions = Either(Functions, FunctionsOfEs300), known = Either(Names, NamesOfEs300), statements = Either(Statements, StatementsOfEs300);
         for (int changes = random.Next(3) == 0 ? random.Next(2, 4) : 1; changes > 0; changes--)
         {
-            int at = random.Next(tokens.Count);
+            int at = random.Next(first, tokens.Count);
             GlslTokenKind before = at > 0 ? tokens[at - 1].Kind : GlslTokenKind.EndOfFile, after = at + 1 < tokens.Count ? tokens[at + 1].Kind : GlslTokenKind.EndOfFile;
             string word = tokens[at].Text;
             words[at] = tokens[at].Kind switch
             {
-                GlslTokenKind.EndOfLine => random.Next(3) == 0 ? $"\n{Pick(Statements)}\n" : "\n",
-                GlslTokenKind.Identifier when Types.Contains(word) => random.Next(8) == 0 ? "S" : Pick(Types),
-                GlslTokenKind.Identifier when Qualifiers.Contains(word) => Pick(Qualifiers),
-                GlslTokenKind.Identifier when before == GlslTokenKind.Dot => Pick(Fields),
-                GlslTokenKind.Identifier when after == GlslTokenKind.LeftParenthesis => random.Next(3) == 0 ? Pick(names) : Pick(Functions),
+                GlslTokenKind.EndOfLine => random.Next(3) == 0 ? $"\n{Pick(statements)}\n" : "\n",
+                GlslTokenKind.Identifier when types.Contains(word) => random.Next(8) == 0 ? "S" : Pick(types),
+                GlslTokenKind.Identifier when qualifiers.Contains(word) => Pick(qualifiers),
+                GlslTokenKind.Identifier when before == GlslTokenKind.Dot => Pick(fields),
+                GlslTokenKind.Identifier when after == GlslTokenKind.LeftParenthesis => random.Next(3) == 0 ? Pick(names) : Pick(functions),
                 GlslTokenKind.Identifier => random.Next(6) switch
                 {
-                    0 => Pick(Literals),
-                    1 => Pick(Names),
-                    2 => $"{word}[{Pick(Literals)}]",
-                    3 => $"{word}.{Pick(Fields)}",
+                    0 => Pick(literals),
+                    1 => Pick(known),
+                    2 => $"{word}[{Pick(literals)}]",
+                    3 => $"{word}.{Pick(fields)}",
                     _ => Pick(names),
                 },
-                GlslTokenKind.IntegerLiteral or GlslTokenKind.FloatLiteral => random.Next(5) == 0 ? Pick(names) : Pick(Literals),
-                GlslTokenKind.Semicolon => random.Next(3) switch { 0 => "; " + Pick(Statements), 1 => $", {Pick(names)};", _ => "" },
-                GlslTokenKind.LeftParenthesis => $"({(random.Next(2) == 0 ? Pick(Literals) : Pick(names))},",
-                GlslTokenKind.RightParenthesis => random.Next(4) switch { 0 => $",{Pick(Literals)})", 1 => $",{Pick(names)})", 2 => $").{Pick(Fields)}", _ => $")[{Pick(Literals)}]" },
-                GlslTokenKind.LeftBrace or GlslTokenKind.RightBrace => $"{word} {Pick(Statements)}",
-                _ => Operators.Contains(word) ? Pick(Operators) : word,
+                GlslTokenKind.IntegerLiteral or GlslTokenKind.FloatLiteral => random.Next(5) == 0 ? Pick(names) : Pick(literals),
+                GlslTokenKind.Semicolon => random.Next(3) switch { 0 => "; " + Pick(statements), 1 => $", {Pick(names)};", _ => "" },
+                GlslTokenKind.LeftParenthesis => $"({(random.Next(2) == 0 ? Pick(literals) : Pick(names))},",
+                GlslTokenKind.RightParenthesis => random.Next(4) switch { 0 => $",{Pick(literals)})", 1 => $",{Pick(names)})", 2 => $").{Pick(fields)}", _ => $")[{Pick(literals)}]" },
+                GlslTokenKind.LeftBrace or GlslTokenKind.RightBrace => $"{word} {Pick(statements)}",
+                _ => operators.Contains(word) ? Pick(operators) : word,
             };
         }
 

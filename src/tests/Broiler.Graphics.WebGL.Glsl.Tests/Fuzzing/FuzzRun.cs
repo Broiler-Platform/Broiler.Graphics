@@ -17,7 +17,7 @@ namespace Broiler.Graphics.WebGL.Glsl.Tests;
 /// else from ours than from the page's own text, one of the two is wrong, and only Chromium can say which one
 /// (<c>compare.mjs --judge</c>).
 /// <code>
-/// dotnet run -c Release -- fuzz [--from 1] [--count 1000000] [--minutes 1] [--context es|desktop|none] [--kind Words] [--out folder]
+/// dotnet run -c Release -- fuzz [--webgl 1|2] [--from 1] [--count 1000000] [--minutes 1] [--context es|desktop|none] [--kind Words] [--out folder]
 /// </code>
 /// The exit code is the number of findings. Each one becomes a file in the folder, with a shorter shader if
 /// there is one that shows the same.
@@ -43,6 +43,8 @@ internal sealed partial class FuzzRun
     // The other half of a program, for shaders that come without one.
     private const string Point = "void main() { gl_Position = vec4(0.0, 0.0, 0.0, 1.0); gl_PointSize = 1.0; }";
     private const string Black = "void main() { gl_FragColor = vec4(0.0); }";
+    private const string PointOfEs300 = "#version 300 es\n" + Point;
+    private const string BlackOfEs300 = "#version 300 es\nout lowp vec4 color; void main() { color = vec4(0.0); }";
 
     /// <summary>The name of the file about a crash, up to what .NET adds to it.</summary>
     private const string CrashReport = "crash";
@@ -93,13 +95,13 @@ internal sealed partial class FuzzRun
         string Option(string name, string otherwise) => Array.IndexOf(args, "--" + name) is >= 0 and var at && at + 1 < args.Length ? args[at + 1] : otherwise;
         long from = long.Parse(Option("from", "1"), CultureInfo.InvariantCulture), count = long.Parse(Option("count", "1000000"), CultureInfo.InvariantCulture);
         double minutes = double.Parse(Option("minutes", "1"), CultureInfo.InvariantCulture);
-        string context = Option("context", "es"), folder = Option("out", "findings"), kind = Option("kind", "");
+        string context = Option("context", "es"), folder = Option("out", "findings"), kind = Option("kind", ""), webgl = Option("webgl", "1");
         if (Option("shorten", "") is { Length: > 0 } dying)
             return ShortenFile(dying, context);
         if (!args.Contains("--worker"))
         {
             if (Option("file", "").Length == 0)
-                return Supervise(from, count, minutes, context, folder, kind, say);
+                return Supervise(from, count, minutes, context, folder, kind, webgl, say);
             int code = Start(say, [.. args, "--worker"], reports: folder);
             if (code > 1)
                 say($"The process has ended, exit code {code}, in {ReadCrashReport(folder)}");
@@ -116,10 +118,10 @@ internal sealed partial class FuzzRun
         FuzzKind? only = Enum.TryParse(kind, out FuzzKind one) ? one : null;
         long number = from;
         for (var clock = Stopwatch.StartNew(); number < from + count && clock.Elapsed.TotalMinutes < minutes && run._findings < MostFindings; number++)
-            run.Try(only ?? (number % 250 == 0 ? FuzzKind.Large : Turns[number % Turns.Length]), number);
+            run.Try(only ?? (number % 250 == 0 ? FuzzKind.Large : Turns[number % Turns.Length]), number, isWebGL2: webgl == "2");
 
         File.Delete(run._currentFile);
-        Console.WriteLine($"{number - from} cases, from {from} on, with {context}: {run._findings} findings");
+        Console.WriteLine($"{number - from} cases for WebGL {webgl}, from {from} on, with {context}: {run._findings} findings");
         foreach (var group in run._counts.GroupBy(entry => entry.Key.Item1).OrderBy(group => group.Key))
             Console.WriteLine($"  {group.Key}: {group.Sum(entry => entry.Value)}, of which the front end accepts {group.Where(entry => entry.Key.IsAccepted).Sum(entry => entry.Value)}");
         return run._findings;
@@ -128,7 +130,7 @@ internal sealed partial class FuzzRun
     // ---- two processes -------------------------------------------------------------------------------
 
     /// <summary>Starts a process that does the work, and starts it again after a case that has ended it.</summary>
-    private static int Supervise(long from, long count, double minutes, string context, string folder, string kind, Action<string> say)
+    private static int Supervise(long from, long count, double minutes, string context, string folder, string kind, string webgl, Action<string> say)
     {
         string current = Path.Combine(Directory.CreateDirectory(folder).FullName, "current.txt");
         File.Delete(current);
@@ -149,7 +151,7 @@ internal sealed partial class FuzzRun
         for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalMinutes < minutes && number < from + count && findings < MostFindings;)
         {
             string left = (minutes - clock.Elapsed.TotalMinutes).ToString(CultureInfo.InvariantCulture);
-            int code = Start(Hear, ["--worker", "--from", $"{number}", "--count", $"{from + count - number}", "--minutes", left, "--context", context, "--out", folder, "--kind", kind], reports: folder);
+            int code = Start(Hear, ["--worker", "--from", $"{number}", "--count", $"{from + count - number}", "--minutes", left, "--context", context, "--out", folder, "--kind", kind, "--webgl", webgl], reports: folder);
             if (code <= MostFindings)
                 break;
             string place = ReadCrashReport(folder);
@@ -264,6 +266,25 @@ internal sealed partial class FuzzRun
         return process.ExitCode;
     }
 
+    /// <summary>
+    /// Draws what the page wrote, in a process of its own. Mesa never finishes some shaders, and then the answer is not a
+    /// colour.
+    /// </summary>
+    public static string DrawPageAlone(FuzzCase made)
+    {
+        string folder = Directory.CreateTempSubdirectory("broiler-fuzz-").FullName, file = Path.Combine(folder, "page.txt"), colors = "not drawn";
+        try
+        {
+            File.WriteAllText(file, Describe(made, made.Text), Lenient);
+            Start(line => colors = Color().IsMatch(line) ? line : colors, ["--worker", "--file", file, "--page", "--out", folder]);
+            return colors;
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     /// <summary>Shortens a shader that ends the process. Each attempt gets a process of its own.</summary>
     private static int ShortenFile(string file, string context)
     {
@@ -309,9 +330,9 @@ internal sealed partial class FuzzRun
         }
     }
 
-    private void Try(FuzzKind kind, long number)
+    private void Try(FuzzKind kind, long number, bool isWebGL2)
     {
-        FuzzCase made = FuzzCase.Make(kind, number);
+        FuzzCase made = FuzzCase.Make(kind, number, isWebGL2);
         File.WriteAllText(_currentFile, Describe(made, made.Text), Lenient);
         Interlocked.Exchange(ref _began, Stopwatch.GetTimestamp());
         Problem? problem = Check(made, made.Text, out bool isAccepted);
@@ -365,7 +386,7 @@ internal sealed partial class FuzzRun
     private const string Header = "-------- ";
     private const string Separator = "======== before it was shortened";
 
-    private static string Describe(FuzzCase made, string text) => $"{Header}{made.Kind} {made.Number} {made.Stage} {(int)made.Extensions}\n{text}";
+    private static string Describe(FuzzCase made, string text) => $"{Header}{made.Kind} {made.Number} {made.Stage} {(int)made.Extensions}{(made.IsWebGL2 ? " WebGL2" : "")}\n{text}";
 
     /// <summary>
     /// Reads a finding, or what the process was working on. If there is a shorter shader, it takes that. Answers
@@ -377,7 +398,7 @@ internal sealed partial class FuzzRun
         text = text[text.IndexOf(Header, StringComparison.Ordinal)..];
         int end = text.IndexOf('\n', StringComparison.Ordinal);
         string[] head = text[..end].Split(' ');
-        return (new FuzzCase(Enum.Parse<FuzzKind>(head[1]), long.Parse(head[2], CultureInfo.InvariantCulture), Enum.Parse<GlslStage>(head[3]), (GlslExtensions)int.Parse(head[4], CultureInfo.InvariantCulture), text[(end + 1)..]), text[..end]);
+        return (new FuzzCase(Enum.Parse<FuzzKind>(head[1]), long.Parse(head[2], CultureInfo.InvariantCulture), Enum.Parse<GlslStage>(head[3]), (GlslExtensions)int.Parse(head[4], CultureInfo.InvariantCulture), text[(end + 1)..], head.Length > 5), text[..end]);
     }
 
     // ---- checks ------------------------------------------------------------------------------------
@@ -425,7 +446,7 @@ internal sealed partial class FuzzRun
     private Problem? CheckShader(FuzzCase made, out bool isAccepted)
     {
         string? written = null;
-        Problem? problem = Watched(() => written = Reading.Write(made.Stage, made.Text, made.Extensions, FuzzCase.Limits, FuzzCase.Resources));
+        Problem? problem = Watched(() => written = Reading.Write(made.Stage, made.Text, made.Extensions, made.SmallLimits, made.OwnResources));
         isAccepted = written is not null;
         if (problem is not null || written is null || _driver is null)
             return problem;
@@ -448,22 +469,7 @@ internal sealed partial class FuzzRun
         if (problem is not null || !isAccepted || _driver is null)
             return problem;
 
-        IReadOnlyList<GlslActiveVariable> attributes = [], uniforms = [];
-        problem = Driven(() => _driver.Link(program!.VertexSource, program.FragmentSource, out attributes, out uniforms));
-        if (problem is not null)
-            return problem;
-
-        // The driver may do without some. It must not have others, except for the one that the writer may add.
-        foreach ((IReadOnlyList<GlslActiveVariable> actual, IReadOnlyList<GlslActiveVariable> known) in new[] { (attributes, program!.Attributes), (uniforms, program.Uniforms) })
-        {
-            foreach (GlslActiveVariable variable in actual.Where(variable => variable.DriverName != "zero"))
-            {
-                if (!known.Any(own => own.DriverName == variable.DriverName && own.Type == variable.Type && own.Size >= variable.Size))
-                    return new Problem("The driver has a variable that the front end does not know", variable.ToString());
-            }
-        }
-
-        return null;
+        return Driven(() => _driver.Link(program!));
     }
 
     private Problem? CheckDrawing(FuzzCase made, out bool isAccepted)
@@ -476,7 +482,7 @@ internal sealed partial class FuzzRun
         if (!isAccepted)
         {
             (string vertex, string fragment) = PairOf(made);
-            string messages = made.Translate(GlslStage.Vertex, vertex, FuzzCase.Resources).InfoLog + made.Translate(GlslStage.Fragment, fragment, FuzzCase.Resources).InfoLog + program.InfoLog;
+            string messages = made.Translate(GlslStage.Vertex, vertex, made.OwnResources).InfoLog + made.Translate(GlslStage.Fragment, fragment, made.OwnResources).InfoLog + program.InfoLog;
 
             // The estimate takes the worst case. A driver can work out in advance what is constant, and a few of the
             // longest programs go over the limit although that would leave little of them.
@@ -494,7 +500,7 @@ internal sealed partial class FuzzRun
             ours = DrawOurs(made);
             return Color().IsMatch(ours) ? null : ours;
         });
-        if (problem is not null || made.Kind == FuzzKind.Wild)
+        if (problem is not null || made.Kind == FuzzKind.Wild || FuzzCase.ExchangesArrays(program))
             return problem;
 
         // An old shader draws into every buffer, and a new one only into the first. All random shaders draw
@@ -510,15 +516,14 @@ internal sealed partial class FuzzRun
     {
         static string Old(string source) => source.TrimStart().StartsWith("#version", StringComparison.Ordinal) ? source : "#version 100\n" + source;
         (string vertex, string fragment) = PairOf(made);
-        return _driver!.Draw(Old(vertex), Old(fragment), HasUniforms(made) ? RandomShader.Uniforms : [[]]);
+        return _driver!.Draw(Old(vertex), Old(fragment), HasUniforms(made) ? made.Uniforms : [[]]);
     }
 
     /// <summary>Draws what the front end writes.</summary>
     private string DrawOurs(FuzzCase made)
     {
         GlslProgram program = Link(made);
-        return !program.IsLinked ? program.InfoLog : _driver!.Draw(program.VertexSource, program.FragmentSource,
-            HasUniforms(made) ? [.. RandomShader.Uniforms.Select(set => set.Select(uniform => ("_" + uniform.Name, uniform.Value)).ToArray())] : [[]]);
+        return !program.IsLinked ? program.InfoLog : _driver!.Draw(program.VertexSource, program.FragmentSource, HasUniforms(made) ? made.UniformsForDriver : [[]]);
     }
 
     private static bool HasUniforms(FuzzCase made) => made.Kind is FuzzKind.Drawing or FuzzKind.Unset or FuzzKind.Wild;
@@ -527,7 +532,10 @@ internal sealed partial class FuzzRun
     private static (string Vertex, string Fragment) PairOf(FuzzCase made)
     {
         (string first, string? second) = FuzzCase.Split(made.Text);
-        return second is not null ? (first, second) : made.Stage == GlslStage.Fragment ? (Point, first) : (first, Black);
+        if (second is not null)
+            return (first, second);
+        bool isEs300 = GlslReader.Read(first, GlslExtensions.None, made.OwnResources.Newest, made.SmallLimits, new GlslDiagnostics(made.SmallLimits)).Version == GlslVersion.Es300;
+        return made.Stage == GlslStage.Fragment ? (isEs300 ? PointOfEs300 : Point, first) : (first, isEs300 ? BlackOfEs300 : Black);
     }
 
     /// <summary>While a program gets shorter, it can lose one of its shaders.</summary>
@@ -536,7 +544,7 @@ internal sealed partial class FuzzRun
     private static GlslProgram Link(FuzzCase made)
     {
         (string vertex, string fragment) = PairOf(made);
-        return GlslFrontEnd.Link(made.Translate(GlslStage.Vertex, vertex, FuzzCase.Resources), made.Translate(GlslStage.Fragment, fragment, FuzzCase.Resources), FuzzCase.Resources);
+        return GlslFrontEnd.Link(made.Translate(GlslStage.Vertex, vertex, made.OwnResources), made.Translate(GlslStage.Fragment, fragment, made.OwnResources), made.OwnResources);
     }
 
     /// <summary>Lets the front end work, and looks at the time and the memory that it takes.</summary>

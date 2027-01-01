@@ -145,19 +145,20 @@ jobs:
       - name: Build
         run: dotnet build src/tests/Broiler.Graphics.WebGL.Glsl.Tests -c Release --nologo
 
-      # Three runs at the same time, each with shaders of its own, and new ones every night. The same number always
-      # stands for the same shader, so anybody can repeat what the job has found.
+      # Three runs at the same time, each with shaders of its own, and new ones every night. The first is for WebGL 1, and
+      # the others are for WebGL 2. The same number always stands for the same shader, so anybody can repeat what the job
+      # has found.
       - name: Try random shaders
         working-directory: src/tests/Broiler.Graphics.WebGL.Glsl.Tests/Fuzzing
         run: |
           first=$(( $(date -u +%s) / 86400 * 10000000 + PART * 1000000 ))
           runs=()
           for i in 0 1 2; do
-            from=$(( first + i * 300000 ))
+            from=$(( first + i * 300000 )) webgl=$(( i == 0 ? 1 : 2 ))
             if [ -n "$CONTEXT" ]; then
-              dotnet ../bin/Release/net10.0/Broiler.Graphics.WebGL.Glsl.Tests.dll fuzz --from "$from" --count 300000 --minutes "$MINUTES" --context "$CONTEXT" --out "$RUNNER_TEMP/findings/$i" &
+              dotnet ../bin/Release/net10.0/Broiler.Graphics.WebGL.Glsl.Tests.dll fuzz --webgl "$webgl" --from "$from" --count 300000 --minutes "$MINUTES" --context "$CONTEXT" --out "$RUNNER_TEMP/findings/$i" &
             else
-              node compare.mjs --from "$from" --count 300000 --minutes "$MINUTES" --out "$RUNNER_TEMP/findings/$i" &
+              node compare.mjs --webgl "$webgl" --from "$from" --count 300000 --minutes "$MINUTES" --out "$RUNNER_TEMP/findings/$i" &
             fi
             runs+=($!)
           done

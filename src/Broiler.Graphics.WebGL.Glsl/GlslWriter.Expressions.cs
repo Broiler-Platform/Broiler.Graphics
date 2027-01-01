@@ -13,9 +13,10 @@ internal sealed partial class GlslWriter
     private const int Assigning = 2;
     private const int Choosing = 3;
     private const int Excluding = 5;
-    private const int Multiplying = 10;
-    private const int Unary = 12;
-    private const int Postfix = 13;
+    private const int Adding = 13;
+    private const int Multiplying = 14;
+    private const int Unary = 15;
+    private const int Postfix = 16;
 
     /// <summary>Functions that this class had to make, by everything but their name.</summary>
     private readonly Dictionary<string, string> _helpers = new(StringComparer.Ordinal);
@@ -27,21 +28,41 @@ internal sealed partial class GlslWriter
         return text.ToString();
     }
 
+    /// <summary>
+    /// Whether Mesa 25 can get this matrix wrong if it is constant. For a number, mat4x2 has it in the last column as well.
+    /// If it is made from a matrix of another size, a 1 can be missing on its diagonal, or be at the wrong place.
+    /// </summary>
+    private static bool IsRiskyMatrix(GlslExpression expression) => expression is GlslCallExpression { Type: { IsMatrix: true } type, Arguments: [{ Type: var from }] }
+        && (from.IsMatrix || (from.IsScalar && type is { Columns: 4, Rows: 2 }));
+
     /// <summary>Writes an expression that has a value.</summary>
     /// <param name="weakest">What binds weaker than this needs parentheses here.</param>
-    private void Write(StringBuilder text, GlslExpression expression, int weakest)
+    /// <param name="isPlace">A function writes to this.</param>
+    private void Write(StringBuilder text, GlslExpression expression, int weakest, bool isPlace = false)
     {
         _diagnostics.EnsureStack(expression);
 
         // The value has been calculated, so there is nothing left to do for the driver. Names of constants
         // stay, and so do constructors, because their numbers can be many.
         expression = GlslPruner.ActivePart(expression);
-        if (expression.Value is { Type.IsPlain: true } value && expression is not (GlslNameExpression or GlslCallExpression { IsConstructor: true }))
+        bool staysAsItIs = expression is GlslNameExpression or GlslCallExpression { IsConstructor: true } && !IsRiskyMatrix(expression);
+        if (expression.Value is { Type.IsPlain: true } value && !staysAsItIs)
         {
             WriteValue(text, value, weakest);
             return;
         }
 
+        if (expression.HidesIndex && !isPlace && expression.Type.HasElements && !GlslArrayCopies.HasIndex(expression))
+        {
+            text.Append(CopyHelperFor(expression.Type)).Append('(');
+            Write(text, expression, Assigning, isPlace: true);
+            text.Append(')');
+            return;
+        }
+
+        bool before = _hidesIndex;
+        if (expression.HidesIndex)
+            _hidesIndex = true;
         int strength = StrengthOf(expression);
         if (strength < weakest)
             text.Append('(');
@@ -54,11 +75,17 @@ internal sealed partial class GlslWriter
                 WriteCall(text, call, needsValue: true);
                 break;
             case GlslFieldExpression field:
-                Write(text, field.Operand, Postfix);
-                text.Append('.').Append(field.Operand.Type.IsStructure ? NameOfField(field) : field.Field);
+                WriteField(text, field, copiesArray: field.Type.IsArray);
+                break;
+            case GlslLengthExpression length:
+                Write(text, length.Operand, Postfix);
+                text.Append(".length()");
                 break;
             case GlslIndexExpression index:
-                Write(text, index.Operand, Postfix);
+                if (GlslPruner.ActivePart(index.Operand) is GlslFieldExpression list)
+                    WriteField(text, list, copiesArray: false);
+                else
+                    Write(text, index.Operand, Postfix);
                 text.Append('[');
                 WriteIndex(text, index);
                 text.Append(']');
@@ -77,7 +104,7 @@ internal sealed partial class GlslWriter
                 if (strength == Assigning)
                     text.Append(Written(binary.Left, Unary)).Append(" = ");
                 WriteWithHighp(text, binary.Left, "max(a1, -2147483647)");
-                text.Append(" / ");
+                text.Append(binary.Sign is GlslTokenKind.Slash or GlslTokenKind.DivideAssign ? " / " : " % ");
                 Write(text, binary.Right, Multiplying + 1);
                 break;
             case GlslBinaryExpression binary:
@@ -107,17 +134,40 @@ internal sealed partial class GlslWriter
 
         if (strength < weakest)
             text.Append(')');
+        if (expression.HidesIndex)
+            _hidesIndex = before;
+    }
+
+    /// <summary>The next index that is written has to be hidden from the driver (<see cref="GlslArrayCopies"/>). One on the way to an element is enough.</summary>
+    private bool _hidesIndex;
+
+    /// <summary>
+    /// The array at the end of what is being written is copied as a whole, as in <c>a = list[i].values</c>. Mesa 25 ends the
+    /// process for that if <c>i</c> is a variable with fewer bits than <c>highp</c>, and the numbers in the array have
+    /// fewer as well.
+    /// </summary>
+    private bool _copiesArray;
+
+    private void WriteField(StringBuilder text, GlslFieldExpression field, bool copiesArray)
+    {
+        bool before = _copiesArray;
+        _copiesArray |= copiesArray;
+        Write(text, field.Operand, Postfix);
+        _copiesArray = before;
+        text.Append('.').Append(field.Operand.Type.Structure is not null ? NameOfField(field) : field.Field);
     }
 
     /// <summary>
     /// Whether this divides whole numbers, and the result may not fit. That is so for the smallest one divided
-    /// by -1. A processor ends the process for it. Mesa's drivers calculate constants with the processor, and
-    /// the software driver everything. It takes -1 in place of 0, too, because dividing by 0 does the same.
+    /// by -1. A processor ends the process for it, even if only the remainder is wanted. Mesa's drivers calculate
+    /// constants with the processor, and the software driver everything. It takes -1 in place of 0, too, because dividing
+    /// by 0 does the same.
     /// </summary>
     private static bool CanOverflow(GlslBinaryExpression binary)
     {
         static bool CanBe(GlslExpression number, params ReadOnlySpan<int> values) => number.Value is not { } value || value.Bits.ContainsAny(values);
-        return binary.Sign is GlslTokenKind.Slash or GlslTokenKind.DivideAssign && binary.Left.Type.Basic == GlslBasicType.Int
+        return binary.Sign is GlslTokenKind.Slash or GlslTokenKind.DivideAssign or GlslTokenKind.Percent or GlslTokenKind.RemainderAssign
+            && binary.Left.Type.Basic == GlslBasicType.Int
             && CanBe(binary.Left, int.MinValue) && CanBe(binary.Right, 0, -1);
     }
 
@@ -144,10 +194,14 @@ internal sealed partial class GlslWriter
             GlslTokenKind.LogicalOr => 4,
             GlslTokenKind.LogicalXor => Excluding,
             GlslTokenKind.LogicalAnd => 6,
-            GlslTokenKind.EqualTo or GlslTokenKind.NotEqualTo => 7,
-            GlslTokenKind.Less or GlslTokenKind.Greater or GlslTokenKind.LessOrEqual or GlslTokenKind.GreaterOrEqual => 8,
-            GlslTokenKind.Plus or GlslTokenKind.Minus => 9,
-            GlslTokenKind.Star or GlslTokenKind.Slash => Multiplying,
+            GlslTokenKind.Or => 7,
+            GlslTokenKind.Xor => 8,
+            GlslTokenKind.And => 9,
+            GlslTokenKind.EqualTo or GlslTokenKind.NotEqualTo => 10,
+            GlslTokenKind.Less or GlslTokenKind.Greater or GlslTokenKind.LessOrEqual or GlslTokenKind.GreaterOrEqual => 11,
+            GlslTokenKind.ShiftLeft or GlslTokenKind.ShiftRight => 12,
+            GlslTokenKind.Plus or GlslTokenKind.Minus => Adding,
+            GlslTokenKind.Star or GlslTokenKind.Slash or GlslTokenKind.Percent => Multiplying,
             _ => Assigning,
         },
         _ => Postfix,
@@ -156,7 +210,7 @@ internal sealed partial class GlslWriter
     private void WriteName(StringBuilder text, GlslVariable variable)
     {
         if (!variable.IsBuiltIn)
-            text.Append(GlslNames.ForDriver(variable));
+            text.Append(NameOf(variable));
         else if (variable.Value is not null)
             WriteValue(text, variable.Value, Postfix);
         else
@@ -164,10 +218,12 @@ internal sealed partial class GlslWriter
             {
                 "gl_FragColor" => IsColorCopied ? "color" : "color0",
                 "gl_FragData" => "colors",
-                "gl_FragDepthEXT" => "gl_FragDepth",
+                "gl_FragDepthEXT" or "gl_FragDepth" => variable.IsWritten ? "gl_FragDepth" : "depth",
                 _ => variable.Name,
             });
     }
+
+    private string NameOf(GlslVariable variable) => _newNames.GetValueOrDefault(variable) ?? GlslNames.ForDriver(variable);
 
     /// <summary>Fields of <c>gl_DepthRange</c> keep their names.</summary>
     private static string NameOfField(GlslFieldExpression field) =>
@@ -179,15 +235,57 @@ internal sealed partial class GlslWriter
     /// </summary>
     private void WriteIndex(StringBuilder text, GlslIndexExpression expression)
     {
+        bool isHidden = _hidesIndex && !expression.Operand.Type.IsVector;
+        _hidesIndex = false;
         if (expression.Index.Value is { } value)
         {
-            text.Append(CultureInfo.InvariantCulture, $"{value.Int(0)}");
+            int number = value.Int(0);
+            text.Append(isHidden ? HiddenIndex(number == 0 ? "" : number.ToString(CultureInfo.InvariantCulture)) : number.ToString(CultureInfo.InvariantCulture));
             return;
         }
 
-        text.Append("clamp(");
-        Write(text, expression.Index, Assigning);
-        text.Append(CultureInfo.InvariantCulture, $", 0, {expression.Operand.Type.IndexCount - 1})");
+        bool copiesArray = _copiesArray;
+        _copiesArray = false;
+        string last = (expression.Operand.Type.IndexCount - 1).ToString(CultureInfo.InvariantCulture);
+        (string start, string end) = expression.Index.Type.Basic == GlslBasicType.UInt ? ("min(", $", {last}u)") : ("clamp(", $", 0, {last})");
+        if (copiesArray)
+        {
+            WriteWithHighp(text, expression.Index, $"{start}a1{end}");
+        }
+        else
+        {
+            text.Append(start);
+            Write(text, expression.Index, Assigning);
+            text.Append(end);
+        }
+
+        if (isHidden)
+            text.Append(expression.Index.Type.Basic == GlslBasicType.UInt ? $" + uint({Zero()})" : $" + {Zero()}");
+        _copiesArray = copiesArray;
+    }
+
+    /// <summary>An index that the driver does not know. An empty text is the first one.</summary>
+    private string HiddenIndex(string number) => number.Length == 0 ? Zero() : $"{number} + {Zero()}";
+
+    /// <summary>Finds or writes a function that copies something without the driver knowing that (<see cref="GlslArrayCopies"/>).</summary>
+    private string CopyHelperFor(GlslType type)
+    {
+        string name = NameOf(type), precision = type.IsNumeric || type is { IsArray: true, Element.IsNumeric: true } ? "highp " : "";
+        string copy;
+        if (type.IsArray)
+        {
+            string size = SizeOf(type);
+            copy = $"{precision}{name} a2{size}; for (int i = 0; i < {type.ArraySize}; i++) a2[i] = a1[{HiddenIndex("i")}]; return a2;";
+        }
+        else
+        {
+            IEnumerable<string> parts = type.IsMatrix
+                ? Enumerable.Range(0, type.Columns).Select(column => $"a1[{HiddenIndex(column == 0 ? "" : column.ToString(CultureInfo.InvariantCulture))}]")
+                : type.Structure!.Fields.Select(field => (Name: $"a1.{GlslNames.ForDriver(field.Name)}", field.Type)).Select(field => field.Type.HasElements ? $"{CopyHelperFor(field.Type)}({field.Name})" : field.Name);
+            copy = $"return {name}({string.Join(", ", parts)});";
+        }
+
+        return HelperFor($"{precision}{name}{SizeOf(type)}", $"{precision}{name} a1{SizeOf(type)}", copy, []);
     }
 
     // ---- values ------------------------------------------------------------------------------------
@@ -202,6 +300,7 @@ internal sealed partial class GlslWriter
             {
                 GlslBasicType.Float => NumberOf(value.Float(i)),
                 GlslBasicType.Int => NumberOf(value.Int(i)),
+                GlslBasicType.UInt => value.UInt(i).ToString(CultureInfo.InvariantCulture) + "u",
                 _ => value.Bool(i) ? "true" : "false",
             };
             bool needsParentheses = number[0] == '-' && value.Type.IsScalar && weakest > Choosing;
@@ -235,11 +334,15 @@ internal sealed partial class GlslWriter
         if ((call.Type.IsVoid && needsValue) || DividesCoordinates(call) || call.Arguments.Any(argument => argument.Type.ContainsSampler && HasOpenIndex(argument)))
             WriteHelperCall(text, call, needsValue);
         else
-            WriteCall(text, call.IsConstructor ? NameOf(call.Type) : NameOfFunction(call), call.Arguments, ClampsCoordinates(call));
+            WriteCall(text, call.IsConstructor ? NameOf(call.Type) + SizeOf(call.Type) : NameOfFunction(call), call.Arguments, ClampsCoordinates(call), [.. call.Arguments.Where((_, i) => DirectionOf(call, i) != GlslDirection.In)]);
     }
 
+    /// <summary>Whether the function that is called reads an argument, writes to it, or both.</summary>
+    private static GlslDirection DirectionOf(GlslCallExpression call, int argument) => call.Function?.Parameters[argument].Direction ?? GlslDirection.In;
+
     /// <param name="clampsSecond">The second argument has the coordinates for a texture, and they need a clamp.</param>
-    private void WriteCall(StringBuilder text, string name, IReadOnlyList<GlslExpression> arguments, bool clampsSecond = false)
+    /// <param name="places">The arguments that the function writes to.</param>
+    private void WriteCall(StringBuilder text, string name, IReadOnlyList<GlslExpression> arguments, bool clampsSecond, IReadOnlyList<GlslExpression> places)
     {
         text.Append(name).Append('(');
         for (int i = 0; i < arguments.Count; i++)
@@ -248,7 +351,7 @@ internal sealed partial class GlslWriter
             if (i == 1 && clampsSecond)
                 WriteWithHighp(text, arguments[i], Clamped("a1"));
             else
-                Write(text, arguments[i], Assigning);
+                Write(text, arguments[i], Assigning, isPlace: places.Contains(arguments[i]));
         }
 
         text.Append(')');
@@ -259,14 +362,18 @@ internal sealed partial class GlslWriter
     /// </summary>
     private static string Clamped(string coordinates) => $"clamp({coordinates}, -1e30, 1e30)";
 
-    /// <summary>Whether this reads a texture, and the driver must not get everything as coordinates.</summary>
-    private bool ClampsCoordinates(GlslCallExpression call) => _resources.ClampsCoordinates && call.Function is null && call.Arguments.Any(argument => argument.Type.IsSampler);
+    /// <summary>
+    /// Whether this reads a texture, and the driver must not get everything as coordinates. Whole numbers are not meant.
+    /// Those come from <c>texelFetch</c> and <c>textureSize</c>.
+    /// </summary>
+    private bool ClampsCoordinates(GlslCallExpression call) =>
+        _resources.ClampsCoordinates && call.Function is null && call.Arguments is [{ Type.IsSampler: true }, { Type.Basic: GlslBasicType.Float }, ..];
 
     /// <summary>
     /// Whether the coordinates are still to be divided by their last number. A driver that must not get everything
     /// gets the result, because the division can also give something that is not a number.
     /// </summary>
-    private bool DividesCoordinates(GlslCallExpression call) => ClampsCoordinates(call) && call.Name.StartsWith("texture2DProj", StringComparison.Ordinal);
+    private bool DividesCoordinates(GlslCallExpression call) => ClampsCoordinates(call) && call.Name.Contains("Proj", StringComparison.Ordinal);
 
     /// <summary>GLSL ES 3.00 has fewer names for reading a texture, and they fit every kind of sampler (8.8).</summary>
     private static string NameOfFunction(GlslCallExpression call) => call.Function is not null ? GlslNames.ForDriver(call.Name) : call.Name switch
@@ -312,8 +419,9 @@ internal sealed partial class GlslWriter
     {
         var parameters = new List<string>();
         var passed = new List<GlslExpression>();
+        var places = new List<GlslExpression>();
         var arguments = new List<string>();
-        var counts = new List<int>();
+        var counts = new List<(int Values, string Suffix)>();
         for (int i = 0; i < call.Arguments.Count; i++)
         {
             GlslExpression argument = call.Arguments[i];
@@ -323,27 +431,41 @@ internal sealed partial class GlslWriter
                 continue;
             }
 
-            GlslDirection direction = call.Function?.Parameters[i].Direction ?? GlslDirection.In;
-            string precision = argument.Type.Basic is GlslBasicType.Float or GlslBasicType.Int ? "highp " : "";
+            // This has to be constant, and a parameter is not.
+            if (argument.Value is { Type.IsWhole: true } offset && call.Function is null && call.Name.Contains("Offset", StringComparison.Ordinal))
+            {
+                var constant = new StringBuilder();
+                WriteValue(constant, offset, Assigning);
+                arguments.Add(constant.ToString());
+                continue;
+            }
+
+            GlslDirection direction = DirectionOf(call, i);
+            if (direction != GlslDirection.In)
+                places.Add(argument);
+            string precision = argument.Type.IsNumeric || argument.Type is { IsArray: true, Element.IsNumeric: true } ? "highp " : "";
             parameters.Add(Invariant($"{DirectionOf(direction)}{precision}{NameOf(argument.Type)} a{i}{SizeOf(argument.Type)}"));
             passed.Add(argument);
             bool isCoordinate = i == 1 && ClampsCoordinates(call);
-            string divided = DividesCoordinates(call) ? argument.Type.Rows == 3 ? ".xy / a1.z" : ".xy / a1.w" : "";
+            string divided = !DividesCoordinates(call) ? ""
+                : argument.Type.Rows == 3 ? ".xy / a1.z"
+                : call.Arguments[0].Type.Basic is GlslBasicType.Sampler2D or GlslBasicType.ISampler2D or GlslBasicType.USampler2D ? ".xy / a1.w" : ".xyz / a1.w";
             arguments.Add(isCoordinate ? Clamped("a1" + divided) : Invariant($"a{i}"));
         }
 
         string name = DividesCoordinates(call) ? NameOfFunction(call).Replace("Proj", "", StringComparison.Ordinal) : NameOfFunction(call);
         string made = $"{name}({string.Join(", ", arguments)})";
-        string type = !call.Type.IsVoid ? (call.Type.Basic is GlslBasicType.Float or GlslBasicType.Int ? "highp " : "") + NameOf(call.Type) : needsValue ? "bool" : "void";
+        string type = !call.Type.IsVoid ? (call.Type.Basic is GlslBasicType.Float or GlslBasicType.Int or GlslBasicType.UInt ? "highp " : "") + NameOf(call.Type) + SizeOf(call.Type)
+            : needsValue ? "bool" : "void";
         string perform = !call.Type.IsVoid ? $"return {made};" : needsValue ? $"{made}; return true;" : $"{made}; return;";
-        WriteCall(text, HelperFor(type, string.Join(", ", parameters), perform, counts), passed);
+        WriteCall(text, HelperFor(type, string.Join(", ", parameters), perform, counts), passed, clampsSecond: false, places);
     }
 
     /// <summary>
     /// The way to a sampler from inside a helper. Uniforms can be reached from there, but parameters have
     /// to be handed on, and so do open indices. Those stand as <c>{0}</c>, <c>{1}</c> and so on in the result.
     /// </summary>
-    private string PathTo(GlslExpression sampler, List<string> parameters, List<GlslExpression> passed, List<int> counts)
+    private string PathTo(GlslExpression sampler, List<string> parameters, List<GlslExpression> passed, List<(int Values, string Suffix)> counts)
     {
         switch (sampler)
         {
@@ -353,9 +475,9 @@ internal sealed partial class GlslWriter
                 return Invariant($"{PathTo(index.Operand, parameters, passed, counts)}[{value.Int(0)}]");
             case GlslIndexExpression index:
                 string path = PathTo(index.Operand, parameters, passed, counts);
-                parameters.Add(Invariant($"highp int i{counts.Count}"));
+                parameters.Add(Invariant($"highp {index.Index.Type} i{counts.Count}"));
                 passed.Add(index.Index);
-                counts.Add(ElementsFor(index, _resources));
+                counts.Add((ElementsFor(index, _resources), index.Index.Type.Basic == GlslBasicType.UInt ? "u" : ""));
                 return Invariant($"{path}[{{{counts.Count - 1}}}]");
             default:
                 GlslVariable variable = ((GlslNameExpression)sampler).Variable!;
@@ -372,8 +494,8 @@ internal sealed partial class GlslWriter
 
     /// <summary>Finds a helper that does the same, or writes a new one.</summary>
     /// <param name="perform">What it does, with a place for each open index.</param>
-    /// <param name="counts">How many values each open index can have.</param>
-    private string HelperFor(string type, string parameters, string perform, List<int> counts)
+    /// <param name="counts">How many values each open index can have, and what stands after a number of its type.</param>
+    private string HelperFor(string type, string parameters, string perform, List<(int Values, string Suffix)> counts)
     {
         string key = $"{type} {parameters} {perform}";
         if (_helpers.TryGetValue(key, out string? name))
@@ -393,7 +515,7 @@ internal sealed partial class GlslWriter
     }
 
     /// <summary>One branch for each value of an index. The first and the last also take what lies outside.</summary>
-    private void WriteCases(string perform, List<int> counts, int index)
+    private void WriteCases(string perform, List<(int Values, string Suffix)> counts, int index)
     {
         if (index == counts.Count)
         {
@@ -401,10 +523,11 @@ internal sealed partial class GlslWriter
             return;
         }
 
-        for (int value = 0; value < counts[index]; value++)
+        (int values, string suffix) = counts[index];
+        for (int value = 0; value < values; value++)
         {
             string chosen = perform.Replace(Invariant($"{{{index}}}"), value.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-            WriteLine(value == counts[index] - 1 ? "{" : Invariant($"if (i{index} <= {value}) {{"));
+            WriteLine(value == values - 1 ? "{" : Invariant($"if (i{index} <= {value}{suffix}) {{"));
             _indent++;
             WriteCases(chosen, counts, index + 1);
             _indent--;

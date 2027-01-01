@@ -3,8 +3,9 @@ using System.Collections.Generic;
 namespace Broiler.Graphics.WebGL.Glsl.Tests;
 
 /// <summary>
-/// The heaviest shaders that a page may have good reasons for, in the usual styles of demos. They march rays
-/// through noise, for shadows and reflections too. No limit of the front end may be in their way.
+/// The heaviest shaders that a page may have good reasons for. Most are in the usual styles of demos: they march rays
+/// through noise, for shadows and reflections too. One is what an engine makes for a room with many lights. No limit of
+/// the front end may be in their way.
 /// </summary>
 internal static class HeavyShaders
 {
@@ -105,5 +106,124 @@ internal static class HeavyShaders
         }
         """;
 
-    public static IReadOnlyList<(string Name, string Source)> All { get; } = [("sea", Sea), ("scene", Scene)];
+    /// <summary>Clouds made of cells, with light that goes through them, and three stars behind.</summary>
+    private const string Clouds = """
+        #version 300 es
+        precision highp float; precision highp int; precision highp sampler3D;
+        uniform float time; uniform vec2 resolution; uniform int frame; uniform sampler3D shape;
+        layout(location = 0) out vec4 color;
+        layout(location = 1) out vec2 depth;
+        uvec3 mixed(uvec3 v) {
+          v = v * 1664525u + 1013904223u;
+          v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+          v ^= v >> 16u;
+          v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+          return v;
+        }
+        vec3 hash(ivec3 p) { return vec3(mixed(uvec3(p))) * (1.0 / 4294967295.0); }
+        float cells(vec3 p) {
+          ivec3 cell = ivec3(floor(p));
+          vec3 inside = fract(p);
+          float nearest = 1.0;
+          for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+            ivec3 other = ivec3(x, y, z);
+            vec3 way = vec3(other) + hash(cell + other) - inside;
+            nearest = min(nearest, dot(way, way));
+          }
+          return 1.0 - sqrt(nearest);
+        }
+        float density(vec3 p) {
+          float thick = textureLod(shape, p * 0.1 + vec3(time * 0.01, 0.0, 0.0), 0.0).r, size = 0.5;
+          for (int i = 0; i < 3; i++) { thick -= size * (1.0 - cells(p)); p = p * 2.03 + time; size *= 0.5; }
+          return clamp(thick, 0.0, 1.0) * smoothstep(1.0, 1.3, p.y) * smoothstep(3.0, 2.5, p.y);
+        }
+        float throughLight(vec3 p, vec3 light) { float sum = 0.0; for (int i = 0; i < 6; i++) sum += density(p + light * (float(i) + 0.5) * 0.2); return exp(-sum * 1.5); }
+        vec4 march(vec3 from, vec3 to, float start, vec3 light) {
+          vec3 glow = vec3(0.0);
+          float left = 1.0, t = start, cosine = dot(to, light), phase = mix(pow(1.25 - cosine, -1.5), pow(1.04 + 0.4 * cosine, -1.5), 0.5), seen = 0.0;
+          int steps = 0;
+          while (left > 0.01 && steps++ < 96) {
+            vec3 p = from + to * t;
+            float thick = density(p);
+            if (thick <= 0.0) { t += 0.1; continue; }
+            vec3 sun = vec3(1.0, 0.9, 0.7) * throughLight(p, light) * phase + vec3(0.3, 0.4, 0.6);
+            float gone = exp(-thick * 0.3);
+            glow += left * (1.0 - gone) * sun; seen += left * t; left *= gone; t += 0.05 + t * 0.01;
+          }
+          return vec4(glow, left);
+        }
+        void main() {
+          vec2 at = (gl_FragCoord.xy * 2.0 - resolution) / resolution.y;
+          vec3 from = vec3(0.0, 0.5, time), to = normalize(vec3(at, 1.5)), light = normalize(vec3(0.5, 0.6, 0.4));
+          float start = hash(ivec3(gl_FragCoord.xy, frame)).x * 0.1;
+          vec4 cloud = march(from, to, start, light), mirror = march(from, vec3(to.x, abs(to.y), to.z), start, light);
+          vec3 sky = mix(vec3(0.5, 0.7, 0.9), vec3(0.1, 0.2, 0.5), to.y) + cells(to * 40.0) * 0.1;
+          color = vec4(pow(mix(cloud.rgb + sky * cloud.a, mirror.rgb, to.y < 0.0 ? 0.4 : 0.0), vec3(1.0 / 2.2)), 1.0);
+          depth = vec2(1.0 - cloud.a, start);
+        }
+        """;
+
+    /// <summary>A surface under up to 64 lights of several kinds, four of them with soft shadows.</summary>
+    private const string Lights = """
+        #version 300 es
+        precision highp float; precision highp int; precision highp sampler2DShadow; precision highp sampler2DArrayShadow; precision highp usampler2D;
+        struct Light { vec4 place, color, direction; uvec4 kind; mat4 shadow; };
+        layout(std140) uniform Scene { mat4 view, projection; vec4 eye; Light lights[64]; } scene;
+        layout(std140) uniform Material { vec4 base, emissive; float metal, rough, clear, clearRough; uvec4 flags; } material;
+        uniform sampler2D baseMap, normalMap, roughMap, bakedMap; uniform samplerCube around; uniform sampler2D table; uniform sampler2DArrayShadow shadows; uniform usampler2D clusters;
+        in vec3 place; in vec3 normal; in vec4 tangent; in vec2 uv; flat in int instance;
+        layout(location = 0) out vec4 color; layout(location = 1) out vec4 normals; layout(location = 2) out uint id;
+        const float PI = 3.141592653589793;
+        float spread(float nh, float a) { float a2 = a * a, f = (nh * a2 - nh) * nh + 1.0; return a2 / (PI * f * f + 1e-7); }
+        float hidden(float nv, float nl, float a) { float a2 = a * a; return 0.5 / max(nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2), 1e-5); }
+        vec3 mirrored(vec3 f0, float vh) { return f0 + (1.0 - f0) * pow(clamp(1.0 - vh, 0.0, 1.0), 5.0); }
+        float shadow(Light light, vec3 p, float layer) {
+          vec4 q = light.shadow * vec4(p, 1.0);
+          vec3 at = q.xyz / q.w * 0.5 + 0.5;
+          vec2 texel = 1.0 / vec2(textureSize(shadows, 0).xy);
+          float sum = 0.0;
+          for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) sum += texture(shadows, vec4(at.xy + vec2(x, y) * texel, layer, at.z - 0.002));
+          return sum / 25.0;
+        }
+        vec3 shade(vec3 n, vec3 v, vec3 l, vec3 base, float metal, float rough) {
+          vec3 h = normalize(v + l), f0 = mix(vec3(0.04), base, metal);
+          float nl = clamp(dot(n, l), 0.0, 1.0), nv = clamp(dot(n, v), 1e-4, 1.0), nh = clamp(dot(n, h), 0.0, 1.0), vh = clamp(dot(v, h), 0.0, 1.0), a = rough * rough;
+          vec3 f = mirrored(f0, vh), shine = f * spread(nh, a) * hidden(nv, nl, a), coat = mirrored(vec3(0.04), vh) * spread(nh, 0.01) * hidden(nv, nl, 0.01) * material.clear;
+          return ((1.0 - f) * (1.0 - metal) * base / PI + shine + coat) * nl;
+        }
+        void main() {
+          vec4 base = texture(baseMap, uv) * material.base;
+          if ((material.flags.x & 1u) != 0u && base.a < 0.5) discard;
+          vec3 n = normalize(normal), v = normalize(scene.eye.xyz - place), sum = material.emissive.rgb;
+          if ((material.flags.x & 2u) != 0u) { vec3 t = normalize(tangent.xyz), m = texture(normalMap, uv).xyz * 2.0 - 1.0; n = normalize(mat3(t, cross(n, t) * tangent.w, n) * m); }
+          vec2 extra = texture(roughMap, uv).gb * vec2(material.rough, material.metal);
+          uvec2 some = texelFetch(clusters, ivec2(gl_FragCoord.xy) / 16, 0).rg;
+          uint bits = some.r;
+          for (uint i = 0u; i < 32u && bits != 0u; i++, bits >>= 1) {
+            if ((bits & 1u) == 0u) continue;
+            Light light = scene.lights[i + (some.g & 1u) * 32u];
+            vec3 way = light.place.xyz - place, l; float power = 1.0;
+            switch (light.kind.x) {
+              case 0u: l = -light.direction.xyz; break;
+              case 1u: case 2u: {
+                float far = length(way); l = way / far; power = pow(clamp(1.0 - pow(far / light.place.w, 4.0), 0.0, 1.0), 2.0) / (far * far + 1.0);
+                if (light.kind.x == 2u) power *= smoothstep(light.direction.w, light.color.w, dot(-l, light.direction.xyz));
+                break;
+              }
+              default: sum += light.color.rgb * mix(0.2, 1.0, n.y * 0.5 + 0.5) * base.rgb; continue;
+            }
+            if (light.kind.y < 4u) power *= shadow(light, place, float(light.kind.y));
+            if (power > 0.0) sum += shade(n, v, l, base.rgb, extra.y, extra.x) * light.color.rgb * power;
+          }
+          vec3 back = reflect(-v, n), f0 = mix(vec3(0.04), base.rgb, extra.y);
+          vec2 fit = textureLod(table, vec2(clamp(dot(n, v), 0.0, 1.0), extra.x), 0.0).rg;
+          sum += textureLod(around, back, extra.x * 8.0).rgb * (f0 * fit.x + fit.y) + texture(bakedMap, uv).rgb * base.rgb * (1.0 - extra.y);
+          sum = clamp(sum * (2.51 * sum + 0.03) / (sum * (2.43 * sum + 0.59) + 0.14), 0.0, 1.0);
+          color = vec4(mix(sum * 12.92, 1.055 * pow(sum, vec3(1.0 / 2.4)) - 0.055, greaterThan(sum, vec3(0.0031308))), base.a);
+          normals = vec4(n * 0.5 + 0.5, extra.x);
+          id = uint(instance) + 1u;
+        }
+        """;
+
+    public static IReadOnlyList<(string Name, string Source)> All { get; } = [("sea", Sea), ("scene", Scene), ("clouds", Clouds), ("lights", Lights)];
 }

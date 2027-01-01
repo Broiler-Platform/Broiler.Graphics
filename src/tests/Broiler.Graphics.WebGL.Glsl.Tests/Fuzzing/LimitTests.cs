@@ -26,23 +26,23 @@ internal static class LimitTests
     private static void GrowingShadersAreRefused()
     {
         string[] known = ["too much work for a driver", "is too large for a variable", "is too large for a parameter", "are too large together", "nested too deeply", "nested more than", "shader has more than"];
-        foreach ((string name, Func<int, string> make) in LargeShaders.ForDriver)
+        foreach ((string name, Func<int, string> make) in LargeShaders.ForDriver.Concat(LargeShaders.ForDriverOfEs300))
         {
             string message = "";
             int size = 2;
             for (; message.Length == 0 && size < 1_000_000; size *= 2)
-                message = Reading.Check(GlslStage.Fragment, make(size), GlslExtensions.None).Diagnostics.ToLog();
+                message = LargeShaders.Check(make(size)).ToLog();
             AssertEx.IsTrue(size > 4 && known.Any(text => message.Contains(text, StringComparison.Ordinal)), $"{name}, {size}: {message}");
         }
     }
 
     private static void FrontEndIsSoonDone()
     {
-        foreach ((string name, int size, Func<int, string> make) in LargeShaders.ForFrontEnd)
+        foreach ((string name, int size, Func<int, string> make) in LargeShaders.ForFrontEnd.Concat(LargeShaders.ForFrontEndOfEs300))
         {
             string source = make(size);
             long bytes = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
-            GlslFrontEnd.Translate(GlslStage.Fragment, source, GlslExtensions.All, Reading.ChromiumResources);
+            GlslFrontEnd.Translate(GlslStage.Fragment, source, GlslExtensions.All, Reading.ResourcesFor(LargeShaders.IsForWebGL2(source)));
             double seconds = Stopwatch.GetElapsedTime(start).TotalSeconds;
             bytes = GC.GetAllocatedBytesForCurrentThread() - bytes;
             AssertEx.IsTrue(seconds < MostSeconds && bytes < MostBytes, $"{name}: {seconds:F1} seconds and {bytes >> 20} MB");
@@ -54,9 +54,10 @@ internal static class LimitTests
         foreach ((string name, string source) in HeavyShaders.All)
         {
             // There has to be room for something heavier still.
-            (GlslShader shader, GlslDiagnostics diagnostics) = Reading.Check(GlslStage.Fragment, source, GlslExtensions.None);
+            bool isWebGL2 = LargeShaders.IsForWebGL2(source);
+            (GlslShader shader, GlslDiagnostics diagnostics) = Reading.Check(GlslStage.Fragment, source, GlslExtensions.None, isWebGL2: isWebGL2);
             AssertEx.IsFalse(diagnostics.HasErrors, $"{name}: {diagnostics.ToLog()}");
-            long work = GlslEstimator.Check(shader, Reading.ChromiumResources, GlslLimits.Default, diagnostics);
+            long work = GlslEstimator.Check(shader, Reading.ResourcesFor(isWebGL2), GlslLimits.Default, diagnostics);
             AssertEx.IsTrue(work < GlslLimits.Default.DriverWork * 2 / 3, $"{name}: {work} of {GlslLimits.Default.DriverWork}");
         }
     }

@@ -24,6 +24,7 @@ internal sealed partial class GlslChecker
             case GlslCallExpression call: CheckCall(call); break;
             case GlslIndexExpression index: CheckIndex(index); break;
             case GlslFieldExpression field: CheckField(field); break;
+            case GlslLengthExpression length: CheckLength(length); break;
             case GlslUnaryExpression unary: CheckUnary(unary); break;
             case GlslBinaryExpression { Sign: >= GlslTokenKind.Assign and <= GlslTokenKind.XorAssign } assignment: CheckAssignment(assignment); break;
             case GlslBinaryExpression binary: CheckBinary(binary); break;
@@ -34,7 +35,7 @@ internal sealed partial class GlslChecker
 
     /// <summary>
     /// Whether a value can go where something of <paramref name="type"/> is wanted, with a message if
-    /// not. GLSL ES 1.00 converts nothing by itself, not even a whole number.
+    /// not. GLSL ES converts nothing by itself, not even a whole number.
     /// </summary>
     private bool CheckFits(GlslType type, GlslExpression value, GlslNode place, string subject)
     {
@@ -42,8 +43,8 @@ internal sealed partial class GlslChecker
             return true;
         if (type != value.Type)
             Error(place, subject, $"needs a value of type '{type}' and got '{value.Type}'");
-        else if (type.ContainsArray || type.ContainsSampler)
-            Error(place, subject, "arrays and samplers, and structures that contain them, cannot be assigned");
+        else if (type.ContainsSampler || type.IsBlock || (type.ContainsArray && !IsEs300))
+            Error(place, subject, IsEs300 ? "samplers and structures that contain them cannot be assigned" : "arrays and samplers, and structures that contain them, cannot be assigned");
         else
             return true;
         return false;
@@ -66,14 +67,18 @@ internal sealed partial class GlslChecker
             case GlslTokenKind.IntegerLiteral:
                 if (!GlslNumbers.TryReadInteger(literal.Text, out uint whole))
                 {
-                    _diagnostics.Warning(literal.Position, literal.Text, "number needs more than 32 bits");
+                    // This is an error in GLSL ES 3.00 (4.1.3), and the specification of GLSL ES 1.00 does not say.
+                    if (IsEs300)
+                        Error(literal, literal.Text, "number needs more than 32 bits");
+                    else
+                        _diagnostics.Warning(literal.Position, literal.Text, "number needs more than 32 bits");
                     whole = uint.MaxValue;
                 }
 
-                literal.Value = GlslConstant.From(unchecked((int)whole));
+                literal.Value = literal.Text[^1] is 'u' or 'U' ? GlslConstant.From(whole) : GlslConstant.From(unchecked((int)whole));
                 break;
             case GlslTokenKind.FloatLiteral:
-                float number = float.Parse(literal.Text, NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent, CultureInfo.InvariantCulture);
+                float number = float.Parse(literal.Text.AsSpan().TrimEnd("fF"), NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent, CultureInfo.InvariantCulture);
                 if (float.IsInfinity(number))
                     _diagnostics.Warning(literal.Position, literal.Text, "number is too large");
                 literal.Value = GlslConstant.From(number);
@@ -91,7 +96,13 @@ internal sealed partial class GlslChecker
         GlslSymbol? symbol = _scopes.Find(name.Name);
         if (symbol is not GlslVariable variable)
         {
-            Error(name, name.Name, symbol is null ? "name is not declared" : symbol is GlslStructure ? "is a type and not a value" : "is a function and not a value");
+            Error(name, name.Name, symbol switch
+            {
+                null => "name is not declared",
+                GlslStructure => "is a type and not a value",
+                GlslBlockName => "is what the page calls a block of uniforms, and not a value",
+                _ => "is a function and not a value",
+            });
             return;
         }
 
@@ -151,18 +162,19 @@ internal sealed partial class GlslChecker
         expression.Type = type.Element;
         if (index.Type.IsUnknown)
             return;
-        if (index.Type != GlslType.Int)
+        if (!index.Type.IsScalar || !index.Type.IsWhole || (!IsEs300 && index.Type != GlslType.Int))
         {
-            Error(expression, "[]", $"an index has to be of type 'int' and not '{index.Type}'");
+            Error(expression, "[]", $"an index has to be of type 'int'{(IsEs300 ? " or 'uint'" : "")} and not '{index.Type}'");
         }
         else if (index.Value is null)
         {
-            if ((index.Sources & ~GlslSources.LoopIndex) != 0 && !IsFreelyIndexed(expression.Operand))
-                Error(expression, "[]", "WebGL 1 only allows an index made of constants and counters of loops here");
+            if (ProblemWithOpenIndex(expression) is { } problem)
+                Error(expression, "[]", problem);
         }
-        else if (index.Value.Int(0) < 0 || index.Value.Int(0) >= type.IndexCount)
+        else if (index.Value.UInt(0) >= (uint)type.IndexCount)
         {
-            Error(expression, "[]", string.Create(CultureInfo.InvariantCulture, $"index {index.Value.Int(0)} is outside of '{type}'"));
+            string number = index.Type == GlslType.Int ? index.Value.Int(0).ToString(CultureInfo.InvariantCulture) : index.Value.UInt(0).ToString(CultureInfo.InvariantCulture);
+            Error(expression, "[]", $"index {number} is outside of '{type}'");
         }
         else
         {
@@ -174,6 +186,24 @@ internal sealed partial class GlslChecker
                 expression.Value = value.Part(type.Element, (int)(index.Value.Int(0) * type.Element.Size));
             }
         }
+    }
+
+    /// <summary>Why an index has to be constant, or null if it does not have to be.</summary>
+    private string? ProblemWithOpenIndex(GlslIndexExpression expression)
+    {
+        if (!IsEs300)
+        {
+            return (expression.Index.Sources & ~GlslSources.LoopIndex) != 0 && !IsFreelyIndexed(expression.Operand)
+                ? "WebGL 1 only allows an index made of constants and counters of loops here"
+                : null;
+        }
+
+        // GLSL ES 3.00, 4.1.7.1, 4.3.6 and 4.3.7.
+        GlslType type = expression.Operand.Type;
+        return type.IsSampler ? "an array of samplers needs a constant index"
+            : type.IsBlock ? "an array of blocks needs a constant index"
+            : type.IsArray && expression.Operand is GlslNameExpression { Variable.Kind: GlslVariableKind.Output } ? "an array of outputs needs a constant index"
+            : null;
     }
 
     /// <summary>Only the uniforms of a vertex shader can take any index (GLSL ES 1.00, Appendix A, 5).</summary>
@@ -197,11 +227,11 @@ internal sealed partial class GlslChecker
         expression.Sources = expression.Operand.Sources;
         if (type.IsUnknown)
             return;
-        if (type.IsStructure)
+        if (type.IsStructure || (type.IsBlock && !type.IsArray))
         {
             if (type.Structure!.Find(expression.Field) is not { } field)
             {
-                Error(expression, expression.Field, $"structure '{type}' has no field of this name");
+                Error(expression, expression.Field, $"{(type.IsBlock ? "block" : "structure")} '{type.Structure.Name}' has no field of this name");
                 return;
             }
 
@@ -220,6 +250,28 @@ internal sealed partial class GlslChecker
         {
             Error(expression, expression.Field, $"only structures and vectors have fields, and not '{type}'");
         }
+    }
+
+    /// <summary>
+    /// The size of an array is constant, whatever is in it. But if it takes a call to get the array, that has to happen
+    /// (GLSL ES 3.00, 4.1.9).
+    /// </summary>
+    private void CheckLength(GlslLengthExpression expression)
+    {
+        CheckExpression(expression.Operand);
+        GlslType type = expression.Operand.Type;
+        expression.Sources = expression.Operand.Sources;
+        if (type.IsUnknown)
+            return;
+        if (!type.IsArray)
+        {
+            Error(expression, "length", $"only an array has this method, and not '{type}'");
+            return;
+        }
+
+        expression.Type = GlslType.Int;
+        if (!GlslPruner.HasEffects(expression.Operand))
+            expression.Value = GlslConstant.From(type.ArraySize);
     }
 
     /// <summary>Takes components out of a vector: <c>v.x</c>, <c>v.bgr</c>, <c>v.xxxx</c> (GLSL ES 1.00, 5.5).</summary>
@@ -256,10 +308,16 @@ internal sealed partial class GlslChecker
         bool changes = expression.Sign is GlslTokenKind.Increment or GlslTokenKind.Decrement;
         expression.Sources = expression.Operand.Sources | (changes ? GlslSources.Other : GlslSources.None);
 
-        // The parser has reported the one sign that the language keeps for later.
-        if (type.IsUnknown || expression.Sign == GlslTokenKind.Tilde)
+        // The parser has reported the one sign that GLSL ES 1.00 keeps for later.
+        if (type.IsUnknown || (expression.Sign == GlslTokenKind.Tilde && !IsEs300))
             return;
-        if (expression.Sign == GlslTokenKind.Not ? type != GlslType.Bool : !type.IsNumeric)
+        bool fits = expression.Sign switch
+        {
+            GlslTokenKind.Not => type == GlslType.Bool,
+            GlslTokenKind.Tilde => type.IsWhole,
+            _ => type.IsNumeric,
+        };
+        if (!fits)
         {
             Error(expression, GlslWords.SignOf(expression.Sign), $"cannot be applied to '{type}'");
             return;
@@ -284,7 +342,7 @@ internal sealed partial class GlslChecker
         GlslType left = expression.Left.Type;
         GlslType right = expression.Right.Type;
         expression.Sources = expression.Left.Sources | expression.Right.Sources;
-        if (left.IsUnknown || right.IsUnknown || IsReserved(expression.Sign))
+        if (left.IsUnknown || right.IsUnknown || (!IsEs300 && IsForWholeNumbers(expression.Sign)))
             return;
         if (ResultOf(expression.Sign, left, right) is not { } type)
         {
@@ -318,7 +376,14 @@ internal sealed partial class GlslChecker
             GlslTokenKind.SubtractAssign => GlslTokenKind.Minus,
             GlslTokenKind.MultiplyAssign => GlslTokenKind.Star,
             GlslTokenKind.DivideAssign => GlslTokenKind.Slash,
-            _ => null,
+            GlslTokenKind.Assign => null,
+            _ when !IsEs300 => null,
+            GlslTokenKind.RemainderAssign => GlslTokenKind.Percent,
+            GlslTokenKind.ShiftLeftAssign => GlslTokenKind.ShiftLeft,
+            GlslTokenKind.ShiftRightAssign => GlslTokenKind.ShiftRight,
+            GlslTokenKind.AndAssign => GlslTokenKind.And,
+            GlslTokenKind.OrAssign => GlslTokenKind.Or,
+            _ => GlslTokenKind.Xor,
         };
         if (expression.Sign == GlslTokenKind.Assign)
         {
@@ -327,7 +392,7 @@ internal sealed partial class GlslChecker
         }
         else if (calculation is not null)
         {
-            // For the others, such as %=, the parser has said that they are kept for later versions.
+            // In GLSL ES 1.00, the parser has said about the others, such as %=, that they are kept for later versions.
             if (ResultOf(calculation.Value, left, right) == left)
                 expression.Type = left;
             else
@@ -335,26 +400,32 @@ internal sealed partial class GlslChecker
         }
     }
 
-    /// <summary>Operators that GLSL ES 1.00 lists but does not have. The parser has reported them.</summary>
-    private static bool IsReserved(GlslTokenKind sign) => sign is GlslTokenKind.Percent or GlslTokenKind.ShiftLeft or GlslTokenKind.ShiftRight
+    /// <summary>Operators that GLSL ES 1.00 lists but does not have. There, the parser has reported them.</summary>
+    private static bool IsForWholeNumbers(GlslTokenKind sign) => sign is GlslTokenKind.Percent or GlslTokenKind.ShiftLeft or GlslTokenKind.ShiftRight
         or GlslTokenKind.And or GlslTokenKind.Or or GlslTokenKind.Xor;
 
-    /// <summary>The type that an operator gives, or null if it does not take these operands (GLSL ES 1.00, 5.9).</summary>
-    private static GlslType? ResultOf(GlslTokenKind sign, GlslType left, GlslType right)
+    /// <summary>The type that an operator gives, or null if it does not take these operands (GLSL ES 1.00 and 3.00, 5.9).</summary>
+    private GlslType? ResultOf(GlslTokenKind sign, GlslType left, GlslType right)
     {
         switch (sign)
         {
             case GlslTokenKind.LogicalAnd or GlslTokenKind.LogicalOr or GlslTokenKind.LogicalXor:
                 return left == GlslType.Bool && right == GlslType.Bool ? GlslType.Bool : null;
             case GlslTokenKind.EqualTo or GlslTokenKind.NotEqualTo:
-                return left == right && !left.IsVoid && !left.ContainsArray && !left.ContainsSampler ? GlslType.Bool : null;
+                return left == right && !left.IsVoid && !left.IsBlock && !left.ContainsSampler && (IsEs300 || !left.ContainsArray) ? GlslType.Bool : null;
             case GlslTokenKind.Less or GlslTokenKind.Greater or GlslTokenKind.LessOrEqual or GlslTokenKind.GreaterOrEqual:
                 return left == right && left.IsScalar && left.IsNumeric ? GlslType.Bool : null;
+            case GlslTokenKind.ShiftLeft or GlslTokenKind.ShiftRight:
+                // One side can have a sign while the other has none.
+                return left.IsWhole && right.IsWhole && (right.IsScalar || left.Rows == right.Rows) ? left : null;
+            case var _ when IsForWholeNumbers(sign) && !(left.IsWhole && right.IsWhole):
+                return null;
         }
 
         if (!left.IsNumeric || !right.IsNumeric || left.Basic != right.Basic)
             return null;
-        if (left == right || right.IsScalar)
+        bool multipliesAsMatrices = sign == GlslTokenKind.Star && left.IsMatrix && right.IsMatrix;
+        if ((left == right && !multipliesAsMatrices) || right.IsScalar)
             return left;
         if (left.IsScalar)
             return right;
@@ -362,6 +433,8 @@ internal sealed partial class GlslChecker
             return GlslType.Vector(left.Basic, left.Rows);
         if (sign == GlslTokenKind.Star && left.IsVector && right.IsMatrix && left.Rows == right.Rows)
             return GlslType.Vector(left.Basic, right.Columns);
+        if (sign == GlslTokenKind.Star && left.IsMatrix && right.IsMatrix && left.Columns == right.Rows)
+            return GlslType.Matrix(right.Columns, left.Rows);
         return null;
     }
 
@@ -379,7 +452,7 @@ internal sealed partial class GlslChecker
         {
             Error(expression, "?:", $"both values have to be of the same type, and not '{type}' and '{other}'");
         }
-        else if (!type.IsPlain && !type.IsVoid)
+        else if (!CanBeChosen(type))
         {
             Error(expression, "?:", $"cannot choose between values of type '{type}'");
         }
@@ -391,6 +464,11 @@ internal sealed partial class GlslChecker
         }
     }
 
+    /// <summary>GLSL ES 3.00 leaves it to drivers whether void or arrays can be chosen, so WebGL forbids both (2.0, 6.26).</summary>
+    private bool CanBeChosen(GlslType type) => type.IsPlain || (IsEs300
+        ? type.IsStructure && !type.ContainsArray && !type.ContainsSampler
+        : type.IsVoid);
+
     private void CheckSequence(GlslSequenceExpression expression)
     {
         foreach (GlslExpression item in expression.Items)
@@ -398,8 +476,9 @@ internal sealed partial class GlslChecker
             CheckExpression(item);
             expression.Sources |= item.Sources;
 
-            // Neither can be an operand (GLSL ES 1.00, 4.1.7 and 5.9). Browsers let this pass.
-            if (item.Type.IsArray || item.Type.ContainsSampler)
+            // Arrays and samplers cannot be operands (GLSL ES 1.00, 4.1.7 and 5.9; GLSL ES 3.00, 4.1.7). Browsers let
+            // some of this pass. In GLSL ES 3.00, WebGL also forbids void here and structures with an array (2.0, 6.26).
+            if (item.Type.IsArray || item.Type.ContainsSampler || (IsEs300 && (item.Type.ContainsArray || item.Type.IsVoid || item.Type.IsBlock)))
             {
                 Error(item, ",", $"'{item.Type}' cannot be part of an expression with commas");
                 return;
@@ -408,7 +487,9 @@ internal sealed partial class GlslChecker
 
         GlslExpression last = expression.Items[^1];
         expression.Type = last.Type;
-        if (expression.Items.All(item => item.Value is not null))
+
+        // In GLSL ES 3.00, commas do not make a constant expression (4.3.3).
+        if (!IsEs300 && expression.Items.All(item => item.Value is not null))
             expression.Value = last.Value;
     }
 
@@ -433,6 +514,7 @@ internal sealed partial class GlslChecker
                     target = field.Operand;
                     break;
                 case GlslNameExpression { Variable: { } variable }:
+                    variable.IsWritten = true;
                     if (WhyReadOnly(variable) is { } reason)
                         Error(place, sign, $"cannot write to '{variable.Name}', because {reason}");
                     return;
@@ -451,6 +533,7 @@ internal sealed partial class GlslChecker
         GlslVariableKind.Constant or GlslVariableKind.ConstantParameter => "it is constant",
         GlslVariableKind.Attribute => "it is an attribute",
         GlslVariableKind.Uniform => "it is a uniform",
+        GlslVariableKind.Ordinary when variable.Type.ContainsSampler => "it is a sampler",
         GlslVariableKind.Varying when _stage == GlslStage.Fragment => "a fragment shader can only read a varying",
         GlslVariableKind.BuiltInInput => "a shader can only read it",
         _ => null,
@@ -468,17 +551,13 @@ internal sealed partial class GlslChecker
             isKnown &= !argument.Type.IsUnknown;
         }
 
+        GlslSymbol? symbol = call.Callee == GlslTokenKind.Identifier ? _scopes.Find(call.Name) : null;
         if (call.Callee != GlslTokenKind.Identifier)
-        {
             CheckConstructor(call, GlslType.Of(call.Callee), isKnown);
-            return;
-        }
-
-        GlslSymbol? symbol = _scopes.Find(call.Name);
-        if (symbol is GlslStructure structure)
+        else if (symbol is GlslStructure structure)
             CheckConstructor(call, new GlslType(GlslBasicType.Structure, Structure: structure), isKnown);
-        else if (symbol is GlslVariable)
-            Error(call, call.Name, "is a variable and cannot be called");
+        else if (symbol is GlslVariable or GlslBlockName || call.Array is not null)
+            Error(call, call.Name, symbol is GlslVariable ? "is a variable and cannot be called" : call.Array is null ? "cannot be called" : "is not a type here");
         else if (isKnown)
             CheckFunctionCall(call, symbol as GlslFunctionName);
     }
@@ -498,10 +577,18 @@ internal sealed partial class GlslChecker
                     CheckWritable(call.Arguments[i], call, call.Name);
             }
         }
-        else if (GlslBuiltIns.Find(signature, _stage, _shader.Extensions.Available) is { } builtIn)
+        else if (GlslBuiltIns.Find(signature, _stage, _shader.Version, _shader.Extensions.Available) is { } builtIn)
         {
             CheckExtension(builtIn.Extension, call);
             call.Type = builtIn.ReturnType;
+            if (builtIn.OffsetArgument >= 0)
+                CheckOffset(call, call.Arguments[builtIn.OffsetArgument]);
+            if (builtIn.OutputArgument >= 0)
+            {
+                CheckWritable(call.Arguments[builtIn.OutputArgument], call, call.Name);
+                call.HasOutput = true;
+                call.Sources |= GlslSources.Other;
+            }
 
             // What a texture holds is not known in advance.
             if (call.Arguments.Any(argument => argument.Type.IsSampler))
@@ -515,25 +602,63 @@ internal sealed partial class GlslChecker
         }
     }
 
-    /// <summary>Checks what makes a value from others: <c>vec4(position, 1.0)</c>, <c>Light(color, 0.5)</c> (GLSL ES 1.00, 5.4).</summary>
+    /// <summary>
+    /// How far a function moves from a place in a texture has to be constant (GLSL ES 3.00, 8.8), and WebGL has an error for
+    /// what is too far (2.0, 6.10).
+    /// </summary>
+    private void CheckOffset(GlslCallExpression call, GlslExpression offset)
+    {
+        if (offset.Value is not { } value)
+            Error(offset, call.Name, "the offset has to be constant");
+        else if (value.Bits.ContainsAnyExceptInRange(_resources.MinTexelOffset, _resources.MaxTexelOffset))
+            Error(offset, call.Name, string.Create(CultureInfo.InvariantCulture, $"the offset has to be between {_resources.MinTexelOffset} and {_resources.MaxTexelOffset}"));
+    }
+
+    /// <summary>
+    /// Checks what makes a value from others: <c>vec4(position, 1.0)</c>, <c>Light(color, 0.5)</c>, <c>float[](a, b)</c>
+    /// (GLSL ES 1.00 and 3.00, 5.4).
+    /// </summary>
     private void CheckConstructor(GlslCallExpression call, GlslType type, bool isKnown)
     {
         // The type would be clear even with a wrong argument, but not whether the value is constant.
-        if (!isKnown || type.Structure is { ContainsUnknown: true })
+        if (call.Array is not null)
+            type = WithArray(type, call.Array, call);
+        if (!isKnown || type.IsUnknown || type.Structure is { ContainsUnknown: true })
             return;
+        if (type.IsOpen && call.Arguments.Count > 0)
+            type = type.ArrayOf(call.Arguments.Count);
         call.IsConstructor = true;
         call.Type = type;
-        if ((type.IsStructure ? ProblemWithFields(type, call.Arguments) : ProblemWithComponents(type, call.Arguments)) is { } problem)
+        string? problem = type.IsArray ? ProblemWithElements(type, call.Arguments)
+            : type.IsStructure ? ProblemWithFields(type, call.Arguments)
+            : ProblemWithComponents(type, call.Arguments);
+        if (problem is not null)
         {
             Error(call, call.Name, problem);
+            call.Type = type.IsOpen ? GlslType.Unknown : type;
             return;
         }
 
         if (ValuesOf(call.Arguments) is { } values)
         {
             CountConstants(type.Size, call);
-            call.Value = type.IsStructure ? GlslArithmetic.ConstructStructure(type, values) : GlslArithmetic.Construct(type, values);
+            call.Value = type.IsPlain ? GlslArithmetic.Construct(type, values) : GlslArithmetic.Combine(type, values);
         }
+    }
+
+    private static string? ProblemWithElements(GlslType type, IReadOnlyList<GlslExpression> arguments)
+    {
+        if (type.ContainsSampler)
+            return "cannot make an array that contains a sampler";
+        if (arguments.Count != type.ArraySize)
+            return type.IsOpen ? "needs at least one value" : string.Create(CultureInfo.InvariantCulture, $"needs {type.ArraySize} values, one for each element, and got {arguments.Count}");
+        foreach (GlslExpression argument in arguments)
+        {
+            if (argument.Type != type.Element)
+                return $"needs values of type '{type.Element}' and got '{argument.Type}'";
+        }
+
+        return null;
     }
 
     private static string? ProblemWithFields(GlslType type, IReadOnlyList<GlslExpression> arguments)

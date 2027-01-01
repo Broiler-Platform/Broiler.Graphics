@@ -16,23 +16,28 @@ internal static class FuzzTests
 
     public static void Register(List<(string Name, Action Body)> tests)
     {
-        tests.Add(($"fuzz: {Rounds} damaged shaders end in a tree or a message", DamagedShadersAreHarmless));
-        tests.Add(("fuzz: shaders put together from pieces end in a tree or a message", PiecesAreHarmless));
+        foreach (bool isWebGL2 in new[] { false, true })
+        {
+            string version = isWebGL2 ? " of WebGL 2" : "";
+            tests.Add(($"fuzz: {Rounds} damaged shaders{version} end in a tree or a message", () => DamagedShadersAreHarmless(isWebGL2)));
+            tests.Add(($"fuzz: shaders{version} put together from pieces end in a tree or a message", () => PiecesAreHarmless(isWebGL2)));
+        }
+
         tests.Add(("fuzz: the first cases of the long run find nothing", ShortRunFindsNothing));
     }
 
-    private static void DamagedShadersAreHarmless()
+    private static void DamagedShadersAreHarmless(bool isWebGL2)
     {
         var random = new Random(20261230);
         string[] sources =
         [
-            .. ShaderCorpus.Suite.Concat(ShaderCorpus.CornerCases).Select(shader => shader.Source).Where(source => source.Length < 3000),
-            .. ShaderCorpus.Snippets.SelectMany(group => group.Accepted.Select(snippet => group.Before + snippet + group.After)),
+            .. (isWebGL2 ? ShaderCorpus.SuiteOfWebGL2 : ShaderCorpus.Suite.Concat(ShaderCorpus.CornerCases)).Select(shader => shader.Source).Where(source => source.Length < 3000),
+            .. ShaderCorpus.Snippets.Where(group => group.IsWebGL2 == isWebGL2).SelectMany(group => group.Accepted.Select(snippet => group.Before + snippet + group.After)),
         ];
         int accepted = 0;
         for (int round = 0; round < Rounds; round++)
         {
-            if (Check(ShaderChanges.Damage(sources[random.Next(sources.Length)], sources, random), $"round {round}"))
+            if (Check(ShaderChanges.Damage(sources[random.Next(sources.Length)], sources, random, isWebGL2), isWebGL2, $"round {round}"))
                 accepted++;
         }
 
@@ -40,11 +45,11 @@ internal static class FuzzTests
         AssertEx.IsTrue(accepted > Rounds / 20, $"Only {accepted} of {Rounds} damaged shaders are still in order.");
     }
 
-    private static void PiecesAreHarmless()
+    private static void PiecesAreHarmless(bool isWebGL2)
     {
         var random = new Random(4711);
         for (int round = 0; round < Rounds; round++)
-            Check(ShaderChanges.Pile(random), $"round {round}");
+            Check(ShaderChanges.Pile(random, isWebGL2), isWebGL2, $"round {round}");
     }
 
     /// <summary>
@@ -55,9 +60,10 @@ internal static class FuzzTests
     {
         string folder = Path.Combine(Path.GetTempPath(), $"broiler-fuzz-{Environment.ProcessId}");
         string[] contexts = OpenGlDriver.IsAvailable ? ["es", "desktop"] : ["none"];
+        (string Version, string Context, int From)[] runs = [.. from version in new[] { "1", "2" } from i in Enumerable.Range(0, contexts.Length) select (version, contexts[i], 1 + (i * 1000))];
         var said = new List<string>();
-        int findings = contexts.Select((context, i) => (context, i)).AsParallel().Sum(run => FuzzRun.Run(
-            ["--from", $"{1 + (run.i * 1000)}", "--count", "400", "--minutes", "10", "--context", run.context, "--out", Path.Combine(folder, run.context)],
+        int findings = runs.AsParallel().Sum(run => FuzzRun.Run(
+            ["--webgl", run.Version, "--from", $"{run.From}", "--count", "400", "--minutes", "10", "--context", run.Context, "--out", Path.Combine(folder, run.Context + run.Version)],
             line =>
             {
                 lock (said)
@@ -71,19 +77,22 @@ internal static class FuzzTests
     /// Checks a shader in both roles. If its grammar is in order, it is also written and read again.
     /// Answers whether the grammar is in order.
     /// </summary>
-    private static bool Check(string source, string name)
+    private static bool Check(string source, bool isWebGL2, string name)
     {
         // Little macros can still ask for a lot, so the work they may cause is kept small here.
-        GlslLimits limits = GlslLimits.Default with { ExpansionSteps = 20_000 };
+        GlslLimits limits = (isWebGL2 ? GlslLimits.WebGL2 : GlslLimits.Default) with { ExpansionSteps = 20_000 };
+        GlslExtensions extensions = isWebGL2 ? GlslExtensions.None : GlslExtensions.All;
         try
         {
-            Reading.Check(GlslStage.Vertex, source, GlslExtensions.All, limits);
-            Reading.Check(GlslStage.Fragment, source, GlslExtensions.All, limits);
-            (GlslShaderSyntax tree, GlslDiagnostics diagnostics) = Reading.Read(source, GlslExtensions.All, limits);
+            Reading.Check(GlslStage.Vertex, source, extensions, limits, isWebGL2);
+            Reading.Check(GlslStage.Fragment, source, extensions, limits, isWebGL2);
+            (GlslShaderSyntax tree, GlslDiagnostics diagnostics) = Reading.Read(source, extensions, limits, isWebGL2);
             string written = SyntaxText.Of(tree);
             if (diagnostics.HasErrors)
                 return false;
-            AssertEx.AreEqual(written, SyntaxText.Of(Reading.Accept(written, GlslExtensions.All, Reading.LimitsForWritten)), "The tree changes when it is written and read again.");
+            (GlslShaderSyntax again, GlslDiagnostics diagnosticsAgain) = Reading.Read(written, extensions, Reading.LimitsForWritten, isWebGL2);
+            AssertEx.IsFalse(diagnosticsAgain.HasErrors, diagnosticsAgain.ToLog());
+            AssertEx.AreEqual(written, SyntaxText.Of(again), "The tree changes when it is written and read again.");
             return true;
         }
         catch (Exception ex)

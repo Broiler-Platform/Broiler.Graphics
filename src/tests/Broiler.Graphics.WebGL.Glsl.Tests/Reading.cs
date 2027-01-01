@@ -17,7 +17,7 @@ internal static class Reading
     /// For shaders that <see cref="SyntaxText"/> has written, which have many more parentheses than the
     /// ones they come from.
     /// </summary>
-    public static GlslLimits LimitsForWritten { get; } = GlslLimits.Default with { Nesting = 4 * GlslLimits.Default.Nesting };
+    public static GlslLimits LimitsForWritten { get; } = GlslLimits.WebGL2 with { Nesting = 4 * GlslLimits.Default.Nesting };
 
     /// <summary>What Chromium said about its graphics driver when the shaders were recorded.</summary>
     public static GlslResources ChromiumResources { get; } = new()
@@ -32,29 +32,46 @@ internal static class Reading
         DrawBuffers = 8,
     };
 
+    /// <summary>The same for a context of WebGL 2.</summary>
+    public static GlslResources ChromiumResourcesOfWebGL2 { get; } = ChromiumResources with
+    {
+        IsWebGL2 = true,
+        VertexOutputVectors = 32,
+        FragmentInputVectors = 32,
+        VertexUniformBlocks = 14,
+        FragmentUniformBlocks = 14,
+        CombinedUniformBlocks = 60,
+        UniformBlockSize = 65536,
+        CapturedComponents = 128,
+        SeparatelyCapturedComponents = 4,
+    };
+
+    public static GlslResources ResourcesFor(bool isWebGL2) => isWebGL2 ? ChromiumResourcesOfWebGL2 : ChromiumResources;
+
     /// <summary>Checks everything about a shader.</summary>
     public static (GlslShader Shader, GlslDiagnostics Diagnostics) Check(
-        GlslStage stage, string source, GlslExtensions extensions = GlslExtensions.None, GlslLimits? limits = null)
+        GlslStage stage, string source, GlslExtensions extensions = GlslExtensions.None, GlslLimits? limits = null, bool isWebGL2 = false)
     {
-        limits ??= GlslLimits.Default;
+        limits ??= isWebGL2 ? GlslLimits.WebGL2 : GlslLimits.Default;
         var diagnostics = new GlslDiagnostics(limits);
-        return (GlslReader.Check(stage, source, extensions, ChromiumResources, limits, diagnostics), diagnostics);
+        return (GlslReader.Check(stage, source, extensions, ResourcesFor(isWebGL2), limits, diagnostics), diagnostics);
     }
 
     /// <summary>Checks a shader and writes it for the driver, with other limits than usual. Answers null if it has an error.</summary>
     public static string? Write(GlslStage stage, string source, GlslExtensions extensions, GlslLimits limits, GlslResources? resources = null)
     {
-        (GlslShader shader, GlslDiagnostics diagnostics) = Check(stage, source, extensions, limits);
-        return diagnostics.HasErrors ? null : GlslWriter.Write(shader, resources ?? ChromiumResources, limits, diagnostics);
+        resources ??= ChromiumResources;
+        (GlslShader shader, GlslDiagnostics diagnostics) = Check(stage, source, extensions, limits, resources.IsWebGL2);
+        return diagnostics.HasErrors ? null : GlslWriter.Write(shader, resources, limits, diagnostics);
     }
 
     /// <summary>Checks only the text and the grammar.</summary>
     public static (GlslShaderSyntax Shader, GlslDiagnostics Diagnostics) Read(
-        string source, GlslExtensions extensions = GlslExtensions.None, GlslLimits? limits = null)
+        string source, GlslExtensions extensions = GlslExtensions.None, GlslLimits? limits = null, bool isWebGL2 = false)
     {
-        limits ??= GlslLimits.Default;
+        limits ??= isWebGL2 ? GlslLimits.WebGL2 : GlslLimits.Default;
         var diagnostics = new GlslDiagnostics(limits);
-        return (GlslReader.Read(source, extensions, limits, diagnostics), diagnostics);
+        return (GlslReader.Read(source, extensions, ResourcesFor(isWebGL2).Newest, limits, diagnostics), diagnostics);
     }
 
     /// <summary>Expects no error.</summary>
@@ -103,7 +120,7 @@ internal static class Reading
     public static List<GlslToken> TokenList(string source, GlslExtensions extensions = GlslExtensions.None)
     {
         var diagnostics = new GlslDiagnostics(GlslLimits.Default);
-        var preprocessor = new GlslPreprocessor(source, extensions, GlslLimits.Default, diagnostics);
+        var preprocessor = new GlslPreprocessor(source, extensions, GlslVersion.Es100, GlslLimits.Default, diagnostics);
         var tokens = new List<GlslToken>();
         for (GlslToken token = preprocessor.Next(); token.Kind != GlslTokenKind.EndOfFile; token = preprocessor.Next())
             tokens.Add(token);

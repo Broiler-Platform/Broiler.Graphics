@@ -9,7 +9,7 @@ namespace Broiler.Graphics.WebGL.Glsl.Tests;
 /// Gives what the front end writes to a real driver (roadmap M4-7), with both kinds of context that the
 /// WebGL layer is going to use. Without a driver, these tests say so and do nothing.
 /// </summary>
-internal static class DriverTests
+internal static partial class DriverTests
 {
     private const string Green = "0,255,0,255";
 
@@ -23,12 +23,17 @@ internal static class DriverTests
             void Add(string what, Action<OpenGlDriver> body) => tests.Add(($"driver: {context} {what}", () => WithDriver(isDesktop, body)));
             Add("compiles every recorded shader that the front end accepts", EverythingCompiles);
             Add("links every recorded program that the front end accepts", EverythingLinks);
-            Add("compiles damaged shaders that are still valid", DamagedShadersCompile);
+            Add("compiles damaged shaders that are still valid", it => DamagedShadersCompile(it, isWebGL2: false));
+            Add("compiles damaged shaders of WebGL 2 that are still valid", it => DamagedShadersCompile(it, isWebGL2: true));
             Add("draws what the page wants", DrawingsAreRight);
+            Add("draws what the page wants in GLSL ES 3.00", DrawingsOfEs300AreRight);
+            Add("gives uniforms the values that are in their blocks", BlocksAreRight);
             Add("survives numbers that would end the process", DangerousNumbersAreHarmless);
+            Add("survives such numbers in the functions of GLSL ES 3.00", DangerousNumbersOfEs300AreHarmless);
             if (!isDesktop)
                 Add("is soon done with the largest shaders of every kind", LargestShadersAreBearable);
             Add("puts colours into the right buffers", ColorsAreRight);
+            Add("puts the outputs of GLSL ES 3.00 into the right buffers", OutputsAreRight);
         }
     }
 
@@ -54,12 +59,12 @@ internal static class DriverTests
 
     private static void EverythingCompiles(OpenGlDriver driver)
     {
-        IEnumerable<(string Name, GlslTranslation Translation)> recorded = ShaderCorpus.Suite.Concat(ShaderCorpus.CornerCases)
+        IEnumerable<(string Name, GlslTranslation Translation)> recorded = ShaderCorpus.Suite.Concat(ShaderCorpus.SuiteOfWebGL2).Concat(ShaderCorpus.CornerCases)
             .Where(shader => shader.Extensions is not null).Select(shader => (shader.Name, ShaderCorpus.Translate(shader)));
         IEnumerable<(string Name, GlslTranslation Translation)> snippets =
             from frame in ShaderCorpus.Snippets
             from snippet in frame.Accepted.Concat(frame.Refused)
-            select (snippet, GlslFrontEnd.Translate(frame.Stage, frame.Before + snippet + frame.After, GlslExtensions.None, Reading.ChromiumResources));
+            select (snippet, GlslFrontEnd.Translate(frame.Stage, frame.Before + snippet + frame.After, GlslExtensions.None, Reading.ResourcesFor(frame.IsWebGL2)));
 
         int count = 0;
         var wrong = new List<string>();
@@ -72,7 +77,7 @@ internal static class DriverTests
                 wrong.Add($"{name}: {problem}");
         }
 
-        AssertEx.IsTrue(count > 9000, $"Only {count} shaders have been compiled.");
+        AssertEx.IsTrue(count > 28_000, $"Only {count} shaders have been compiled.");
         AssertEx.IsTrue(wrong.Count == 0, CorpusTests.Describe(wrong, "shaders are refused by the driver"));
     }
 
@@ -80,50 +85,37 @@ internal static class DriverTests
     {
         int count = 0;
         var wrong = new List<string>();
-        foreach (RecordedProgram program in ShaderCorpus.Programs.Concat(ShaderCorpus.Pairs))
+        foreach (RecordedProgram program in ShaderCorpus.Programs.Concat(ShaderCorpus.ProgramsOfWebGL2).Concat(ShaderCorpus.Pairs))
         {
             if (LinkerTests.Link(program) is not { IsLinked: true } linked)
                 continue;
             count++;
-            if (driver.Link(linked.VertexSource, linked.FragmentSource, out IReadOnlyList<GlslActiveVariable> attributes, out IReadOnlyList<GlslActiveVariable> uniforms) is { } problem)
-            {
+            if (driver.Link(linked) is { } problem)
                 wrong.Add($"{program.Name}: {problem}");
-                continue;
-            }
-
-            // The driver may do without some, and without the end of an array. It must not have others, except for
-            // the zero with which the front end hides where a loop ends.
-            foreach ((IReadOnlyList<GlslActiveVariable> actual, IReadOnlyList<GlslActiveVariable> known) in new[] { (attributes, linked.Attributes), (uniforms, linked.Uniforms) })
-            {
-                Dictionary<string, GlslActiveVariable> byName = known.ToDictionary(variable => variable.DriverName);
-                foreach (GlslActiveVariable variable in actual.Where(variable => variable.DriverName != "zero"))
-                {
-                    if (!byName.TryGetValue(variable.DriverName, out GlslActiveVariable? own) || own.Type != variable.Type || own.Size < variable.Size)
-                        wrong.Add($"{program.Name}: the driver has {variable}, and the front end {own}");
-                }
-            }
         }
 
-        AssertEx.IsTrue(count > 6000, $"Only {count} programs have been linked.");
+        AssertEx.IsTrue(count > 22_000, $"Only {count} programs have been linked.");
         AssertEx.IsTrue(wrong.Count == 0, CorpusTests.Describe(wrong, "programs are not the same for the driver"));
     }
 
-    private static void DamagedShadersCompile(OpenGlDriver driver)
+    private static void DamagedShadersCompile(OpenGlDriver driver, bool isWebGL2)
     {
-        const int rounds = 100_000;
+        const int rounds = 50_000;
         var random = new Random(20261230);
+        GlslExtensions extensions = isWebGL2 ? GlslExtensions.None : GlslExtensions.All;
+        IEnumerable<RecordedShader> recorded = isWebGL2 ? ShaderCorpus.SuiteOfWebGL2 : ShaderCorpus.Suite.Concat(ShaderCorpus.CornerCases);
         (GlslStage Stage, string Source)[] sources =
         [
-            .. ShaderCorpus.Suite.Concat(ShaderCorpus.CornerCases).Where(shader => shader.Accepted && shader.Source.Length < 3000).Select(shader => (shader.Stage, shader.Source)),
-            .. ShaderCorpus.Snippets.SelectMany(group => group.Accepted.Select(snippet => (group.Stage, group.Before + snippet + group.After))),
+            .. recorded.Where(shader => shader.Accepted && shader.Source.Length < 3000).Select(shader => (shader.Stage, shader.Source)),
+            .. ShaderCorpus.Snippets.Where(group => group.IsWebGL2 == isWebGL2).SelectMany(group => group.Accepted.Select(snippet => (group.Stage, group.Before + snippet + group.After))),
         ];
         string[] texts = [.. sources.Select(source => source.Source)];
         var seen = new HashSet<string>();
         for (int round = 0; round < rounds; round++)
         {
             (GlslStage stage, string source) = sources[random.Next(sources.Length)];
-            string damaged = ShaderChanges.Damage(source, texts, random);
-            string? written = GlslFrontEnd.Translate(stage, damaged, GlslExtensions.All, Reading.ChromiumResources).DriverSource;
+            string damaged = ShaderChanges.Damage(source, texts, random, isWebGL2);
+            string? written = GlslFrontEnd.Translate(stage, damaged, extensions, Reading.ResourcesFor(isWebGL2)).DriverSource;
             if (written is not null && seen.Add(written) && driver.Compile(stage, written) is { } problem)
                 throw new AssertException($"round {round}: {problem}\n{damaged}\n{written}");
         }
@@ -144,6 +136,10 @@ internal static class DriverTests
                 "a == 0.0 && b == vec3(0.0) && c == mat2(0.0) && s == S(0.0, ivec2(0), false) && list[0] == 0.0 && list[1] == 1.0 && list[3] == 0.0 && g == 0.0 && h[1] == s"),
             ("struct L { mat4 a[20]; float b; }; vec4 g[90];", "vec4 list[100]; L large[2];", "list[99] == vec4(0.0) && large[1].a[19] == mat4(0.0) && large[1].b == 0.0 && g[89] == vec4(0.0)"),
             ("void f(out vec2 a) { a.x = one; }", "vec2 v = vec2(7.0); f(v);", "v == vec2(1.0, 0.0)"),
+
+            // Mesa would never finish this. The loop is so long that the elements have to stay in memory.
+            ("", "mat2 v[2]; v[0] = mat2(one); v[1] = mat2(one * 100.0); mat2 t = v[0]; v[0] = v[1]; v[1] = t; float sum = 0.0; for (int i = 0; i < 40; i++) sum += v[i - i / 2 * 2][0].x * float(i - i / 2 * 2 + 1);",
+                "sum == 2040.0"),
             ("float f() { if (one > 2.0) return 1.0; }", "", "f() == 0.0"),
 
             // Initial values can depend on uniforms and on each other.
@@ -245,10 +241,10 @@ internal static class DriverTests
     {
         const string point = "#version 300 es\nvoid main() { gl_Position = vec4(0.0, 0.0, 0.0, 1.0); gl_PointSize = 1.0; }";
         GlslLimits limits = GlslLimits.Default with { DriverWork = GlslLimits.Default.DriverWork / 32, VariableComponents = 1024, PrivateComponents = 4096 };
-        foreach ((string name, Func<int, string> make) in LargeShaders.ForDriver)
+        foreach ((string name, Func<int, string> make) in LargeShaders.ForDriver.Concat(LargeShaders.ForDriverOfEs300))
         {
             int size = LargeShaders.LargestAccepted(make, limits);
-            if (Reading.Write(GlslStage.Fragment, make(size), GlslExtensions.None, limits) is not { } written)
+            if (Reading.Write(GlslStage.Fragment, make(size), GlslExtensions.None, limits, Reading.ResourcesFor(LargeShaders.IsForWebGL2(make(size)))) is not { } written)
                 continue; // Even the smallest one is too large for these limits.
             long start = Stopwatch.GetTimestamp();
             string picture = driver.Draw(point, written, [[]]);
