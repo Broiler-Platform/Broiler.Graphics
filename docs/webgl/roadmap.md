@@ -348,7 +348,9 @@ result is known. Three more checks were made once, by hand, on 2026-12-30:
 **What random shaders found (M4-11).** The first long runs were made by hand, on 2026-12-31 and
 2027-01-01. About 510,000 random shaders and programs went to the front end, and what it accepted
 went to Mesa. Chromium got 119,000 shaders and programs, and 99,000 pairs of shaders that may or may
-not fit together.
+not fit together. The last comparison was about as long as a nightly one, with 144,000 shaders, as
+many pairs and 29,000 programs to draw. The list of known differences explains every one that it
+found.
 
 - A few lines could keep the driver busy until all memory is used up. There is now a limit on the
   work that a shader makes, and a lower one for variables that are no uniforms. The heaviest

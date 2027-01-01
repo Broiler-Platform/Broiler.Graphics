@@ -20,7 +20,7 @@ const ALLOWED = [
   { why: 'Names may contain two underscores in a row (WebGL 1.0, 6.44).', theirs: /two consecutive underscores/ },
   { why: 'An #extension directive counts for the whole shader, wherever it stands (WebGL 1.0, 6.35).', theirs: /./, when: it => it.theirs.log.includes('extension directive should occur before') },
   { why: 'A vertex shader can index its uniforms with any whole number (GLSL ES 1.00, Appendix A, 5).', theirs: /Index expression can(not| only) contain/, when: it => it.ours.stage === 'Vertex' },
-  { why: 'Only a constant expression is refused as a negative index (GLSL ES 1.00, 4.1.9 and 5.10).', theirs: /index expression is negative/, when: it => /\[[^\]]*,[^\]]*-[^\]]*\]/.test(it.ours.text) },
+  { why: 'Only a constant expression is refused as a negative index (GLSL ES 1.00, 4.1.9 and 5.10).', theirs: /index expression is negative/, when: it => hasCommaInIndex(it.ours.text) },
   { why: 'Only a variable or a part of one can be written to (GLSL ES 1.00, 5.8).', ours: /can only write to a variable or a part of one/ },
   { why: 'A swizzle that names a component twice cannot be written to (GLSL ES 1.00, 5.5 and 5.8).', ours: /where a component comes twice/ },
   { why: 'Arrays and samplers cannot be part of an expression with commas (GLSL ES 1.00, 4.1.7 and 5.9).', ours: /cannot be part of an expression with commas/ },
@@ -36,6 +36,16 @@ const ALLOWED = [
   { why: 'Chromium makes a mistake with the page\'s text. From ours it draws the same as Mesa does from both.', what: 'another colour', when: it => it.mesa && it.mesa[0] === it.mesa[1] && it.theirs.ours.colours === it.mesa[0] },
   { why: WRONG, what: 'another colour', when: it => it.mesa && it.mesa[0] === it.mesa[1] && it.theirs.page.colours === it.mesa[0] },
 ];
+
+// Whether an index has a comma in it that is an operator, as in list[(i, -1)]. An expression with one is not constant.
+// The commas between the arguments of a function are something else, so calls are taken out first, from the inside.
+function hasCommaInIndex(text) {
+  for (let before; before !== text;) {
+    before = text;
+    text = text.replace(/\w\s*\([^()]*\)/g, 'x');
+  }
+  return /\[[^[\]]*,/.test(text);
+}
 
 // When it links, Chromium also mentions how varyings differ that nothing reads, as in "Types of varying 'a' differ
 // between VERTEX and FRAGMENT shaders." That alone is no error. For those that are read, another line follows.
