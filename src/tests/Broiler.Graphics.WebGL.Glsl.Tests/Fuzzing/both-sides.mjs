@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 // ---- what may differ ----------------------------------------------------------------------------------------
 
 const LOST = 'Chromium loses its context, mostly for programs with several samplers in structures.';
-const WRONG = 'Chromium makes a mistake with our text. From the page\'s it draws the same as Mesa does from both.';
+const WRONG = 'Chromium makes a mistake with our text. From the page\'s it draws what Mesa does from ours.';
 
 // What our side refuses, or what only Chromium does, on purpose. Corpus/README.md has the reasons. "ours" and "theirs"
 // are for the first error of the side that refuses.
@@ -34,7 +34,7 @@ const ALLOWED = [
   { why: 'gl_PointSize takes up no room for varyings (GLSL ES 1.00, Appendix A, 7).', theirs: /^Could not pack varying/, when: it => it.fitsWithoutPointSize },
   { why: LOST, what: 'Chromium loses the context' },
   { why: 'Chromium makes a mistake with the page\'s text. From ours it draws the same as Mesa does from both.', what: 'another colour', when: it => it.mesa && it.mesa[0] === it.mesa[1] && it.theirs.ours.colours === it.mesa[0] },
-  { why: WRONG, what: 'another colour', when: it => it.mesa && it.mesa[0] === it.mesa[1] && it.theirs.page.colours === it.mesa[0] },
+  { why: WRONG, what: 'another colour', when: it => it.mesa?.[1] === it.theirs.page.colours },
 ];
 
 // Whether an index has a comma in it that is an operator, as in list[(i, -1)]. An expression with one is not constant.
@@ -60,6 +60,20 @@ export function whyAllowed(it) {
 }
 
 // ---- the two sides ------------------------------------------------------------------------------------------
+
+// Nobody waits longer than this, in milliseconds. A shader that gets shorter can lose what ends its loops, and a driver
+// that draws it never comes back. All answers together take a few seconds.
+const PATIENCE = 60_000;
+
+/** What comes out of it, or undefined if it takes too long. */
+async function inTime(promise) {
+  let timer;
+  try {
+    return await Promise.race([promise, new Promise(resolve => { timer = setTimeout(resolve, PATIENCE); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 // Runs in the page. It gets questions of one kind and answers all of them. Those with "sets" are to be drawn.
 function answer(questions) {
@@ -161,6 +175,7 @@ let browser = null, page = null, asked = 0;
 
 async function askChromium(questions) {
   const answers = [];
+  let most = questions.length;
   while (answers.length < questions.length) {
     // Now and then a new browser, because the old one keeps a few things for every program.
     const isNew = !page || asked > 3000;
@@ -171,7 +186,15 @@ async function askChromium(questions) {
       asked = 0;
     }
 
-    const some = await page.evaluate(answer, questions.slice(answers.length));
+    const next = questions.slice(answers.length, answers.length + most), some = await inTime(page.evaluate(answer, next));
+    if (!some) {
+      // One of them never ends. Asked one by one, the others get their answers.
+      page = null;
+      if (next.length === 1) answers.push({ isEndless: true });
+      most = 1;
+      continue;
+    }
+
     asked += some.length;
     if (some.at(-1).isLost) {
       // If it is the first question for a new browser that does it, it is the shader and not what came before.
@@ -199,11 +222,15 @@ async function openBroiler(app, setsZeros) {
       while (answers.length < questions.length) {
         for (const it of questions.slice(answers.length)) child.stdin.write(`${JSON.stringify(it)}\n`);
         while (answers.length < questions.length) {
-          const { value, done } = await lines.next();
-          answers.push(done ? { exception: 'The process has ended.', text: questions[answers.length].text ?? '', extensions: [] } : JSON.parse(value));
-          if (!done) continue;
+          const line = await inTime(lines.next());
+          if (line && !line.done) {
+            answers.push(JSON.parse(line.value));
+            continue;
+          }
 
-          // It has died from the last question. The others get a new one.
+          // It has died from this question, or it never ends. The others get a new process.
+          answers.push({ exception: line ? 'The process has ended.' : 'It takes too long.', text: questions[answers.length].text ?? '', extensions: [] });
+          child.kill('SIGKILL');
           await start();
           break;
         }
@@ -226,6 +253,7 @@ const isDrawn = kind => kind === 'Drawing' || kind === 'Unset';
 function compare(kind, ours, theirs) {
   if (ours.exception) return { what: 'our side throws', details: ours.exception };
   if (theirs.isLost) return { what: 'Chromium loses the context', details: '' };
+  if (theirs.isEndless) return { what: 'Chromium takes too long', details: '' };
   if (isDrawn(kind)) {
     if (!ours.accepted) return { what: `only our side refuses: ${general(firstError(ours.log))}`, details: ours.log };
     if (!theirs.page.colours) return { what: `only Chromium refuses: ${general(firstError(theirs.page.log))}`, details: theirs.page.log };
@@ -305,7 +333,7 @@ export function summarize(explained, all, drawn = 0) {
   const lost = explained.get(LOST) ?? 0, isLostTooOften = lost > Math.max(10, all / 100);
   if (isLostTooOften) console.log(`Chromium has lost its context for ${lost} of ${all} shaders, which is too often for a comparison.`);
 
-  // This was one in 15,000. If it were more, something in our text would bring Chromium to its mistake, and other
+  // This was about one in 13,000. If it were more, something in our text would bring Chromium to its mistake, and other
   // drivers could make the same one.
   const wrong = explained.get(WRONG) ?? 0, isWrongTooOften = wrong > Math.max(10, drawn / 1000);
   if (isWrongTooOften) console.log(`Chromium has drawn our text of ${wrong} out of ${drawn} programs wrongly, which is too often for a coincidence.`);

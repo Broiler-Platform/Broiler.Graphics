@@ -377,7 +377,7 @@ found.
 - Chromium with its software driver reads wrong numbers from some arrays and vectors of whole
   numbers and bools if all their zeros stand in the shader. Mesa does not. Arrays now get their
   zeros from a loop, as browsers do it. Vectors stay as they are, because pages have the same
-  problem with their own text, and it was one program in 15,000. Mesa draws a page's own text
+  problem with their own text, and it was about one program in 13,000. Mesa draws a page's own text
   wrongly now and then. So if it draws something else from ours, Chromium has to judge.
 
 [differences]: ../../src/tests/Broiler.Graphics.WebGL.Glsl.Tests/Corpus/README.md#where-the-front-end-decides-differently

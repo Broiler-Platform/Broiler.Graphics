@@ -84,10 +84,10 @@ Then there are five possibilities:
   one. That is how the hidden ends of loops became the same for all pixels. And since Chromium read wrong numbers
   from some arrays, they get their zeros from a loop from four elements on.
 
-Chromium's software driver is wrong about some vectors, too, and there the page's own text is enough. After
-`bvec4 q; bvec2 b = not(q.yx);`, `b` is false in both parts. So if only Chromium's drawing of our text is another
-one, and the other three are the same, that is explained. The run only fails if it happens more often than chance
-allows.
+Chromium's software driver is wrong about some vectors, too, if they are all zero and the shader shows it. There,
+the page's own text is enough. After `bvec4 q; bvec2 b = not(q.yx);`, `b` is false in both parts. So if Chromium
+draws our text wrongly, but Mesa draws from it what Chromium draws from the page's, that is explained. The run
+only fails if it happens more often than chance allows.
 
 Mesa also draws the page's own text wrongly now and then. So if it draws something else from ours, the run with a
 driver does not know who is right. It calls the file `unsure-…`, and Chromium has to say it:
