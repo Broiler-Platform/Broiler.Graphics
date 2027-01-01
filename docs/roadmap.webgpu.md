@@ -10,7 +10,8 @@ for backends ([WG-C03](roadmap.webgpu.slices.md#wg-c03)), limits, features and t
 ([WG-C04](roadmap.webgpu.slices.md#wg-c04)), errors and the loss of a device
 ([WG-C05](roadmap.webgpu.slices.md#wg-c05)), buffers ([WG-C06](roadmap.webgpu.slices.md#wg-c06)), textures
 and samplers ([WG-C07](roadmap.webgpu.slices.md#wg-c07)), layouts and bind groups
-([WG-C08](roadmap.webgpu.slices.md#wg-c08)), command encoders with their copies
+([WG-C08](roadmap.webgpu.slices.md#wg-c08)), pipelines that are checked against their shaders
+([WG-C09](roadmap.webgpu.slices.md#wg-c09)), command encoders with their copies
 ([WG-C10](roadmap.webgpu.slices.md#wg-c10)), the queue ([WG-C12](roadmap.webgpu.slices.md#wg-c12)), the
 adapter without a GPU ([WG-C13](roadmap.webgpu.slices.md#wg-c13)), and the way by which results reach the
 host ([WG-C14](roadmap.webgpu.slices.md#wg-c14)). Of the shader compiler, which is
@@ -682,9 +683,11 @@ The first four help Broiler even if WebGPU is never finished.
 26. **[WG-S08](roadmap.webgpu.slices.md#wg-s08)**: uniformity in WGSL. Done.
 27. **[WG-S09](roadmap.webgpu.slices.md#wg-s09)**: reflection and pipeline constants in WGSL. Done.
 28. **[WG-C09](roadmap.webgpu.slices.md#wg-c09)**: pipelines in the core, checked against what the compiler
-    tells about their shaders.
-29. **[WG-S10](roadmap.webgpu.slices.md#wg-s10)**: the intermediate form, and from there on the other cards of
-    the compiler in their order. The backends wait for them.
+    tells about their shaders. Done.
+29. **[WG-S10](roadmap.webgpu.slices.md#wg-s10)**: the intermediate form. Pipelines give their shaders to
+    backends in this form, so these wait for it, and the longest chain of cards runs through it.
+30. **[WG-C11](roadmap.webgpu.slices.md#wg-c11)**: passes, bundles and conflicting uses, the last card of the
+    core in M2.
 
 ## Work in other repositories
 

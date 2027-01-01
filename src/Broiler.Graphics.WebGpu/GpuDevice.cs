@@ -3,6 +3,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Broiler.Graphics.WebGpu.Backends;
+using Broiler.Graphics.WebGpu.Wgsl;
 
 namespace Broiler.Graphics.WebGpu;
 
@@ -79,6 +80,18 @@ public sealed partial class GpuDevice : GpuObject
     /// <summary>The way by which results get to the application.</summary>
     internal ResultQueue Results => _instance.Results;
 
+    /// <summary>What it allows to compute shaders, in the form that the compiler takes.</summary>
+    internal ShaderLimits ShaderLimits => new()
+    {
+        MaxComputeWorkgroupSizeX = Limits.MaxComputeWorkgroupSizeX,
+        MaxComputeWorkgroupSizeY = Limits.MaxComputeWorkgroupSizeY,
+        MaxComputeWorkgroupSizeZ = Limits.MaxComputeWorkgroupSizeZ,
+        MaxComputeInvocationsPerWorkgroup = Limits.MaxComputeInvocationsPerWorkgroup,
+        MaxComputeWorkgroupStorageSize = Limits.MaxComputeWorkgroupStorageSize,
+        SubgroupMinSize = AdapterInfo.SubgroupMinSize,
+        SubgroupMaxSize = AdapterInfo.SubgroupMaxSize,
+    };
+
     /// <summary>Whether it can be used. A device ends when it is destroyed or lost, and takes everything on it along.</summary>
     internal override bool IsValid => Resources is { IsClosed: false };
 
@@ -126,6 +139,47 @@ public sealed partial class GpuDevice : GpuObject
         return GpuBindGroup.Create(this, descriptor);
     }
 
+    /// <summary>Reads shaders, for any number of pipelines.</summary>
+    public GpuShaderModule CreateShaderModule(GpuShaderModuleDescriptor descriptor)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return GpuShaderModule.Create(this, descriptor);
+    }
+
+    /// <summary>Creates a compute pipeline. This takes until the compiler has finished with its shader.</summary>
+    public GpuComputePipeline CreateComputePipeline(GpuComputePipelineDescriptor descriptor)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return GpuComputePipeline.Create(this, descriptor);
+    }
+
+    /// <summary>Creates a compute pipeline, and has another thread do the work that takes long.</summary>
+    /// <returns>The pipeline. If it cannot be created, the task fails with a <see cref="GpuPipelineException"/>, and the device has no error.</returns>
+    public Task<GpuComputePipeline> CreateComputePipelineAsync(GpuComputePipelineDescriptor descriptor)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return GpuComputePipeline.CreateAsync(this, descriptor);
+    }
+
+    /// <summary>Creates a render pipeline. This takes until the compiler has finished with its shaders.</summary>
+    /// <exception cref="ArgumentException">The device lacks the feature for one of the formats, or for blending with a second color.</exception>
+    public GpuRenderPipeline CreateRenderPipeline(GpuRenderPipelineDescriptor descriptor)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return GpuRenderPipeline.Create(this, descriptor);
+    }
+
+    /// <summary>Creates a render pipeline, and has another thread do the work that takes long.</summary>
+    /// <returns>
+    /// The pipeline. If it cannot be created, the task fails with a <see cref="GpuPipelineException"/>, and the device has no error. If the device lacks the
+    /// feature for one of the formats, or for blending with a second color, it fails with an <see cref="ArgumentException"/>.
+    /// </returns>
+    public Task<GpuRenderPipeline> CreateRenderPipelineAsync(GpuRenderPipelineDescriptor descriptor)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return GpuRenderPipeline.CreateAsync(this, descriptor);
+    }
+
     /// <summary>Creates a query set.</summary>
     /// <exception cref="ArgumentException">It is for timestamps, and the device lacks <see cref="GpuFeatures.TimestampQuery"/>.</exception>
     public GpuQuerySet CreateQuerySet(GpuQuerySetDescriptor descriptor)
@@ -152,6 +206,9 @@ public sealed partial class GpuDevice : GpuObject
         if (!Features.Has(required))
             throw new ArgumentException($"There is no format {format}{Capabilities.Without(required)}.", nameof(format));
     }
+
+    /// <summary>Takes a note for whoever develops the host.</summary>
+    internal void Log(string note) => _instance.Log(note);
 
     /// <summary>Notes that a buffer is mapped, or about to be.</summary>
     internal void AddMapped(GpuBuffer buffer) => _mappedBuffers.TryAdd(buffer, buffer);

@@ -12,7 +12,8 @@ None of these packages is published yet.
 ### WebGPU and WGSL
 
 The files in [`src/Broiler.Graphics.WebGpu`](src/Broiler.Graphics.WebGpu) are generated from the source of the WebGPU
-specification: enums and flags, limits, features, and what each texture format can do.
+specification: enums and flags, limits, features, what each texture format can do, and what a shader gets of each
+vertex format.
 [`Vocabulary.g.cs`](src/Broiler.Graphics.WebGpu.Wgsl/Vocabulary.g.cs),
 [`Extensions.g.cs`](src/Broiler.Graphics.WebGpu.Wgsl/Extensions.g.cs),
 [`Predeclared.g.cs`](src/Broiler.Graphics.WebGpu.Wgsl/Predeclared.g.cs),

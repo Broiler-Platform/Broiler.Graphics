@@ -1,5 +1,6 @@
-// Reads what generate.mjs needs out of the source of the WebGPU specification: interfaces, and the tables of limits, features and
-// texture formats. Whatever does not look as expected is an error, so that a newer revision cannot slip through half understood.
+// Reads what generate.mjs needs out of the source of the WebGPU specification: interfaces, and the tables of limits, features, texture
+// formats and vertex formats. Whatever does not look as expected is an error, so that a newer revision cannot slip through half
+// understood.
 
 export const only = (matches, what) => {
   if (matches.length !== 1) throw new Error(`Expected one ${what} in the specification, and found ${matches.length}.`);
@@ -190,4 +191,21 @@ export function readFormats(specification) {
     format.linear = names.includes(`${format.name}-srgb`) || !format.name.endsWith('-srgb') ? format.name : format.name.slice(0, -'-srgb'.length);
   }
   return names.map(name => formats.get(name));
+}
+
+// What a shader can take each vertex format for, and how many bytes a value has.
+export function readVertexFormats(specification) {
+  // The name of a format begins with its type, and a table of its own says what that means for a shader.
+  const types = readTable(specification, 'Vertex Formats').slice(1)
+    .map(([prefix, , scalars]) => [prefix.match(/^`([a-z]+)`$/)?.[1], [...scalars.matchAll(/`(\w+)`/g)].map(([, scalar]) => scalar)]);
+  const names = readEnum(readIdl(specification), 'GPUVertexFormat');
+  const formats = readFirstTable(specification.slice(specification.indexOf('\nenum GPUVertexFormat {'))).slice(1).map(([name, , , bytes]) => ({
+    name: name.replaceAll('"', ''),
+    scalars: types.find(([prefix]) => name.match(/[a-z]+/)?.[0] === prefix)?.[1],
+    bytes: Number(bytes),
+  }));
+  const odd = formats.find(({ scalars, bytes }) => !scalars?.length || !(bytes > 0));
+  if (odd) throw new Error(`The table of vertex formats says something else than expected about ${odd.name}.`);
+  if (formats.map(({ name }) => name).join() !== names.join()) throw new Error('The table of vertex formats is not that of the enum GPUVertexFormat.');
+  return formats;
 }

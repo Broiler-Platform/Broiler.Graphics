@@ -32,6 +32,10 @@ public sealed class ShaderModule
     /// <summary>The functions with which a stage of a pipeline can begin, in the order of the source. If the module is not valid, there are none.</summary>
     public IReadOnlyList<ShaderEntryPoint> EntryPoints { get; }
 
+    /// <summary>Tells in which line of the source something is, and where in this line. Both count from 1, and the second one counts UTF-16 units, as the API does.</summary>
+    /// <param name="position">Where it is, in UTF-16 units from the beginning of the source.</param>
+    public (int Line, int Column) FindPlace(int position) => SourceLines.Find(Source, position);
+
     /// <summary>What it may enable.</summary>
     internal Extensions Extensions { get; }
 

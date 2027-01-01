@@ -25,8 +25,10 @@ internal static partial class Capabilities
     }
 
     /// <summary>The names that features have in the specification.</summary>
-    public static string NamesOf(GpuFeatures features) =>
-        string.Join(", ", Features.Where(known => features.Has(known.Feature)).Select(static known => known.Name));
+    public static IEnumerable<string> GetNames(GpuFeatures features) => Features.Where(known => features.Has(known.Feature)).Select(static known => known.Name);
+
+    /// <summary>The same, for people to read.</summary>
+    public static string NamesOf(GpuFeatures features) => string.Join(", ", GetNames(features));
 
     /// <summary>What to add to a sentence about something that a device cannot do: the features that it would take. Nothing, if there are none for it.</summary>
     public static string Without(GpuFeatures required) => required.Has(TextureFormatInfo.Never) ? "" : $" on a device without {NamesOf(required)}";

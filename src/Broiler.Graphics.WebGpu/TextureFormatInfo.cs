@@ -1,3 +1,6 @@
+using System.Collections.Generic;
+using System.Linq;
+
 namespace Broiler.Graphics.WebGpu;
 
 /// <summary>What the specification says about a texture format. <see cref="TextureFormats"/> has one of these for each.</summary>
@@ -119,4 +122,15 @@ internal sealed record TextureAspectInfo
 internal static partial class TextureFormats
 {
     public static TextureFormatInfo Get(GpuTextureFormat format) => Table[(int)format];
+
+    /// <summary>How many bytes a sample of all color attachments counts for, in <see cref="GpuLimit.MaxColorAttachmentBytesPerSample"/>.</summary>
+    /// <param name="formats">The formats of those that there are, in the order of their indices.</param>
+    /// <remarks>https://www.w3.org/TR/webgpu/#abstract-opdef-calculating-color-attachment-bytes-per-sample</remarks>
+    public static uint GetBytesPerSample(IEnumerable<GpuTextureFormat> formats)
+    {
+        uint total = 0;
+        foreach (TextureFormatInfo format in formats.Select(Get).Where(static format => format.RenderCost > 0))
+            total = (total + format.RenderAlignment - 1) / format.RenderAlignment * format.RenderAlignment + format.RenderCost;
+        return total;
+    }
 }

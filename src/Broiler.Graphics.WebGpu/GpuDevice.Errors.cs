@@ -51,12 +51,9 @@ public sealed partial class GpuDevice
         if (!IsValid)
             return;
 
-        // The application is not to blame for this kind, so whoever develops the host hears of it in any case.
-        if (kind == GpuErrorFilter.Internal)
-            _instance.Log($"There is an internal error on the {this}. {message}");
-
+        LogInternal(kind, message);
         var error = new GpuError(kind, message);
-        if (_errorScopes.FirstOrDefault(scope => scope.Filter == kind) is { } scope)
+        if (_errorScopes.FirstOrDefault(scope => scope.Filter is null || scope.Filter == kind) is { } scope)
         {
             // The first one is the one to tell, because the others may only follow from it.
             scope.Error ??= error;
@@ -68,6 +65,24 @@ public sealed partial class GpuDevice
         }
     }
 
+    /// <summary>Does something whose errors only its caller hears of.</summary>
+    /// <returns>The first of them. Null if there is none.</returns>
+    internal GpuError? Catch(Action action)
+    {
+        var scope = new ErrorScope(filter: null);
+        _errorScopes.Push(scope);
+        try
+        {
+            action();
+        }
+        finally
+        {
+            _errorScopes.Pop();
+        }
+
+        return scope.Error;
+    }
+
     /// <summary>Has the backend create what is behind an object. Whatever keeps it from that becomes an error of the device.</summary>
     /// <param name="kind">What the object is, in a word.</param>
     /// <param name="problem">What the core has found to be wrong, so that the backend is not even asked. Null if nothing is.</param>
@@ -75,31 +90,89 @@ public sealed partial class GpuDevice
     /// <param name="isHollow">Whether the backend is not to hear of this one: see <see cref="HollowThing"/>.</param>
     /// <returns>Null if there is to be an invalid object. That includes any object of a lost device.</returns>
     internal T? Create<TPlan, T>(string kind, string label, string? problem, TPlan plan, Func<IGpuBackendDevice, TPlan, string, Created<T>> create, bool isHollow = false)
+        where T : class, IDisposable =>
+        isHollow && problem is null && IsValid
+            ? new HollowThing() as T
+            : Create(kind, label, problem is null ? null : CreationFailure.Mistake(problem), plan, create);
+
+    /// <summary>The same for what may have failed already, and not only because of a mistake.</summary>
+    /// <param name="failure">Why the backend is not even asked. Null if it is.</param>
+    internal T? Create<TPlan, T>(string kind, string label, CreationFailure? failure, TPlan plan, Func<IGpuBackendDevice, TPlan, string, Created<T>> create)
         where T : class, IDisposable
     {
         if (!IsValid)
             return null;
 
-        var error = GpuErrorFilter.Validation;
-        if (problem is null)
+        if (failure is null)
         {
-            if (isHollow)
-                return new HollowThing() as T;
-
             Created<T> created = Resources!.Create(plan, label, create);
-            if (created.Failure is not { } failure)
+            failure = created.Failure;
+            if (failure is null)
                 return created.Thing;
 
             // On a lost GPU anything may fail, and that is no error.
             if (Resources.EndIfLost())
                 return null;
-
-            error = failure == CreationFailure.OutOfMemory ? GpuErrorFilter.OutOfMemory : GpuErrorFilter.Internal;
-            problem = failure.Message;
         }
 
-        Report(error, $"The {Describe(kind, label)} could not be created. {problem}");
+        Report(failure.Kind, DescribeFailure(kind, label, failure));
         return null;
+    }
+
+    /// <summary>Has the backend create what is behind a pipeline, on another thread. Whoever waits for it hears of an error, and nobody else.</summary>
+    /// <param name="failure">Why the backend is not even asked. Null if it is.</param>
+    /// <param name="create">Calls the right method of the backend. This is what the other thread does.</param>
+    /// <param name="wrap">Makes the object, in one of the host's calls. It is to be an invalid one if it gets null.</param>
+    internal Task<TObject> CreatePipelineAsync<TPlan, T, TObject>(
+        string kind, string label, CreationFailure? failure, TPlan plan, Func<IGpuBackendDevice, TPlan, string, Created<T>> create, Func<T?, TObject> wrap)
+        where T : class, IDisposable
+    {
+        // There are no errors on a lost device.
+        if (!IsValid)
+            return Results.Return(wrap(null));
+        if (failure is not null)
+            return Results.Fail<TObject>(Explain(failure));
+
+        PendingResult<TObject> result = Results.Begin<TObject>();
+        Resources!.CreateAside(plan, label, create, Finish, result.Fail);
+        return result.Task;
+
+        void Finish(Created<T> created)
+        {
+            if (!IsValid)
+            {
+                created.Thing?.Dispose();
+                result.Set(wrap(null));
+            }
+            else if (created.Failure is not { } reason)
+            {
+                result.Set(wrap(created.Thing));
+            }
+            else if (Resources.EndIfLost())
+            {
+                result.Set(wrap(null));
+            }
+            else
+            {
+                result.Fail(Explain(reason));
+            }
+        }
+
+        GpuPipelineException Explain(CreationFailure reason)
+        {
+            string message = DescribeFailure(kind, label, reason);
+            LogInternal(reason.Kind, message);
+            return new GpuPipelineException(reason.Kind == GpuErrorFilter.Validation ? GpuPipelineErrorReason.Validation : GpuPipelineErrorReason.Internal, message);
+        }
+    }
+
+    private static string DescribeFailure(string kind, string label, CreationFailure failure) => $"The {Describe(kind, label)} could not be created. {failure.Message}";
+
+    /// <summary>Notes an internal error. The application is not to blame for that, so whoever develops the host hears of it in any case.</summary>
+    private void LogInternal(GpuErrorFilter kind, string message)
+    {
+        if (kind == GpuErrorFilter.Internal)
+            _instance.Log($"There is an internal error on the {this}. {message}");
     }
 
     /// <summary>Ends the device, unless it has ended before. So the first reason is the one that counts.</summary>
@@ -130,9 +203,10 @@ public sealed partial class GpuDevice
             _instance.Log($"Nobody has handled an error on the {this}. {error.Message}");
     }
 
-    private sealed class ErrorScope(GpuErrorFilter filter)
+    /// <param name="filter">The kind of errors that it takes. Null for all of them.</param>
+    private sealed class ErrorScope(GpuErrorFilter? filter)
     {
-        public GpuErrorFilter Filter { get; } = filter;
+        public GpuErrorFilter? Filter { get; } = filter;
 
         public GpuError? Error { get; set; }
     }

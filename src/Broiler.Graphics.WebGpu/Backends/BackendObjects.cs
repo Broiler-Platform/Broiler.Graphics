@@ -75,5 +75,14 @@ public sealed class CreationFailure(string message)
     /// There is not enough memory, or not enough of something else that comes back when other things are disposed. The core then sees
     /// to it that whatever is no longer needed goes back, and asks once more.
     /// </summary>
-    public static CreationFailure OutOfMemory { get; } = new("There is not enough memory.");
+    public static CreationFailure OutOfMemory { get; } = new("There is not enough memory.") { Kind = GpuErrorFilter.OutOfMemory };
+
+    /// <summary>What kind of error it becomes. By the time a backend is asked, the application has made no mistake any more.</summary>
+    internal GpuErrorFilter Kind { get; private init; } = GpuErrorFilter.Internal;
+
+    /// <summary>The application has made a mistake, and the core has found it.</summary>
+    internal static CreationFailure Mistake(string message) => new(message) { Kind = GpuErrorFilter.Validation };
+
+    /// <summary>Something else could not be created that is needed for this.</summary>
+    internal static CreationFailure Because(GpuError error) => new(error.Message) { Kind = error.Kind };
 }

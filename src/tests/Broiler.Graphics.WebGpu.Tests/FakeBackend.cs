@@ -57,6 +57,9 @@ internal sealed class FakeDevice : IGpuBackendDevice
     private readonly int _thread = Environment.CurrentManagedThreadId;
     private readonly FakeCommands _commands;
     private readonly object _progress = new();
+
+    // Pipelines are made on other threads, and several of them may do that at a time. So everybody locks this who writes something down.
+    private readonly object _books = new();
     private readonly Queue<(ulong Serial, Buffer? Source, long SourceOffset, Buffer Destination, long DestinationOffset, long Size)> _copies = new();
     private ulong _finished;
 
@@ -99,6 +102,12 @@ internal sealed class FakeDevice : IGpuBackendDevice
 
     public int Waits { get; private set; }
 
+    /// <summary>What a thread does that has a pipeline made, before it gets that. It knows the label.</summary>
+    public Action<string>? WhenMakingPipeline { get; set; }
+
+    /// <summary>The threads that have had a pipeline made.</summary>
+    public HashSet<Thread> PipelineMakers { get; } = [];
+
     public bool IsDisposed { get; private set; }
 
     /// <summary>The number of the last submission.</summary>
@@ -124,14 +133,22 @@ internal sealed class FakeDevice : IGpuBackendDevice
     /// <summary>What has happened if the GPU is lost.</summary>
     public string? Loss { get; private set; }
 
+    /// <summary>What happens to the GPU with the next work that it gets. Null if it stays.</summary>
+    public string? LossOfNextSubmission { get; set; }
+
     string? IGpuBackendDevice.Loss
     {
         get
         {
             Watch(!IsDisposed, "It was asked whether the GPU is lost after it had gone back.");
-            return Loss;
+            string? loss = Loss;
+            WhenLossIsKnown?.Invoke();
+            return loss;
         }
     }
+
+    /// <summary>What happens between the moment when the core asks whether the GPU is lost, and the one when it gets the answer.</summary>
+    public Action? WhenLossIsKnown { get; set; }
 
     /// <summary>Loses the GPU. All that it was to do counts as finished, and so does everything after that.</summary>
     public void Lose(string message)
@@ -191,6 +208,8 @@ internal sealed class FakeDevice : IGpuBackendDevice
         Submitted++;
         foreach (CommandStream stream in streams)
             _commands.CarryOut(stream);
+        if (LossOfNextSubmission is { } message)
+            Lose(message);
         Dumps?.Add(string.Concat(streams.ToArray().Select(static stream => stream.Dump())));
         return Submitted;
     }
@@ -233,10 +252,19 @@ internal sealed class FakeDevice : IGpuBackendDevice
 
     public void Watch(bool isRight, string complaint)
     {
-        if (!isRight)
-            Complaints.Add(complaint);
-        if (Environment.CurrentManagedThreadId != _thread)
-            Complaints.Add("It was used from another thread.");
+        WatchOnAnyThread(isRight, complaint);
+        WatchThread();
+    }
+
+    private void WatchThread() => WatchOnAnyThread(Environment.CurrentManagedThreadId == _thread, "It was used from another thread.");
+
+    private void WatchOnAnyThread(bool isRight, string complaint)
+    {
+        lock (_books)
+        {
+            if (!isRight)
+                Complaints.Add(complaint);
+        }
     }
 
     Created<IGpuBackendBuffer> IGpuBackendDevice.CreateBuffer(BufferPlan plan, string label) =>
@@ -314,10 +342,31 @@ internal sealed class FakeDevice : IGpuBackendDevice
     }
 
     Created<IGpuBackendComputePipeline> IGpuBackendDevice.CreateComputePipeline(ComputePipelinePlan plan, string label) =>
-        Refuse(plan, label) is { } failure ? failure : new ComputePipeline(this, label);
+        RefusePipeline(plan, plan.Layout, label) is { } failure ? failure : new ComputePipeline(this, label);
 
-    Created<IGpuBackendRenderPipeline> IGpuBackendDevice.CreateRenderPipeline(RenderPipelinePlan plan, string label) =>
-        Refuse(plan, label) is { } failure ? failure : new RenderPipeline(this, label);
+    Created<IGpuBackendRenderPipeline> IGpuBackendDevice.CreateRenderPipeline(RenderPipelinePlan plan, string label)
+    {
+        WatchOnAnyThread(plan.VertexBuffers.Count == 0 || plan.VertexBuffers[^1] is not null, $"{label} was to end with no vertex buffer.");
+        WatchOnAnyThread(plan.Targets.Count == 0 || plan.Targets[^1] is not null, $"{label} was to end with no color target.");
+        WatchOnAnyThread(plan.Targets.Count > 0 || plan.DepthStencil is not null, $"{label} was to draw to nothing.");
+        if (plan.DepthStencil is { } state)
+        {
+            TextureFormatInfo format = TextureFormats.Get(state.Format);
+            WatchOnAnyThread(format.Depth is not null || state is { DepthWriteEnabled: false, DepthCompare: GpuCompareFunction.Always }, $"{label} was to use depths that there are not.");
+            WatchOnAnyThread(format.Stencil is not null || (state.StencilFront, state.StencilBack).Equals((new GpuStencilFaceState(), new GpuStencilFaceState())), $"{label} was to use stencil values that there are not.");
+        }
+
+        return RefusePipeline(plan, plan.Layout, label) is { } failure ? failure : new RenderPipeline(this, label);
+    }
+
+    private CreationFailure? RefusePipeline(object plan, IGpuBackendPipelineLayout layout, string label)
+    {
+        lock (_books)
+            PipelineMakers.Add(Thread.CurrentThread);
+        WhenMakingPipeline?.Invoke(label);
+        WatchOnAnyThread(IsThere((PipelineLayout)layout), $"{label} was to have a layout that is not there.");
+        return RefuseOnAnyThread(plan, label);
+    }
 
     /// <summary>Whether something was created by this device, and has not gone back.</summary>
     private bool IsThere(Resource resource) => resource.Device == this && !resource.IsDisposed;
@@ -325,9 +374,18 @@ internal sealed class FakeDevice : IGpuBackendDevice
     /// <summary>Notes what it is asked for, and says why it cannot create it. Null if it can.</summary>
     private CreationFailure? Refuse(object plan, string label)
     {
-        Watch(!IsDisposed, $"{label} was created after the device had gone back.");
-        Asked.Add((plan, label));
-        return Failure ?? (Alive >= Room ? CreationFailure.OutOfMemory : null);
+        WatchThread();
+        return RefuseOnAnyThread(plan, label);
+    }
+
+    private CreationFailure? RefuseOnAnyThread(object plan, string label)
+    {
+        WatchOnAnyThread(!IsDisposed, $"{label} was created after the device had gone back.");
+        lock (_books)
+        {
+            Asked.Add((plan, label));
+            return Failure ?? (Alive >= Room ? CreationFailure.OutOfMemory : null);
+        }
     }
 
     /// <summary>Something that a device has created.</summary>
@@ -337,7 +395,8 @@ internal sealed class FakeDevice : IGpuBackendDevice
         {
             Device = device;
             Name = name;
-            device.MostAlive = Math.Max(device.MostAlive, ++device.Alive);
+            lock (device._books)
+                device.MostAlive = Math.Max(device.MostAlive, ++device.Alive);
         }
 
         public FakeDevice Device { get; }
@@ -354,9 +413,12 @@ internal sealed class FakeDevice : IGpuBackendDevice
             Device.Watch(!IsDisposed, $"{Name} went back twice.");
             Device.Watch(UsedUntil <= Device._finished, $"{Name} went back while the GPU was using it.");
             IsDisposed = true;
-            Device.Alive--;
-            if (Name.Length > 0)
-                Device.Returned.Add(Name);
+            lock (Device._books)
+            {
+                Device.Alive--;
+                if (Name.Length > 0)
+                    Device.Returned.Add(Name);
+            }
         }
     }
 

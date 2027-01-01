@@ -191,9 +191,24 @@ goes with the suite.
 
 *M2 · M · Broiler.Graphics · needs WG-C08, WG-S09*
 
-- **Work:** Compute and render pipelines: finding the entry point when its name is left out, constants,
-  vertex layouts, the interface between the two stages, colour targets and blending, depth and stencil,
-  multisampling. Layouts made with `"auto"` only fit the pipeline they came from.
+**Status:** Done on 2027-01-01. The calls that the suite's own tests make for shader modules, layouts and
+pipelines were played on the core, on devices with the features and limits that each test asks for. There
+are 91,003 different ones, and all of them come out as the suite expects. Chromium was the second judge for
+240,000 random pipelines, about half of them with a mistake. It lost its device over 2 of them, and its
+verdict was a different one for 183. There, the core follows the text of the specification: a pipeline
+without depth and stencil needs a color target that is not `null`, and with `"auto"`, a shader cannot read a
+depth texture with a plain sampler, because the layout then lets this sampler filter. In two other places
+the core goes with the suite and with Chromium, and not with the text: a binding has to be visible to the
+stage that uses it, and a layout for depths does not fit a shader that reads floats. If something is wrong
+with a module, the error of the device says no more than that, because the specification wants nothing of
+the shader in there. The details are in the compilation info, and the host's log has the first of them. The
+`Async` calls leave the work with the constants, and that of the backend, to other threads.
+
+- **Work:** Shader modules, with what the compiler says about them. Compute and render pipelines: finding
+  the entry point when its name is left out, constants, vertex layouts, the interface between the two
+  stages, colour targets and blending, depth and stencil, multisampling. Layouts made with `"auto"` only fit
+  the pipeline they came from. A format or a blend factor that takes a feature which the device lacks makes
+  the call throw, as in WG-C07.
 - **Accept:** Each rule has a test that breaks only that rule. A resource of the wrong kind, a binding that
   is too small and a target that does not match the shader's output name the shader variable in the message.
   Where the plain call makes an invalid pipeline, the `Async` one fails with `GPUPipelineError` and the
@@ -226,11 +241,12 @@ for the depth of a color format, which the suite refuses.
 *M2 · L · Broiler.Graphics · needs WG-C09, WG-C10, WG-C12*
 
 - **Work:** Compute passes, render passes and render bundles: the calls that set state, the checks before
-  each draw and dispatch, and the rule against using a resource in two conflicting ways at once. For that
-  rule each dispatch stands alone, while a render pass counts as a whole. What a pass uses and nobody has
-  written is cleared before it begins, as WG-C12 does it for copies. Record state only when a draw or a
-  dispatch needs it, in the order that backends are promised: the pipeline, and then what belongs to its
-  layout. A query set without queries counts as none in a render pass, because no backend hears of it.
+  each draw and dispatch, which include the size of a buffer if the layout leaves that open, and the rule
+  against using a resource in two conflicting ways at once. For that rule each dispatch stands alone, while
+  a render pass counts as a whole. What a pass uses and nobody has written is cleared before it begins, as
+  WG-C12 does it for copies. Record state only when a draw or a dispatch needs it, in the order that
+  backends are promised: the pipeline, and then what belongs to its layout. A query set without queries
+  counts as none in a render pass, because no backend hears of it.
 - **Accept:** Writing a buffer in one dispatch and reading it in the next is fine; doing both in one is an
   error. In a render pass it is an error even through a bind group that no draw used. Dynamic offsets are
   checked for alignment and range when they are set. The state after a bundle is the one the specification
@@ -558,10 +574,12 @@ while the shader runs.
 
 ### WG-S12: Messages for shader authors
 
-*M3 · S · Broiler.Graphics · needs WG-S02, WG-J09*
+*M3 · S · Broiler.Graphics · needs WG-C09, WG-J09*
 
-- **Work:** `getCompilationInfo()` with type, line, position, offset and length as the specification counts
-  them, and the offending line of source in the text of the error.
+- **Work:** `getCompilationInfo()` for pages. The core has it since WG-C09, with type, line, position,
+  offset and length as the specification counts them. Show the offending line of source to whoever develops
+  the page: in the text of each message, and in the host's log. The error of the device stays without it,
+  because the specification wants nothing of the shader in there.
 - **Accept:** Positions are right after tabs, after Windows line ends and after characters that take two
   UTF-16 units.
 

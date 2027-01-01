@@ -36,9 +36,10 @@ public sealed class GpuPipelineLayout : GpuResource
     private protected override string Kind => "pipeline layout";
 
     /// <summary>Creates a layout. If that cannot be, the device has an error, and the layout is invalid.</summary>
-    internal static GpuPipelineLayout Create(GpuDevice device, GpuPipelineLayoutDescriptor descriptor)
+    /// <param name="owner">What stands for the only pipeline that can use it. Null if anybody can.</param>
+    internal static GpuPipelineLayout Create(GpuDevice device, GpuPipelineLayoutDescriptor descriptor, object? owner = null)
     {
-        string? problem = FindProblems(device, descriptor).FirstOrDefault();
+        string? problem = FindProblems(device, descriptor, owner).FirstOrDefault();
         GpuBindGroupLayout?[] groups = problem is null ? [.. descriptor.BindGroupLayouts.Select(static layout => layout is { Entries.Count: > 0 } ? layout : null)] : [];
         groups = groups[..(Array.FindLastIndex(groups, static layout => layout is not null) + 1)];
         IGpuBackendPipelineLayout? backend = device.Create(
@@ -51,24 +52,35 @@ public sealed class GpuPipelineLayout : GpuResource
     }
 
     /// <summary>All that is wrong with a descriptor.</summary>
+    /// <param name="owner">What stands for the only pipeline that can use the layout. Null if anybody can.</param>
     /// <remarks>https://www.w3.org/TR/webgpu/#dom-gpudevice-createpipelinelayout</remarks>
-    internal static IEnumerable<string> FindProblems(GpuDevice device, GpuPipelineLayoutDescriptor descriptor)
+    internal static IEnumerable<string> FindProblems(GpuDevice device, GpuPipelineLayoutDescriptor descriptor, object? owner = null)
     {
         // The specification does not look at empty layouts here. But the official suite wants them to be of the same device as well.
         foreach (string problem in descriptor.BindGroupLayouts.Select(layout => layout?.FindProblem(device)).OfType<string>())
             yield return problem;
+        foreach (GpuBindGroupLayout layout in descriptor.BindGroupLayouts.OfType<GpuBindGroupLayout>().Where(layout => layout.Owner != owner))
+            yield return $"The {layout} fits only the pipeline that it came from.";
 
-        uint most = device.Limits.MaxBindGroups;
-        if (descriptor.BindGroupLayouts.Count > most)
-            yield return $"It has {descriptor.BindGroupLayouts.Count} bind group layouts, and {GpuSupportedLimits.NameOf(GpuLimit.MaxBindGroups)} is {most}.";
+        IEnumerable<GpuBindGroupLayoutEntry> entries = descriptor.BindGroupLayouts.SelectMany(static layout => layout is { IsValid: true } ? layout.Entries : []);
+        foreach (string problem in FindProblems(device.Limits, (ulong)descriptor.BindGroupLayouts.Count, entries, descriptor.ImmediateSize))
+            yield return problem;
+    }
 
-        foreach (string problem in BindingSlots.FindProblems(descriptor.BindGroupLayouts.SelectMany(static layout => layout is { IsValid: true } ? layout.Entries : []), device.Limits))
+    /// <summary>All that is too much for a device.</summary>
+    /// <param name="groups">How many bind groups there are.</param>
+    /// <param name="entries">The bindings of all groups.</param>
+    internal static IEnumerable<string> FindProblems(GpuSupportedLimits limits, ulong groups, IEnumerable<GpuBindGroupLayoutEntry> entries, uint immediateSize)
+    {
+        if (groups > limits.MaxBindGroups)
+            yield return $"It has {groups} bind group layouts, and {GpuSupportedLimits.NameOf(GpuLimit.MaxBindGroups)} is {limits.MaxBindGroups}.";
+
+        foreach (string problem in BindingSlots.FindProblems(entries, limits))
             yield return problem;
 
-        uint size = descriptor.ImmediateSize;
-        if (size > device.Limits.MaxImmediateSize)
-            yield return $"Its immediate data has {size} bytes, and {GpuSupportedLimits.NameOf(GpuLimit.MaxImmediateSize)} is {device.Limits.MaxImmediateSize}.";
-        if (size % 4 != 0)
-            yield return $"The size of its immediate data has to be a multiple of 4, and it is {size}.";
+        if (immediateSize > limits.MaxImmediateSize)
+            yield return $"Its immediate data has {immediateSize} bytes, and {GpuSupportedLimits.NameOf(GpuLimit.MaxImmediateSize)} is {limits.MaxImmediateSize}.";
+        if (immediateSize % 4 != 0)
+            yield return $"The size of its immediate data has to be a multiple of 4, and it is {immediateSize}.";
     }
 }

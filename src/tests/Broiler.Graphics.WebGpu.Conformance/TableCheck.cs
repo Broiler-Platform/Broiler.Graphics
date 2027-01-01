@@ -10,8 +10,8 @@ using Broiler.JSeal;
 namespace Broiler.Graphics.WebGpu.Conformance;
 
 /// <summary>
-/// Compares what the core knows about limits, features and texture formats with what the suite knows. The core has it from the
-/// specification, by a generator. The suite has tables of its own, written by hand. So a mistake on either side shows here.
+/// Compares what the core knows about limits, features, texture formats and vertex formats with what the suite knows. The core has it
+/// from the specification, by a generator. The suite has tables of its own, written by hand. So a mistake on either side shows here.
 /// </summary>
 /// <remarks>Both sides state the same facts in the same words. Where a fact depends on the features of a device, it is stated for many sets of them.</remarks>
 internal sealed class TableCheck(Suite suite, IJsEngineProvider engine)
@@ -46,6 +46,10 @@ internal sealed class TableCheck(Suite suite, IJsEngineProvider engine)
           const facts = {}, plain = name => name.replaceAll('-', '');
           for (const [name, limit] of Object.entries(capabilities.getDefaultLimits('core'))) facts[`limit ${name}`] = `${limit.class} ${limit.default}`;
           for (const name of capabilities.kFeatureNames) facts[`feature ${name}`] = 'known';
+          for (const name of capabilities.kVertexFormats) {
+            const { type, byteSize } = capabilities.kVertexFormatInfo[name];
+            facts[`vertex format ${name.replaceAll('-', '')}`] = `${{ uint: 'u32', sint: 'i32' }[type] ?? 'f32'}, ${byteSize} bytes`;
+          }
           for (const format of formats.kAllTextureFormats) {
             const state = (what, value) => { facts[`${plain(format)} ${what}`] = String(value); };
             const { blockWidth, blockHeight, bytesPerBlock } = formats.getBlockInfoForTextureFormat(format);
@@ -109,7 +113,7 @@ internal sealed class TableCheck(Suite suite, IJsEngineProvider engine)
 
         string[] different = [.. ours.Keys.Union(theirs.Keys).Where(fact => ours.GetValueOrDefault(fact) != theirs.GetValueOrDefault(fact))];
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"Tables: {ours.Count - different.Length:N0} of {ours.Count:N0} facts agree, on {Enum.GetValues<GpuLimit>().Length} limits, {Enum.GetValues<GpuFeatures>().Length - 1} features and {Enum.GetValues<GpuTextureFormat>().Length} formats with {_sets.Length} sets of features, {watch.Elapsed.TotalSeconds:F0} s"));
+            $"Tables: {ours.Count - different.Length:N0} of {ours.Count:N0} facts agree, on {Enum.GetValues<GpuLimit>().Length} limits, {Enum.GetValues<GpuFeatures>().Length - 1} features, {Enum.GetValues<GpuVertexFormat>().Length} vertex formats and {Enum.GetValues<GpuTextureFormat>().Length} texture formats with {_sets.Length} sets of features, {watch.Elapsed.TotalSeconds:F0} s"));
         foreach (string fact in different)
             Console.WriteLine($"  {fact}: {(Known.TryGetValue(fact, out string? reason) ? reason : Compare(ours.GetValueOrDefault(fact), theirs.GetValueOrDefault(fact)))}");
         // What is known to differ has to differ still. Otherwise nobody would ever take it off the list.
@@ -136,6 +140,8 @@ internal sealed class TableCheck(Suite suite, IJsEngineProvider engine)
             yield return new($"limit {GpuSupportedLimits.NameOf(limit)}", $"{(GpuSupportedLimits.IsAlignment(limit) ? "alignment" : "maximum")} {limits[limit]}");
         foreach (GpuFeatures feature in Enum.GetValues<GpuFeatures>().Where(static feature => feature != GpuFeatures.None))
             yield return new($"feature {Capabilities.NamesOf(feature)}", "known");
+        foreach (GpuVertexFormat format in Enum.GetValues<GpuVertexFormat>())
+            yield return new($"vertex format {Plain(format).Replace("_", "")}", $"{Plain(VertexFormats.Get(format).Scalar)}, {VertexFormats.Get(format).Bytes} bytes");
 
         foreach (GpuTextureFormat format in Enum.GetValues<GpuTextureFormat>())
         {

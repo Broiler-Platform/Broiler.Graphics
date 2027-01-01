@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
-import { toIdentifier, writeEnum, writeFiles } from './generate.mjs';
-import { countComponents, readCondition, readEnum, readFeatures, readFlags, readFormats, readIdl, readLimits, readTable } from './specification.mjs';
+import { toIdentifier, writeEnum, writeFiles, writeVertexFormats } from './generate.mjs';
+import { countComponents, readCondition, readEnum, readFeatures, readFlags, readFormats, readIdl, readLimits, readTable, readVertexFormats } from './specification.mjs';
 
 // A specification as small as it can be: written like the real one, with a few entries of each kind.
 const specification = `Some text about \`enum GPUFeatureName\`.
@@ -170,6 +170,38 @@ None of these formats are [=renderable=] or support multisampling.
     <tr>
         <td>{{GPUTextureFormat/bc1-rgba-unorm-srgb}}
 </table>
+
+#### Vertex Formats #### {#vertex-formats}
+
+<table class=data>
+    <thead>
+        <tr><th>Vertex format prefix <th>Vertex data type <th>Compatible WGSL types
+    </thead>
+    <tr><td>\`uint\` <td>unsigned int <td>\`u32\`
+    <tr><td>\`unorm\` <td>unsigned normalized <td rowspan=2>\`f16\`, \`f32\`
+    <tr><td>\`float\` <td>floating point
+</table>
+
+<table class=data>
+    <tr><td>uint8 <td>an example, and not the table that counts
+</table>
+
+<script type=idl>
+enum GPUVertexFormat {
+    "uint8",
+    "unorm10-10-10-2",
+    "float32x3",
+};
+</script>
+
+<table class=data>
+    <thead>
+        <tr><th>Vertex format <th>Data type <th>Components <th><dfn abstract-op for=GPUVertexFormat>byteSize</dfn> <th>Example WGSL type
+    </thead>
+    <tr><td><dfn>"uint8"</dfn> <td>unsigned int <td>1 <td>1 <td><code>u32</code>
+    <tr><td><dfn>"unorm10-10-10-2"</dfn> <td>unsigned normalized <td>4 <td>4 <td><code>vec4&lt;f32&gt;</code>
+    <tr><td><dfn>"float32x3"</dfn> <td>float <td>3 <td>12 <td><code>vec3&lt;f32&gt;</code>
+</table>
 `;
 
 function change(from, to) {
@@ -308,6 +340,25 @@ test('channels are counted by the name of a format', () => {
     assert.equal(countComponents(name), components, name);
   }
   assert.throws(() => countComponents('stencil8'), /Cannot tell the channels of stencil8/);
+});
+
+test('vertex formats are read with their bytes, and with what they are to a shader', () => {
+  assert.deepEqual(readVertexFormats(specification), [
+    { name: 'uint8', scalars: ['u32'], bytes: 1 },
+    { name: 'unorm10-10-10-2', scalars: ['f16', 'f32'], bytes: 4 },
+    { name: 'float32x3', scalars: ['f16', 'f32'], bytes: 12 },
+  ]);
+  const [, table] = writeVertexFormats(specification).match(/\[\n(.*?)\n    \];/s);
+  assert.deepEqual(table.split('\n').map(line => line.trim()), ['new(ShaderScalar.U32, 1), // uint8', 'new(ShaderScalar.F32, 4), // unorm10-10-10-2', 'new(ShaderScalar.F32, 12), // float32x3']);
+
+  for (const [from, to, message] of [
+    ['    "float32x3",\n', '', /not that of the enum GPUVertexFormat/],
+    ['<td>3 <td>12', '<td>3 <td>twelve', /something else than expected about float32x3/],
+    ['<tr><td>\`uint\`', '<tr><td>\`uint8\`', /something else than expected about uint8/],
+  ]) {
+    assert.throws(() => readVertexFormats(change(from, to)), message);
+  }
+  assert.throws(() => writeVertexFormats(change('<td>unsigned int <td>\`u32\`', '<td>unsigned int <td>\`u32\`, \`i32\`')), /nothing for a vertex format that is u32 or i32 to a shader/);
 });
 
 test('the notices name each file that is generated for the compiler', () => {

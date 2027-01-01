@@ -1,7 +1,7 @@
 // Writes what the pinned specifications spell out, so that nobody types it by hand. For the WebGPU core, these are enums and flags,
-// limits, features, and what each texture format can do. For the WGSL compiler, these are the words and signs of the language, its
-// extensions, the names that it declares itself, its built-in functions and values, the rules for diagnostics, and the characters that
-// names can have. What this writes is committed.
+// limits, features, what each texture format can do, and what a shader gets of each vertex format. For the WGSL compiler, these are the
+// words and signs of the language, its extensions, the names that it declares itself, its built-in functions and values, the rules for
+// diagnostics, and the characters that names can have. What this writes is committed.
 //
 //   node eng/webgpu/fetch.mjs               once before, because it fetches what this reads
 //   node eng/webgpu/generate.mjs
@@ -12,7 +12,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPins } from './fetch.mjs';
 import { allStages, readSignatures } from './functions.mjs';
-import { readEnum, readFeatures, readFlags, readFormats, readIdl, readLimits } from './specification.mjs';
+import { readEnum, readFeatures, readFlags, readFormats, readIdl, readLimits, readVertexFormats } from './specification.mjs';
 import { readTriggeringRules } from './uniformity.mjs';
 import {
   readBuiltInValues, readExtensions, readKeywords, readLanguageExtensions, readPredeclared, readProperty, readReservedWords, readSigns, readUnicodeVersion,
@@ -28,6 +28,7 @@ const enums = {
   GPUBufferBindingType: 'What a shader does with a buffer.',
   GPUBufferMapState: 'Whether an application can get at a buffer.',
   GPUCompareFunction: 'When a comparison is passed.',
+  GPUCompilationMessageType: 'How bad something is that the compiler says about a shader.',
   GPUCullMode: 'Which side of a triangle is not drawn.',
   GPUDeviceLostReason: 'Why a device was lost.',
   GPUErrorFilter: 'The kinds of errors, and which of them an error scope takes.',
@@ -36,6 +37,7 @@ const enums = {
   GPUIndexFormat: 'How indices lie in a buffer.',
   GPULoadOp: 'What an attachment holds when a render pass begins.',
   GPUMipmapFilterMode: 'How a sampler gets from two levels of a texture to a value.',
+  GPUPipelineErrorReason: 'Why a pipeline could not be created.',
   GPUPrimitiveTopology: 'What the vertices of a draw make up.',
   GPUQueryType: 'What a query set counts.',
   GPUSamplerBindingType: 'What kind of sampler a shader expects.',
@@ -183,6 +185,23 @@ function writeFormats(specification) {
 {
     /// <summary>In the order of the enum, so that a format is the index of its entry.</summary>
     private static readonly TextureFormatInfo[] Table =
+    [
+${rows.join('\n')}
+    ];
+}`;
+}
+
+export function writeVertexFormats(specification) {
+  // A shader can also take floats in 16 bits.
+  const scalars = { u32: 'U32', i32: 'I32', 'f16,f32': 'F32' };
+  const rows = readVertexFormats(specification).map(({ name, scalars: types, bytes }) => {
+    if (!scalars[types]) throw new Error(`The core has nothing for a vertex format that is ${types.join(' or ')} to a shader.`);
+    return `        new(ShaderScalar.${scalars[types]}, ${bytes}), // ${name}`;
+  });
+  return `internal static partial class VertexFormats
+{
+    /// <summary>In the order of the enum, so that a format is the index of its entry.</summary>
+    private static readonly VertexFormatInfo[] Table =
     [
 ${rows.join('\n')}
     ];
@@ -508,6 +527,7 @@ const files = {
   'Broiler.Graphics.WebGpu/TextureFormats.g.cs': {
     from: 'webgpu', using: ['static Broiler.Graphics.WebGpu.GpuFeatures', 'static Broiler.Graphics.WebGpu.TextureFormatInfo'], write: ({ webgpu }) => writeFormats(webgpu),
   },
+  'Broiler.Graphics.WebGpu/VertexFormats.g.cs': { from: 'webgpu', using: ['Broiler.Graphics.WebGpu.Wgsl'], write: ({ webgpu }) => writeVertexFormats(webgpu) },
   'Broiler.Graphics.WebGpu.Wgsl/Vocabulary.g.cs': { from: 'wgsl', using: ['System'], write: writeVocabulary },
   'Broiler.Graphics.WebGpu.Wgsl/Extensions.g.cs': { from: 'wgsl', using: ['System'], write: writeExtensions },
   'Broiler.Graphics.WebGpu.Wgsl/Predeclared.g.cs': { from: 'wgsl', using: [], write: writePredeclared },

@@ -12,7 +12,7 @@ namespace Broiler.Graphics.WebGpu.Tests;
 internal static class SampleTests
 {
     public static void Register(List<(string Name, Action Body)> tests) =>
-        tests.Add(("the samples for copying and mapping give what they promise, however long the GPU takes", SamplesAreRight));
+        tests.Add(("the samples give what they promise, however long the GPU takes", SamplesAreRight));
 
     private static void SamplesAreRight()
     {
@@ -33,6 +33,7 @@ internal static class SampleTests
                 string.Join('|', picture.Chunk(100).Select(static row => string.Concat(row))),
                 "The larger picture, row by row");
             Check.Equal(null, Loop.Run(() => Samples.CreateEverythingAsync(device)), "What is wrong with any of the objects");
+            Check.Equal(null, Loop.Run(() => Samples.CreatePipelinesAsync(device)), "What is wrong with any of the pipelines");
             Check.Equal("", string.Join(' ', notes), "Notes for whoever develops the host");
         }
     }

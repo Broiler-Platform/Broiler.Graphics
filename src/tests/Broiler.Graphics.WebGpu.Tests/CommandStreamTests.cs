@@ -532,7 +532,7 @@ internal static class CommandStreamTests
                 Thing.Make(device, label, new TextureViewPlan((IGpuBackendTexture)texture.Entry!.Resource, dimension, format, new TextureRange(GpuTextureAspect.All, 0, 1, 0, 1), GpuTextureUsage.CopySrc, "rgba"),
                     static (backend, plan, label) => backend.CreateTextureView(plan, label));
             Thing RenderPipeline(string label) =>
-                Thing.Make(device, label, new RenderPipelinePlan(layout, [], new GpuPrimitiveState(), null, new GpuMultisampleState(), []),
+                Thing.Make(device, label, new RenderPipelinePlan(layout, [], new GpuPrimitiveState(), null, new GpuMultisampleState(), [new() { Format = GpuTextureFormat.Rgba8Unorm }]),
                     static (backend, plan, label) => backend.CreateRenderPipeline(plan, label));
         }
 

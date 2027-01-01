@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 using Broiler.Graphics.WebGpu.Backends;
 
 namespace Broiler.Graphics.WebGpu;
@@ -9,8 +10,8 @@ namespace Broiler.Graphics.WebGpu;
 /// <remarks>
 /// <para>These are apart from <see cref="GpuDevice"/> so that the instance can hold them. If it held the device itself, nobody would
 /// ever find out that a page has dropped one.</para>
-/// <para>All of this happens on the thread that uses the device. Finalizers, the timer and the thread that waits for the GPU only ask for
-/// a call of the host, and finalizers leave their notes before that.</para>
+/// <para>All of this happens on the thread that uses the device. Finalizers, the timer, the thread that waits for the GPU and those that
+/// create pipelines only ask for a call of the host, and finalizers leave their notes before that.</para>
 /// </remarks>
 /// <param name="results">The way to the thread of the page. Each time the host calls, <see cref="Look"/> runs first.</param>
 internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue results, TimeProvider clock)
@@ -22,6 +23,7 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
     private readonly PriorityQueue<Entry, ulong> _inUse = new();
     private readonly Queue<(CommandStream Stream, ulong Serial)> _running = new();
     private readonly PriorityQueue<Action, (ulong Serial, long Order)> _waiting = new();
+    private readonly List<Creation> _creations = [];
     private readonly GpuWaiter _waiter = new(backend, results.CallBack);
     private readonly HeldMemory _memory = new();
     private readonly WeakReference<GpuDevice?> _owner = new(null);
@@ -62,11 +64,41 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
         where T : class, IDisposable
     {
         Created<T> created = create(backend, plan, label);
-        if (created.Failure != CreationFailure.OutOfMemory)
-            return created;
+        return created.Failure == CreationFailure.OutOfMemory && Reclaim() ? create(backend, plan, label) : created;
+    }
 
-        Reclaim();
-        return create(backend, plan, label);
+    /// <summary>Has the backend create something on another thread. What comes of it arrives in one of the host's calls.</summary>
+    /// <remarks>As long as that thread is busy, neither the device goes back nor anything on it that the application still has.</remarks>
+    /// <param name="create">Calls the right method of the backend.</param>
+    /// <param name="finish">Takes the thing, or the reason why there is none. If the device has ended meanwhile, this gives the thing back.</param>
+    /// <param name="fail">Takes what was thrown instead. That only happens if something is wrong with the code here.</param>
+    public void CreateAside<TPlan, T>(TPlan plan, string label, Func<IGpuBackendDevice, TPlan, string, Created<T>> create, Action<Created<T>> finish, Action<Exception> fail)
+        where T : class, IDisposable
+    {
+        Begin(isSecondTry: false);
+
+        void Begin(bool isSecondTry)
+        {
+            Task<Created<T>> task = Task.Run(() => create(backend, plan, label));
+            _creations.Add(new Creation(task, Finish, () => task.Result.Thing?.Dispose()));
+            task.ContinueWith(_ => results.CallBack(), TaskScheduler.Default);
+
+            void Finish()
+            {
+                if (task.IsFaulted)
+                {
+                    fail(task.Exception.InnerException!);
+                }
+                else if (task.Result.Failure == CreationFailure.OutOfMemory && !isSecondTry && Reclaim())
+                {
+                    Begin(isSecondTry: true);
+                }
+                else
+                {
+                    finish(task.Result);
+                }
+            }
+        }
     }
 
     /// <summary>Enters something that the backend has created.</summary>
@@ -141,6 +173,7 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
     {
         EndIfLost();
         Owner?.Queue.SubmitUploads();
+        FinishCreations();
         if (_waiting.Count > 0)
         {
             ulong finished = backend.FinishedSerial;
@@ -224,7 +257,7 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
             entry.Resource.Dispose();
         }
 
-        if (IsClosed && _waiting.Count == 0 && LastSubmission <= finished)
+        if (IsClosed && _waiting.Count == 0 && _creations.Count == 0 && LastSubmission <= finished)
         {
             _isGone = true;
             _timer?.Dispose();
@@ -248,6 +281,15 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
         IsClosed = true;
         while (isLost && _waiting.TryDequeue(out Action? action, out _))
             action();
+        ReleaseAll();
+    }
+
+    /// <summary>Gives back everything on a device that has ended.</summary>
+    private void ReleaseAll()
+    {
+        // Another thread may still make something out of what is here. Then this happens when it has finished.
+        if (_creations.Count > 0)
+            return;
 
         // The GPU may use a thing through another one, as it does a sampler through its bind group. Only the group has a note of that. As long
         // as the page has the group, it has the sampler as well. But here all of them go at the same time, so all of them wait.
@@ -259,26 +301,56 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
             _waiter.Await(LastSubmission);
     }
 
-    /// <summary>Ends the device, and returns when everything has gone back. What still waits for the GPU is forgotten.</summary>
+    /// <summary>Takes what other threads have created by now, in the order in which they were asked for it.</summary>
+    private void FinishCreations()
+    {
+        if (_creations.Count == 0)
+            return;
+
+        foreach (Creation creation in _creations.FindAll(static creation => creation.Task.IsCompleted))
+        {
+            _creations.Remove(creation);
+            creation.Finish();
+        }
+
+        if (IsClosed)
+            ReleaseAll();
+    }
+
+    /// <summary>Ends the device, and returns when everything has gone back. What still waits for the GPU, or for another thread, is forgotten.</summary>
     public void CloseAndWait()
     {
-        Close(isLost: false);
+        foreach (Creation creation in _creations)
+        {
+            creation.Task.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing).GetAwaiter().GetResult();
+            if (creation.Task.IsCompletedSuccessfully)
+                creation.Discard();
+        }
+
+        _creations.Clear();
+        IsClosed = true;
         _waiting.Clear();
+        ReleaseAll();
         while (!Sweep())
             backend.WaitFor(LastSubmission, Timeout.InfiniteTimeSpan);
     }
 
     /// <summary>Gets back whatever is no longer needed. This waits for the GPU, and for the garbage collector.</summary>
-    private void Reclaim()
+    /// <returns>Whether the device is still there. With something to submit, the core may find out that the GPU is lost.</returns>
+    private bool Reclaim()
     {
         // First the GPU, because the streams that it works on hold on to every object that they name. So does what is still to be submitted.
         Owner?.Queue.SubmitUploads();
+        if (IsClosed)
+            return false;
+
         while (LastSubmission > backend.FinishedSerial)
             backend.WaitFor(LastSubmission, Timeout.InfiniteTimeSpan);
         Sweep();
         GC.Collect();
         GC.WaitForPendingFinalizers();
         Sweep();
+        return true;
     }
 
     /// <summary>Has the host call back in a while, unless that is about to happen anyway.</summary>
@@ -301,6 +373,11 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
         _isTimerSet = false;
         results.CallBack();
     }
+
+    /// <summary>Something that another thread has the backend create.</summary>
+    /// <param name="Finish">Takes what has come of it, once the task has ended.</param>
+    /// <param name="Discard">Gives it back instead.</param>
+    private sealed record Creation(Task Task, Action Finish, Action Discard);
 
     /// <summary>One thing that the backend has created.</summary>
     internal sealed class Entry(IDisposable resource, long cost)

@@ -19,7 +19,7 @@ public enum Severity
 /// <summary>Something that is wrong with a shader module, or with what a pipeline wants to do with it.</summary>
 /// <param name="Start">Where it is in the source of the module, in UTF-16 units. It is 0 if it is in no certain place.</param>
 /// <param name="Length">How long this place is. It is 0 if there is none.</param>
-/// <param name="Severity">How bad it is. Only an error makes the module or the pipeline invalid.</param>
+/// <param name="Severity">How bad it is. Only an error makes a module invalid.</param>
 public readonly record struct Problem(int Start, int Length, string Message, Severity Severity = Severity.Error);
 
 /// <summary>What is wrong with a module, in the order in which it was found.</summary>

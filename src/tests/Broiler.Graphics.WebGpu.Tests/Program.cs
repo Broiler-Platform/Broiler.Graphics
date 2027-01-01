@@ -19,6 +19,9 @@ internal static class Program
         BufferTests.Register(tests);
         TextureTests.Register(tests);
         BindingTests.Register(tests);
+        ShaderModuleTests.Register(tests);
+        PipelineTests.Register(tests);
+        RenderPipelineTests.Register(tests);
         EncoderTests.Register(tests);
         TexelCopyTests.Register(tests);
         QueueTests.Register(tests);

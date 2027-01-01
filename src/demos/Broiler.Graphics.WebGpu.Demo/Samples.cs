@@ -1,13 +1,43 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 
 namespace Broiler.Graphics.WebGpu.Demo;
 
-/// <summary>What there is to do without a shader: bring something into memory of the GPU, copy it there, and get it back.</summary>
+/// <summary>What there is to do without passes: bring something into memory of the GPU, copy it there, get it back, and create pipelines.</summary>
 /// <remarks>The tests run these too, and look at what they return.</remarks>
 internal static class Samples
 {
+    /// <summary>A shader for the corners of a picture, one for its pixels, and one that doubles numbers.</summary>
+    private const string Shaders = """
+        struct Corner {
+          @builtin(position) position : vec4f,
+          @location(0) place : vec2f,
+        }
+
+        @group(0) @binding(0) var<uniform> offset : vec2f;
+        @group(0) @binding(1) var picture : texture_2d<f32>;
+        @group(0) @binding(2) var soft : sampler;
+
+        @vertex fn find_corner(@location(0) corner : vec2f) -> Corner {
+          return Corner(vec4f(corner + offset, 0, 1), vec2f(0.5, -0.5) * corner + 0.5);
+        }
+
+        @fragment fn find_color(corner : Corner) -> @location(0) vec4f {
+          return textureSample(picture, soft, corner.place);
+        }
+
+        override count = 64;
+        @group(0) @binding(0) var<storage, read_write> numbers : array<u32>;
+
+        @compute @workgroup_size(count) fn double_number(@builtin(global_invocation_id) id : vec3u) {
+          if id.x < arrayLength(&numbers) {
+            numbers[id.x] *= 2;
+          }
+        }
+        """;
+
     /// <summary>Numbers go into one buffer, from there into another one, and back to the application.</summary>
     public static async Task<int[]> CopyNumbersAsync(GpuDevice device, int[] numbers)
     {
@@ -129,5 +159,44 @@ internal static class Samples
         device.Queue.Submit(encoder.Finish());
         await device.Queue.OnSubmittedWorkDoneAsync();
         return (await device.PopErrorScopeAsync())?.Message;
+    }
+
+    /// <summary>Creates a pipeline that draws a picture, and one that doubles numbers. Another thread does most of the work.</summary>
+    /// <returns>What is wrong with one of them. Null if nothing is.</returns>
+    public static async Task<string?> CreatePipelinesAsync(GpuDevice device)
+    {
+        GpuShaderModule shaders = device.CreateShaderModule(new GpuShaderModuleDescriptor { Label = "shaders", Code = Shaders });
+        if ((await shaders.GetCompilationInfoAsync()).Messages is [var message, ..])
+            return $"In line {message.LineNum} of the shaders: {message.Message}";
+
+        try
+        {
+            GpuRenderPipeline drawing = await device.CreateRenderPipelineAsync(new GpuRenderPipelineDescriptor
+            {
+                Label = "drawing",
+                Vertex = new() { Module = shaders, Buffers = [new() { ArrayStride = 8, Attributes = [new(GpuVertexFormat.Float32x2, 0, 0)] }] },
+                Primitive = new() { Topology = GpuPrimitiveTopology.TriangleStrip },
+                Fragment = new() { Module = shaders, Targets = [new() { Format = GpuTextureFormat.Bgra8Unorm }] },
+            });
+            GpuComputePipeline doubling = await device.CreateComputePipelineAsync(new GpuComputePipelineDescriptor
+            {
+                Label = "doubling",
+                Compute = new() { Module = shaders, Constants = new Dictionary<string, double> { ["count"] = 16 } },
+            });
+
+            // Neither of them has been told which bind groups it takes. So the layouts for these come from the shaders.
+            device.PushErrorScope(GpuErrorFilter.Validation);
+            GpuBuffer offset = device.CreateBuffer(new GpuBufferDescriptor { Label = "offset", Size = 8, Usage = GpuBufferUsage.Uniform });
+            GpuBuffer numbers = device.CreateBuffer(new GpuBufferDescriptor { Label = "numbers", Size = 64, Usage = GpuBufferUsage.Storage });
+            GpuTexture picture = device.CreateTexture(new GpuTextureDescriptor { Label = "picture", Size = new(64, 64), Format = GpuTextureFormat.Rgba8Unorm, Usage = GpuTextureUsage.TextureBinding });
+            GpuSampler soft = device.CreateSampler(new GpuSamplerDescriptor { MagFilter = GpuFilterMode.Linear, MinFilter = GpuFilterMode.Linear });
+            device.CreateBindGroup(new GpuBindGroupDescriptor { Layout = drawing.GetBindGroupLayout(0), Entries = [new(0, offset), new(1, picture.CreateView()), new(2, soft)] });
+            device.CreateBindGroup(new GpuBindGroupDescriptor { Layout = doubling.GetBindGroupLayout(0), Entries = [new(0, numbers)] });
+            return (await device.PopErrorScopeAsync())?.Message;
+        }
+        catch (GpuPipelineException exception)
+        {
+            return exception.Message;
+        }
     }
 }

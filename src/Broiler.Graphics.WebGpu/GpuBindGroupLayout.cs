@@ -18,23 +18,44 @@ public sealed class GpuBindGroupLayout : GpuResource
     private const GpuShaderStage AllStages = GpuShaderStage.Vertex | GpuShaderStage.Fragment | GpuShaderStage.Compute;
 
     /// <param name="entries">In the order of their numbers.</param>
+    /// <param name="owner">See <see cref="Owner"/>.</param>
     /// <param name="backend">Null if it could not be created.</param>
-    private GpuBindGroupLayout(GpuDevice device, string label, IReadOnlyList<GpuBindGroupLayoutEntry> entries, IGpuBackendBindGroupLayout? backend)
+    private GpuBindGroupLayout(GpuDevice device, string label, IReadOnlyList<GpuBindGroupLayoutEntry> entries, object? owner, IGpuBackendBindGroupLayout? backend)
         : base(device, label, backend)
     {
         Entries = entries;
+        Owner = owner;
+    }
+
+    private GpuBindGroupLayout(GpuBindGroupLayout original)
+        : base(original)
+    {
+        Entries = original.Entries;
+        Owner = original.Owner;
     }
 
     /// <summary>The bindings, in the order of their numbers.</summary>
     internal IReadOnlyList<GpuBindGroupLayoutEntry> Entries { get; }
 
+    /// <summary>What stands for the pipeline that it was made for, if that was left to the shaders. Then it fits no other pipeline. Null if anybody can use it.</summary>
+    internal object? Owner { get; }
+
     private protected override string Kind => "bind group layout";
 
     /// <summary>Whether another layout can stand in for this one, and the other way round.</summary>
-    internal bool IsEquivalentTo(GpuBindGroupLayout other) => this == other || Entries.SequenceEqual(other.Entries);
+    internal bool IsEquivalentTo(GpuBindGroupLayout other) => this == other || (Owner == other.Owner && Entries.SequenceEqual(other.Entries));
+
+    /// <summary>Gives out a layout that a pipeline has. This is another object each time.</summary>
+    /// <param name="layout">It, or null if the pipeline has no group there. Then there is nothing in the one that is given out.</param>
+    internal static GpuBindGroupLayout Share(GpuDevice device, GpuBindGroupLayout? layout) =>
+        layout is null ? new GpuBindGroupLayout(device, "", [], owner: null, new HollowThing()) : new GpuBindGroupLayout(layout);
+
+    /// <summary>Makes one that is invalid.</summary>
+    internal static GpuBindGroupLayout CreateInvalid(GpuDevice device) => new(device, "", [], owner: null, backend: null);
 
     /// <summary>Creates a layout. If that cannot be, the device has an error, and the layout is invalid.</summary>
-    internal static GpuBindGroupLayout Create(GpuDevice device, GpuBindGroupLayoutDescriptor descriptor)
+    /// <param name="owner">What stands for the only pipeline that can use it. Null if anybody can.</param>
+    internal static GpuBindGroupLayout Create(GpuDevice device, GpuBindGroupLayoutDescriptor descriptor, object? owner = null)
     {
         foreach (GpuBindGroupLayoutEntry entry in descriptor.Entries)
         {
@@ -50,7 +71,7 @@ public sealed class GpuBindGroupLayout : GpuResource
             new BindGroupLayoutPlan([.. entries.Select(ToBackend)]),
             static (backend, plan, label) => backend.CreateBindGroupLayout(plan, label),
             isHollow: entries.Length == 0);
-        return new GpuBindGroupLayout(device, descriptor.Label, entries, backend);
+        return new GpuBindGroupLayout(device, descriptor.Label, entries, owner, backend);
     }
 
     /// <summary>All that is wrong with some bindings.</summary>

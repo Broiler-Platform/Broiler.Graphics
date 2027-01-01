@@ -20,6 +20,7 @@ internal static partial class BackendContractTests
         tests.Add(("when memory runs out, what the GPU still uses makes room too", UsedThingsMakeRoom));
         tests.Add(("when memory runs out and nothing can go back, that is the answer, after two tries", NoRoomIsReported));
         tests.Add(("what fails for another reason is not tried again", OtherFailuresAreNotRepeated));
+        tests.Add(("if the GPU goes while the core makes room, there is no second try", LostDevicesGetNoSecondTry));
     }
 
     private static void ContractNamesNoPlatform()
@@ -217,6 +218,26 @@ internal static partial class BackendContractTests
             backend.Failure = new CreationFailure(CreationFailure.OutOfMemory.Message);
             Check.Equal("The thing \"a\" could not be created. There is not enough memory.", ErrorOf(device, () => Thing.Make(device, "a"), GpuErrorFilter.Internal), "What is wrong with a thing");
             Check.Equal(1, backend.Asked.Count, "How often the backend was asked");
+        }
+
+        AssertClean(backend);
+    }
+
+    private static void LostDevicesGetNoSecondTry()
+    {
+        var (instance, device, backend) = OpenDevice();
+        using (instance)
+        {
+            // What the application has written waits for the next submission. To make room, the core submits it at once, and hears of the loss by that.
+            GpuBuffer buffer = device.CreateBuffer(new() { Size = 16, Usage = GpuBufferUsage.CopyDst });
+            device.Queue.WriteBuffer(buffer, 0, new byte[16]);
+            backend.LossOfNextSubmission = "It is gone.";
+            backend.Failure = CreationFailure.OutOfMemory;
+            int errors = 0;
+            device.UncapturedError += (_, _) => errors++;
+            Thing thing = Thing.Make(device, "a");
+            Check.Equal((false, false, "It is gone.", 0), (thing.IsValid, device.IsValid, Loop.Run(() => device.Lost).Message, errors), "Whether the thing and the device are valid, how that came, and errors");
+            Check.Equal(1, backend.Asked.Count(static asked => asked.Label == "a"), "How often the backend was asked");
         }
 
         AssertClean(backend);

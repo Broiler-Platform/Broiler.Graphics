@@ -108,6 +108,14 @@ public enum GpuCompareFunction
     Always, // always
 }
 
+/// <summary>How bad something is that the compiler says about a shader.</summary>
+public enum GpuCompilationMessageType
+{
+    Error, // error
+    Warning, // warning
+    Info, // info
+}
+
 /// <summary>Which side of a triangle is not drawn.</summary>
 public enum GpuCullMode
 {
@@ -173,6 +181,13 @@ public enum GpuMipmapFilterMode
 {
     Nearest, // nearest
     Linear, // linear
+}
+
+/// <summary>Why a pipeline could not be created.</summary>
+public enum GpuPipelineErrorReason
+{
+    Validation, // validation
+    Internal, // internal
 }
 
 /// <summary>What the vertices of a draw make up.</summary>

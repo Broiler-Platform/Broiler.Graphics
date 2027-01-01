@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Linq;
 
 namespace Broiler.Graphics.WebGpu.Wgsl;
 
@@ -8,11 +7,11 @@ public sealed class ShaderProgram
 {
     internal ShaderProgram(IReadOnlyList<Problem> problems) => Problems = problems;
 
-    /// <summary>What is wrong with the constants, and what in the shader is wrong with them.</summary>
+    /// <summary>What is wrong with the constants, and what in the shader is wrong with them. All of these are errors. There are warnings only for modules.</summary>
     public IReadOnlyList<Problem> Problems { get; }
 
     /// <summary>Whether a pipeline can use it. All else that is here matters only then.</summary>
-    public bool IsValid => Problems.All(problem => problem.Severity != Severity.Error);
+    public bool IsValid => Problems.Count == 0;
 
     /// <summary>How many invocations a workgroup has in each dimension. This is only for compute shaders.</summary>
     public (uint X, uint Y, uint Z) WorkgroupSize { get; init; }

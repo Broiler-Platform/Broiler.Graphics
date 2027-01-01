@@ -9,6 +9,9 @@ namespace Broiler.Graphics.WebGpu;
 /// </remarks>
 public abstract class GpuResource : GpuObject
 {
+    // As long as somebody has this object, the one that gives the thing back stays too.
+    private readonly GpuResource? _original;
+
     /// <param name="backend">What is behind the object. Null if it could not be made, and then the object is invalid.</param>
     /// <param name="bytes">How much memory that holds, if it is worth counting.</param>
     private protected GpuResource(GpuDevice device, string label, IDisposable? backend, long bytes = 0)
@@ -18,6 +21,15 @@ public abstract class GpuResource : GpuObject
             Entry = device.Resources!.Add(backend, bytes);
         else
             GC.SuppressFinalize(this);
+    }
+
+    /// <summary>Makes another object for what is behind a valid one. It has a label of its own.</summary>
+    private protected GpuResource(GpuResource original)
+        : base(original.Device, label: "")
+    {
+        _original = original;
+        Entry = original.Entry;
+        GC.SuppressFinalize(this);
     }
 
     /// <summary>
