@@ -628,7 +628,7 @@ internal static class WgslVerifierTests
             """;
         const string textures = """
             fn @f(%t : texture_2d<f32>, %a : texture_2d_array<f32>, %d : texture_depth_2d, %o : texture_storage_2d<rgba8unorm, write>, %s : sampler, %c : sampler_comparison, %i : i32, %b : bool, %v : vec2<f32>) {
-              @
+              (here)
               return
             }
             """;
@@ -659,7 +659,7 @@ internal static class WgslVerifierTests
                  })
         {
             string shown = Regex.Replace(instruction, "‹(.*?)→.*?›", "$1");
-            CheckRule($"In @f: '{shown}'. {reason}", $"fragment @main\n{textures.Replace("@\n", $"{instruction}\n")}\nfn @main() {{\n  return\n}}\n");
+            CheckRule($"In @f: '{shown}'. {reason}", $"fragment @main\n{textures.Replace("(here)", instruction)}\nfn @main() {{\n  return\n}}\n");
         }
 
         CheckRule("In @main: '%1 : f32 = dpdx(1f)'. The function does not exist in this stage.", "‹compute @main workgroup 1, 1, 1→fragment @main›\nfn @main() {\n  %1 : f32 = dpdx(1f)\n  return\n}\n");
