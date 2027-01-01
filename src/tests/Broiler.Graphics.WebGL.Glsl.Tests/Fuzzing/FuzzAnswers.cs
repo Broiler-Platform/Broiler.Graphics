@@ -7,11 +7,13 @@ using System.Text.Json.Nodes;
 namespace Broiler.Graphics.WebGL.Glsl.Tests;
 
 /// <summary>
-/// Answers questions about random cases, one on each line, for the comparison with Chromium
-/// (<c>compare.mjs</c>). A question names a case, or it brings a changed text of one:
+/// Answers questions about shaders, one on each line, for the comparison with Chromium
+/// (<c>both-sides.mjs</c>). A question names a random case, or it brings a changed text of one, or it brings a
+/// shader of its own:
 /// <code>
 /// {"kind":"Words","number":7}
 /// {"kind":"Words","number":7,"text":"void main() { }"}
+/// {"kind":"Words","stage":"Vertex","text":"void main() { }"}
 /// {"kind":"Drawing","number":7,"draws":true}
 /// </code>
 /// The last one also wants to know what Mesa draws from the page's text and from ours.
@@ -37,7 +39,10 @@ internal static class FuzzAnswers
         {
             using JsonDocument question = JsonDocument.Parse(line);
             JsonElement root = question.RootElement;
-            FuzzCase made = FuzzCase.Make(Enum.Parse<FuzzKind>(root.GetProperty("kind").GetString()!), root.GetProperty("number").GetInt64());
+            FuzzKind kind = Enum.Parse<FuzzKind>(root.GetProperty("kind").GetString()!);
+            FuzzCase made = root.TryGetProperty("stage", out JsonElement stage)
+                ? new FuzzCase(kind, 0, Enum.Parse<GlslStage>(stage.GetString()!), GlslExtensions.None, "")
+                : FuzzCase.Make(kind, root.GetProperty("number").GetInt64());
             if (root.TryGetProperty("text", out JsonElement text))
                 made = made with { Text = text.GetString()! };
             JsonObject answer;

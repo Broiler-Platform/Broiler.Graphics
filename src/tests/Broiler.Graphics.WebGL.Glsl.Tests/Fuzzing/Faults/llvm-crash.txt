@@ -1,0 +1,55 @@
+-------- Wild 200030595 Fragment 0
+varying float outcome;
+struct S { float p; vec3 v; int i; mat2 m; }; struct T { S s; bvec2 b; };
+uniform float u; uniform vec3 w; uniform int k; uniform bool on; uniform vec2 list[3]; uniform sampler2D image; uniform sampler2D images[2];
+float acc = 0.0;
+void add(float x) { acc = mod(abs(acc * 3.0 + clamp(floor(x * 4.0), -999.0, 999.0)), 251.0); }
+int small(int x) { return x > 99 ? 99 : x < -99 ? -99 : x; }
+mat2 small(mat2 m) { return mat2(clamp(m[0], -99.0, 99.0), clamp(m[1], -99.0, 99.0)); }
+mat3 small(mat3 m) { for (int i = 0; i < 3; i++) m[i] = clamp(m[i], -99.0, 99.0); return m; }
+mat4 small(mat4 m) { for (int i = 0; i < 4; i++) m[i] = clamp(m[i], -99.0, 99.0); return m; }
+ivec3 global1 = (2 + 5) * -ivec3(5, 2147483647, 2);
+void main() {
+for (int d = 4; d >= 0; d--) { add(u);
+if (S(1e1, vec3(1e38, 1., 1e-38), int(1e38), mat2(vec2(2147483648., 1.), vec2(2.50, 3.))) != S(16777217., vec3(-1e38), int(1e38), mat2(1e-38)) || !on) if (on ^^ false) { if ((on ? on : true)) continue;
+bvec4 f = notEqual(bvec4(step((vec4(1., 1., 0., -3e9)), vec4((-1. / 0.)))), bvec4(list[1][1] / .5, (u), bool(d), bool(w[2])));
+add(on || f.a ? (.5 - w.y) : u + list[1].r); } else { add(fract(-w.y));
+add(clamp(dot((vec3(.5, 7., -1e38)), vec3(1e10)), -8., 8.));
+for (int x = 0; x != 2; x++) { add(-1. * list[x].y + min(1.5, -1.));
+add((d + (x), mod(u, 4.) + u));
+add(clamp(w.p * (-1e38) * step(list[x].s, (w.p)), -8., 8.));
+bvec3 zero = not((notEqual(bvec3((on)), (not(bvec3(true)))))); } }
+add(list[0].t);
+if (bool(global1.p)) break;
+{ add(clamp(.5 / (.5), -8., 8.));
+if (true != on) continue;
+add((-(ceil((-1. / 0.))))); } }
+if (true ^^ false ^^ 7 <= 0x1F) { vec4 smooth = step(texture2DProj(images[1], sign(vec4((1. / 0.)))), max(vec4(1e1, (1. / 0.), 2147483648., 1e10) / vec4((1e1)), ((k), vec4(0.))));
+global1 = ((global1.ppp) + (global1 - ivec3(1, 7, int(1e38)))) - -ivec3(on, smooth.x, on);
+smooth.b = w.g; } else { add(min(on ? 1e10 : (list[2].r), w[2]));
+vec3 result = mod(ceil(on ? w : w), 4.), g = ++result;
+for (int a = 0; a < 2; a += 1) { ivec2 S1[4]; S1[0] = global1.zx -= ivec2(1); S1[1] = global1.tt; S1[2] = global1.rg++; S1[3] = -global1.rb;
+add(log(g[a] / (2.)) - result.g / (.125E1));
+{ add((list[1].ss / .5, floor(list[a].t)));
+add((on ^^ false, step(mod((list[a].r), 4.), -result[2])));
+const T y = T(S((-0.), vec3(2.50), 2147483647, mat2(2147483648.)), not(bvec2(true, true)));
+mat3 texture = matrixCompMult(matrixCompMult(mat3(vec3(1.5), g.ptt, g.bgb), mat3(7.) * y.s.m[0].x), mat3(7., 1.5, 1e10, 2147483648., (-1. / 0.), 16777217., 1., .5, 1e-38));
+add(acos(result.t = .125E1)); }
+const ivec2 f = (ivec2(5, 65536) + ivec2(1) - (ivec2(7, 2147483647) - ivec2(7, 2147483647)));
+if (all(bvec3(true, global1.g, (on)))) { int S1 = -(dot(g, vec3(16777217.)), f.x) * --global1.r;
+add(((global1.p - 2), fract(1.5))); } else if (on) { bvec4 a = notEqual((result.g, bvec4(S1[a].t, list[a].st, g.z)), notEqual((not(bvec4(true))), equal(bvec4(false, false, false, true), bvec4(false, false, true, true))));
+if (a.s && on) continue;
+mat4 a_b[1]; a_b[0] = matrixCompMult(mat4(7.), mat4((0. / 0.)));
+g.tps = max(u, g[0]) * g.y + tan(-(w.rrr)); } else { add(--g.p);
+add(float(bool(w[2])));
+add(g.x);
+add(((u * -.25), ++g[a])); } } }
+add(fract(abs(list[2].g)));
+add((clamp(list[1][1], -8., 8.)) * acos(2147483648.));
+add(float(global1.x)); add(float(global1.y)); add(float(global1.z)); 
+gl_Position = vec4(0.0, 0.0, 0.0, 1.0); gl_PointSize = 1.0; outcome = acc; }
+
+//---- the fragment shader ----
+precision highp float; precision highp int;
+varying float outcome;
+void main() { float acc = outcome; gl_FragColor = vec4(floor(acc + 0.5) / 255.0, 1.0, 0.0, 1.0); }

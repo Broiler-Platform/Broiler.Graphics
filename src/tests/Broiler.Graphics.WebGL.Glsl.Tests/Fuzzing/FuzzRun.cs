@@ -22,9 +22,9 @@ namespace Broiler.Graphics.WebGL.Glsl.Tests;
 /// there is one that shows the same.
 /// <para>
 /// A driver can crash, and then the process is gone. So all the work is done in a second process, which is
-/// started again after that. Mesa's software driver translates shaders with LLVM, and a large one can crash that,
-/// about one in a thousand of the random ones. The front end cannot do anything about it, so such a shader is
-/// kept, but it is no finding. These look at a file again, and shorten it with a process for each attempt:
+/// started again after that. Mesa's software driver translates shaders with LLVM. Some of the large ones crash
+/// that, and very few come out wrong. The front end cannot do anything about it, so such a shader is kept, but it
+/// is no finding. These look at a file again, and shorten it with a process for each attempt:
 /// </para>
 /// <code>
 /// dotnet run -c Release -- fuzz --file findings/Drawing-7.txt [--context es] [--page]
@@ -45,6 +45,17 @@ internal sealed partial class FuzzRun
 
     /// <summary>The name of the file about a crash, up to what .NET adds to it.</summary>
     private const string CrashReport = "crash";
+
+    /// <summary>
+    /// A shader can lose what sets its variables while it gets shorter. The page's own text goes to the driver,
+    /// too, and there they are zero only if Mesa is told so.
+    /// </summary>
+    private static readonly (string, string) AllZero = ("glsl_zero_init", "true");
+
+    /// <summary>Keeps LLVM from optimizing shaders. That is where its mistakes are.</summary>
+    private static readonly (string, string) NotOptimized = ("GALLIVM_PERF", "nopt");
+
+    private const string OtherColour = "The driver draws something else from our shader";
 
     /// <summary>The order in which the kinds take turns. A drawing takes the longest.</summary>
     private static readonly FuzzKind[] Turns =
@@ -130,6 +141,8 @@ internal sealed partial class FuzzRun
         {
             if (line.StartsWith("FOUND ", StringComparison.Ordinal))
                 findings++;
+            if (line.StartsWith("LLVM ", StringComparison.Ordinal))
+                faults++;
             say(line);
         }
 
@@ -151,7 +164,7 @@ internal sealed partial class FuzzRun
             FuzzCase made = Load(current).Case;
             string kept = Path.Combine(folder, $"{(isDriversFault ? "driver-" : "")}{made.Kind}-{made.Number}.txt");
             File.Move(current, kept, overwrite: true);
-            say($"{(isDriversFault ? "The driver could not translate a shader and crashed" : "FOUND: the process has ended")}, exit code {code}, in {place}\n  {kept}");
+            say($"{(isDriversFault ? "LLVM has crashed" : "FOUND: the process has ended")}, exit code {code}, in {place}\n  {kept}");
             (findings, faults) = isDriversFault ? (findings, faults + 1) : (findings + 1, faults);
             number = made.Number + 1;
         }
@@ -159,11 +172,11 @@ internal sealed partial class FuzzRun
         // A few are normal. But if it were one shader after the other, this run would not have shown anything.
         if (faults > Math.Max(MostFindings, (number - from) / 1000))
         {
-            say("FOUND: LLVM crashes more often than for one in a thousand shaders");
+            say("FOUND: LLVM fails more often than for one in a thousand shaders");
             findings++;
         }
 
-        say($"In all: {findings} findings, {faults} shaders that crash LLVM");
+        say($"In all: {findings} findings, {faults} shaders where LLVM fails");
         return findings;
     }
 
@@ -200,18 +213,15 @@ internal sealed partial class FuzzRun
 
     /// <summary>Runs this program again. Answers its exit code, which is 128 and more if it has not ended by itself.</summary>
     /// <param name="reports">The folder for a small report about the place, if it crashes.</param>
-    private static int Start(Action<string>? read, string[] arguments, string? reports = null, bool isReducing = false)
+    private static int Start(Action<string>? read, string[] arguments, string? reports = null, params (string Name, string Value)[] settings)
     {
         var start = new ProcessStartInfo(Environment.ProcessPath!) { RedirectStandardOutput = true, RedirectStandardError = true };
         if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet")
             start.ArgumentList.Add(typeof(FuzzRun).Assembly.Location);
         start.ArgumentList.Add("fuzz");
 
-        // A shader can lose what sets its variables while it gets shorter. The page's own text goes to the driver,
-        // too, and there they are zero only if Mesa is told so.
-        if (isReducing)
-            start.Environment["glsl_zero_init"] = "true";
-
+        foreach ((string name, string value) in settings)
+            start.Environment[name] = value;
         if (reports is not null)
         {
             start.Environment["DOTNET_DbgEnableMiniDump"] = "1";
@@ -300,13 +310,21 @@ internal sealed partial class FuzzRun
 
     private void Report(FuzzCase made, Problem problem)
     {
-        _findings++;
         string file = Path.Combine(_folder, $"{made.Kind}-{made.Number}.txt"), shorter = file + ".short";
         File.WriteAllText(file, Describe(made, made.Text), Lenient);
+        if (problem.What == OtherColour && Start(null, ["--worker", "--file", file, "--context", _context, "--out", _folder], settings: NotOptimized) == 0)
+        {
+            string kept = Path.Combine(_folder, "driver-" + Path.GetFileName(file));
+            File.Move(file, kept, overwrite: true);
+            Console.WriteLine($"LLVM has made a mistake in {made.Kind} {made.Number}. Without its optimizations, both draw the same\n  {problem.Details}\n  {kept}");
+            return;
+        }
+
+        _findings++;
 
         // With another time, it would be another question. And a shader without zeros has a twin that does not get shorter.
         bool canBeShorter = !problem.What.Contains("seconds", StringComparison.Ordinal) && made.Kind != FuzzKind.Unset
-            && Start(null, ["--worker", "--reduce", file, "--context", _context, "--out", _folder], isReducing: true) == 0;
+            && Start(null, ["--worker", "--reduce", file, "--context", _context, "--out", _folder], settings: AllZero) == 0;
         string shortest = canBeShorter ? File.ReadAllText(shorter) : $"{problem.What}\n{problem.Details}\n\n{Describe(made, made.Text)}";
         File.Delete(shorter);
         File.WriteAllText(file, $"{shortest}\n\n{Separator}: {problem.Details}\n{made.Text}\n", Lenient);
@@ -447,6 +465,10 @@ internal sealed partial class FuzzRun
             (string vertex, string? fragment) = FuzzCase.Split(made.Text);
             string messages = string.Concat(new[] { (GlslStage.Vertex, vertex), (GlslStage.Fragment, fragment!) }
                 .Select(shader => GlslFrontEnd.Translate(shader.Item1, shader.Item2, made.Extensions, FuzzCase.Resources).InfoLog)) + program.InfoLog;
+
+            // A few of the longest ones go over the limit, which is lower here than for pages.
+            if (messages.Contains("too much work for a driver", StringComparison.Ordinal))
+                return null;
             return new Problem("The front end refuses a program that is valid: " + Numbers().Replace(messages.Split('\n')[0], "…"), messages);
         }
 
@@ -467,7 +489,7 @@ internal sealed partial class FuzzRun
         theirs = DrawPage(made.Kind == FuzzKind.Unset ? made.WithZeros() : made);
         static string First(string colors) => string.Join(' ', colors.Split(" | ").Select(color => color.Split(' ')[0]));
         (ours, theirs) = (First(ours), First(theirs));
-        return ours == theirs || !Result().IsMatch(theirs) ? null : new Problem("The driver draws something else from our shader", $"{theirs} from the page's shader, {ours} from ours");
+        return ours == theirs || !Result().IsMatch(theirs) ? null : new Problem(OtherColour, $"{theirs} from the page's shader, {ours} from ours");
     }
 
     /// <summary>Draws what the page wrote, without the front end.</summary>

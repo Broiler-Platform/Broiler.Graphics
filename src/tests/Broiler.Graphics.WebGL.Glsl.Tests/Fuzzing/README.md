@@ -13,7 +13,9 @@ first few hundred of them.
 | `LargeShaders.cs` | Recipes for shaders that grow, each in another way |
 | `HeavyShaders.cs` | The heaviest shaders that still make sense. No limit may be in their way |
 | `FuzzRun.cs` | The long run with the front end and a driver |
-| `FuzzAnswers.cs`, `compare.mjs` | The comparison with Chromium |
+| `compare.mjs` | The comparison of random shaders with Chromium |
+| `compare-pieces.mjs` | The same for every change of one word in the recorded pieces of shaders |
+| `both-sides.mjs`, `FuzzAnswers.cs` | What these two use to ask Chromium and the front end |
 
 | Kind | What it is | What has to hold |
 | --- | --- | --- |
@@ -46,6 +48,13 @@ This needs a Node.js that finds Playwright, in the version that
 node compare.mjs --from 1 --count 2000 --out findings
 ```
 
+After a change of the parser or the checker, this finds what random words may miss for a long time. It makes more
+than three million small shaders from the [corpus](../Corpus/README.md), so it is not for every night:
+
+```sh
+for part in 0 1 2 3; do node compare-pieces.mjs --part $part/4 & done; wait
+```
+
 ## What to do with a finding
 
 Each finding is a file with the name of its kind and its number. It has the reason, the shortened shader and
@@ -65,15 +74,32 @@ Then there are four possibilities:
   [corpus](../Corpus/README.md) if it is a question for Chromium.
 - **The driver is wrong**, and the front end can write something else for it. That is how the clamp for
   coordinates and the guard for divisions came about. The driver goes on the list of M11-3.
-- **Chromium differs on purpose.** `compare.mjs` has a list of these, and the corpus has the reasons.
+- **Chromium differs, and the specification says something else.** `both-sides.mjs` has a list of these, and the
+  corpus has the reasons.
 - **The generator is wrong**, because its shader has no single right result. The language leaves open what
   comes out if one expression changes a variable and uses it as well, for example.
 
-If the process itself dies, the run goes on in a new one, and says in which library it happened. Mesa's
-software driver uses LLVM, and version 20 of that can crash when it translates a large shader. Then the file is
-called `driver-…` and is no finding. A crash cannot be shortened on the spot, but this does it, with a process
-for each attempt:
+Mesa's software driver translates shaders with LLVM, and version 20 of that makes mistakes with a few of the
+large ones. It can crash. Then the run goes on in a new process, and says in which library it happened. Or it
+draws something else, but not if `GALLIVM_PERF=nopt` tells it not to optimize. The run tries that for each other
+colour. In both cases the file is called `driver-…` and is no finding.
+
+A crash cannot be shortened on the spot, but this does it, with a process for each attempt:
 
 ```sh
 dotnet run --project src/tests/Broiler.Graphics.WebGL.Glsl.Tests -c Release --no-build -- fuzz --shorten findings/Wild-7.txt
+```
+
+## Mistakes of drivers
+
+A number means another shader as soon as somebody changes the generator. So a shader that shows a mistake of a
+driver is kept in `Faults`. The list of drivers (M11-3) will need them.
+
+| File | Driver | What happens | What helps |
+| --- | --- | --- | --- |
+| `llvm-crash.txt` | Mesa 25.2.8 with LLVM 20.1.2 | LLVM crashes, also with the page's own text | `GALLIVM_PERF=nopt` |
+| `llvm-wrong-colour.txt` | The same | Our text draws something else than the page's. In Chromium, both draw what Mesa draws from the page's | `GALLIVM_PERF=nopt` |
+
+```sh
+dotnet run --project src/tests/Broiler.Graphics.WebGL.Glsl.Tests -c Release --no-build -- fuzz --file src/tests/Broiler.Graphics.WebGL.Glsl.Tests/Fuzzing/Faults/llvm-crash.txt
 ```

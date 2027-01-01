@@ -163,10 +163,34 @@ reason. On Mesa's ES 3 context the driver extension `GL_EXT_shader_texture_lod` 
 same function is part of GLSL ES 3.00. With 1.00 output, WebGL's `EXT_shader_texture_lod` could not be
 offered there.
 
-For WebGL 1 the front end exists, and the core has limits on memory. It has none on time yet, and the
-nightly runs of both have not begun. Until then, there is a device only for hosts that declare their
-shaders their own (`WebGLShaderTrust.HostAuthored`). The same goes for WebGL 2 until the front end can
-read GLSL ES 3.00. No page may reach such a context.
+The driver works inside the application and not in a process of its own, as it does in browsers. So the
+front end also keeps from it what would stall it or end the process:
+
+- **Too much work.** Drivers put a function in the place of every call, and repeat short loops. With
+  16 short functions that each call the one before twice, Mesa needs 20 seconds and 3 GB, and every
+  further one doubles both. Chromium does not answer within a minute either, but there only its
+  graphics process hangs. The front end estimates the work after it has left out what does nothing,
+  and refuses a shader that would take more than a few minutes. It counts every round of a short
+  loop. For a long one, it hides from the driver where the loop ends, so none can repeat the body
+  beyond what was counted.
+- **Numbers that end the process.** Random shaders have found two in Mesa 25.2.8. Its software
+  driver reads from an accidental address if it can tell in advance that the coordinates for a
+  texture are not a number, as in `texture2D(image, vec2(0.0 / 0.0))`. And the smallest whole number
+  divided by -1 stops the processor. If both are constants, that happens already when any of Mesa's
+  drivers translates the shader. The front end writes something else in both places. Neither harms
+  Chromium with its own driver.
+
+What it cannot prevent is a fault in the compiler behind a driver. Mesa's software driver uses LLVM,
+and version 20.1 makes mistakes with a few large shaders. Of about 90,000 random ones, 6 made it
+crash, and one came out wrong. They have between 3,700 and 13,000 characters. None of more than
+8,000 shaders of the conformance suite and of five engines makes it crash. Only a process of its own
+protects from such faults (L-3 in the roadmap).
+
+For WebGL 1 the front end exists. The core has limits on memory, and the front end has them on the
+work for the driver. There is none yet on the time that a drawing takes (M11-2), and the nightly
+runs of both have not begun. Until then, there is a device only for hosts that declare their shaders
+their own (`WebGLShaderTrust.HostAuthored`). The same goes for WebGL 2 until the front end can read
+GLSL ES 3.00. No page may reach such a context.
 
 ### D-5. JavaScript binds at JSeal, not at the VM's host surface
 
@@ -627,17 +651,17 @@ a test that shows it.
 | Reading what another program left in GPU memory | Buffers are zeroed; textures and renderbuffers are cleared before first use | Reads of never-written objects, after filling memory with a pattern |
 | Vertices or array elements outside their bounds | The core checks every range that a draw names; a robust context covers vertices behind indices, and without one the core looks at the indices; the front end clamps array indices | Unit tests with and without a robust context; conformance suite, `attribs` and `rendering` |
 | Using up all memory | A budget for each page and a limit for each context | Unit tests that go over, for every kind of object |
-| Shaders that attack the driver's compiler | Only checked and rewritten source reaches it; limits on size, nesting and count | Shader corpus, mutation fuzzing |
+| Shaders that stall the driver or end the process | Only checked and rewritten source reaches it, without the numbers that Mesa cannot take; limits on size, nesting, count and work ([D-4](#d-4-shaders-pass-a-front-end)) | Shader corpus, new random shaders every night |
 | Objects of another context | The object table knows each object's context | Unit tests per object type |
 | Pixels of another origin | The host says whether an image is origin-clean; otherwise `SecurityError` | Browser tests with a second origin |
 | Draws that never end | Reset notification, which exists; a watch on GPU time, which does not (M11-2) | Hang tests on a software driver |
 | A planted `opengl32.dll` or `libEGL.dll` | Windows' library comes from the system folder only, any other from an absolute folder that the application names | A test that puts decoys on the search path |
 | Recognising users by their GPU | Renderer strings are masked unless the host allows them | Unit test of the default |
 
-**What this does not cover.** The driver runs in the application's process. A driver bug that a valid
-WebGL call can trigger is a bug in the application. Browsers put the GPU into a separate process for
-this reason, and Broiler has none. Until it does, the documentation has to say so wherever the feature
-is switched on.
+**What this does not cover.** The driver runs in the application's process. A driver bug that a
+valid WebGL call can trigger is a bug in the application, and one is known, in the compiler behind
+Mesa's software driver. Browsers put the GPU into a separate process for this reason, and Broiler
+has none. Until it does, the documentation has to say so wherever the feature is switched on.
 
 ## Measurements
 

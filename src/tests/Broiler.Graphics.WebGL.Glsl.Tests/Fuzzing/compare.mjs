@@ -6,249 +6,20 @@
 //
 //   node compare.mjs [--from 1] [--count 2000] [--minutes 60] [--kinds Words,Linking,Drawing] [--out folder] [--most 10]
 //
-// It needs a Node.js that finds Playwright, the test project built in the Release configuration, and Mesa for a
-// third opinion about drawings. A number always stands for the same shader. The exit code is 1 if there is a
+// both-sides.mjs says what it needs. A number always stands for the same shader. The exit code is 1 if there is a
 // difference that nothing explains. What it finds is shortened and goes to the folder, one file each.
 
-import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { openBothSides, summarize, whyAllowed } from './both-sides.mjs';
 
 const { values: options } = parseArgs({
   options: {
-    from: { type: 'string', default: '1' }, count: { type: 'string', default: '2000' }, minutes: { type: 'string', default: '60' }, kinds: { type: 'string', default: 'Words,Linking,Drawing' }, out: { type: 'string' },
-    most: { type: 'string', default: '10' }, app: { type: 'string', default: '../bin/Release/net10.0/Broiler.Graphics.WebGL.Glsl.Tests.dll' },
+    from: { type: 'string', default: '1' }, count: { type: 'string', default: '2000' }, minutes: { type: 'string', default: '60' },
+    kinds: { type: 'string', default: 'Words,Linking,Drawing' }, out: { type: 'string' }, most: { type: 'string', default: '10' }, app: { type: 'string' },
   },
 });
-
-// ---- what may differ ----------------------------------------------------------------------------------------
-
-const LOST = 'Chromium loses its context, mostly for programs with several samplers in structures.';
-
-// What our side refuses, or what only Chromium does, on purpose. Corpus/README.md has the reasons. "ours" and "theirs"
-// are for the first error of the side that refuses.
-const ALLOWED = [
-  { why: 'Names may contain two underscores in a row (WebGL 1.0, 6.44).', theirs: /two consecutive underscores/ },
-  { why: 'An #extension directive counts for the whole shader, wherever it stands (WebGL 1.0, 6.35).', theirs: /./, when: it => it.theirs.log.includes('extension directive should occur before') },
-  { why: 'A vertex shader can index its uniforms with any whole number (GLSL ES 1.00, Appendix A, 5).', theirs: /Index expression can(not| only) contain/, when: it => it.ours.stage === 'Vertex' },
-  { why: 'Only a variable or a part of one can be written to (GLSL ES 1.00, 5.8).', ours: /can only write to a variable or a part of one/ },
-  { why: 'A swizzle that names a component twice cannot be written to (GLSL ES 1.00, 5.5 and 5.8).', ours: /where a component comes twice/ },
-  { why: 'Arrays and samplers cannot be part of an expression with commas (GLSL ES 1.00, 4.1.7 and 5.9).', ours: /cannot be part of an expression with commas/ },
-  { why: 'A sampler cannot come out of a function (GLSL ES 1.00, 4.1.7).', ours: /a sampler cannot come out of a function/ },
-  { why: 'void is only for empty lists and results (GLSL ES 1.00, 4.1.1).', ours: /a parameter cannot be of type 'void'/ },
-  { why: 'No name of a shader\'s own may start with gl_ (GLSL ES 1.00, 3.8).', ours: /'gl_(Position|PointSize)' : names that start with gl_/ },
-  { why: 'It goes over a limit of the front end.', ours: /nested (too deeply|more than)|too large (for a|together)|too much work for a driver/ },
-  { why: 'The order of the fields is part of the type, also for samplers (GLSL ES 1.00, 4.2.4).', ours: /has a field '\w+' in the vertex shader where it has '\w+' in the fragment shader/, when: it => it.ours.text.includes('sampler') },
-  { why: 'Only the declaration counts for what is invariant (GLSL ES 1.00, 4.6.4).', theirs: /can only be declared invariant if and only if/ },
-  { why: 'Uniforms fill the gaps that others leave (GLSL ES 1.00, Appendix A, 7; WebGL 1.0, 6.26).', theirs: /uniforms count exceeds/ },
-  { why: LOST, what: 'Chromium loses the context' },
-  { why: 'Chromium makes a mistake with one of the two. Mesa draws the same from both, and agrees with the other.', what: 'another colour', when: it => it.mesa && it.mesa[0] === it.mesa[1] && [it.theirs.page.colours, it.theirs.ours.colours].includes(it.mesa[0]) },
-];
-
-const firstError = log => (/^ERROR: .*$/m.exec(log)?.[0] ?? log.trim().split('\n')[0]).trim();
-
-function whyAllowed({ ours, theirs, difference, mesa }) {
-  if (!difference) return null;
-  const mine = difference.what.startsWith('only our side') ? firstError(ours.log) : null, other = difference.what.startsWith('only Chromium') ? firstError(theirs.log) : null;
-  return ALLOWED.find(it => (it.ours ? it.ours.test(mine ?? '') : it.theirs ? it.theirs.test(other ?? '') : it.what === difference.what) && (it.when?.({ ours, theirs, mesa }) ?? true))?.why;
-}
-
-// ---- the two sides ------------------------------------------------------------------------------------------
-
-// Runs in the page. It gets questions of one kind and answers all of them.
-function answer(questions) {
-  window.contexts ??= {};
-  const open = (kind, extensions = []) => {
-    const key = [kind, ...extensions].join();
-    if (!contexts[key]) {
-      const gl = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext(kind, { preserveDrawingBuffer: true, antialias: false });
-      if (!gl) throw new Error('no context');
-      contexts[key] = gl;
-      for (const name of extensions) gl.getExtension(name);
-
-      // Three textures of one texel: red, green and blue.
-      for (let i = 0; i < 3; i++) {
-        gl.activeTexture(gl.TEXTURE0 + i);
-        gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([i === 0 ? 255 : 0, i === 1 ? 255 : 0, i === 2 ? 255 : 0, 255]));
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-      }
-    }
-    return contexts[key];
-  };
-  const types = { 0x1406: 'float', 0x8B50: 'vec2', 0x8B51: 'vec3', 0x8B52: 'vec4', 0x1404: 'int', 0x8B53: 'ivec2', 0x8B54: 'ivec3', 0x8B55: 'ivec4',
-    0x8B56: 'bool', 0x8B57: 'bvec2', 0x8B58: 'bvec3', 0x8B59: 'bvec4', 0x8B5A: 'mat2', 0x8B5B: 'mat3', 0x8B5C: 'mat4', 0x8B5E: 'sampler2D', 0x8B60: 'samplerCube' };
-  const compile = (gl, stage, source) => {
-    const shader = gl.createShader(stage === 'Vertex' ? gl.VERTEX_SHADER : gl.FRAGMENT_SHADER);
-    gl.shaderSource(shader, source);
-    gl.compileShader(shader);
-    return { shader, accepted: gl.getShaderParameter(shader, gl.COMPILE_STATUS), log: (gl.getShaderInfoLog(shader) ?? '').replaceAll('\0', '') };
-  };
-  const link = (gl, vertex, fragment) => {
-    const parts = [compile(gl, 'Vertex', vertex), compile(gl, 'Fragment', fragment)];
-    const result = { program: gl.createProgram(), compiled: parts.some(it => it.accepted === null) ? null : parts.every(it => it.accepted), accepted: false, log: parts.map(it => it.log).join('') };
-    if (result.compiled) {
-      for (const it of parts) gl.attachShader(result.program, it.shader);
-      gl.linkProgram(result.program);
-      result.accepted = gl.getProgramParameter(result.program, gl.LINK_STATUS);
-      result.log += gl.getProgramInfoLog(result.program) ?? '';
-    }
-    for (const it of parts) gl.deleteShader(it.shader);
-    return result;
-  };
-  const draw = (gl, vertex, fragment, prefix, sets) => {
-    const { program, accepted, log } = link(gl, vertex, fragment);
-    if (!accepted) return { accepted, log };
-    gl.useProgram(program);
-    const colours = sets.map(set => {
-      for (const [name, value] of Object.entries(set)) {
-        const at = gl.getUniformLocation(program, prefix + name);
-        if (Array.isArray(value)) gl[`uniform${value.length}fv`](at, value);
-        else if (name === 'u') gl.uniform1f(at, value);
-        else gl.uniform1i(at, value);
-      }
-      gl.clearColor(0, 0, 1, 1);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.drawArrays(gl.POINTS, 0, 1);
-      const colour = new Uint8Array(4);
-      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, colour);
-      return colour.join();
-    });
-    gl.useProgram(null);
-    gl.deleteProgram(program);
-    return { colours: colours.join(' ') };
-  };
-
-  const answers = [];
-  for (const it of questions) {
-    // After it has lost a context, Chromium may give no other one for a while.
-    try {
-      for (const kind of it.kind === 'Drawing' ? ['webgl', 'webgl2'] : ['webgl']) open(kind, it.extensions);
-    } catch {
-      return [...answers, { isLost: true }];
-    }
-
-    if (it.kind === 'Words') {
-      const { shader, accepted, log } = compile(open('webgl', it.extensions), it.stage, it.text);
-      open('webgl', it.extensions).deleteShader(shader);
-      answers.push({ accepted, log });
-    } else if (it.kind === 'Linking') {
-      const gl = open('webgl'), { program, compiled, accepted, log } = link(gl, it.vertex, it.fragment);
-      const list = (count, get) => accepted ? Array.from({ length: gl.getProgramParameter(program, count) }, (_, i) => get.call(gl, program, i)).map(it => `${types[it.type]} ${it.name} ${it.size}`).sort() : [];
-      answers.push({ compiled, accepted, log, attributes: list(gl.ACTIVE_ATTRIBUTES, gl.getActiveAttrib), uniforms: list(gl.ACTIVE_UNIFORMS, gl.getActiveUniform) });
-      // The program is not deleted. Chromium sometimes loses the context if that happens right after linking.
-    } else {
-      answers.push({ page: draw(open('webgl'), it.vertex, it.fragment, '', it.sets), ours: it.ours && draw(open('webgl2'), it.ours.vertex, it.ours.fragment, '_', it.sets) });
-    }
-
-    // Chromium can lose a context at any time, and may tell so later. Then its answers are null. Nothing here can
-    // be believed any more, and this one has to be asked again.
-    const last = answers.at(-1), hasNull = [last, last.page, last.ours].some(it => it && (it.accepted === null || it.compiled === null || it.log === ''  && it.accepted === false));
-    if (hasNull || Object.values(contexts).some(gl => gl.isContextLost())) return [...answers.slice(0, -1), { isLost: true }];
-  }
-  return answers;
-}
-
-const { chromium } = createRequire(import.meta.url)('playwright');
-let browser = null, page = null, asked = 0;
-
-async function askChromium(questions) {
-  const answers = [];
-  while (answers.length < questions.length) {
-    // Now and then a new browser, because the old one keeps a few things for every program.
-    const isNew = !page || asked > 3000;
-    if (isNew) {
-      await browser?.close();
-      browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
-      page = await browser.newPage();
-      asked = 0;
-    }
-
-    const some = await page.evaluate(answer, questions.slice(answers.length));
-    asked += some.length;
-    if (some.at(-1).isLost) {
-      // If it is the first question for a new browser that does it, it is the shader and not what came before.
-      page = null;
-      if (some.length > 1 || !isNew) some.pop();
-    }
-    answers.push(...some);
-  }
-  return answers;
-}
-
-async function openBroiler() {
-  // If Mesa is asked, it gets the page's text, too. WebGL promises that all variables are zero at first.
-  const env = { ...process.env, LIBGL_ALWAYS_SOFTWARE: '1', glsl_zero_init: 'true' };
-  const child = spawn('dotnet', [fileURLToPath(new URL(options.app, import.meta.url)), 'answer'], { stdio: ['pipe', 'pipe', 'inherit'], env });
-  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-  const next = async () => { const line = await lines.next(); if (line.done) throw new Error('Our side has ended.'); return line.value; };
-  while (await next() !== 'ready');
-  return {
-    ask: async questions => {
-      for (const it of questions) child.stdin.write(`${JSON.stringify(it)}\n`);
-      const answers = [];
-      for (const _ of questions) answers.push(JSON.parse(await next()));
-      return answers;
-    },
-    close: () => child.stdin.end('\n'),
-  };
-}
-
-// ---- comparing ----------------------------------------------------------------------------------------------
-
-// The values of the uniforms for the drawings, as in RandomShader.cs.
-const SETS = [[1.5, [1, -2, 3], 2, 1], [-2.25, [0, 4, 0.5], 5, 0], [3, [-1, 1, 2], -3, 1]].map(([u, w, k, on]) =>
-  ({ u, w, k, on, 'list[0]': [u, 1], 'list[1]': [-1, u], 'list[2]': [0.5, 7], image: 0, 'images[0]': 1, 'images[1]': 2 }));
-const BETWEEN = '\n//---- the fragment shader ----\n';
-
-const broiler = await openBroiler();
-
-// What differs, or null. "what" stays the same for a shorter shader that shows the same thing.
-function compare(kind, ours, theirs) {
-  if (ours.exception) return { what: 'our side throws', details: ours.exception };
-  if (theirs.isLost) return { what: 'Chromium loses the context', details: '' };
-  if (kind === 'Drawing') {
-    if (!ours.accepted) return { what: `only our side refuses: ${general(firstError(ours.log))}`, details: ours.log };
-    if (!theirs.page.colours) return { what: `only Chromium refuses: ${general(firstError(theirs.page.log))}`, details: theirs.page.log };
-    if (!theirs.ours.colours) return { what: `Chromium refuses our output: ${general(firstError(theirs.ours.log))}`, details: theirs.ours.log };
-
-    // All random shaders draw something between green and yellow. When a shorter one does not, it has lost what makes it valid.
-    return theirs.page.colours === theirs.ours.colours || !/^(\d+,255,0,255 ?)+$/.test(theirs.page.colours) ? null : { what: 'another colour', details: `${theirs.page.colours} from the page's shader, ${theirs.ours.colours} from ours` };
-  }
-
-  // An error in one of the two shaders is a matter for the other kinds.
-  if (kind === 'Linking' && (!ours.compiled || !theirs.compiled))
-    return ours.compiled === theirs.compiled ? null : { what: `only ${ours.compiled ? 'Chromium' : 'our side'} refuses a shader: ${general(firstError((ours.compiled ? theirs : ours).log))}`, details: `Chromium: ${theirs.log}\nours: ${ours.log}` };
-  if (ours.accepted !== theirs.accepted)
-    return { what: `only ${ours.accepted ? 'Chromium' : 'our side'} refuses: ${general(firstError((ours.accepted ? theirs : ours).log))}`, details: `Chromium: ${theirs.log.trim() || 'fine'}\nours: ${ours.log.trim() || 'fine'}` };
-  if (kind !== 'Linking' || !ours.accepted) return null;
-  for (const list of ['attributes', 'uniforms'])
-    if (ours[list].join() !== theirs[list].join()) return { what: `other ${list}`, details: `Chromium: ${theirs[list].join(', ')}\nours: ${ours[list].join(', ')}` };
-  return null;
-}
-
-// A message without the names, numbers and places in it.
-const general = message => message.replace(/^ERROR: \S+ /, '').replace(/'[^']*'/g, '…').replace(/ \(symbol id \d+\)/g, '').replace(/\d+/g, 'N').slice(0, 160);
-
-async function ask(questions) {
-  const ours = await broiler.ask(questions);
-  const theirs = await askChromium(questions.map((it, i) => {
-    const { text, stage, extensions, accepted, vertex, fragment } = ours[i];
-    if (it.kind === 'Words') return { kind: it.kind, text, stage, extensions };
-    const [first, second = ''] = text.split(BETWEEN);
-    return { kind: it.kind, vertex: first, fragment: second, sets: SETS, ours: it.kind === 'Drawing' && accepted ? { vertex, fragment } : null };
-  }));
-  const results = questions.map((it, i) => ({ ours: ours[i], theirs: theirs[i], difference: compare(it.kind, ours[i], theirs[i]) }));
-
-  // With two different colours, a third one says who is right.
-  for (const [i, it] of results.entries())
-    if (it.difference?.what === 'another colour') it.mesa = (await broiler.ask([{ ...questions[i], text: it.ours.text, draws: true }]))[0].mesa;
-  return results;
-}
+const { ask, close } = await openBothSides(options.app);
 
 // Leaves out lines, then statements and then words, for as long as the same thing differs.
 async function shorten(question, text, what) {
@@ -307,11 +78,6 @@ for (let first = from; first < from + count && found < Number(options.most) && D
 }
 
 console.log(`From ${from} on: ${[...totals].map(([kind, it]) => `${it.all} ${kind} (${it.accepted} accepted)`).join(', ')}, ${found} differences that nothing explains.`);
-for (const [why, times] of explained) console.log(`  ${times} times: ${why}`);
-await browser.close();
-broiler.close();
-
-// It is about one in a thousand. If it were all of them, this run would not have compared anything.
-const all = [...totals.values()].reduce((sum, it) => sum + it.all, 0), lost = explained.get(LOST) ?? 0, isLostTooOften = lost > Math.max(10, all / 100);
-if (isLostTooOften) console.log(`Chromium has lost its context for ${lost} of ${all} shaders, which is too often for a comparison.`);
-process.exitCode = found > 0 || isLostTooOften ? 1 : 0;
+const isUseful = summarize(explained, [...totals.values()].reduce((sum, it) => sum + it.all, 0));
+await close();
+process.exitCode = found > 0 || !isUseful ? 1 : 0;
