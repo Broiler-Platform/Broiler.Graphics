@@ -1,6 +1,6 @@
 // Writes what the pinned specifications spell out, so that nobody types it by hand. For the WebGPU core, these are enums and flags,
 // limits, features, and what each texture format can do. For the WGSL compiler, these are the words and signs of the language, its
-// extensions, and the characters that names can have. What this writes is committed.
+// extensions, the names that it declares itself, and the characters that names can have. What this writes is committed.
 //
 //   node eng/webgpu/fetch.mjs               once before, because it fetches what this reads
 //   node eng/webgpu/generate.mjs
@@ -11,7 +11,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPins } from './fetch.mjs';
 import { readEnum, readFeatures, readFlags, readFormats, readIdl, readLimits } from './specification.mjs';
-import { readExtensions, readKeywords, readLanguageExtensions, readProperty, readReservedWords, readSigns, readUnicodeVersion } from './wgsl.mjs';
+import { readExtensions, readKeywords, readLanguageExtensions, readPredeclared, readProperty, readReservedWords, readSigns, readUnicodeVersion } from './wgsl.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -293,6 +293,45 @@ ${readLanguageExtensions(wgsl).map(name => `        "${name}",`).join('\n')}
 }`;
 }
 
+// What each kind of predeclared name is about.
+const predeclared = {
+  Type: 'A type, such as <c>i32</c>.',
+  TypeGenerator: 'What makes a type out of a template list, such as <c>array</c>.',
+  TypeAlias: 'Another name for a type, such as <c>vec2f</c>.',
+  AccessMode: 'How memory can be accessed: <c>read</c>, <c>write</c> or <c>read_write</c>.',
+  AddressSpace: 'Where a variable is, such as <c>private</c>.',
+  TexelFormat: 'How a storage texture has its texels, such as <c>rgba8unorm</c>.',
+  Function: 'A built-in function, such as <c>abs</c>.',
+};
+
+export function writePredeclared({ wgsl }) {
+  const names = readPredeclared(wgsl);
+  const all = Object.values(names).flat(), twice = all.find((name, index) => all.indexOf(name) !== index);
+  if (twice) throw new Error(`WGSL would declare ${twice} twice.`);
+  const empty = Object.keys(predeclared).find(kind => !names[kind]?.length);
+  if (empty) throw new Error(`There is nothing of the kind ${empty}.`);
+  return `/// <summary>The kinds of names that WGSL declares itself.</summary>
+internal enum PredeclaredKind
+{
+    /// <summary>WGSL has nothing with that name.</summary>
+    None,
+${Object.entries(predeclared).map(([kind, summary]) => `
+    /// <summary>${summary}</summary>
+    ${kind},`).join('\n')}
+}
+
+/// <summary>What a module finds without declaring it. If it declares something with the same name, that hides what is here.</summary>
+internal static class Predeclared
+{
+    public static PredeclaredKind Find(string name) => name switch
+    {
+${Object.entries(names).map(([kind, list]) => `        ${list.map((name, index) => `${index === 0 ? '' : index % 8 === 0 ? '\n        or ' : ' or '}"${name}"`).join('')}
+            => PredeclaredKind.${kind},`).join('\n')}
+        _ => PredeclaredKind.None,
+    };
+}`;
+}
+
 export function writeNameCharacters({ wgsl, unicode }, { unicode: { version } }) {
   const needed = readUnicodeVersion(wgsl);
   if (needed !== version) throw new Error(`WGSL goes by Unicode ${needed}, and pins.json has ${version}.`);
@@ -331,6 +370,7 @@ const files = {
   },
   'Broiler.Graphics.WebGpu.Wgsl/Vocabulary.g.cs': { from: 'wgsl', using: ['System'], write: writeVocabulary },
   'Broiler.Graphics.WebGpu.Wgsl/Extensions.g.cs': { from: 'wgsl', using: ['System'], write: writeExtensions },
+  'Broiler.Graphics.WebGpu.Wgsl/Predeclared.g.cs': { from: 'wgsl', using: [], write: writePredeclared },
   'Broiler.Graphics.WebGpu.Wgsl/NameCharacters.g.cs': { from: 'unicode', using: ['System'], write: writeNameCharacters },
 };
 
@@ -342,9 +382,7 @@ export function writeFiles(sources, pins) {
 ${notices[from](sources, pins)}
 // </auto-generated>
 
-${using.map(name => `using ${name};`).join('\n')}
-
-namespace ${file.split('/')[0]};
+${using.map(name => `using ${name};\n`).join('')}${using.length > 0 ? '\n' : ''}namespace ${file.split('/')[0]};
 
 ${write(sources, pins)}
 `]));

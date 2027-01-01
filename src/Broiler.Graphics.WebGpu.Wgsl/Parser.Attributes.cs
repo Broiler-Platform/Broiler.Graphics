@@ -119,7 +119,7 @@ internal sealed partial class Parser
                 {
                     Name name = TakeName();
                     if (!_isLost && Array.IndexOf(ExtensionTable.LanguageExtensions, name.Text) < 0)
-                        _problems.Add(name.Start, name.Text.Length, $"There is no language extension {ProblemList.Quote(name.Text)}.");
+                        _problems.Add(name, $"There is no language extension {ProblemList.Quote(name.Text)}.");
                 }
                 while (TryTake(TokenKind.Comma) && Kind != TokenKind.Semicolon);
                 break;
@@ -141,9 +141,9 @@ internal sealed partial class Parser
         if (_isLost)
             return Extensions.None;
         if (extension == Extensions.None)
-            _problems.Add(name.Start, name.Text.Length, $"There is no extension {ProblemList.Quote(name.Text)}.");
+            _problems.Add(name, $"There is no extension {ProblemList.Quote(name.Text)}.");
         else if ((extension & _available) == 0)
-            _problems.Add(name.Start, name.Text.Length, $"The extension '{name.Text}' needs a device with the feature '{feature}'.");
+            _problems.Add(name, $"The extension '{name.Text}' needs a device with the feature '{feature}'.");
         // The specification has this one bring another.
         return extension == Extensions.SubgroupSizeControl ? extension | Extensions.Subgroups : extension;
     }
@@ -162,7 +162,7 @@ internal sealed partial class Parser
         Expect(TokenKind.ParenRight);
         Severity? severity = name.Text switch { "off" => Severity.Off, "info" => Severity.Info, "warning" => Severity.Warning, "error" => Severity.Error, _ => null };
         if (!_isLost && severity is null)
-            _problems.Add(name.Start, name.Text.Length, $"{ProblemList.Quote(name.Text)} is no severity. These are 'error', 'warning', 'info' and 'off'.");
+            _problems.Add(name, $"{ProblemList.Quote(name.Text)} is no severity. These are 'error', 'warning', 'info' and 'off'.");
         return new DiagnosticFilter(severity ?? Severity.Error, rule, start, _end);
     }
 }

@@ -1,5 +1,4 @@
 using System;
-using System.Buffers;
 using System.Collections.Generic;
 using System.Text;
 
@@ -16,8 +15,6 @@ namespace Broiler.Graphics.WebGpu.Wgsl;
 /// </remarks>
 internal sealed class Tokenizer
 {
-    private static readonly SearchValues<char> LineBreaks = SearchValues.Create("\n\v\f\r\u0085\u2028\u2029");
-
     private readonly string _source;
     private readonly ProblemList _problems;
     private readonly List<Token> _tokens = [];
@@ -73,7 +70,7 @@ internal sealed class Tokenizer
 
     private void SkipLineComment()
     {
-        int length = Rest.IndexOfAny(LineBreaks);
+        int length = Rest.IndexOfAny(SourceLines.Breaks);
         FinishComment(length >= 0 ? length : Rest.Length);
     }
 

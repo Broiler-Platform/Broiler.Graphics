@@ -30,6 +30,12 @@ internal sealed class NameExpression(Name name, Expression[] templateArguments, 
     public Name Name { get; } = name;
 
     public Expression[] TemplateArguments { get; } = templateArguments;
+
+    /// <summary>
+    /// What the module declares with this name. The <see cref="NameResolver"/> finds it. It stays null for what WGSL declares itself, and for names that mean
+    /// something only in their place, such as <c>position</c> in <c>@builtin(position)</c>.
+    /// </summary>
+    public Declaration? Declaration { get; set; }
 }
 
 /// <summary>A call of a function, or of a type that makes a value.</summary>

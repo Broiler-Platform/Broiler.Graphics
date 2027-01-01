@@ -17,13 +17,18 @@ internal sealed class ProblemList
 
     public IReadOnlyList<Problem> Problems => _problems;
 
+    /// <summary>Whether nothing more is taken. If it takes time to put a message together, one can save it then.</summary>
+    public bool IsFull => _problems.Count == Most;
+
     public void Add(int start, int length, string message)
     {
-        if (_problems.Count < Most)
+        if (!IsFull)
             _problems.Add(new Problem(start, length, message));
     }
 
     public void Add(SyntaxNode place, string message) => Add(place.Start, place.End - place.Start, message);
+
+    public void Add(Name place, string message) => Add(place.Start, place.Text.Length, message);
 
     /// <summary>Shows a part of a module in a message, or the beginning of it if it is long.</summary>
     public static string Quote(ReadOnlySpan<char> text)

@@ -2,7 +2,7 @@
 // specification, and the characters that names can have, out of a file of Unicode. As in specification.mjs, whatever does not look as
 // expected is an error.
 
-import { only, readTable } from './specification.mjs';
+import { only, readFirstTable, readTable } from './specification.mjs';
 
 // The definitions that a section lists. Each has to have the form that is expected there.
 function readDefinitions(specification, heading, form) {
@@ -54,6 +54,54 @@ export function readLanguageExtensions(specification) {
     if (!/^\w+$/.test(name)) throw new Error(`The table of language extensions has something else than expected: ${name}`);
     return name;
   });
+}
+
+// What WGSL declares itself, by kind. A module finds these names without declaring them.
+export function readPredeclared(specification) {
+  const summary = 'Predeclared Types and Type-Generators Summary';
+  const [, types] = only([...specification.matchAll(new RegExp(`^#+ ${summary} #.*?:\\n(.*?)\\n\\nWGSL also predeclares`, 'gms'))], 'list of types');
+  const generators = readNames(readTable(specification, summary).slice(1).map(([name]) => name));
+  // The summary leaves this one out.
+  const buffer = readTable(specification, 'Buffer Types').slice(1).some(([type]) => type === 'buffer') ? ['buffer'] : [];
+
+  const aliases = [...specification.matchAll(/^WGSL also \[=predeclared\|predeclares=\] the following \[=type aliases=\]:$/gm)]
+    .flatMap(({ index }) => readNames(readFirstTable(specification.slice(index)).slice(1).map(([name]) => name)));
+
+  const enumerants = readTable(specification, 'Predeclared enumerants').slice(1);
+  const readEnumerants = type => readNames(enumerants.filter(([name]) => name.startsWith(`[=${type}=]`)).map(([, name]) => name));
+  // Here, the table of enumerants leaves one out. The other one has all of them, and one that cannot be written.
+  const spaces = readNames(readTable(specification, 'Address Spaces').slice(1).map(([name]) => name)).filter(name => name !== 'handle');
+
+  return {
+    Type: readNames(types.split('\n').map(line => line.replace(/^\* /, ''))),
+    TypeGenerator: [...generators, ...buffer],
+    TypeAlias: aliases,
+    AccessMode: readEnumerants('access mode'),
+    AddressSpace: spaces,
+    TexelFormat: readEnumerants('texel format'),
+    Function: readFunctions(specification),
+  };
+}
+
+// A name is written as such, or as a link to its definition.
+function readNames(cells) {
+  return cells.map(cell => {
+    const name = cell.match(/^(?:(\w+)|\[=(?:[\w ]+\/)?(\w+)=\])$/);
+    if (!name) throw new Error(`This is no name: ${cell}`);
+    return name[1] ?? name[2];
+  });
+}
+
+// Every built-in function has a heading, and some have one for signed and one for unsigned values. Those that make a value of a type come
+// before them, and have the name of the type.
+function readFunctions(specification) {
+  const [, section] = only([...specification.matchAll(/^# Built-in Functions #.*?^## Constructor Built-in Functions ##.*?\n(?=## )(.*?)(?=^# )/gms)], 'chapter on functions');
+  const names = [...section.matchAll(/^(#+) (.*`.*) \1 \{#/gm)].map(([, , heading]) => {
+    const name = heading.match(/^`(\w+)`(?: \((?:un)?signed\))?$/)?.[1];
+    if (!name) throw new Error(`This is no heading for a function: ${heading}`);
+    return name;
+  });
+  return [...new Set(names)];
 }
 
 export function readUnicodeVersion(specification) {

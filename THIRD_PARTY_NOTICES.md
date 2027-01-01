@@ -13,9 +13,11 @@ None of these packages is published yet.
 
 The files in [`src/Broiler.Graphics.WebGpu`](src/Broiler.Graphics.WebGpu) are generated from the source of the WebGPU
 specification: enums and flags, limits, features, and what each texture format can do.
-[`Vocabulary.g.cs`](src/Broiler.Graphics.WebGpu.Wgsl/Vocabulary.g.cs) and
-[`Extensions.g.cs`](src/Broiler.Graphics.WebGpu.Wgsl/Extensions.g.cs) are generated from the source of the WGSL
-specification: the words and signs of the language, and its extensions. The names have been fitted to C#.
+[`Vocabulary.g.cs`](src/Broiler.Graphics.WebGpu.Wgsl/Vocabulary.g.cs),
+[`Extensions.g.cs`](src/Broiler.Graphics.WebGpu.Wgsl/Extensions.g.cs) and
+[`Predeclared.g.cs`](src/Broiler.Graphics.WebGpu.Wgsl/Predeclared.g.cs) are generated from the source of the WGSL
+specification: the words and signs of the language, its extensions, and the names that it declares itself. The names
+have been fitted to C#.
 
 This software includes material derived from [WebGPU](https://www.w3.org/TR/webgpu/) and
 [WebGPU Shading Language](https://www.w3.org/TR/WGSL/), as of revision `375fd0139868` of

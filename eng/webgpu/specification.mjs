@@ -24,11 +24,15 @@ export function readFlags(idl, name) {
     .map(([, flag, value]) => [flag, value]);
 }
 
-// The rows of the first table after a heading, each a list of cells without their tags. A cell that covers several places is
-// repeated in each of them, so that every row has all of its columns.
+// The rows of the first table after a heading.
 export function readTable(specification, heading) {
-  const start = only([...specification.matchAll(new RegExp(`^#+ ${heading} #`, 'gm'))], `heading "${heading}"`).index;
-  const table = specification.slice(start).match(/<table\b.*?<\/table>/s)?.[0].replace(/<!--.*?-->/gs, '') ?? '';
+  return readFirstTable(specification.slice(only([...specification.matchAll(new RegExp(`^#+ ${heading} #`, 'gm'))], `heading "${heading}"`).index));
+}
+
+// The rows of the first table in a text, each a list of cells without their tags. A cell that covers several places is repeated in each
+// of them, so that every row has all of its columns.
+export function readFirstTable(text) {
+  const table = text.match(/<table\b.*?<\/table>/s)?.[0].replace(/<!--.*?-->/gs, '') ?? '';
   const grid = [];
   for (const [y, [, row]] of [...table.matchAll(/<tr\b[^>]*>(.*?)(?=<tr\b|<\/table>)/gs)].entries()) {
     let x = 0;

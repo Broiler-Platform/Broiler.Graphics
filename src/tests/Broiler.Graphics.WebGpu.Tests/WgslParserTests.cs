@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
-using System.Text;
 using System.Threading;
 using Broiler.Graphics.WebGpu.Wgsl;
 using Broiler.Graphics.WebGpu.Wgsl.Syntax;
@@ -18,7 +17,7 @@ internal static class WgslParserTests
     private const Extensions Every = (Extensions)~0;
 
     /// <summary>What fits the grammar and is written like the text of a tree.</summary>
-    private static readonly string[] Statements =
+    public static readonly string[] Statements =
     [
         "{ }", "{ { } a = 1; }", "@diagnostic(off, a) { }",
         "var a;", "var a : i32;", "var a = 1;", "var<function, read_write> a : vec2<f32> = b;", "let a = 1;", "let a : i32 = 1;", "const a = 1;", "const a : i32 = 1;",
@@ -34,7 +33,7 @@ internal static class WgslParserTests
         "break;", "continue;", "discard;", "return;", "return a;", "const_assert a;",
     ];
 
-    private static readonly string[] Declarations =
+    public static readonly string[] Declarations =
     [
         "var a;", "var a : sampler;", "var a = 1;", "var<private> a : vec3<f32> = b;", "@group(0) @binding((1 + 2)) var<storage, read_write> a : array<vec4<f32>, 4>;",
         "override a;", "override a : f32;", "override a = 1;", "@id(3) override a : f32 = 1;", "const a = 1;", "const a : i32 = 1;",
@@ -90,21 +89,9 @@ internal static class WgslParserTests
     /// <param name="hasTree">Whether there is a tree in spite of it, because the grammar has nothing against it.</param>
     private static void CheckProblems(string marked, bool hasTree, params string[] messages)
     {
-        var source = new StringBuilder();
-        var expected = new List<Problem>();
-        foreach (char character in marked)
-        {
-            if (character == '«')
-                expected.Add(new Problem(source.Length, 0, messages[expected.Count]));
-            else if (character == '»')
-                expected[^1] = expected[^1] with { Length = source.Length - expected[^1].Start };
-            else
-                source.Append(character);
-        }
-
-        Check.Equal(messages.Length, expected.Count, $"The places that are marked in \"{marked}\"");
-        Module? module = Read(source.ToString(), out IReadOnlyList<Problem> problems);
-        Check.Equal(string.Join("\n", expected), string.Join("\n", problems), $"What is wrong with \"{marked}\"");
+        var source = new MarkedSource(marked);
+        Module? module = Read(source.Text, out IReadOnlyList<Problem> problems);
+        source.CheckProblems(problems, messages);
         Check.Equal(hasTree, module is not null, $"Whether there is a tree for \"{marked}\"");
     }
 
@@ -242,11 +229,13 @@ internal static class WgslParserTests
     }
 
     /// <summary>All parts of a tree, at every depth.</summary>
-    private static IEnumerable<SyntaxNode> FindParts(object? value)
+    public static IEnumerable<SyntaxNode> FindParts(object? value)
     {
         IEnumerable<object?> inside = value switch
         {
-            SyntaxNode or IfClause => value.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance).Select(property => property.GetValue(value)),
+            // What can be set later, such as the declaration of a name, is somewhere else in the tree.
+            SyntaxNode => value.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(property => !property.CanWrite).Select(property => property.GetValue(value)),
+            IfClause clause => [clause.Condition, clause.Body],
             string => [],
             IEnumerable list => list.Cast<object?>(),
             _ => [],

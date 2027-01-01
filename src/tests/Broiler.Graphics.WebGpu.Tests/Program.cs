@@ -28,6 +28,7 @@ internal static class Program
         LifetimeTests.Register(tests);
         WgslTokenTests.Register(tests);
         WgslParserTests.Register(tests);
+        WgslNameTests.Register(tests);
 
         int failures = 0;
         string current = "";

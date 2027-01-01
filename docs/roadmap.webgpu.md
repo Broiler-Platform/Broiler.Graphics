@@ -1,6 +1,6 @@
 # WebGPU roadmap
 
-**Status, 2026-12-31: proposal, with the first parts built.** [M1](#m1-a-device-that-says-no-correctly) is
+**Status, 2027-01-01: proposal, with the first parts built.** [M1](#m1-a-device-that-says-no-correctly) is
 complete: a C# program can create every object that needs no shader, record copies, submit them, and read
 the result back. It does that on an adapter without a GPU, because there is no backend for a real one yet.
 Built are the projects with the test that guards them ([WG-C01](roadmap.webgpu.slices.md#wg-c01)), the
@@ -14,9 +14,10 @@ and samplers ([WG-C07](roadmap.webgpu.slices.md#wg-c07)), layouts and bind group
 ([WG-C10](roadmap.webgpu.slices.md#wg-c10)), the queue ([WG-C12](roadmap.webgpu.slices.md#wg-c12)), the
 adapter without a GPU ([WG-C13](roadmap.webgpu.slices.md#wg-c13)), and the way by which results reach the
 host ([WG-C14](roadmap.webgpu.slices.md#wg-c14)). Of the shader compiler, which is
-[M2](#m2-wgsl-understood), there are the first two steps, from the source of a module to its tokens
-([WG-S01](roadmap.webgpu.slices.md#wg-s01)) and on to its syntax tree
-([WG-S02](roadmap.webgpu.slices.md#wg-s02)). Two [decisions](#decisions-to-take) have been taken, on where
+[M2](#m2-wgsl-understood), there are the first three steps: from the source of a module to its tokens
+([WG-S01](roadmap.webgpu.slices.md#wg-s01)), on to its syntax tree
+([WG-S02](roadmap.webgpu.slices.md#wg-s02)), and to what the names in it stand for
+([WG-S03](roadmap.webgpu.slices.md#wg-s03)). Two [decisions](#decisions-to-take) have been taken, on where
 the code lives and on the revision of the specification. The others are open, and no person has reviewed the
 plan. It was drafted with AI assistance, after reading the repositories it names and measuring what it
 relies on ([Appendix A](#appendix-a-measurements)).
@@ -662,8 +663,9 @@ The first four help Broiler even if WebGPU is never finished.
 18. **[WG-C13](roadmap.webgpu.slices.md#wg-c13)**: the null adapter. Done.
 19. **[WG-C12](roadmap.webgpu.slices.md#wg-c12)**: the queue, the last card of M1. Done.
 20. **[WG-S02](roadmap.webgpu.slices.md#wg-s02)**: the WGSL parser. Done.
-21. **[WG-S03](roadmap.webgpu.slices.md#wg-s03)**: names and declarations, and from there on the other cards of
-    the compiler in their order. The core waits for them.
+21. **[WG-S03](roadmap.webgpu.slices.md#wg-s03)**: names and declarations in WGSL. Done.
+22. **[WG-S04](roadmap.webgpu.slices.md#wg-s04)**: types, conversions and overloads, and from there on the other
+    cards of the compiler in their order. The core waits for them.
 
 ## Work in other repositories
 

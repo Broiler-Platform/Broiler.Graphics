@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { writeExtensions, writeNameCharacters, writeVocabulary } from './generate.mjs';
-import { readExtensions, readKeywords, readLanguageExtensions, readProperty, readReservedWords, readSigns, readUnicodeVersion } from './wgsl.mjs';
+import { writeExtensions, writeNameCharacters, writePredeclared, writeVocabulary } from './generate.mjs';
+import { readExtensions, readKeywords, readLanguageExtensions, readPredeclared, readProperty, readReservedWords, readSigns, readUnicodeVersion } from './wgsl.mjs';
 
 // A specification as small as it can be: written like the real one, with a few entries of each kind.
 const specification = `The [[#keyword-summary]] has all keywords.
@@ -94,6 +94,103 @@ enum GPUFeatureName {
 </script>
 `;
 
+const names = `### Vector Types ### {#vector-types}
+
+WGSL also [=predeclared|predeclares=] the following [=type aliases=]:
+
+<table class='data'>
+  <thead>
+    <tr><th>Predeclared alias<th>Original type<th>Restrictions
+  </thead>
+  <tr>
+      <td><dfn noexport>vec2i</dfn>
+      <td>vec2&lt;i32&gt;
+      <td>
+  <tr>
+      <td><dfn noexport>vec2h</dfn>
+      <td>vec2&lt;f16&gt;
+      <td>Requires the [=extension/f16|f16 extension=].
+</table>
+
+### Matrix Types ### {#matrix-types}
+
+WGSL also [=predeclared|predeclares=] the following [=type aliases=]:
+
+<table class='data'>
+  <tr><th>Predeclared alias<th>Original type<th>Restrictions
+  <tr><td><dfn noexport>mat2x2f</dfn> <td>mat2x2&lt;f32&gt; <td>
+</table>
+
+## Buffer Types ## {#buffer-types}
+
+<table class='data'>
+  <tr><th>Type<th>Description
+  <tr><td algorithm="fixed-size buffer type">buffer&lt;|N|&gt;<td>One with a size.
+  <tr><td>buffer<td>One without.
+</table>
+
+### Predeclared enumerants ### {#predeclared-enumerants}
+
+<table class=data>
+  <tr><th>Enumeration<br>(Cannot be spelled in WGSL)<th>Predeclared enumerant<th>Required language extension
+  <tr><td rowspan=2>[=access mode=]<td>[=access/read=]<td rowspan=2>
+  <tr><td>[=access/read_write=]
+  <tr><td rowspan=1>[=address space=]
+
+      Note: The \`handle\` address space is never written in a WGSL source.
+      <td>[=address spaces/function=]<td>
+  <tr><td>[=texel format=]
+      <td>[=texel format/rgba8unorm=]<td>
+</table>
+
+## Predeclared Types and Type-Generators Summary ## {#predeclared-types}
+
+The [=predeclared=] [=types=] that can be spelled in WGSL source are:
+* [=bool=]
+* [=type/sampler=]
+
+WGSL also predeclares the return types for some functions.
+
+<table class=data>
+  <tr><th>Predeclared type-generator<th>Cross-reference
+  <tr><td>array<td rowspan=2>See [[#array-types]]
+  <tr><td>vec2
+</table>
+
+## Address Spaces ## {#address-space}
+
+<table class='data'>
+  <tr><th>Address space<th>Notes
+  <tr><td><dfn noexport dfn-for="address spaces">function</dfn><td>
+  <tr><td><dfn noexport dfn-for="address spaces">immediate</dfn><td>
+  <tr><td><dfn noexport dfn-for="address spaces">handle</dfn><td>
+</table>
+
+# Built-in Functions # {#builtin-functions}
+
+Some text about \`functions\`.
+
+## Constructor Built-in Functions ## {#constructor-builtin-function}
+
+#### \`array\` #### {#array-builtin}
+
+## Numeric Built-in Functions ## {#numeric-builtin-functions}
+
+### \`abs\` ### {#abs-float-builtin}
+
+### \`extractBits\` (signed) ### {#extractBits-signed-builtin}
+
+### \`extractBits\` (unsigned) ### {#extractBits-unsigned-builtin}
+
+### Atomic Read-modify-write Functions ### {#atomic-rmw}
+
+#### \`atomicAdd\` #### {#atomic-add}
+
+# Grammar # {#grammar}
+
+### \`not_a_function\` ### {#not-a-function}
+`;
+
 const unicode = `# DerivedCoreProperties-14.0.0.txt
 # Derived Property: XID_Start
 
@@ -141,6 +238,29 @@ test('each extension has a flag of its own, and needs a feature that there is', 
   }
 
   assert.throws(() => writeExtensions({ webgpu: change(webgpu, 'shader-f16', 'f16'), wgsl: extensions }), /The extension f16 needs the feature shader-f16, and WebGPU has no such feature\./);
+});
+
+test('the names that WGSL declares itself are gathered from everywhere, and whatever does not look like a name is an error', () => {
+  assert.deepEqual(readPredeclared(names), {
+    Type: ['bool', 'sampler'], TypeGenerator: ['array', 'vec2', 'buffer'], TypeAlias: ['vec2i', 'vec2h', 'mat2x2f'], AccessMode: ['read', 'read_write'],
+    AddressSpace: ['function', 'immediate'], TexelFormat: ['rgba8unorm'], Function: ['abs', 'extractBits', 'atomicAdd'],
+  });
+
+  assert.throws(() => readPredeclared(change(names, '* [=bool=]', '* [=bool=] or so')), /This is no name: \[=bool=\] or so/);
+  assert.throws(() => readPredeclared(change(names, 'WGSL also predeclares the', 'WGSL has the')), /Expected one list of types/);
+  assert.throws(() => readPredeclared(change(names, '### `abs` ###', '### `abs` (float) ###')), /This is no heading for a function: `abs` \(float\)/);
+  assert.throws(() => readPredeclared(change(names, '# Built-in Functions #', '# Functions #')), /Expected one chapter on functions/);
+});
+
+test('each name that WGSL declares itself has one kind, and there is something of each kind', () => {
+  const text = writePredeclared({ wgsl: names });
+  for (const line of ['    TypeAlias,', '        "array" or "vec2" or "buffer"\n            => PredeclaredKind.TypeGenerator,', '        "function" or "immediate"\n            => PredeclaredKind.AddressSpace,']) {
+    assert.ok(text.includes(`${line}\n`), line);
+  }
+
+  // As soon as the summary has this one as well, nothing has to be added to it.
+  assert.throws(() => writePredeclared({ wgsl: change(names, '<tr><td>vec2\n', '<tr><td>buffer\n') }), /WGSL would declare buffer twice\./);
+  assert.throws(() => writePredeclared({ wgsl: change(names, '[=texel format=]', '[=texel=]') }), /There is nothing of the kind TexelFormat\./);
 });
 
 test('the version of Unicode is the one that the text on identifiers names', () => {

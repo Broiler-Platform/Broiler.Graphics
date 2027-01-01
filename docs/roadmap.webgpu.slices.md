@@ -352,8 +352,15 @@ each other because of brackets or signs, and 512 in any way, as in Chrome.
 
 *M2 · S · Broiler.Graphics · needs WG-S02*
 
+**Status:** Done on 2027-01-01. The 270 names that WGSL declares itself are generated from the
+specification, and the suite's tests use every one of them. No module in these tests that is meant to be
+right has a name that is unknown, a name that is there twice, or a cycle. In one place, this does not go by
+the letter. By the specification, the body of a `for` loop cannot declare the name of its loop variable
+again. The compilers of Chrome, Firefox and Safari accept it, and a test of the suite needs it.
+
 - **Work:** Scopes, shadowing, built-in names, declarations in any order, cycles between them, names that
-  begin with two underscores, which are not allowed.
+  begin with two underscores, which are not allowed. Each name in the tree gets the declaration that it
+  stands for, and the declarations of the module get an order in which none needs a later one.
 - **Accept:** A test for each kind of cycle and each rule on declaring a name twice. The message names both
   places.
 
@@ -364,9 +371,10 @@ each other because of brackets or signs, and 512 in any way, as in Chrome.
 *M2 · L · Broiler.Graphics · needs WG-S03*
 
 - **Work:** All types, the abstract number types with their conversions, references and pointers, and the
-  choice between overloads. The type `f16` and numbers that end with `h` need `enable f16;`. Built-in
-  functions are a table, generated from the specification where its markup allows it and completed by hand
-  elsewhere.
+  choice between overloads. Whether a name stands for the right kind of thing in its place: a value, a type
+  or a function. Some names need an extension: `f16`, and numbers that end with `h`, need `enable f16;`, and
+  the functions for subgroups need `enable subgroups;`. Built-in functions are a table, generated from the
+  specification where its markup allows it and completed by hand elsewhere.
 - **Accept:** Each overload of each built-in function has a call that is right and one that is wrong. The
   message for a wrong call lists the overloads that came closest.
 
