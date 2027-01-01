@@ -75,10 +75,10 @@ decisions are open. The first parts are built: the projects, the object model of
 streams, the contract for backends, tables of limits, features and texture formats, errors and the loss of
 a device, buffers, textures, samplers, layouts and bind groups, command encoders with their copies, the
 queue, an adapter without a GPU for tests, and the way by which results reach the application. With that,
-milestone M1 of the plan is complete. The shader compiler has its first six steps, which turn the source of
+milestone M1 of the plan is complete. The shader compiler has its first seven steps, which turn the source of
 a module into a syntax tree, find out what its names stand for, give every value a type, calculate the
-constants, and check the rules for statements and functions. The rest of it and drawing on a real GPU are
-still to come.
+constants, check the rules for statements and functions, lay out the memory, and check the entry points. The
+rest of it and drawing on a real GPU are still to come.
 
 Today's packages would change in two places:
 

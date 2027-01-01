@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Broiler.Graphics.WebGpu.Wgsl.Syntax;
@@ -133,7 +134,13 @@ internal sealed class PointerChecker
     private void VisitCall(CallExpression call)
     {
         if (call is { Signature: not null, Arguments: [{ Type: PointerType } first, ..] })
+        {
             Use(Find(first), FindAccess(call.Callee.Name.Text));
+
+            // Only a view of a buffer is a pointer. If nobody knows here how large the buffer is, the calls of this function can show whether the view fits into it.
+            if (call.Type is PointerType { Store: var type })
+                Need(Find(first), TypeChecker.FindEnd(call, type));
+        }
         else if (call.Callee.Declaration is FunctionDeclaration function && function.Parameters.Length == call.Arguments.Length)
             VisitCall(call, function);
     }
@@ -153,13 +160,20 @@ internal sealed class PointerChecker
         var pointers = new Dictionary<Memory, Pointer>();
         foreach ((Expression argument, Parameter parameter) in call.Arguments.Zip(declaration.Parameters))
         {
-            // If the pointer is a wrong one, there is a problem already. And if the function does nothing with what is there, it does not matter.
-            if (argument.TargetType is not PointerType type || type != parameter.ResolvedType || Find(argument) is not { } memory
-                || !function.Uses.TryGetValue(FindMemory(parameter), out Access access))
-            {
+            // If the pointer is a wrong one, there is a problem already.
+            if (argument.TargetType is not PointerType type || type != parameter.ResolvedType || Find(argument) is not { } memory)
                 continue;
+            if (function.Needs.TryGetValue(FindMemory(parameter), out long bytes))
+            {
+                if (argument.Type is not PointerType { Store.ByteSize: { } size })
+                    Need(memory, bytes);
+                else if (size < bytes)
+                    _problems.Add(argument, $"{ProblemList.Quote(declaration.Name.Text)} needs {bytes} bytes for its views of this buffer, and it has {size}.");
             }
 
+            // If the function does nothing with what is there, it does not matter.
+            if (!function.Uses.TryGetValue(FindMemory(parameter), out Access access))
+                continue;
             Use(memory, access);
             var pointer = new Pointer(argument, parameter, access, declaration, function);
             if (pointers.TryAdd(memory, pointer))
@@ -183,6 +197,13 @@ internal sealed class PointerChecker
     {
         if (memory is not null && access != Access.None)
             _current.Uses[memory] = _current.Uses.GetValueOrDefault(memory) | access;
+    }
+
+    /// <summary>Notes that the current function needs a buffer to be so large.</summary>
+    private void Need(Memory? memory, long bytes)
+    {
+        if (memory is not null)
+            _current.Needs[memory] = Math.Max(_current.Needs.GetValueOrDefault(memory), bytes);
     }
 
     /// <summary>Finds what an expression leads to. This is a place in memory or a pointer.</summary>
@@ -266,6 +287,9 @@ internal sealed class PointerChecker
     {
         /// <summary>How it uses variables, and the memory behind the pointers that it gets. That also counts if it gives a pointer to another function for this.</summary>
         public Dictionary<Memory, Access> Uses { get; } = [];
+
+        /// <summary>How many bytes buffers have to have for its views of them.</summary>
+        public Dictionary<Memory, long> Needs { get; } = [];
 
         public HashSet<Function> Calls { get; } = [];
 

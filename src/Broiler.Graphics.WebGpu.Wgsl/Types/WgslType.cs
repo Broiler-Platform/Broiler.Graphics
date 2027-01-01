@@ -15,11 +15,17 @@ internal enum Contents
     /// <summary>Atomics with 64 bits, which are <c>atomic&lt;vec2&lt;u32>></c>.</summary>
     LongAtomics = 1 << 1,
     Arrays = 1 << 2,
+
+    /// <summary>Arrays with more elements than <see cref="ArrayType.MostElements"/>.</summary>
+    LongArrays = 1 << 3,
 }
 
 /// <summary>A type of WGSL. Two of them are equal if the specification says that they are the same type.</summary>
 internal abstract record WgslType
 {
+    /// <summary>The largest number of bytes that a type can have. Offsets in memory have 32 bits, and browsers have the same limit.</summary>
+    public const long MostBytes = uint.MaxValue;
+
     /// <summary>The scalar type that it is made of, if that is only one.</summary>
     public virtual Scalars Scalar => Scalars.None;
 
@@ -37,6 +43,15 @@ internal abstract record WgslType
 
     public virtual Contents Contents => Contents.None;
 
+    /// <summary>In memory, it can only be at offsets that are a multiple of this. It is 0 for what has no place there, or can be anywhere.</summary>
+    public virtual long Alignment => 0;
+
+    /// <summary>How many bytes it has in memory. It is null if that is not known when the module is created, and for what has no place there.</summary>
+    public virtual long? ByteSize => null;
+
+    /// <summary>How many bytes it has at the least. An array without a size has one element then.</summary>
+    public virtual long LeastByteSize => ByteSize ?? 0;
+
     /// <summary>How many types are in each other here, as the specification counts it.</summary>
     public virtual int Depth => 0;
 
@@ -53,6 +68,9 @@ internal abstract record WgslType
     public virtual int? FindMember(string name) => null;
 
     public abstract override string ToString();
+
+    /// <summary>The first multiple of an alignment that is not before an offset.</summary>
+    protected static long RoundUp(long alignment, long offset) => (offset + alignment - 1) & -alignment;
 
     protected static string GetName(Scalars scalar) => scalar switch
     {
@@ -80,6 +98,11 @@ internal sealed record ScalarType(Scalars Kind) : WgslType
 
     public override Phase? Footprint => Phase.Module;
 
+    public override long Alignment => LeastByteSize;
+
+    /// <summary>Numbers without a type of their own count like those that they usually become.</summary>
+    public override long? ByteSize => Kind == Scalars.F16 ? 2 : 4;
+
     public override WgslType With(Scalars scalar) => new ScalarType(scalar);
 
     public override string ToString() => GetName(Kind);
@@ -94,6 +117,10 @@ internal sealed record VectorType(int Size, Scalars Component) : WgslType
     public override bool IsHostShareable => !IsAbstract && Component != Scalars.Bool;
 
     public override Phase? Footprint => Phase.Module;
+
+    public override long Alignment => (Size == 2 ? 2 : 4) * GetPart(0).Alignment;
+
+    public override long? ByteSize => Size * GetPart(0).ByteSize;
 
     public override int Depth => 1;
 
@@ -116,6 +143,11 @@ internal sealed record MatrixType(int Columns, int Rows, Scalars Component) : Wg
 
     public override Phase? Footprint => Phase.Module;
 
+    public override long Alignment => GetPart(0).Alignment;
+
+    /// <summary>It lies there like an array of its columns.</summary>
+    public override long? ByteSize => Columns * RoundUp(Alignment, GetPart(0).LeastByteSize);
+
     public override int Depth => 2;
 
     public override long? PartCount => Columns;
@@ -136,12 +168,23 @@ internal sealed record AtomicType(WgslType Content) : WgslType
 
     public override Contents Contents => Content is VectorType ? Contents.Atomics | Contents.LongAtomics : Contents.Atomics;
 
+    // The specification lists only those with 32 bits. Hardware can change 64 bits at once only where they lie like this.
+    public override long Alignment => Content.Alignment;
+
+    public override long? ByteSize => Content.ByteSize;
+
     public override string ToString() => $"atomic<{Content}>";
 }
 
 /// <param name="Count">How many elements there are. It is null if the size of a buffer decides that.</param>
 internal sealed record ArrayType(WgslType Element, Count? Count) : WgslType
 {
+    /// <summary>
+    /// How many elements an array can have, except for those in the address space <c>storage</c>. This is a limit of HLSL, and browsers have it everywhere. The
+    /// specification asks for much less.
+    /// </summary>
+    public const int MostElements = 65535;
+
     public override Scalars Scalar => Element.Scalar;
 
     public override bool IsConstructible => Footprint == Phase.Module && Element.IsConstructible;
@@ -150,7 +193,18 @@ internal sealed record ArrayType(WgslType Element, Count? Count) : WgslType
 
     public override Phase? Footprint => Count?.Phase ?? Phase.Run;
 
-    public override Contents Contents => Element.Contents | Contents.Arrays;
+    public override Contents Contents => Element.Contents | Contents.Arrays | (PartCount > MostElements ? Contents.LongArrays : Contents.None);
+
+    // Arrays can be in each other very often. So these two are not calculated again each time.
+    public override long Alignment { get; } = Element.Alignment;
+
+    /// <summary>How many bytes there are from the beginning of one element to that of the next.</summary>
+    public long Stride { get; } = RoundUp(Element.Alignment, Element.LeastByteSize);
+
+    // Before anybody has checked it, this can be a number that is too large for any type.
+    public override long? ByteSize => PartCount is { } count ? (long)Int128.Min((Int128)Stride * count, long.MaxValue) : null;
+
+    public override long LeastByteSize => ByteSize ?? Stride;
 
     public override int Depth => 1 + Element.Depth;
 
@@ -158,34 +212,50 @@ internal sealed record ArrayType(WgslType Element, Count? Count) : WgslType
 
     public override WgslType GetPart(int index) => Element;
 
-    public override WgslType With(Scalars scalar) => this with { Element = Element.With(scalar) };
+    public override WgslType With(Scalars scalar) => new ArrayType(Element.With(scalar), Count);
 
     public override string ToString() => Count is { } count ? $"array<{Element}, {count}>" : $"array<{Element}>";
 }
+
+/// <param name="Offset">Where it is in the memory of its structure.</param>
+internal readonly record struct Member(string Name, WgslType Type, long Offset);
 
 /// <summary>A structure that a module declares. Its name is enough to tell it from others. In messages, a very long name is cut.</summary>
 internal sealed record StructType : WgslType
 {
     private readonly Dictionary<string, int> _numbers = [];
 
-    public StructType(string name, (string Name, WgslType Type)[] members)
+    /// <param name="members">What they are, and the values of <c>@align</c> and <c>@size</c> where they have these.</param>
+    public StructType(string name, (string Name, WgslType Type, long? Alignment, long? ByteSize)[] members)
     {
         Name = name;
-        Members = members;
+        Members = new Member[members.Length];
+        long end = 0;
         for (int i = 0; i < members.Length; i++)
-            _numbers.TryAdd(members[i].Name, i);
+        {
+            (string member, WgslType type, long? alignment, long? size) = members[i];
+            _numbers.TryAdd(member, i);
+
+            // Each one is behind the one before, as near as its alignment lets it be.
+            long offset = RoundUp(alignment ?? type.Alignment, end);
+            Members[i] = new Member(member, type, offset);
+            end = offset + (size ?? type.LeastByteSize);
+            Alignment = Math.Max(Alignment, alignment ?? type.Alignment);
+        }
 
         // Structures can be in each other in very many ways. So each one looks only at its own members, and only once.
         IsConstructible = members.All(member => member.Type.IsConstructible);
         IsHostShareable = members.All(member => member.Type.IsHostShareable);
         Footprint = members.Max(member => member.Type.Footprint);
+        ByteSize = Footprint == Phase.Module ? RoundUp(Alignment, end) : null;
+        LeastByteSize = ByteSize ?? end;
         Contents = members.Aggregate(Contents.None, (contents, member) => contents | member.Type.Contents);
         Depth = 1 + members.Max(member => member.Type.Depth);
     }
 
     public string Name { get; }
 
-    public (string Name, WgslType Type)[] Members { get; }
+    public Member[] Members { get; }
 
     public override bool IsConstructible { get; }
 
@@ -194,6 +264,12 @@ internal sealed record StructType : WgslType
     public override Phase? Footprint { get; }
 
     public override Contents Contents { get; }
+
+    public override long Alignment { get; }
+
+    public override long? ByteSize { get; }
+
+    public override long LeastByteSize { get; }
 
     public override int Depth { get; }
 
@@ -226,6 +302,10 @@ internal sealed record ResultType(ResultKind Kind, WgslType Value) : WgslType
     public override bool IsConstructible => true;
 
     public override Phase? Footprint => Phase.Module;
+
+    public override long Alignment => Math.Max(GetPart(0).Alignment, GetPart(1).Alignment);
+
+    public override long? ByteSize => RoundUp(Alignment, RoundUp(GetPart(1).Alignment, GetPart(0).LeastByteSize) + GetPart(1).LeastByteSize);
 
     public override int Depth => 1 + Value.Depth;
 
@@ -266,6 +346,8 @@ internal sealed record BufferType(Count? Size) : WgslType
 
     public override Phase? Footprint => Size?.Phase ?? Phase.Run;
 
+    public override long? ByteSize => Size is { Phase: Phase.Module, Value: var value } ? value : null;
+
     public override string ToString() => Size is { } size ? $"buffer<{size}>" : "buffer";
 }
 
@@ -301,6 +383,9 @@ internal sealed record PointerType(AddressSpace Space, WgslType Store, Access Ac
 /// <param name="IsComponent">Whether this is a part of a vector. There are no pointers to these.</param>
 internal sealed record ReferenceType(AddressSpace Space, WgslType Store, Access Access, bool IsComponent = false) : WgslType
 {
+    /// <summary>Whether this is something that a bind group gives to a shader: a buffer, a texture or a sampler.</summary>
+    public bool IsResource => (Space & (AddressSpace.Uniform | AddressSpace.Storage | AddressSpace.Handle)) != 0;
+
     public override string ToString() => $"{Store}";
 }
 

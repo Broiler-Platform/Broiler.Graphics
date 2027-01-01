@@ -1333,7 +1333,7 @@ internal static class BuiltInFunctions
         [
             new([], [F32], F32),
             new([], [Vec(N, F32)], Vec(N, F32)),
-        ]),
+        ], Stages: ShaderStages.Fragment),
     ];
 
     private static Signature[] GetDpdxCoarse() =>
@@ -1342,7 +1342,7 @@ internal static class BuiltInFunctions
         [
             new([], [F32], F32),
             new([], [Vec(N, F32)], Vec(N, F32)),
-        ]),
+        ], Stages: ShaderStages.Fragment),
     ];
 
     private static Signature[] GetDpdxFine() =>
@@ -1351,7 +1351,7 @@ internal static class BuiltInFunctions
         [
             new([], [F32], F32),
             new([], [Vec(N, F32)], Vec(N, F32)),
-        ]),
+        ], Stages: ShaderStages.Fragment),
     ];
 
     private static Signature[] GetDpdy() =>
@@ -1360,7 +1360,7 @@ internal static class BuiltInFunctions
         [
             new([], [F32], F32),
             new([], [Vec(N, F32)], Vec(N, F32)),
-        ]),
+        ], Stages: ShaderStages.Fragment),
     ];
 
     private static Signature[] GetDpdyCoarse() =>
@@ -1369,7 +1369,7 @@ internal static class BuiltInFunctions
         [
             new([], [F32], F32),
             new([], [Vec(N, F32)], Vec(N, F32)),
-        ]),
+        ], Stages: ShaderStages.Fragment),
     ];
 
     private static Signature[] GetDpdyFine() =>
@@ -1378,7 +1378,7 @@ internal static class BuiltInFunctions
         [
             new([], [F32], F32),
             new([], [Vec(N, F32)], Vec(N, F32)),
-        ]),
+        ], Stages: ShaderStages.Fragment),
     ];
 
     private static Signature[] GetFwidth() =>
@@ -1387,7 +1387,7 @@ internal static class BuiltInFunctions
         [
             new([], [F32], F32),
             new([], [Vec(N, F32)], Vec(N, F32)),
-        ]),
+        ], Stages: ShaderStages.Fragment),
     ];
 
     private static Signature[] GetFwidthCoarse() =>
@@ -1396,7 +1396,7 @@ internal static class BuiltInFunctions
         [
             new([], [F32], F32),
             new([], [Vec(N, F32)], Vec(N, F32)),
-        ]),
+        ], Stages: ShaderStages.Fragment),
     ];
 
     private static Signature[] GetFwidthFine() =>
@@ -1405,7 +1405,7 @@ internal static class BuiltInFunctions
         [
             new([], [F32], F32),
             new([], [Vec(N, F32)], Vec(N, F32)),
-        ]),
+        ], Stages: ShaderStages.Fragment),
     ];
 
     private static Signature[] GetTextureDimensions() =>
@@ -1636,60 +1636,60 @@ internal static class BuiltInFunctions
         new(MustUse, "textureSample(t: texture_1d<f32>, s: sampler, coords: f32) -> vec4<f32>", "",
         [
             new([], [Texture("texture_1d", F32), Sampler, F32], Vec(4, F32)),
-        ]),
+        ], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSample(t: texture_2d<f32>, s: sampler, coords: vec2<f32>) -> vec4<f32>", "",
         [
             new([], [Texture("texture_2d", F32), Sampler, Vec(2, F32)], Vec(4, F32)),
-        ]),
+        ], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSample(t: texture_2d<f32>, s: sampler, coords: vec2<f32>, offset: vec2<i32>) -> vec4<f32>", "",
         [
             new([], [Texture("texture_2d", F32), Sampler, Vec(2, F32), Vec(2, I32)], Vec(4, F32)),
-        ], Limits: [new(3, -8, 7, IsConstant: true)]),
+        ], Limits: [new(3, -8, 7, IsConstant: true)], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSample(t: texture_2d_array<f32>, s: sampler, coords: vec2<f32>, array_index: A) -> vec4<f32>", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_2d_array", F32), Sampler, Vec(2, F32), T1], Vec(4, F32)),
-        ]),
+        ], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSample(t: texture_2d_array<f32>, s: sampler, coords: vec2<f32>, array_index: A, offset: vec2<i32>) -> vec4<f32>", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_2d_array", F32), Sampler, Vec(2, F32), T1, Vec(2, I32)], Vec(4, F32)),
-        ], Limits: [new(4, -8, 7, IsConstant: true)]),
+        ], Limits: [new(4, -8, 7, IsConstant: true)], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSample(t: T, s: sampler, coords: vec3<f32>) -> vec4<f32>", "T is texture_3d<f32> or texture_cube<f32>",
         [
             new([], [Texture("texture_3d", F32), Sampler, Vec(3, F32)], Vec(4, F32)),
             new([], [Texture("texture_cube", F32), Sampler, Vec(3, F32)], Vec(4, F32)),
-        ]),
+        ], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSample(t: texture_3d<f32>, s: sampler, coords: vec3<f32>, offset: vec3<i32>) -> vec4<f32>", "",
         [
             new([], [Texture("texture_3d", F32), Sampler, Vec(3, F32), Vec(3, I32)], Vec(4, F32)),
-        ], Limits: [new(3, -8, 7, IsConstant: true)]),
+        ], Limits: [new(3, -8, 7, IsConstant: true)], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSample(t: texture_cube_array<f32>, s: sampler, coords: vec3<f32>, array_index: A) -> vec4<f32>", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_cube_array", F32), Sampler, Vec(3, F32), T1], Vec(4, F32)),
-        ]),
+        ], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSample(t: texture_depth_2d, s: sampler, coords: vec2<f32>) -> f32", "",
         [
             new([], [Texture("texture_depth_2d"), Sampler, Vec(2, F32)], F32),
-        ]),
+        ], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSample(t: texture_depth_2d, s: sampler, coords: vec2<f32>, offset: vec2<i32>) -> f32", "",
         [
             new([], [Texture("texture_depth_2d"), Sampler, Vec(2, F32), Vec(2, I32)], F32),
-        ], Limits: [new(3, -8, 7, IsConstant: true)]),
+        ], Limits: [new(3, -8, 7, IsConstant: true)], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSample(t: texture_depth_2d_array, s: sampler, coords: vec2<f32>, array_index: A) -> f32", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_depth_2d_array"), Sampler, Vec(2, F32), T1], F32),
-        ]),
+        ], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSample(t: texture_depth_2d_array, s: sampler, coords: vec2<f32>, array_index: A, offset: vec2<i32>) -> f32", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_depth_2d_array"), Sampler, Vec(2, F32), T1, Vec(2, I32)], F32),
-        ], Limits: [new(4, -8, 7, IsConstant: true)]),
+        ], Limits: [new(4, -8, 7, IsConstant: true)], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSample(t: texture_depth_cube, s: sampler, coords: vec3<f32>) -> f32", "",
         [
             new([], [Texture("texture_depth_cube"), Sampler, Vec(3, F32)], F32),
-        ]),
+        ], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSample(t: texture_depth_cube_array, s: sampler, coords: vec3<f32>, array_index: A) -> f32", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_depth_cube_array"), Sampler, Vec(3, F32), T1], F32),
-        ]),
+        ], Stages: ShaderStages.Fragment),
     ];
 
     private static Signature[] GetTextureSampleBias() =>
@@ -1697,32 +1697,32 @@ internal static class BuiltInFunctions
         new(MustUse, "textureSampleBias(t: texture_2d<f32>, s: sampler, coords: vec2<f32>, bias: f32) -> vec4<f32>", "",
         [
             new([], [Texture("texture_2d", F32), Sampler, Vec(2, F32), F32], Vec(4, F32)),
-        ]),
+        ], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSampleBias(t: texture_2d<f32>, s: sampler, coords: vec2<f32>, bias: f32, offset: vec2<i32>) -> vec4<f32>", "",
         [
             new([], [Texture("texture_2d", F32), Sampler, Vec(2, F32), F32, Vec(2, I32)], Vec(4, F32)),
-        ], Limits: [new(4, -8, 7, IsConstant: true)]),
+        ], Limits: [new(4, -8, 7, IsConstant: true)], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSampleBias(t: texture_2d_array<f32>, s: sampler, coords: vec2<f32>, array_index: A, bias: f32) -> vec4<f32>", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_2d_array", F32), Sampler, Vec(2, F32), T1, F32], Vec(4, F32)),
-        ]),
+        ], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSampleBias(t: texture_2d_array<f32>, s: sampler, coords: vec2<f32>, array_index: A, bias: f32, offset: vec2<i32>) -> vec4<f32>", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_2d_array", F32), Sampler, Vec(2, F32), T1, F32, Vec(2, I32)], Vec(4, F32)),
-        ], Limits: [new(5, -8, 7, IsConstant: true)]),
+        ], Limits: [new(5, -8, 7, IsConstant: true)], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSampleBias(t: T, s: sampler, coords: vec3<f32>, bias: f32) -> vec4<f32>", "T is texture_3d<f32> or texture_cube<f32>",
         [
             new([], [Texture("texture_3d", F32), Sampler, Vec(3, F32), F32], Vec(4, F32)),
             new([], [Texture("texture_cube", F32), Sampler, Vec(3, F32), F32], Vec(4, F32)),
-        ]),
+        ], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSampleBias(t: texture_3d<f32>, s: sampler, coords: vec3<f32>, bias: f32, offset: vec3<i32>) -> vec4<f32>", "",
         [
             new([], [Texture("texture_3d", F32), Sampler, Vec(3, F32), F32, Vec(3, I32)], Vec(4, F32)),
-        ], Limits: [new(4, -8, 7, IsConstant: true)]),
+        ], Limits: [new(4, -8, 7, IsConstant: true)], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSampleBias(t: texture_cube_array<f32>, s: sampler, coords: vec3<f32>, array_index: A, bias: f32) -> vec4<f32>", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_cube_array", F32), Sampler, Vec(3, F32), T1, F32], Vec(4, F32)),
-        ]),
+        ], Stages: ShaderStages.Fragment),
     ];
 
     private static Signature[] GetTextureSampleCompare() =>
@@ -1730,27 +1730,27 @@ internal static class BuiltInFunctions
         new(MustUse, "textureSampleCompare(t: texture_depth_2d, s: sampler_comparison, coords: vec2<f32>, depth_ref: f32) -> f32", "",
         [
             new([], [Texture("texture_depth_2d"), ComparisonSampler, Vec(2, F32), F32], F32),
-        ]),
+        ], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSampleCompare(t: texture_depth_2d, s: sampler_comparison, coords: vec2<f32>, depth_ref: f32, offset: vec2<i32>) -> f32", "",
         [
             new([], [Texture("texture_depth_2d"), ComparisonSampler, Vec(2, F32), F32, Vec(2, I32)], F32),
-        ], Limits: [new(4, -8, 7, IsConstant: true)]),
+        ], Limits: [new(4, -8, 7, IsConstant: true)], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSampleCompare(t: texture_depth_2d_array, s: sampler_comparison, coords: vec2<f32>, array_index: A, depth_ref: f32) -> f32", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_depth_2d_array"), ComparisonSampler, Vec(2, F32), T1, F32], F32),
-        ]),
+        ], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSampleCompare(t: texture_depth_2d_array, s: sampler_comparison, coords: vec2<f32>, array_index: A, depth_ref: f32, offset: vec2<i32>) -> f32", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_depth_2d_array"), ComparisonSampler, Vec(2, F32), T1, F32, Vec(2, I32)], F32),
-        ], Limits: [new(5, -8, 7, IsConstant: true)]),
+        ], Limits: [new(5, -8, 7, IsConstant: true)], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSampleCompare(t: texture_depth_cube, s: sampler_comparison, coords: vec3<f32>, depth_ref: f32) -> f32", "",
         [
             new([], [Texture("texture_depth_cube"), ComparisonSampler, Vec(3, F32), F32], F32),
-        ]),
+        ], Stages: ShaderStages.Fragment),
         new(MustUse, "textureSampleCompare(t: texture_depth_cube_array, s: sampler_comparison, coords: vec3<f32>, array_index: A, depth_ref: f32) -> f32", "A is i32 or u32",
         [
             new([Scalars.I32 | Scalars.U32], [Texture("texture_depth_cube_array"), ComparisonSampler, Vec(3, F32), T1, F32], F32),
-        ]),
+        ], Stages: ShaderStages.Fragment),
     ];
 
     private static Signature[] GetTextureSampleCompareLevel() =>
@@ -1909,7 +1909,7 @@ internal static class BuiltInFunctions
         new(None, "atomicLoad(atomic_ptr: ptr<AS, atomic<T>, read_write>) -> T", "AS is one of storage or workgroup; T is u32 or i32",
         [
             new([Scalars.I32 | Scalars.U32], [Pointer(AddressSpace.Storage | AddressSpace.Workgroup, Atomic(T1))], T1),
-        ]),
+        ], Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetAtomicStore() =>
@@ -1917,7 +1917,7 @@ internal static class BuiltInFunctions
         new(None, "atomicStore(atomic_ptr: ptr<AS, atomic<T>, read_write>, v: T)", "AS is one of storage or workgroup; T is u32 or i32",
         [
             new([Scalars.I32 | Scalars.U32], [Pointer(AddressSpace.Storage | AddressSpace.Workgroup, Atomic(T1)), T1]),
-        ]),
+        ], Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetAtomicAdd() =>
@@ -1925,7 +1925,7 @@ internal static class BuiltInFunctions
         new(None, "atomicAdd(atomic_ptr: ptr<AS, atomic<T>, read_write>, v: T) -> T", "AS is one of storage or workgroup; T is u32 or i32",
         [
             new([Scalars.I32 | Scalars.U32], [Pointer(AddressSpace.Storage | AddressSpace.Workgroup, Atomic(T1)), T1], T1),
-        ]),
+        ], Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetAtomicSub() =>
@@ -1933,7 +1933,7 @@ internal static class BuiltInFunctions
         new(None, "atomicSub(atomic_ptr: ptr<AS, atomic<T>, read_write>, v: T) -> T", "AS is one of storage or workgroup; T is u32 or i32",
         [
             new([Scalars.I32 | Scalars.U32], [Pointer(AddressSpace.Storage | AddressSpace.Workgroup, Atomic(T1)), T1], T1),
-        ]),
+        ], Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetAtomicMax() =>
@@ -1941,7 +1941,7 @@ internal static class BuiltInFunctions
         new(None, "atomicMax(atomic_ptr: ptr<AS, atomic<T>, read_write>, v: T) -> T", "AS is one of storage or workgroup; T is u32 or i32",
         [
             new([Scalars.I32 | Scalars.U32], [Pointer(AddressSpace.Storage | AddressSpace.Workgroup, Atomic(T1)), T1], T1),
-        ]),
+        ], Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetAtomicMin() =>
@@ -1949,7 +1949,7 @@ internal static class BuiltInFunctions
         new(None, "atomicMin(atomic_ptr: ptr<AS, atomic<T>, read_write>, v: T) -> T", "AS is one of storage or workgroup; T is u32 or i32",
         [
             new([Scalars.I32 | Scalars.U32], [Pointer(AddressSpace.Storage | AddressSpace.Workgroup, Atomic(T1)), T1], T1),
-        ]),
+        ], Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetAtomicAnd() =>
@@ -1957,7 +1957,7 @@ internal static class BuiltInFunctions
         new(None, "atomicAnd(atomic_ptr: ptr<AS, atomic<T>, read_write>, v: T) -> T", "AS is one of storage or workgroup; T is u32 or i32",
         [
             new([Scalars.I32 | Scalars.U32], [Pointer(AddressSpace.Storage | AddressSpace.Workgroup, Atomic(T1)), T1], T1),
-        ]),
+        ], Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetAtomicOr() =>
@@ -1965,7 +1965,7 @@ internal static class BuiltInFunctions
         new(None, "atomicOr(atomic_ptr: ptr<AS, atomic<T>, read_write>, v: T) -> T", "AS is one of storage or workgroup; T is u32 or i32",
         [
             new([Scalars.I32 | Scalars.U32], [Pointer(AddressSpace.Storage | AddressSpace.Workgroup, Atomic(T1)), T1], T1),
-        ]),
+        ], Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetAtomicXor() =>
@@ -1973,7 +1973,7 @@ internal static class BuiltInFunctions
         new(None, "atomicXor(atomic_ptr: ptr<AS, atomic<T>, read_write>, v: T) -> T", "AS is one of storage or workgroup; T is u32 or i32",
         [
             new([Scalars.I32 | Scalars.U32], [Pointer(AddressSpace.Storage | AddressSpace.Workgroup, Atomic(T1)), T1], T1),
-        ]),
+        ], Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetAtomicExchange() =>
@@ -1981,7 +1981,7 @@ internal static class BuiltInFunctions
         new(None, "atomicExchange(atomic_ptr: ptr<AS, atomic<T>, read_write>, v: T) -> T", "AS is one of storage or workgroup; T is u32 or i32",
         [
             new([Scalars.I32 | Scalars.U32], [Pointer(AddressSpace.Storage | AddressSpace.Workgroup, Atomic(T1)), T1], T1),
-        ]),
+        ], Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetAtomicCompareExchangeWeak() =>
@@ -1989,7 +1989,7 @@ internal static class BuiltInFunctions
         new(None, "atomicCompareExchangeWeak(atomic_ptr: ptr<AS, atomic<T>, read_write>, cmp: T, v: T) -> __atomic_compare_exchange_result<T>", "AS is one of storage or workgroup; T is u32 or i32",
         [
             new([Scalars.I32 | Scalars.U32], [Pointer(AddressSpace.Storage | AddressSpace.Workgroup, Atomic(T1)), T1, T1], Result(ResultKind.CompareExchange, T1)),
-        ]),
+        ], Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetAtomicStoreMin() =>
@@ -1997,7 +1997,7 @@ internal static class BuiltInFunctions
         new(None, "atomicStoreMin(atomic_ptr: ptr<storage, atomic<vec2<u32>>, read_write>, v: vec2<u32>)", "",
         [
             new([], [Pointer(AddressSpace.Storage, Atomic(Vec(2, U32))), Vec(2, U32)]),
-        ], Extensions.AtomicVec2uMinMax),
+        ], Extensions.AtomicVec2uMinMax, Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetAtomicStoreMax() =>
@@ -2005,7 +2005,7 @@ internal static class BuiltInFunctions
         new(None, "atomicStoreMax(atomic_ptr: ptr<storage, atomic<vec2<u32>>, read_write>, v: vec2<u32>)", "",
         [
             new([], [Pointer(AddressSpace.Storage, Atomic(Vec(2, U32))), Vec(2, U32)]),
-        ], Extensions.AtomicVec2uMinMax),
+        ], Extensions.AtomicVec2uMinMax, Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetPack4x8snorm() =>
@@ -2141,7 +2141,7 @@ internal static class BuiltInFunctions
         new(None, "storageBarrier()", "",
         [
             new([], []),
-        ]),
+        ], Stages: ShaderStages.Compute),
     ];
 
     private static Signature[] GetTextureBarrier() =>
@@ -2149,7 +2149,7 @@ internal static class BuiltInFunctions
         new(None, "textureBarrier()", "",
         [
             new([], []),
-        ]),
+        ], Stages: ShaderStages.Compute),
     ];
 
     private static Signature[] GetWorkgroupBarrier() =>
@@ -2157,7 +2157,7 @@ internal static class BuiltInFunctions
         new(None, "workgroupBarrier()", "",
         [
             new([], []),
-        ]),
+        ], Stages: ShaderStages.Compute),
     ];
 
     private static Signature[] GetWorkgroupUniformLoad() =>
@@ -2165,11 +2165,11 @@ internal static class BuiltInFunctions
         new(MustUse, "workgroupUniformLoad(p: ptr<workgroup, T>) -> T", "T is a concrete constructible type",
         [
             new([], [Pointer(AddressSpace.Workgroup, Constructible)], Constructible),
-        ]),
+        ], Stages: ShaderStages.Compute),
         new(MustUse, "workgroupUniformLoad(p: ptr<workgroup, atomic<T>, read_write>) -> T", "T is u32 or i32",
         [
             new([Scalars.I32 | Scalars.U32], [Pointer(AddressSpace.Workgroup, Atomic(T1))], T1),
-        ]),
+        ], Stages: ShaderStages.Compute),
     ];
 
     private static Signature[] GetSubgroupAdd() =>
@@ -2178,7 +2178,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [T1], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [Vec(N, T1)], Vec(N, T1)),
-        ], Extensions.Subgroups),
+        ], Extensions.Subgroups, Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetSubgroupExclusiveAdd() =>
@@ -2187,7 +2187,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [T1], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [Vec(N, T1)], Vec(N, T1)),
-        ], Extensions.Subgroups),
+        ], Extensions.Subgroups, Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetSubgroupInclusiveAdd() =>
@@ -2196,7 +2196,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [T1], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [Vec(N, T1)], Vec(N, T1)),
-        ], Extensions.Subgroups),
+        ], Extensions.Subgroups, Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetSubgroupAll() =>
@@ -2204,7 +2204,7 @@ internal static class BuiltInFunctions
         new(MustUse, "subgroupAll(e: bool) -> bool", "",
         [
             new([], [Bool], Bool),
-        ], Extensions.Subgroups),
+        ], Extensions.Subgroups, Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetSubgroupAnd() =>
@@ -2213,7 +2213,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32], [T1], T1),
             new([Scalars.I32 | Scalars.U32], [Vec(N, T1)], Vec(N, T1)),
-        ], Extensions.Subgroups),
+        ], Extensions.Subgroups, Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetSubgroupAny() =>
@@ -2221,7 +2221,7 @@ internal static class BuiltInFunctions
         new(MustUse, "subgroupAny(e: bool) -> bool", "",
         [
             new([], [Bool], Bool),
-        ], Extensions.Subgroups),
+        ], Extensions.Subgroups, Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetSubgroupBallot() =>
@@ -2229,7 +2229,7 @@ internal static class BuiltInFunctions
         new(MustUse, "subgroupBallot(pred: bool) -> vec4<u32>", "",
         [
             new([], [Bool], Vec(4, U32)),
-        ], Extensions.Subgroups),
+        ], Extensions.Subgroups, Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetSubgroupBroadcast() =>
@@ -2238,7 +2238,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16, Scalars.I32 | Scalars.U32], [T1, T2], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16, Scalars.I32 | Scalars.U32], [Vec(N, T1), T2], Vec(N, T1)),
-        ], Extensions.Subgroups, Limits: [new(1, 0, 127, IsConstant: true)]),
+        ], Extensions.Subgroups, Limits: [new(1, 0, 127, IsConstant: true)], Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetSubgroupBroadcastFirst() =>
@@ -2247,7 +2247,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [T1], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [Vec(N, T1)], Vec(N, T1)),
-        ], Extensions.Subgroups),
+        ], Extensions.Subgroups, Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetSubgroupElect() =>
@@ -2255,7 +2255,7 @@ internal static class BuiltInFunctions
         new(MustUse, "subgroupElect() -> bool", "",
         [
             new([], [], Bool),
-        ], Extensions.Subgroups),
+        ], Extensions.Subgroups, Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetSubgroupMax() =>
@@ -2264,7 +2264,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [T1], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [Vec(N, T1)], Vec(N, T1)),
-        ], Extensions.Subgroups),
+        ], Extensions.Subgroups, Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetSubgroupMin() =>
@@ -2273,7 +2273,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [T1], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [Vec(N, T1)], Vec(N, T1)),
-        ], Extensions.Subgroups),
+        ], Extensions.Subgroups, Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetSubgroupMul() =>
@@ -2282,7 +2282,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [T1], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [Vec(N, T1)], Vec(N, T1)),
-        ], Extensions.Subgroups),
+        ], Extensions.Subgroups, Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetSubgroupExclusiveMul() =>
@@ -2291,7 +2291,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [T1], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [Vec(N, T1)], Vec(N, T1)),
-        ], Extensions.Subgroups),
+        ], Extensions.Subgroups, Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetSubgroupInclusiveMul() =>
@@ -2300,7 +2300,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [T1], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [Vec(N, T1)], Vec(N, T1)),
-        ], Extensions.Subgroups),
+        ], Extensions.Subgroups, Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetSubgroupOr() =>
@@ -2309,7 +2309,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32], [T1], T1),
             new([Scalars.I32 | Scalars.U32], [Vec(N, T1)], Vec(N, T1)),
-        ], Extensions.Subgroups),
+        ], Extensions.Subgroups, Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetSubgroupShuffle() =>
@@ -2318,7 +2318,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16, Scalars.I32 | Scalars.U32], [T1, T2], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16, Scalars.I32 | Scalars.U32], [Vec(N, T1), T2], Vec(N, T1)),
-        ], Extensions.Subgroups, Limits: [new(1, 0, 127)]),
+        ], Extensions.Subgroups, Limits: [new(1, 0, 127)], Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetSubgroupShuffleDown() =>
@@ -2327,7 +2327,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [T1, U32], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [Vec(N, T1), U32], Vec(N, T1)),
-        ], Extensions.Subgroups, Limits: [new(1, 0, 127)]),
+        ], Extensions.Subgroups, Limits: [new(1, 0, 127)], Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetSubgroupShuffleUp() =>
@@ -2336,7 +2336,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [T1, U32], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [Vec(N, T1), U32], Vec(N, T1)),
-        ], Extensions.Subgroups, Limits: [new(1, 0, 127)]),
+        ], Extensions.Subgroups, Limits: [new(1, 0, 127)], Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetSubgroupShuffleXor() =>
@@ -2345,7 +2345,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [T1, U32], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [Vec(N, T1), U32], Vec(N, T1)),
-        ], Extensions.Subgroups, Limits: [new(1, 0, 127)]),
+        ], Extensions.Subgroups, Limits: [new(1, 0, 127)], Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetSubgroupXor() =>
@@ -2354,7 +2354,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32], [T1], T1),
             new([Scalars.I32 | Scalars.U32], [Vec(N, T1)], Vec(N, T1)),
-        ], Extensions.Subgroups),
+        ], Extensions.Subgroups, Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetQuadBroadcast() =>
@@ -2363,7 +2363,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16, Scalars.I32 | Scalars.U32], [T1, T2], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16, Scalars.I32 | Scalars.U32], [Vec(N, T1), T2], Vec(N, T1)),
-        ], Extensions.Subgroups, Limits: [new(1, 0, 3, IsConstant: true)]),
+        ], Extensions.Subgroups, Limits: [new(1, 0, 3, IsConstant: true)], Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetQuadSwapDiagonal() =>
@@ -2372,7 +2372,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [T1], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [Vec(N, T1)], Vec(N, T1)),
-        ], Extensions.Subgroups),
+        ], Extensions.Subgroups, Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetQuadSwapX() =>
@@ -2381,7 +2381,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [T1], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [Vec(N, T1)], Vec(N, T1)),
-        ], Extensions.Subgroups),
+        ], Extensions.Subgroups, Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetQuadSwapY() =>
@@ -2390,7 +2390,7 @@ internal static class BuiltInFunctions
         [
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [T1], T1),
             new([Scalars.I32 | Scalars.U32 | Scalars.F32 | Scalars.F16], [Vec(N, T1)], Vec(N, T1)),
-        ], Extensions.Subgroups),
+        ], Extensions.Subgroups, Stages: ShaderStages.Fragment | ShaderStages.Compute),
     ];
 
     private static Signature[] GetBufferView() =>

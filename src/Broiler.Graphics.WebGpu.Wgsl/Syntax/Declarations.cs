@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Broiler.Graphics.WebGpu.Wgsl.Types;
 
 namespace Broiler.Graphics.WebGpu.Wgsl.Syntax;
@@ -22,6 +23,9 @@ internal abstract class Declaration(Name name, int start, int end) : SyntaxNode(
     /// <see cref="TypeChecker"/> finds it. It is null for a function that returns nothing, and if something is wrong.
     /// </summary>
     public WgslType? ResolvedType { get; set; }
+
+    /// <summary>What it names of all that is declared outside of functions, and where it does that first. The <see cref="NameResolver"/> finds it.</summary>
+    public (Declaration Declaration, NameExpression Place)[] Needs { get; set; } = [];
 }
 
 internal enum VariableKind
@@ -64,10 +68,27 @@ internal sealed class FunctionDeclaration(
     public BlockStatement Body { get; } = body;
 
     /// <summary>Whether a pipeline can begin with it.</summary>
-    public bool IsEntryPoint { get; } = Array.Exists(attributes, attribute => attribute.Kind is AttributeKind.Vertex or AttributeKind.Fragment or AttributeKind.Compute);
+    public bool IsEntryPoint { get; } = Array.Exists(attributes, attribute => FindStage(attribute) != ShaderStages.None);
+
+    /// <summary>For which stage it is an entry point. This is none for other functions, and if attributes name more than one.</summary>
+    public ShaderStages Stage { get; } = attributes.Select(FindStage).Where(stage => stage != ShaderStages.None).ToArray() is [var stage] ? stage : ShaderStages.None;
 
     /// <summary>Whether a call that does nothing with its result is a mistake.</summary>
     public bool IsMustUse { get; } = Array.Exists(attributes, attribute => attribute.Kind == AttributeKind.MustUse);
+
+    /// <summary>What links its result with the next stage. The <see cref="InterfaceChecker"/> finds it. It stays null if something is wrong with it, or if this is no entry point.</summary>
+    public StageLink? ResultLink { get; set; }
+
+    /// <summary>What is not for all stages in its body, and for which ones it is. The <see cref="TypeChecker"/> finds it. Variables are not in this list.</summary>
+    public (SyntaxNode Place, ShaderStages Stages)[] Limits { get; set; } = [];
+
+    public static ShaderStages FindStage(SyntaxAttribute attribute) => attribute.Kind switch
+    {
+        AttributeKind.Vertex => ShaderStages.Vertex,
+        AttributeKind.Fragment => ShaderStages.Fragment,
+        AttributeKind.Compute => ShaderStages.Compute,
+        _ => ShaderStages.None,
+    };
 }
 
 internal sealed class Parameter(SyntaxAttribute[] attributes, Name name, NameExpression type, int start, int end) : Declaration(name, start, end)
@@ -75,6 +96,9 @@ internal sealed class Parameter(SyntaxAttribute[] attributes, Name name, NameExp
     public SyntaxAttribute[] Attributes { get; } = attributes;
 
     public NameExpression Type { get; } = type;
+
+    /// <summary>What links it with the stage before. The <see cref="InterfaceChecker"/> finds it. It stays null if something is wrong with it, or if this is for no entry point.</summary>
+    public StageLink? Link { get; set; }
 }
 
 internal sealed class StructDeclaration(Name name, StructMember[] members, int start, int end) : Declaration(name, start, end)
@@ -89,6 +113,9 @@ internal sealed class StructMember(SyntaxAttribute[] attributes, Name name, Name
     public Name Name { get; } = name;
 
     public NameExpression Type { get; } = type;
+
+    /// <summary>What links it with the stages around a shader. The <see cref="InterfaceChecker"/> finds it. It stays null if something is wrong with it.</summary>
+    public StageLink? Link { get; set; }
 }
 
 internal sealed class AliasDeclaration(Name name, NameExpression type, int start, int end) : Declaration(name, start, end)

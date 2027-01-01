@@ -1,3 +1,6 @@
+using System;
+using Broiler.Graphics.WebGpu.Wgsl.Constants;
+
 namespace Broiler.Graphics.WebGpu.Wgsl.Syntax;
 
 internal enum AttributeKind
@@ -36,6 +39,11 @@ internal sealed class SyntaxAttribute(AttributeKind kind, Expression[] arguments
     public Expression[] Arguments { get; } = arguments;
 
     public DiagnosticFilter? Filter { get; } = filter;
+
+    /// <summary>The value of its first argument. It is null if this is no number, or if the number is a wrong one or not known yet.</summary>
+    public long? GetNumber() => Arguments is [{ Value: ScalarConstant number }, ..] ? number.Integer : null;
+
+    public static SyntaxAttribute? Find(SyntaxAttribute[] attributes, AttributeKind kind) => Array.Find(attributes, attribute => attribute.Kind == kind);
 }
 
 /// <summary>How bad a finding is. The worst comes last.</summary>

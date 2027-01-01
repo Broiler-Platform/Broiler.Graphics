@@ -374,7 +374,7 @@ internal static class WgslPointerTests
         {
             try
             {
-                foreach (string value in new[] { $"{Repeat("1 + ", 1)}{Repeat("(", 100)}x + g(&x, «&x»){Repeat(")", 100)}{Repeat(" + x", 380)}", $"{Repeat("abs(", 120)}g(&x, «&x»){Repeat(")", 120)}" })
+                foreach (string value in new[] { $"1 + {Repeat("(", 100)}x + g(&x, «&x»){Repeat(")", 100)}{Repeat(" + x", 380)}", $"{Repeat("abs(", 120)}g(&x, «&x»){Repeat(")", 120)}" })
                     WgslFlowTests.CheckProblems($"{header} {Repeat("switch a { default { let a = a; if true { ", 63)} _ = {value}; {Repeat("} } }", 63)} }}", Two("p", "q", "x"));
             }
             catch (Exception caught)

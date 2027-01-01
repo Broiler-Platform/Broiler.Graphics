@@ -110,8 +110,12 @@ internal static class WgslFunctionTests
         foreach ((string template, string[] types) in calls)
         {
             // Almost all functions have a result if each number is 1. This is about types, and not about values.
-            bool startsWithZero = name is "atanh" or "smoothstep";
-            (string Text, bool IsConstant)[] arguments = [.. types.Select((type, i) => writer.Write(type, i == 0 && startsWithZero ? '0' : '1'))];
+            (string Text, bool IsConstant)[] arguments = [.. types.Select((type, i) => writer.Write(type, name switch
+            {
+                "atanh" or "smoothstep" when i == 0 => '0',
+                "bufferView" or "bufferArrayView" => '8',
+                _ => '1',
+            }))];
             FunctionVersion? version = FunctionModel.Choose(versions, template, types, arguments.All(argument => argument.IsConstant));
             expected.Add((version, version?.Signature.Limits?.Any(limit => limit.IsConstant && !arguments[limit.Argument].IsConstant) ?? false));
             texts.Add($"{(version is { Result: not "" } ? "_ = " : "")}{name}{(template == "" ? "" : $"<{template}>")}({string.Join(", ", arguments.Select(argument => argument.Text))});");

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { writeExtensions, writeNameCharacters, writePredeclared, writeVocabulary } from './generate.mjs';
-import { readExtensions, readKeywords, readLanguageExtensions, readPredeclared, readProperty, readReservedWords, readSigns, readUnicodeVersion } from './wgsl.mjs';
+import { writeBuiltInValues, writeExtensions, writeNameCharacters, writePredeclared, writeVocabulary } from './generate.mjs';
+import {
+  readBuiltInValues, readExtensions, readKeywords, readLanguageExtensions, readPredeclared, readProperty, readReservedWords, readSigns, readUnicodeVersion,
+} from './wgsl.mjs';
 
 // A specification as small as it can be: written like the real one, with a few entries of each kind.
 const specification = `The [[#keyword-summary]] has all keywords.
@@ -191,6 +193,48 @@ Some text about \`functions\`.
 ### \`not_a_function\` ### {#not-a-function}
 `;
 
+const builtInValues = `#### Built-in Inputs and Outputs #### {#builtin-inputs-outputs}
+
+<table class='data'>
+  <caption>Built-in input and output values</caption>
+  <thead>
+    <tr><th>Name<th>Stage<th>Direction<th>Type<th>[=Extension=]
+  </thead>
+  <tr><td>[=built-in values/clip_distances=]
+      <td>vertex
+      <td>output
+      <td>array&lt;f32, N&gt; (\`N\` &le; \`8\`)
+      <td>[=extension/clip_distances=]
+  <tr><td rowspan=2>[=built-in values/position=]
+      <td>vertex
+      <td>output
+      <td>vec4&lt;f32&gt;
+      <td rowspan=3>
+  <tr>
+      <td>fragment
+      <td>input
+      <td>vec4&lt;f32&gt;
+  <tr><td>[=built-in values/front_facing=]
+      <td>fragment
+      <td>input
+      <td>bool
+  <tr><td>[=built-in values/workgroup_index=]
+      <td>compute
+      <td>input
+      <td>u32
+      <td>[=language_extension/linear_indexing=]
+  <tr><td rowspan=2>[=built-in values/subgroup_id=]
+      <td>compute
+      <td>input
+      <td>u32
+      <td rowspan=2>[=extension/subgroups=] and [=language_extension/subgroup_id=]
+  <tr>
+      <td>fragment
+      <td>input
+      <td>u32
+</table>
+`;
+
 const unicode = `# DerivedCoreProperties-14.0.0.txt
 # Derived Property: XID_Start
 
@@ -261,6 +305,27 @@ test('each name that WGSL declares itself has one kind, and there is something o
   // As soon as the summary has this one as well, nothing has to be added to it.
   assert.throws(() => writePredeclared({ wgsl: change(names, '<tr><td>vec2\n', '<tr><td>buffer\n') }), /WGSL would declare buffer twice\./);
   assert.throws(() => writePredeclared({ wgsl: change(names, '[=texel format=]', '[=texel=]') }), /There is nothing of the kind TexelFormat\./);
+});
+
+test('a built-in value has one entry with all its stages, and a type that the compiler has as well', () => {
+  const plain = { extension: null, inputs: [], outputs: [] };
+  assert.deepEqual(readBuiltInValues(builtInValues), [
+    { ...plain, name: 'clip_distances', type: 'array&lt;f32, N&gt; (`N` &le; `8`)', extension: 'clip_distances', outputs: ['vertex'] },
+    { ...plain, name: 'position', type: 'vec4&lt;f32&gt;', inputs: ['fragment'], outputs: ['vertex'] }, { ...plain, name: 'front_facing', type: 'bool', inputs: ['fragment'] },
+    { ...plain, name: 'workgroup_index', type: 'u32', inputs: ['compute'] }, { ...plain, name: 'subgroup_id', type: 'u32', extension: 'subgroups', inputs: ['compute', 'fragment'] },
+  ]);
+  const text = writeBuiltInValues({ wgsl: builtInValues });
+  for (const line of [
+    'new("clip_distances", new ArrayType(new ScalarType(Scalars.F32), new Count(8, null)), Outputs: ShaderStages.Vertex, Extension: Extensions.ClipDistances),',
+    'new("position", new VectorType(4, Scalars.F32), Inputs: ShaderStages.Fragment, Outputs: ShaderStages.Vertex),', 'new("front_facing", new ScalarType(Scalars.Bool), Inputs: ShaderStages.Fragment),',
+    'new("subgroup_id", new ScalarType(Scalars.U32), Inputs: ShaderStages.Fragment | ShaderStages.Compute, Extension: Extensions.Subgroups),',
+  ]) assert.ok(text.includes(`        ${line}\n`), `${line}\n${text}`);
+
+  for (const [from, to] of [
+    ['[=built-in values/front_facing=]', 'front_facing'], ['<td>compute\n      <td>input\n      <td>u32\n      <td>[=l', '<td>mesh\n      <td>input\n      <td>u32\n      <td>[=l'], ['<td>input\n      <td>bool', '<td>both\n      <td>bool'],
+    ['<td>[=extension/clip_distances=]', '<td>[=feature/clip_distances=]'], ['<td>input\n      <td>vec4&lt;f32&gt;', '<td>input\n      <td>vec4&lt;f16&gt;'],
+  ]) assert.throws(() => readBuiltInValues(change(builtInValues, from, to)), /The table of built-in values has something else than expected: /, to);
+  assert.throws(() => writeBuiltInValues({ wgsl: change(builtInValues, '<td>bool', '<td>mat2x2&lt;f32&gt;') }), /The compiler has nothing for front_facing with the type mat2x2&lt;f32&gt;\./);
 });
 
 test('the version of Unicode is the one that the text on identifiers names', () => {

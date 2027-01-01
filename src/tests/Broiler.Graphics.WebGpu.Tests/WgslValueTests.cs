@@ -534,13 +534,13 @@ internal static class WgslValueTests
 
     private static void ConstantsCanBeLarge()
     {
-        // An array that is zero needs no memory for its elements, and there are more in this one than in any computer.
-        CheckValues(["a()[1999999999][1999999999] = 0", "array<vec2f, 4294967295u>()[4294967294u] = (0, 0)"], "alias a = array<array<i32, 2000000000>, 2000000000>;");
+        // An array that is zero needs no memory for its elements. These are about as large as a type can be.
+        CheckValues(["a()[32999][31999] = 0", "array<vec2f, 536870911>()[536870910] = (0, 0)"], "alias a = array<array<i32, 32000>, 33000>;");
 
-        // Here, each array has the one before twice. All numbers in the last one have to become i32, and there are 2 to the power of 201 of them.
-        string nested = $"const a0 = array(1, 1); {string.Concat(Enumerable.Range(1, 200).Select(i => $"const a{i} = array(a{i - 1}, a{i - 1}); "))}";
-        WgslTypeTests.CheckProblems($"{nested} fn f() {{ var a = a200; let b = a200; var c = a199; }}");
-        WgslTypeTests.CheckProblems($"{nested.Replace("1, 1", "1, 5000000000")} fn f() {{ var a = «a200»; let b = «a200»; var c = «a199»; }}", [.. Enumerable.Repeat("5000000000 does not fit into 'i32'.", 3)]);
+        // Here, each array has the one before twice. All numbers in the last one have to become i32, and there are 2 to the power of 29 of them.
+        string nested = $"const a0 = array(1, 1); {string.Concat(Enumerable.Range(1, 28).Select(i => $"const a{i} = array(a{i - 1}, a{i - 1}); "))}";
+        WgslTypeTests.CheckProblems($"{nested} fn f() {{ var a = a28; let b = a28; var c = a27; }}");
+        WgslTypeTests.CheckProblems($"{nested.Replace("1, 1", "1, 5000000000")} fn f() {{ var a = «a28»; let b = «a28»; var c = «a27»; }}", [.. Enumerable.Repeat("5000000000 does not fit into 'i32'.", 3)]);
 
         // As deep as an expression can be, in several ways. A thread with a small stack is enough.
         static string Repeat(string text, int count) => string.Concat(Enumerable.Repeat(text, count));

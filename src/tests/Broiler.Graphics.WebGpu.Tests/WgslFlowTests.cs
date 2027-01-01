@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using Broiler.Graphics.WebGpu.Wgsl;
 using Broiler.Graphics.WebGpu.Wgsl.Syntax;
@@ -37,6 +38,8 @@ internal static class WgslFlowTests
         TypeChecker.Check(module!, order!, list);
         FlowChecker.Check(module!, list);
         PointerChecker.Check(order!, list);
+        InterfaceChecker.Check(module!, list);
+        StageChecker.Check(order!, list);
         return (module!, list.Problems);
     }
 
@@ -339,11 +342,11 @@ internal static class WgslFlowTests
                  })
         {
             CheckProblems($"{main} fn f() {{ {call} }}", [.. Enumerable.Repeat("'main' is an entry point. So only a pipeline can call it.", call.Count(character => character == '«'))]);
-            CheckProblems($"{main[main.IndexOf("fn", StringComparison.Ordinal)..]} fn f() {{ {call.Replace("«", "").Replace("»", "")} }}");
+            CheckProblems($"{Regex.Replace(main, @"@\w+(\(.*?\))? ", "")} fn f() {{ {call.Replace("«", "").Replace("»", "")} }}");
         }
 
         // Nothing else matters about such a call.
-        CheckProblems("@compute @workgroup_size(1) @must_use fn main() -> i32 { return 1; } @fragment fn other() { } fn f() { «main»(1, 2); «main»(); let a : f32 = «main»(); _ = «other»(); _ = 1 + «other»(true); }",
+        CheckProblems("@fragment @must_use fn main() -> @location(0) i32 { return 1; } @fragment fn other() { } fn f() { «main»(1, 2); «main»(); let a : f32 = «main»(); _ = «other»(); _ = 1 + «other»(true); }",
             [.. new[] { "main", "main", "main", "other", "other" }.Select(name => $"'{name}' is an entry point. So only a pipeline can call it.")]);
     }
 

@@ -445,6 +445,24 @@ same ones, except for some with a wrong entry point, which are for WG-S07 as wel
 
 *M2 · M · Broiler.Graphics · needs WG-S05*
 
+**Status:** Done on 2027-01-01. Every type has an alignment and a size, and every member of a structure its
+place. The specification's examples lie in memory as their comments say, byte for byte. Uniform buffers have
+no extra constraints: the specification lets an implementation lift them, as the language feature
+`uniform_buffer_standard_layout`, and the compiler does that. The backends have to keep up with it (WG-V01,
+WG-D04). No type can have more than 4,294,967,295 bytes, and outside of storage buffers no array more than
+65,535 elements. The specification leaves such limits to the implementation, and these are the ones of
+Chromium. The second one comes from HLSL, the shader language of Direct3D. A view has to fit into its buffer
+also where a function gets the buffer without its size. From each entry point, the compiler follows all
+calls, and finds functions, statements and variables that are not for its stage, and resources with the same
+binding numbers. Which functions these are and which built-in values a stage has is generated from the
+specification. What a pipeline decides has to wait for WG-S09. Of the modules in the suite's validation
+tests that WG-S06 left for this card, two can still pass: they are wrong only on a device that lacks an
+extension. Of the 213,644 modules that are meant to be right, 13 have a problem. Eight of these have no
+position in a vertex shader, and the suite itself leaves them out. Five use an extension that only Chromium
+has. Chromium was the second judge for 600,000 random modules, and the verdicts were the same, except for
+one rule that the specification does not have: Chromium wants `@interpolate(flat)` for whole numbers also
+where nothing is interpolated.
+
 - **Work:** Alignment, sizes and offsets, with the extra constraints of uniform buffers. Whether a view of a
   buffer fits into it, and how large an array can be. Which variables and functions each shader stage can
   use. Entry points: inputs and outputs, built-in values, interpolation, workgroup size, binding numbers used
@@ -471,7 +489,9 @@ same ones, except for some with a wrong entry point, which are for WG-S07 as wel
 
 - **Work:** Report what the core needs to know about an entry point: its resources with their kinds and
   smallest sizes, which samplers meet which textures, inputs and outputs, workgroup size, constants. Apply
-  the constants a pipeline supplies, and make the checks that had to wait for them.
+  the constants a pipeline supplies, and make the checks that had to wait for them. Among these are the
+  sizes of workgroups and subgroups, the lengths of arrays in workgroup memory, and where views of buffers
+  begin and end.
 - **Accept:** A table of modules with the reflection expected of each. A constant that makes a workgroup too
   large fails when the pipeline is created, and the message names the constant.
 
@@ -619,9 +639,10 @@ same ones, except for some with a wrong entry point, which are for WG-S07 as wel
 - **Work:** Turn each graphics card into an adapter with limits, features and kind. Require Vulkan 1.3 and
   what the backend relies on: robust buffer access, dynamic rendering, the newer barriers, timeline
   semaphores, the Vulkan memory model, cube arrays, independent blending, shading per sample, 32-bit
-  indices, and storage writes from fragment shaders. Honour `powerPreference`. Keep the identity numbers
-  that later tell whether two APIs use the same card. Have the architecture test read
-  `Broiler.Native.Vulkan` too, and hold the libraries it loads to the list in the roadmap.
+  indices, storage writes from fragment shaders, and uniform buffers with the layout of storage buffers
+  (WG-S07). Honour `powerPreference`. Keep the identity numbers that later tell whether two APIs use the
+  same card. Have the architecture test read `Broiler.Native.Vulkan` too, and hold the libraries it loads to
+  the list in the roadmap.
 - **Accept:** Mesa's driver yields an adapter with at least the default limits. A card that lacks something
   is skipped, and the log says what it lacked. Two devices from one card do not affect each other.
 
@@ -867,7 +888,8 @@ same ones, except for some with a wrong entry point, which are for WG-S07 as wel
 *M7 · L · Broiler.Graphics · needs WG-D03, WG-S11*
 
 - **Work:** Everything WG-V04 covers, as DXIL. Its control flow is made of jumps, so the IR's structured
-  form is flattened here.
+  form is flattened here. Uniform buffers can have any layout (WG-S07), and Direct3D reads them in rows of
+  16 bytes, so a load has to find its value in these.
 - **Accept:** The development check of WG-D03 accepts every compute module among the tests. The reader finds
   the resources and the workgroup size that reflection reports.
 

@@ -1,7 +1,7 @@
 // Writes what the pinned specifications spell out, so that nobody types it by hand. For the WebGPU core, these are enums and flags,
 // limits, features, and what each texture format can do. For the WGSL compiler, these are the words and signs of the language, its
-// extensions, the names that it declares itself, its built-in functions, and the characters that names can have. What this writes is
-// committed.
+// extensions, the names that it declares itself, its built-in functions and values, and the characters that names can have. What this
+// writes is committed.
 //
 //   node eng/webgpu/fetch.mjs               once before, because it fetches what this reads
 //   node eng/webgpu/generate.mjs
@@ -11,9 +11,11 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPins } from './fetch.mjs';
-import { readSignatures } from './functions.mjs';
+import { allStages, readSignatures } from './functions.mjs';
 import { readEnum, readFeatures, readFlags, readFormats, readIdl, readLimits } from './specification.mjs';
-import { readExtensions, readKeywords, readLanguageExtensions, readPredeclared, readProperty, readReservedWords, readSigns, readUnicodeVersion } from './wgsl.mjs';
+import {
+  readBuiltInValues, readExtensions, readKeywords, readLanguageExtensions, readPredeclared, readProperty, readReservedWords, readSigns, readUnicodeVersion,
+} from './wgsl.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -403,11 +405,42 @@ ${names.map(name => `        "${name}" => Get${capitalize(name)}(),`).join('\n')
 ${names.map(name => `
     private static Signature[] Get${capitalize(name)}() =>
     [
-${signatures.filter(signature => signature.name === name).map(({ text, where, attributes, extension, limits, overloads }) => `        new(${writeAttributes(attributes)}, "${text}", "${where.join('; ')}",
+${signatures.filter(signature => signature.name === name).map(({ text, where, attributes, extension, stages, limits, overloads }) => `        new(${writeAttributes(attributes)}, "${text}", "${where.join('; ')}",
         [
 ${overloads.map(overload => `            ${writeOverload(overload)},`).join('\n')}
-        ]${extension ? `, Extensions.${toIdentifier(extension)}` : ''}${limits.length > 0 ? `, Limits: [${limits.map(writeLimit).join(', ')}]` : ''}),`).join('\n')}
+        ]${extension ? `, Extensions.${toIdentifier(extension)}` : ''}${limits.length > 0 ? `, Limits: [${limits.map(writeLimit).join(', ')}]` : ''}${
+    stages.length < allStages.length ? `, Stages: ${writeStages(stages)}` : ''}),`).join('\n')}
     ];`).join('\n')}
+}`;
+}
+
+const writeStages = stages => allStages.filter(name => stages.includes(name)).map(name => `ShaderStages.${toIdentifier(name)}`).join(' | ');
+
+// The type of a built-in value, as the compiler makes it. An array can have fewer elements than that.
+const valueTypes = [
+  [/^(bool|[iu]32|f32)$/, scalar => `new ScalarType(Scalars.${toIdentifier(scalar)})`],
+  [/^vec([234])&lt;([iu]32|f32)&gt;$/, (size, scalar) => `new VectorType(${size}, Scalars.${toIdentifier(scalar)})`],
+  [/^array&lt;([iu]32|f32), N&gt; \(`N` &le; `(\d+)`\)$/, (scalar, most) => `new ArrayType(new ScalarType(Scalars.${toIdentifier(scalar)}), new Count(${most}, null))`],
+];
+
+function writeValueType({ name, type }) {
+  for (const [form, write] of valueTypes) {
+    const parts = type.match(form);
+    if (parts) return write(...parts.slice(1));
+  }
+  throw new Error(`The compiler has nothing for ${name} with the type ${type}.`);
+}
+
+export function writeBuiltInValues({ wgsl }) {
+  return `/// <summary>What the stages of a pipeline give to each other under a name that WGSL has for it.</summary>
+internal static class BuiltInValues
+{
+    /// <summary>All of them. The type of an array has the largest number of elements that there can be.</summary>
+    public static readonly BuiltInValue[] All =
+    [
+${readBuiltInValues(wgsl).map(value => `        new("${value.name}", ${writeValueType(value)}${value.inputs.length > 0 ? `, Inputs: ${writeStages(value.inputs)}` : ''}${
+    value.outputs.length > 0 ? `, Outputs: ${writeStages(value.outputs)}` : ''}${value.extension ? `, Extension: Extensions.${toIdentifier(value.extension)}` : ''}),`).join('\n')}
+    ];
 }`;
 }
 
@@ -454,6 +487,7 @@ const files = {
     from: 'wgsl', write: writeFunctions,
     using: ['Broiler.Graphics.WebGpu.Wgsl.Types', 'static Broiler.Graphics.WebGpu.Wgsl.Functions.FunctionAttributes', 'static Broiler.Graphics.WebGpu.Wgsl.Functions.Pattern'],
   },
+  'Broiler.Graphics.WebGpu.Wgsl/BuiltInValues.g.cs': { from: 'wgsl', using: ['Broiler.Graphics.WebGpu.Wgsl.Types'], write: writeBuiltInValues },
   'Broiler.Graphics.WebGpu.Wgsl/NameCharacters.g.cs': { from: 'unicode', using: ['System'], write: writeNameCharacters },
 };
 

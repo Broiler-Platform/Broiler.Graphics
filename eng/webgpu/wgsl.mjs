@@ -2,6 +2,7 @@
 // specification, and the characters that names can have, out of a file of Unicode. As in specification.mjs, whatever does not look as
 // expected is an error.
 
+import { allStages } from './functions.mjs';
 import { only, readFirstTable, readTable } from './specification.mjs';
 
 // The definitions that a section lists. Each has to have the form that is expected there.
@@ -102,6 +103,24 @@ function readFunctions(specification) {
     return name;
   });
   return [...new Set(names)];
+}
+
+// What a shader gets from the stages around it, or gives to them, under a name that WGSL has for it. Where this is the same in several stages, the table has
+// several rows.
+export function readBuiltInValues(specification) {
+  const values = new Map();
+  for (const [link, stage, direction, type, needed = ''] of readTable(specification, 'Built-in Inputs and Outputs').slice(1)) {
+    const name = link.match(/^\[=built-in values\/(\w+)=\]$/)?.[1], extensions = needed.split(' and ').filter(text => text).map(text => text.match(/^\[=((?:language_)?extension)\/(\w+)=\]$/));
+    const value = values.get(name) ?? { name, type, extension: null, inputs: [], outputs: [] };
+    if (!name || !allStages.includes(stage) || !['input', 'output'].includes(direction) || extensions.includes(null) || value.type !== type) {
+      throw new Error(`The table of built-in values has something else than expected: ${[link, stage, direction, type, needed].join(', ')}`);
+    }
+    // A language extension is there without being enabled.
+    value.extension = extensions.find(([, kind]) => kind === 'extension')?.[2] ?? null;
+    value[`${direction}s`].push(stage);
+    values.set(name, value);
+  }
+  return [...values.values()];
 }
 
 export function readUnicodeVersion(specification) {

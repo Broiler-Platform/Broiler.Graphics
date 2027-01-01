@@ -96,6 +96,8 @@ Text Macro: FLOATSCALAR [=AbstractFloat=], [=f16=], or [=f32=]
 
 ### \`textureGather\` ### {#texturegather}
 
+[=shader-creation error|Must=] only be used in a [=fragment=] shader stage.
+
 <table class='data'>
   <thead>
     <tr><td style="width:25%">Parameterization<th>Overload
@@ -135,6 +137,8 @@ Text Macro: FLOATSCALAR [=AbstractFloat=], [=f16=], or [=f32=]
 
 ## Atomic Built-in Functions ## {#atomic-builtin-functions}
 
+Atomic built-in functions [=shader-creation error|must not=] be used in a [=vertex=] shader stage.
+
 The address space \`AS\` of the \`atomic_ptr\` parameter in all atomic built-in
 functions [=shader-creation error|must=] be either [=address spaces/storage=] or [=address spaces/workgroup=].
 
@@ -163,6 +167,9 @@ fn atomicStoreMin(atomic_ptr: ptr<storage, atomic<vec2<u32>>, read_write>,
 
 ## Synchronization Built-in Functions ## {#sync-builtin-functions}
 
+All synchronization functions [=shader-creation error|must=] only be used in
+the [=compute=] shader stage.
+
 ### \`workgroupUniformLoad\` ### {#workgroupUniformLoad-builtin}
 <table class='data builtin'>
   <tr><td>Overload <td><xmp highlight=wgsl>@must_use fn workgroupUniformLoad(p : ptr<workgroup, atomic<T>, read_write>) -> T</xmp>
@@ -170,6 +177,9 @@ fn atomicStoreMin(atomic_ptr: ptr<storage, atomic<vec2<u32>>, read_write>,
 </table>
 
 ## Subgroup Built-in Functions ## {#subgroup-builtin-functions}
+
+Calls to these functions:
+* [=shader-creation error|Must=] only be used in a [=fragment=] or [=compute=] shader stage.
 
 ### \`subgroupAdd\` ### {#subgroupadd-builtin}
 <table class='data builtin'>
@@ -274,6 +284,18 @@ test('limits say which values an argument can have, for the versions that have i
   assert.throws(() => readSignatures(change('in the range [0, 128)', 'of some kind')), /Nobody knows which values these arguments can have: .*id must be a const-expression of some kind/);
 });
 
+test('a function is for the stages that its section or its chapter names', () => {
+  const find = name => readSignatures(chapter).filter(signature => signature.name === name).map(({ stages }) => stages);
+  const notVertex = ['fragment', 'compute'];
+  assert.deepEqual(['clamp', 'textureGather', 'atomicExchange', 'atomicStoreMin', 'workgroupUniformLoad', 'subgroupAdd'].map(name => find(name)[0]),
+    [['vertex', 'fragment', 'compute'], ['fragment'], notVertex, notVertex, ['compute'], notVertex]);
+  for (const other of ['a [=geometry=] shader stage', 'any [=fragment=] shader stage', 'shaders']) {
+    assert.throws(() => readSignatures(change('be used in a [=vertex=] shader stage', `be used in ${other}`)), /Nobody knows in which stages these functions can be used: must not be used in /, other);
+  }
+  const again = change('## Synchronization Built-in Functions ## {#sync-builtin-functions}\n', '## Synchronization Built-in Functions ## {#sync-builtin-functions}\n\nThey must not be used in a [=vertex=] shader stage.\n');
+  assert.throws(() => readSignatures(again), /Nobody knows in which stages these functions can be used: must not be used in a vertex shader stage\. All synchronization/);
+});
+
 test('a correction is an error as soon as nobody needs it', () => {
   assert.deepEqual(show('f32'), [['($1) f32 bool/AbstractInt/AbstractFloat/i32/u32/f32/f16']]);
   assert.throws(() => readSignatures(change('[=type/concrete=] [=scalar=] type', '[=scalar=] type')), /does not say any more about f32: T is a concrete scalar type/);
@@ -304,8 +326,9 @@ test('the table for the compiler has the names of its types, and every function 
     '            new([Scalars.I32 | Scalars.U32], [Pointer(AddressSpace.Storage | AddressSpace.Workgroup, Atomic(T1)), T1], Result(ResultKind.CompareExchange, T1)),',
     '        new(None, "atomicStoreMin(atomic_ptr: ptr<storage, atomic<vec2<u32>>, read_write>, v: vec2<u32>)", "",',
     '            new([], [Pointer(AddressSpace.Storage, Atomic(Vec(2, U32))), Vec(2, U32)]),',
-    '        ], Extensions.AtomicVec2uMinMax),', '        ], Extensions.Subgroups),',
-    '        ], Limits: [new(1, -8, 7, IsConstant: true)]),', '        ], Extensions.Subgroups, Limits: [new(1, 0, 63), new(2, 0, 127), new(3, 0, 4294967295)]),',
+    '        ]),', '        ], Extensions.AtomicVec2uMinMax, Stages: ShaderStages.Fragment | ShaderStages.Compute),', '        ], Stages: ShaderStages.Compute),',
+    '        ], Limits: [new(1, -8, 7, IsConstant: true)], Stages: ShaderStages.Fragment),',
+    '        ], Extensions.Subgroups, Limits: [new(1, 0, 63), new(2, 0, 127), new(3, 0, 4294967295)], Stages: ShaderStages.Fragment | ShaderStages.Compute),',
   ]) assert.ok(text.includes(`${line}\n`), `${line}\n${text}`);
   assert.throws(() => writeFunctions({ wgsl: chapter }, null, [...names, 'abs']), /There is no signature for abs\./);
 });

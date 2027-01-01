@@ -65,6 +65,9 @@ const extensions = {
   'Atomic Store Min and Max Functions': 'atomic_vec2u_min_max',
 };
 
+// The parts of a pipeline that run a shader.
+export const allStages = ['vertex', 'fragment', 'compute'];
+
 // Every version of every function, in the order of the specification. Functions that make a value of a type have the name of the type.
 export function readSignatures(specification) {
   const [chapter] = only([...specification.matchAll(/^# Built-in Functions #.*?(?=^# )/gms)], 'chapter on functions');
@@ -76,15 +79,16 @@ export function readSignatures(specification) {
 
   const signatures = [], path = [];
   for (const [, level, heading, section] of chapter.matchAll(/^(#+) (.*?) \1 \{#[^\n]*\n(.*?)(?=^#+ |(?![^]))/gms)) {
-    path.splice(level.length - 1, path.length, heading);
-    const extension = path.map(heading => extensions[heading]).find(name => name) ?? null;
+    path.splice(level.length - 1, path.length, { heading, stages: readStages(section) });
+    const extension = path.map(({ heading }) => extensions[heading]).find(name => name) ?? null;
+    const stages = path.map(({ stages }) => stages).find(stages => stages) ?? allStages;
     const limits = readLimits(section);
     for (const { code, sentences } of readVersions(section, macros)) {
       for (const [text] of code.replace(/\s+/g, ' ').matchAll(/(?:@\w+ )*\bfn .*?(?=(?: @\w+)* fn |$)/g)) {
         const [, attributes, name] = text.match(/^((?:@\w+ )*)fn (\w+)/);
         // These stand for any type, for structures and for arrays, which have no overloads that one could list.
         if (['T', 'S', 'array'].includes(name)) continue;
-        signatures.push({ name, attributes: attributes.match(/\w+/g) ?? [], extension, ...readSignature(text.trim(), correct(name, sentences), limits) });
+        signatures.push({ name, attributes: attributes.match(/\w+/g) ?? [], extension, stages, ...readSignature(text.trim(), correct(name, sentences), limits) });
       }
     }
   }
@@ -98,6 +102,18 @@ function correct(name, sentences) {
     sentences = sentences.map(sentence => sentence === from ? to : sentence);
   }
   return sentences;
+}
+
+// In which stages a shader can use a function. The specification says this either for a whole section or for one function, and nothing if this is everywhere.
+function readStages(section) {
+  const text = removeMarkup(section).replace(/\s+/g, ' ');
+  const [rule, ...others] = text.matchAll(/must (only|not) be used in (?:(?:a|the) (\w+(?: or \w+)*) shader stage)?/gi);
+  if (!rule) return null;
+  const names = rule[2]?.split(' or ') ?? [];
+  if (others.length > 0 || names.length === 0 || names.some(name => !allStages.includes(name))) {
+    throw new Error(`Nobody knows in which stages these functions can be used: ${text.slice(rule.index, rule.index + 200)}`);
+  }
+  return rule[1] === 'only' ? allStages.filter(name => names.includes(name)) : allStages.filter(name => !names.includes(name));
 }
 
 // Which values an argument can have, and whether it has to be constant. The specification has a few sentences for this, and uses them again and again.

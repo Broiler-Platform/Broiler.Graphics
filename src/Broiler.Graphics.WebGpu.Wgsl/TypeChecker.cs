@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.Linq;
 using Broiler.Graphics.WebGpu.Wgsl.Constants;
@@ -21,6 +20,9 @@ internal sealed partial class TypeChecker
 
     // Each function that the module has called so far.
     private readonly Dictionary<string, Signature[]> _signatures = [];
+
+    // What is not for all stages in the function that this is about now.
+    private readonly List<(SyntaxNode Place, ShaderStages Stages)> _limits = [];
 
     private TypeChecker(Extensions extensions, ProblemList problems)
     {
@@ -62,17 +64,13 @@ internal sealed partial class TypeChecker
     {
         Visit(function.Attributes);
         if (function.IsMustUse && function.ReturnType is null)
-        {
-            SyntaxAttribute place = Array.Find(function.Attributes, attribute => attribute.Kind == AttributeKind.MustUse)!;
-            _problems.Add(place, $"{ProblemList.Quote(function.Name.Text)} returns nothing that could be used.");
-        }
-
+            _problems.Add(SyntaxAttribute.Find(function.Attributes, AttributeKind.MustUse)!, $"{ProblemList.Quote(function.Name.Text)} returns nothing that could be used.");
         foreach (Parameter parameter in function.Parameters)
         {
             Visit(parameter.Attributes);
             WgslType? type = ReadType(parameter.Type);
             if (type is null or { IsConstructible: true } or PointerType or TextureType or SamplerType)
-                parameter.ResolvedType = type;
+                parameter.ResolvedType = CheckLength(parameter.Type, type);
             else
                 _problems.Add(parameter.Type, $"A parameter cannot have the type {Quote(type)}, because this is not constructible, and it is no pointer, texture or sampler.");
         }
@@ -82,12 +80,14 @@ internal sealed partial class TypeChecker
         {
             WgslType? type = ReadType(function.ReturnType);
             if (type is null or { IsConstructible: true })
-                function.ResolvedType = type;
+                function.ResolvedType = CheckLength(function.ReturnType, type);
             else
                 _problems.Add(function.ReturnType, $"No function can return the type {Quote(type)}, because this is not constructible.");
         }
 
+        _limits.Clear();
         Visit(function.Body, function);
+        function.Limits = [.. _limits];
     }
 
     private void Visit(VariableDeclaration variable, bool isGlobal)
@@ -102,6 +102,8 @@ internal sealed partial class TypeChecker
 
         // If a declaration cannot have its type, there is no use in looking at its value.
         variable.ResolvedType = variable.Kind == VariableKind.Var ? MakeVariable(variable, type, isGlobal) : CheckConstant(variable, type);
+        CheckBinding(variable);
+        CheckNumber(variable);
         if (variable.ResolvedType is null || variable.Initializer is null)
             return;
         Convert(variable.Initializer, type!);
@@ -126,9 +128,20 @@ internal sealed partial class TypeChecker
             PointerType or TextureType or SamplerType => null,
             _ => "A let can have only a constructible type, or a pointer, a texture or a sampler",
         };
+        SyntaxNode place = constant.Type ?? constant.Initializer!;
         if (reason is null)
+            return CheckLength(place, type);
+        _problems.Add(place, $"{reason}, and not {Quote(type!)}.");
+        return null;
+    }
+
+    /// <summary>Checks that a type has no array that is too long for a value of its own.</summary>
+    /// <returns>The type, or null if it has one.</returns>
+    private WgslType? CheckLength(SyntaxNode place, WgslType? type)
+    {
+        if (type is null || (type.Contents & Contents.LongArrays) == 0)
             return type;
-        _problems.Add(constant.Type ?? constant.Initializer!, $"{reason}, and not {Quote(type!)}.");
+        _problems.Add(place, $"{LongArrayReason}.");
         return null;
     }
 
@@ -173,24 +186,6 @@ internal sealed partial class TypeChecker
         }
 
         return new ReferenceType(space, store, access);
-    }
-
-    private void Visit(SyntaxAttribute[] attributes)
-    {
-        foreach (SyntaxAttribute attribute in attributes)
-        {
-            Phase? latest = attribute.Kind switch
-            {
-                AttributeKind.Align or AttributeKind.Binding or AttributeKind.BlendSrc or AttributeKind.Group or AttributeKind.Id or AttributeKind.Location or AttributeKind.Size => Phase.Module,
-                AttributeKind.SubgroupSize or AttributeKind.WorkgroupSize => Phase.Pipeline,
-                _ => null,
-            };
-            if (latest is null)
-                continue;
-            CheckIntegers(attribute.Arguments);
-            foreach (Expression argument in attribute.Arguments)
-                CheckPhase(argument, latest.Value);
-        }
     }
 
     /// <summary>Goes through a statement, and through those that are in it. They can be in each other 127 times. So the methods for these are kept small.</summary>
@@ -267,6 +262,9 @@ internal sealed partial class TypeChecker
             case ConstAssertStatement assertion:
                 Visit(assertion);
                 break;
+            case DiscardStatement:
+                _limits.Add((statement, ShaderStages.Fragment));
+                break;
         }
     }
 
@@ -317,6 +315,8 @@ internal sealed partial class TypeChecker
             WgslType? type = VisitValue(assignment.Value);
             if (type is not (null or { IsConstructible: true } or PointerType or TextureType or SamplerType))
                 _problems.Add(assignment.Value, $"There are no values of the type {Quote(type)}. But there can be a pointer to one.");
+            else
+                CheckLength(assignment.Value, type);
             return;
         }
 

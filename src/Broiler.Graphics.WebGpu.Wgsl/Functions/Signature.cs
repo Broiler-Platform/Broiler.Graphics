@@ -21,8 +21,10 @@ internal enum FunctionAttributes
 /// <param name="Overloads">The same in a form in which variables stand only for scalar types and sizes.</param>
 /// <param name="Extension">What a module has to enable before it can use this.</param>
 /// <param name="Limits">Which values its arguments can have. It is null if they can have any.</param>
+/// <param name="Stages">The stages in which a shader can use it.</param>
 internal sealed record Signature(
-    FunctionAttributes Attributes, string Text, string Where, Overload[] Overloads, Extensions Extension = Extensions.None, Limit[]? Limits = null)
+    FunctionAttributes Attributes, string Text, string Where, Overload[] Overloads, Extensions Extension = Extensions.None, Limit[]? Limits = null,
+    ShaderStages Stages = ShaderStages.All)
 {
     public override string ToString() => Where == "" ? Text : $"{Text}, where {Where}";
 }

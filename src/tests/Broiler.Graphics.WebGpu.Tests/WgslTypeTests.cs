@@ -169,12 +169,12 @@ internal static class WgslTypeTests
             Check.True(isPlain || !type.IsConstructible, $"The facts about {type} go together.");
             foreach ((string space, string access, bool canHave, bool canPoint) in spaces)
             {
-                Accept(space == "function" ? $"fn f() {{ var a : {type.Name}; }}" : $"var<{space}{access}> a : {type.Name};", canHave);
+                Accept(space == "function" ? $"fn f() {{ var a : {type.Name}; }}" : $"{(space is "uniform" or "storage" ? "@group(0) @binding(0) " : "")}var<{space}{access}> a : {type.Name};", canHave);
                 Accept($"alias a = ptr<{space}, {type.Name}{access}>;", canPoint);
                 Accept($"fn f(a : ptr<{space}, {type.Name}{access}>) {{ }}", canPoint);
             }
 
-            Accept($"var a : {type.Name};", type.IsHandle);
+            Accept($"@group(0) @binding(0) var a : {type.Name};", type.IsHandle);
             Accept($"fn f() {{ var<function> a : {type.Name}; }}", type.IsConstructible);
         }
     }
@@ -240,7 +240,7 @@ internal static class WgslTypeTests
             ("const a = #;", "AbstractInt"), ("const a : u32 = #;", "u32"), ("const a : f16 = #;", "f16"), ("override a = #;", "i32"), ("override a : f32 = #;", "f32"), ("var<private> a = #;", "i32"), ("var<private> a : vec2u = vec2(#);", "AbstractInt"),
             ("fn f() { let a = #; }", "i32"), ("fn f() { var a : f32 = #; }", "f32"), ("fn f() { var a : f32; a = #; }", "f32"), ("fn f() { var a : f32; a += #; }", "f32"), ("fn f() { var a : vec2u; a *= #; }", "u32"), ("fn f() { _ = #; }", "AbstractInt"),
             ("fn f() -> u32 { return #; }", "u32"), ("fn f(a : f16) { } fn g() { f(#); }", "f16"), ("struct s { a : i32, b : f32 } const a = s(0, #);", "f32"), ("const a = array<u32, 2>(0, #);", "u32"), ("const a = array(#, 2.5);", "AbstractFloat"),
-            ("fn f(a : array<i32, 4>) { _ = a[#]; }", "i32"), ("alias a = array<i32, #>;", "i32"), ("alias a = buffer<4 * #>;", "AbstractInt"), ("struct s { @align(#) @size(8) a : i32 }", "i32"), ("@compute @workgroup_size(4u, #) fn f() { }", "u32"),
+            ("fn f(a : array<i32, 4>) { _ = a[#]; }", "i32"), ("alias a = array<i32, #>;", "i32"), ("alias a = buffer<4 * #>;", "AbstractInt"), ("struct s { @location(#) a : i32 }", "i32"), ("@compute @workgroup_size(4u, #) fn f() { }", "u32"),
             ("fn f(a : u32) { switch a { case # { } default { } } }", "u32"), ("fn f() { switch # { case 2u { } default { } } }", "u32"), ("fn f() { switch # { case 2 { } default { } } }", "i32"), ("fn f(a : f32) { _ = a + #; }", "f32"),
             ("fn f(a : u32) { _ = a << #; }", "u32"), ("fn f(a : u32) { _ = # << a; }", "i32"), ("fn f(a : f32) { _ = max(a, #); }", "f32"), ("fn f(a : bool) { _ = select(#, 2.5, a); }", "f32"),
         ];
@@ -307,7 +307,7 @@ internal static class WgslTypeTests
             ("fn f(a : i32, b : f32) { } fn g() { f(1, «1i»); }", "'b' has to be 'f32', and this is 'i32'."), ("fn f(a : i32, b : f32) { } fn g() { «f(1)»; }", "'f' takes 2 values, and here is 1."), ("fn f(a : i32) { } fn g() { «f(1, 2)»; }", "'f' takes 1 value, and here are 2."),
             ("fn f(a : ptr<function, f32>) { } fn g() { var a = 1; f(«&a»); }", "'a' has to be 'ptr<function, f32>', and this is 'ptr<function, i32>'."),
             ("struct s { a : i32, b : f32 } const a = «s(1)»;", "'s' takes 2 values, and here is 1."), ("struct s { a : i32, b : f32 } const a = s(1, «2i»);", "This has the type 'i32', and it has to be 'f32'."),
-            ("const a = «array<i32, 2>(1, 2, 3)»;", "'array<i32, 2>' takes 2 values, and here are 3."), ("const a = «array<i32, 2000000000>(1, 2)»;", "'array<i32, 2000000000>' takes 2000000000 values, and here are 2."), ("const a = array<i32, 2>(1, «2.5»);", "This has the type 'AbstractFloat', and it has to be 'i32'."),
+            ("const a = «array<i32, 2>(1, 2, 3)»;", "'array<i32, 2>' takes 2 values, and here are 3."), ("const a = «array<i32, 1000000000>(1, 2)»;", "'array<i32, 1000000000>' takes 1000000000 values, and here are 2."), ("const a = array<i32, 2>(1, «2.5»);", "This has the type 'AbstractFloat', and it has to be 'i32'."),
             ("const a = «array(1, true)»;", "The elements of an array have to have the same type, and not 'AbstractInt' and 'bool'."), ("const a = «array(1i, 2u, 3i, 4f, true)»;", "The elements of an array have to have the same type, and not 'i32' and 'u32' and 'f32'."),
             ("const a = «array()»;", "'array' needs a template list here, because there are no elements that could tell its type."), ("fn f(a : ptr<function, i32>) { _ = «array(a, a)»; }", "'ptr<function, i32>' is not constructible. So there are no arrays of it that are a value."),
             ("const a = «atomic<i32>()»;", "'atomic<i32>' is not constructible. So there are no values of it."), ("const a = «sampler()»;", "'sampler' is not constructible. So there are no values of it."), ("const a = «array<i32>(1, 2)»;", "'array<i32>' is not constructible. So there are no values of it."),
@@ -386,8 +386,8 @@ internal static class WgslTypeTests
             ("alias a = array<«sampler», 2>;", "An array cannot have elements of the type 'sampler'."), ("alias a = array<«array<i32>»>;", "An array cannot have elements of the type 'array<i32>'."), ("struct s { a : «array<i32>», b : i32 }", "Only the last member can be an array without a size."),
             ("struct s { a : «texture_2d<f32>» }", "A member cannot have the type 'texture_2d<f32>'."), ("struct s { a : array<i32> } struct t { a : i32, b : «s» }", "A member cannot have the type 's'."),
             ("var<storage, «write»> a : i32;", "Memory in the address space 'storage' is either 'read' or 'read_write'."), ("var<private, «read_write»> a : i32;", "Only the address space 'storage' can have an access mode, and not 'private'."), ("alias a = ptr<uniform, i32, «read»>;", "Only the address space 'storage' can have an access mode, and not 'uniform'."),
-            ("var<storage, read, «read»> a : i32;", "Behind 'var', there can be only an address space and an access mode."), ("fn f() { var<«private»> a : i32; }", "A variable in a function cannot be in the address space 'private'."), ("var<«function»> a : i32;", "Only variables in functions can be in the address space 'function'."),
-            ("var a : «i32»;", "Only textures and samplers need no address space. 'i32' needs one, such as 'private'."), ("«var a = 1»;", "Only textures and samplers need no address space. 'i32' needs one, such as 'private'."), ("var<workgroup> a : i32 = «1»;", "A variable in the address space 'workgroup' cannot have a value here."), ("var a : sampler = «b»; var b : sampler;", "Textures and samplers cannot have a value here."),
+            ("@group(0) @binding(0) var<storage, read, «read»> a : i32;", "Behind 'var', there can be only an address space and an access mode."), ("fn f() { var<«private»> a : i32; }", "A variable in a function cannot be in the address space 'private'."), ("var<«function»> a : i32;", "Only variables in functions can be in the address space 'function'."),
+            ("var a : «i32»;", "Only textures and samplers need no address space. 'i32' needs one, such as 'private'."), ("«var a = 1»;", "Only textures and samplers need no address space. 'i32' needs one, such as 'private'."), ("var<workgroup> a : i32 = «1»;", "A variable in the address space 'workgroup' cannot have a value here."), ("var a : sampler = «b»; @group(0) @binding(0) var b : sampler;", "Textures and samplers cannot have a value here."),
             ("fn f(a : ptr<storage, buffer>) { _ = bufferView<«bool»>(a, 0); }", "No buffer can be seen as 'bool'. It is not host-shareable, or has no parts."), ("fn f(a : ptr<storage, buffer>) { _ = bufferView<«buffer»>(a, 0); }", "No buffer can be seen as 'buffer'. It is not host-shareable, or has no parts."),
             ("fn f(a : ptr<storage, buffer>) { _ = bufferView<«atomic<u32>»>(a, 0); }", "No buffer can be seen as 'atomic<u32>'. It has atomics."), ("fn f(a : ptr<storage, buffer>) { _ = bufferArrayView<«f32»>(a, 0, 4); }", "No buffer can be seen as 'f32'. It has a fixed size. That is what 'bufferView' is for."),
         ];
@@ -620,7 +620,7 @@ internal static class WgslTypeTests
             (Write(count, i => $"const a{i} = {(i == 0 ? "1" : $"a{i - 1} + 1")};") + $"const b = array<i32, a{count - 1}>();", 0), ($"fn f(a : f32) {{ {Write(count, _ => "_ = clamp(a, 0, 1);")} }}", 0), ($"fn f() {{ {Write(count, _ => "_ = clamp(true, 0, 1);")} }}", ProblemList.Most),
             ($"const a = array({Write(count, i => $"{i},")});", 0), ($"struct s {{ {Write(count, i => $"a{i} : i32,")} }} fn f(a : s) {{ {Write(count, i => $"_ = a.a{i};")} }}", 0), ($"fn f(a : u32) {{ switch a {{ case {Write(count, i => $"{i},")} default {{ }} }} }}", 0),
             // Each structure has the one before twice, so there are very many ways down.
-            (Write(count, i => i % 200 == 0 ? $"struct s{i} {{ a : i32 }}" : $"struct s{i} {{ a : s{i - 1}, b : s{i - 1} }}") + "var<private> a : s199; fn f() { _ = a; }", 0), ($"fn f() {{ {Write(200, _ => $"_ = vec2({Write(count / 1000, _ => "1,")});")} }}", ProblemList.Most),
+            (Write(count, i => i % 30 == 0 ? $"struct s{i} {{ a : i32 }}" : $"struct s{i} {{ a : s{i - 1}, b : s{i - 1} }}") + "var<private> a : s29; fn f() { _ = a; }", 0), ($"fn f() {{ {Write(200, _ => $"_ = vec2({Write(count / 1000, _ => "1,")});")} }}", ProblemList.Most),
         ];
         foreach ((string source, int problems) in sources)
             Check.Equal(problems, FindTypes(source).Problems.Count, $"How many problems there are with \"{source[..60]}…\"");

@@ -227,7 +227,7 @@ internal sealed partial class Evaluator(ProblemList problems)
     }
 
     /// <summary>Checks that all components of a value are in a range, if it is known.</summary>
-    private bool CheckRange(Expression expression, long least, long most)
+    public bool CheckRange(Expression expression, long least, long most)
     {
         if (expression.Value is not { } value || GetScalars(value).FirstOrDefault(number => number.Integer < least || number.Integer > most) is not { } wrong)
             return true;

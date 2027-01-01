@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using static System.FormattableString;
 using Broiler.Graphics.WebGpu.Wgsl.Constants;
 using Broiler.Graphics.WebGpu.Wgsl.Syntax;
 using Broiler.Graphics.WebGpu.Wgsl.Types;
@@ -10,6 +11,8 @@ internal sealed partial class TypeChecker
 {
     /// <summary>How many arrays and structures can be in each other. The specification asks for 15, and Chrome has this limit.</summary>
     private const int MostDepth = 255;
+
+    private static readonly string LongArrayReason = Invariant($"Only in 'storage', an array can have more than {ArrayType.MostElements} elements");
 
     /// <summary>Finds the type that an expression stands for.</summary>
     /// <returns>The type, or null if something is wrong. Then a problem says what.</returns>
@@ -130,7 +133,7 @@ internal sealed partial class TypeChecker
             return null;
         }
 
-        return CheckDepth(name, new ArrayType(element, count));
+        return CheckExtent(name.Name, new ArrayType(element, count));
     }
 
     private BufferType? MakeBuffer(Expression[] arguments)
@@ -161,7 +164,7 @@ internal sealed partial class TypeChecker
 
     private StructType? MakeStruct(StructDeclaration structure)
     {
-        var members = new (string Name, WgslType Type)[structure.Members.Length];
+        var members = new (string Name, WgslType Type, long? Alignment, long? ByteSize)[structure.Members.Length];
         bool isRight = true;
         for (int i = 0; i < members.Length; i++)
         {
@@ -176,24 +179,25 @@ internal sealed partial class TypeChecker
 
             isRight &= type is not null;
             if (type is not null)
-                members[i] = (member.Name.Text, type);
+                members[i] = (member.Name.Text, type, ReadAlignment(member, type), ReadSize(member, type));
         }
 
-        return isRight ? CheckDepth(structure.Name, new StructType(structure.Name.Text, members)) : null;
+        return isRight ? CheckExtent(structure.Name, new StructType(structure.Name.Text, members)) : null;
     }
 
     /// <summary>Whether arrays and structures can have a type in them.</summary>
     private static bool CanBePart(WgslType type) => type is { Footprint: Phase.Module } and not BufferType;
 
-    private T? CheckDepth<T>(NameExpression place, T type)
-        where T : WgslType => CheckDepth(place.Name, type);
-
-    private T? CheckDepth<T>(Name place, T type)
+    /// <summary>Checks that a type is neither too deep nor too large.</summary>
+    private T? CheckExtent<T>(Name place, T type)
         where T : WgslType
     {
-        if (type.Depth <= MostDepth)
+        string? problem = type.Depth > MostDepth ? $"Too many types are in each other here. There can be {MostDepth}."
+            : type.LeastByteSize > WgslType.MostBytes ? $"This would have more than {WgslType.MostBytes} bytes, and that is too much for any type."
+            : null;
+        if (problem is null)
             return type;
-        _problems.Add(place, $"Too many types are in each other here. There can be {MostDepth}.");
+        _problems.Add(place, problem);
         return null;
     }
 
@@ -320,6 +324,7 @@ internal sealed partial class TypeChecker
         {
             TextureType or SamplerType => "Textures and samplers have none",
             PointerType => "Pointers have none",
+            _ when space != AddressSpace.Storage && (type.Contents & Contents.LongArrays) != 0 => LongArrayReason,
             _ when (space & (AddressSpace.Function | AddressSpace.Private | AddressSpace.Immediate)) != 0 && !type.IsConstructible => "It is not constructible",
             _ when (space & (AddressSpace.Uniform | AddressSpace.Storage | AddressSpace.Immediate)) != 0 && !type.IsHostShareable => "It is not host-shareable",
             _ when space == AddressSpace.Immediate && (type.Contents & Contents.Arrays) != 0 => "There can be no arrays",
@@ -345,11 +350,14 @@ internal sealed partial class TypeChecker
     }
 
     /// <summary>Checks that the module enables what it needs for something.</summary>
-    private bool CheckExtension(Expression place, string name, Extensions needed)
+    private bool CheckExtension(SyntaxNode place, string name, Extensions needed)
     {
         if ((needed & ~_extensions) == 0)
             return true;
-        _problems.Add(place, $"{ProblemList.Quote(name)} needs 'enable {ExtensionTable.All.First(extension => extension.Extension == needed).Name};'.");
+        _problems.Add(place, DescribeMissing(name, needed));
         return false;
     }
+
+    /// <summary>Says what a module has to enable before it can use something.</summary>
+    internal static string DescribeMissing(string name, Extensions needed) => $"{ProblemList.Quote(name)} needs 'enable {ExtensionTable.All.First(extension => extension.Extension == needed).Name};'.";
 }

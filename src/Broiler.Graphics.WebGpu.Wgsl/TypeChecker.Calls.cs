@@ -116,7 +116,8 @@ internal sealed partial class TypeChecker
         if (!CheckExtension(call, name, signatures[0].Extension) || !CheckTemplateList(call.Callee, hasTemplate ? 1 : 0, hasTemplate ? 1 : 0)
             || (hasTemplate && (template = ReadType(call.Callee.TemplateArguments[0])) is null)
             || (name is "bufferView" or "bufferArrayView" && !CheckView(call.Callee, template!))
-            || Call(call, signatures, template, ProblemList.Quote(name)) is not { Signature: var signature } choice)
+            || Call(call, signatures, template, ProblemList.Quote(name)) is not { Signature: var signature } choice
+            || (choice.Result is PointerType view && !CheckBounds(call, view)))
         {
             return null;
         }
@@ -128,24 +129,11 @@ internal sealed partial class TypeChecker
                 CheckPhase(call.Arguments[limit.Argument], Phase.Module);
         }
 
+        if (signature.Stages != ShaderStages.All)
+            _limits.Add((call.Callee, signature.Stages));
         if ((signature.Attributes & FunctionAttributes.Const) == 0)
             call.Phase = Phase.Run;
         return choice;
-    }
-
-    /// <summary>Checks the type as which a module wants to look at a buffer.</summary>
-    private bool CheckView(NameExpression callee, WgslType type)
-    {
-        string? reason = type switch
-        {
-            { IsHostShareable: false } or BufferType => "It is not host-shareable, or has no parts",
-            _ when (type.Contents & Contents.Atomics) != 0 => "It has atomics",
-            _ when callee.Name.Text == "bufferArrayView" && type.Footprint != Phase.Run => "It has a fixed size. That is what 'bufferView' is for",
-            _ => null,
-        };
-        if (reason is not null)
-            _problems.Add(callee.TemplateArguments[0], $"No buffer can be seen as {Quote(type)}. {reason}.");
-        return reason is null;
     }
 
     /// <summary>Chooses the version of a function that fits a call. If there is none, the message lists those that are the closest.</summary>
@@ -221,6 +209,6 @@ internal sealed partial class TypeChecker
 
         foreach (Expression argument in call.Arguments)
             _evaluator.Convert(argument, element);
-        return CheckDepth(call.Callee, new ArrayType(element, new Count(types.Length, null)));
+        return CheckExtent(call.Callee.Name, new ArrayType(element, new Count(types.Length, null)));
     }
 }

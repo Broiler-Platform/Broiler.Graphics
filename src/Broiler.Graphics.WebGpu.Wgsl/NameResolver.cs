@@ -65,6 +65,8 @@ internal sealed class NameResolver
             resolver.Visit(assertion);
         }
 
+        foreach (Global global in globals)
+            global.Declaration.Needs = [.. global.Needs.DistinctBy(need => need.Global).Select(need => (need.Global.Declaration, need.Use))];
         return resolver.Sort(globals);
     }
 
