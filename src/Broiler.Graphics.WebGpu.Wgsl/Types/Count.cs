@@ -1,23 +1,6 @@
-using System;
 using Broiler.Graphics.WebGpu.Wgsl.Syntax;
 
 namespace Broiler.Graphics.WebGpu.Wgsl.Types;
-
-/// <summary>The kinds of memory, and sets of them.</summary>
-[Flags]
-internal enum AddressSpace
-{
-    None = 0,
-    Function = 1 << 0,
-    Private = 1 << 1,
-    Workgroup = 1 << 2,
-    Uniform = 1 << 3,
-    Storage = 1 << 4,
-    Immediate = 1 << 5,
-
-    /// <summary>Where textures and samplers are. No module can write its name.</summary>
-    Handle = 1 << 6,
-}
 
 /// <summary>How many elements an array has, or how many bytes a buffer.</summary>
 /// <param name="Value">The number. It is 0 if it is known only with a pipeline.</param>

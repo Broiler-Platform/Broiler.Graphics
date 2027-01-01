@@ -47,12 +47,12 @@ public sealed class GpuComputePipeline : GpuPipeline
         if (draft.Failure is not null)
             return draft;
 
-        string? problem = draft.Stages[0].FindProblems(draft.Layout!).FirstOrDefault();
-        return problem is null
-            ? draft with { Plan = new ComputePipelinePlan((IGpuBackendPipelineLayout)draft.Layout!.Entry!.Resource) }
-            : draft with { Failure = CreationFailure.Mistake(problem) };
+        if (draft.Stages[0].FindProblems(draft.Layout!).FirstOrDefault() is { } problem)
+            return draft with { Failure = CreationFailure.Mistake(problem) };
+        var layout = (IGpuBackendPipelineLayout)draft.Layout!.Entry!.Resource;
+        return draft with { MakePlan = shaders => new ComputePipelinePlan(layout, shaders[0]) };
     }
 
     private static Created<IGpuBackendComputePipeline> Make(IGpuBackendDevice backend, PipelineDraft<ComputePipelinePlan> draft, string label) =>
-        draft.FindProgramProblem() is { } problem ? CreationFailure.Mistake(problem) : backend.CreateComputePipeline(draft.Plan!, label);
+        draft.Finish(out string? problem) is { } plan ? backend.CreateComputePipeline(plan, label) : CreationFailure.Mistake(problem!);
 }

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Broiler.Graphics.WebGpu.Backends;
+using Broiler.Graphics.WebGpu.Wgsl.Ir;
 
 namespace Broiler.Graphics.WebGpu.Tests;
 
@@ -12,6 +13,12 @@ internal static class Setup
 {
     /// <summary>The event loop of all tests that do not bring one of their own.</summary>
     public static GpuEventLoop Loop { get; } = new();
+
+    /// <summary>A shader that does nothing, for plans that a test makes by itself.</summary>
+    public static IrModule ComputeCode { get; } = IrModule.Read("compute @main workgroup 1, 1, 1\nfn @main() {\n  return\n}\n");
+
+    /// <summary>One that has all vertices in the same place.</summary>
+    public static IrModule VertexCode { get; } = IrModule.Read("vertex @main\noutput : vec4<f32> builtin position\nfn @main() {\n  return zero<vec4<f32>>\n}\n");
 
     public static GpuInstance Open(params IGpuBackend[] backends) => new(new GpuInstanceOptions { Backends = backends, Host = Loop });
 

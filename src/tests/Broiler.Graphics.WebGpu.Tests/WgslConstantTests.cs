@@ -31,6 +31,7 @@ internal static class WgslConstantTests
     /// <param name="constants">What the pipeline sets: <c>a=1 b=2.5</c>.</param>
     private static ShaderProgram Build(string source, string constants = "", ShaderLimits? limits = null)
     {
+        TestModules.Add(source);
         ShaderModule module = ShaderModule.Read(source, (Extensions)~0);
         Check.Equal("", string.Join(" ", module.Problems), $"What is wrong with {source} before there is a pipeline");
         return module.EntryPoints[0].Build(constants.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(constant => constant.Split('=')).ToDictionary(pair => pair[0], pair => double.Parse(pair[1], CultureInfo.InvariantCulture)), limits ?? new ShaderLimits());

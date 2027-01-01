@@ -31,6 +31,7 @@ internal static class WgslFlowTests
     /// <summary>Looks for everything that is wrong with a module whose grammar and names are right.</summary>
     public static (Module Module, IReadOnlyList<Problem> Problems) FindProblems(string source)
     {
+        TestModules.Add(source);
         ShaderModule module = ShaderModule.Read(source, (Extensions)~0);
         return (module.Syntax ?? throw new CheckFailedException($"This does not fit the grammar: {string.Join(" ", module.Problems)} in \"{source}\""), module.Problems);
     }

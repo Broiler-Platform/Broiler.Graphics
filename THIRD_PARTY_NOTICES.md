@@ -18,6 +18,7 @@ vertex format.
 [`Extensions.g.cs`](src/Broiler.Graphics.WebGpu.Wgsl/Extensions.g.cs),
 [`Predeclared.g.cs`](src/Broiler.Graphics.WebGpu.Wgsl/Predeclared.g.cs),
 [`BuiltInFunctions.g.cs`](src/Broiler.Graphics.WebGpu.Wgsl/Functions/BuiltInFunctions.g.cs),
+[`BuiltInFunction.g.cs`](src/Broiler.Graphics.WebGpu.Wgsl/Ir/BuiltInFunction.g.cs),
 [`BuiltInValues.g.cs`](src/Broiler.Graphics.WebGpu.Wgsl/BuiltInValues.g.cs) and
 [`TriggeringRules.g.cs`](src/Broiler.Graphics.WebGpu.Wgsl/TriggeringRules.g.cs) are generated from the source of the
 WGSL specification: the words and signs of the language, its extensions, the names that it declares itself, the

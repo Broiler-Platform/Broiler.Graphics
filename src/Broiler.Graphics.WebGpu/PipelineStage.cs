@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Broiler.Graphics.WebGpu.Wgsl;
+using Broiler.Graphics.WebGpu.Wgsl.Ir;
 
 namespace Broiler.Graphics.WebGpu;
 
@@ -71,15 +72,20 @@ internal sealed record PipelineStage(GpuShaderStage Stage, GpuShaderModule Modul
             resource.Group < layout.Groups.Count ? layout.Groups[(int)resource.Group]?.Entries.FirstOrDefault(entry => entry.Binding == resource.Binding) : null;
     }
 
-    /// <summary>Gives the constants their values, and checks what comes of that. It can take as long as reading the module did, and any thread may do it.</summary>
-    /// <returns>The first thing that is wrong. Null if there is nothing.</returns>
-    public string? FindProgramProblem(ShaderLimits limits)
+    /// <summary>Gives the constants their values, and writes the shader as backends get it. It can take as long as reading the module did, and any thread may do it.</summary>
+    /// <param name="problem">The first thing that is wrong, if there is something.</param>
+    public IrModule? Build(ShaderLimits limits, out string? problem)
     {
-        if (EntryPoint.Build(Constants, limits).Problems is not [var problem, ..])
-            return null;
+        ShaderProgram program = EntryPoint.Build(Constants, limits);
+        problem = program.Problems switch
+        {
+            [] => null,
 
-        // What has no length is in no certain place.
-        return problem.Length == 0 ? problem.Message : $"{problem.Message} This is in {Module.DescribePlace(problem.Start)}.";
+            // What has no length is in no certain place.
+            [{ Length: 0, Message: var message }, ..] => message,
+            [var first, ..] => $"{first.Message} This is in {Module.DescribePlace(first.Start)}.",
+        };
+        return program.Code;
     }
 
     /// <summary>Says what a layout needs to have for something that the shader uses.</summary>

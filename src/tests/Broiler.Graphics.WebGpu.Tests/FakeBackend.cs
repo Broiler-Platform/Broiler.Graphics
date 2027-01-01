@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using Broiler.Graphics.WebGpu.Backends;
+using Broiler.Graphics.WebGpu.Wgsl;
+using Broiler.Graphics.WebGpu.Wgsl.Ir;
 
 namespace Broiler.Graphics.WebGpu.Tests;
 
@@ -341,11 +343,17 @@ internal sealed class FakeDevice : IGpuBackendDevice
         return Refuse(plan, label) is { } failure ? failure : new PipelineLayout(this, label);
     }
 
-    Created<IGpuBackendComputePipeline> IGpuBackendDevice.CreateComputePipeline(ComputePipelinePlan plan, string label) =>
-        RefusePipeline(plan, plan.Layout, label) is { } failure ? failure : new ComputePipeline(this, label);
+    Created<IGpuBackendComputePipeline> IGpuBackendDevice.CreateComputePipeline(ComputePipelinePlan plan, string label)
+    {
+        WatchCode(plan.Shader, ShaderStages.Compute, label);
+        return RefusePipeline(plan, plan.Layout, label) is { } failure ? failure : new ComputePipeline(this, label);
+    }
 
     Created<IGpuBackendRenderPipeline> IGpuBackendDevice.CreateRenderPipeline(RenderPipelinePlan plan, string label)
     {
+        WatchCode(plan.VertexShader, ShaderStages.Vertex, label);
+        if (plan.FragmentShader is { } fragment)
+            WatchCode(fragment, ShaderStages.Fragment, label);
         WatchOnAnyThread(plan.VertexBuffers.Count == 0 || plan.VertexBuffers[^1] is not null, $"{label} was to end with no vertex buffer.");
         WatchOnAnyThread(plan.Targets.Count == 0 || plan.Targets[^1] is not null, $"{label} was to end with no color target.");
         WatchOnAnyThread(plan.Targets.Count > 0 || plan.DepthStencil is not null, $"{label} was to draw to nothing.");
@@ -357,6 +365,13 @@ internal sealed class FakeDevice : IGpuBackendDevice
         }
 
         return RefusePipeline(plan, plan.Layout, label) is { } failure ? failure : new RenderPipeline(this, label);
+    }
+
+    private void WatchCode(IrModule code, ShaderStages stage, string label)
+    {
+        WatchOnAnyThread(code.Stage == stage, $"{label} was to run a shader for the stage {code.Stage} where one for {stage} has to be.");
+        string? problem = code.FindProblems().FirstOrDefault();
+        WatchOnAnyThread(problem is null, $"{label} was to run a shader with something wrong in it: {problem}");
     }
 
     private CreationFailure? RefusePipeline(object plan, IGpuBackendPipelineLayout layout, string label)

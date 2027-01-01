@@ -435,6 +435,19 @@ ${overloads.map(overload => `            ${writeOverload(overload)},`).join('\n'
 }`;
 }
 
+// Functions for which the compiler writes something else into its intermediate form.
+const replaced = ['bitcast', 'textureSampleBaseClampToEdge', 'workgroupUniformLoad'];
+
+export function writeFunctionNames({ wgsl }, pins, names = readPredeclared(wgsl).Function) {
+  const missing = replaced.find(name => !names.includes(name));
+  if (missing) throw new Error(`WGSL has no function ${missing} any more.`);
+  const odd = names.find(name => !/^[a-z]/.test(name));
+  if (odd) throw new Error(`The name ${odd} would be the same in C#.`);
+  return writeEnum(
+    'BuiltInFunction', 'The functions that WGSL brings along, except for those that the compiler makes other instructions of. Only the first letter of a name is another one there.',
+    names.filter(name => !replaced.includes(name)).map(name => [capitalize(name), ',']));
+}
+
 const writeStages = stages => allStages.filter(name => stages.includes(name)).map(name => `ShaderStages.${toIdentifier(name)}`).join(' | ');
 
 // The type of a built-in value, as the compiler makes it. An array can have fewer elements than that.
@@ -535,6 +548,7 @@ const files = {
     from: 'wgsl', write: writeFunctions,
     using: ['Broiler.Graphics.WebGpu.Wgsl.Types', 'static Broiler.Graphics.WebGpu.Wgsl.Functions.FunctionAttributes', 'static Broiler.Graphics.WebGpu.Wgsl.Functions.Pattern'],
   },
+  'Broiler.Graphics.WebGpu.Wgsl/Ir/BuiltInFunction.g.cs': { from: 'wgsl', using: [], write: writeFunctionNames },
   'Broiler.Graphics.WebGpu.Wgsl/BuiltInValues.g.cs': { from: 'wgsl', using: ['Broiler.Graphics.WebGpu.Wgsl.Types'], write: writeBuiltInValues },
   'Broiler.Graphics.WebGpu.Wgsl/TriggeringRules.g.cs': { from: 'wgsl', using: [], write: writeTriggeringRules },
   'Broiler.Graphics.WebGpu.Wgsl/NameCharacters.g.cs': { from: 'unicode', using: ['System'], write: writeNameCharacters },

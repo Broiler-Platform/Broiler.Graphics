@@ -35,4 +35,10 @@ public sealed record ShaderValue
 
     /// <summary>Which of the two colors for blending it is, 0 or 1. It is null if this is no such color.</summary>
     public uint? BlendSource { get; init; }
+
+    /// <summary>What the shader promises about it if it is the depth of a fragment.</summary>
+    public DepthMode DepthMode { get; init; }
+
+    /// <summary>Whether the same calculation has to give the same position in every shader.</summary>
+    public bool IsInvariant { get; init; }
 }

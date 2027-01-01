@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Broiler.Graphics.WebGpu.Wgsl.Ir;
 
 namespace Broiler.Graphics.WebGpu.Backends;
 
@@ -112,17 +113,20 @@ public readonly record struct BoundResource
 /// <param name="ImmediateSize">How many bytes of immediate data there are. A multiple of 4.</param>
 public sealed record PipelineLayoutPlan(IReadOnlyList<IGpuBackendBindGroupLayout?> Groups, uint ImmediateSize);
 
-// Neither of the pipelines names its shaders yet. Their form is still to come, with WG-S10 in docs/roadmap.webgpu.slices.md.
-
 /// <summary>A compute pipeline to create.</summary>
-public sealed record ComputePipelinePlan(IGpuBackendPipelineLayout Layout);
+/// <param name="Shader">What it does. The values of the constants that the pipeline sets are in it already.</param>
+public sealed record ComputePipelinePlan(IGpuBackendPipelineLayout Layout, IrModule Shader);
 
 /// <summary>A render pipeline to create.</summary>
+/// <param name="VertexShader">What it does for each vertex. The values of the constants that the pipeline sets are in it already.</param>
+/// <param name="FragmentShader">The same for each fragment. Null if the pipeline has no such shader.</param>
 /// <param name="VertexBuffers">By their slot. Null where a slot is empty.</param>
 /// <param name="DepthStencil">Null if the pipeline is for passes without such an attachment.</param>
 /// <param name="Targets">By the index of the color attachment. Null where the pipeline writes none.</param>
 public sealed record RenderPipelinePlan(
     IGpuBackendPipelineLayout Layout,
+    IrModule VertexShader,
+    IrModule? FragmentShader,
     IReadOnlyList<GpuVertexBufferLayout?> VertexBuffers,
     GpuPrimitiveState Primitive,
     DepthStencilPlan? DepthStencil,

@@ -12,7 +12,7 @@ internal sealed partial class Evaluator
     /// <summary>Calls a built-in function.</summary>
     /// <param name="type">The type of the result.</param>
     /// <returns>The result, or null if there is none that fits into its type.</returns>
-    private Constant? Call(string name, WgslType type, Constant[] arguments)
+    public Constant? Call(string name, WgslType type, Constant[] arguments)
     {
         ScalarConstant[] x = GetScalars(arguments[0]), y = arguments.Length > 1 ? GetScalars(arguments[1]) : [];
         switch (name)

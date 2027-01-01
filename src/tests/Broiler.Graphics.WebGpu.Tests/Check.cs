@@ -18,6 +18,18 @@ internal static class Check
             throw new CheckFailedException($"{what}: expected {expected}, but found {actual}");
     }
 
+    /// <summary>Compares two texts line by line, so that a message shows where they differ.</summary>
+    public static void EqualText(string expected, string actual, string what)
+    {
+        string[] first = expected.ReplaceLineEndings("\n").Split('\n'), second = actual.ReplaceLineEndings("\n").Split('\n');
+        for (int i = 0; i < Math.Max(first.Length, second.Length); i++)
+        {
+            string left = i < first.Length ? first[i] : "the end", right = i < second.Length ? second[i] : "the end";
+            if (left != right)
+                throw new CheckFailedException($"{what}: in line {i + 1}, expected {left}, but found {right}\n{actual}");
+        }
+    }
+
     public static void Throws<TException>(Action action, string what)
         where TException : Exception
     {

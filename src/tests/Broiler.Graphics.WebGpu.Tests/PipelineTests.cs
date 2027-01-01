@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Broiler.Graphics.WebGpu.Backends;
+using Broiler.Graphics.WebGpu.Wgsl.Ir;
 using static Broiler.Graphics.WebGpu.GpuShaderStage;
 using static Broiler.Graphics.WebGpu.Tests.Setup;
 
@@ -28,6 +29,7 @@ internal static class PipelineTests
         tests.Add(("a pipeline gives out its layouts, and each time another object", LayoutsAreGivenOut));
         tests.Add(("a layout that is given out stays, even if the pipeline goes", LayoutsThatAreGivenOutStay));
         tests.Add(("what is wrong with the constants of a pipeline has a place in the shader", ConstantsAreChecked));
+        tests.Add(("a backend gets what each shader does, with the constants of the pipeline in it", BackendsGetCode));
         tests.Add(("a pipeline is created on another thread, while the page goes on", PipelinesAreMadeAside));
         tests.Add(("several threads create pipelines at the same time", PipelinesAreMadeTogether));
         tests.Add(("what keeps a pipeline from being created aside only its task tells", FailuresAsideAreNoErrors));
@@ -77,7 +79,8 @@ internal static class PipelineTests
             GpuComputePipeline pipeline = device.CreateComputePipeline(Describe(device, Use("@group(1) @binding(3) var<uniform> u : vec4f;", "u"), layout));
             Check.True(pipeline.IsValid && pipeline.Device == device && pipeline.Layout == layout && pipeline.Label == "c", "It is valid, and as described.");
             Check.Equal("compute pipeline \"c\"", $"{pipeline}", "What it is called");
-            Check.Equal((new ComputePipelinePlan((IGpuBackendPipelineLayout)layout.Entry!.Resource), "c"), ((ComputePipelinePlan)backend.Asked[^1].Plan, backend.Asked[^1].Label), "What the backend was asked for");
+            var plan = (ComputePipelinePlan)backend.Asked[^1].Plan;
+            Check.Equal((layout.Entry!.Resource, "c", "main"), ((IDisposable)plan.Layout, backend.Asked[^1].Label, plan.Shader.EntryPoint.Name), "What the backend was asked for");
             Check.True(backend.PipelineMakers.Single() == Thread.CurrentThread, "It was created right there.");
 
             // A layout may have more than the shader uses.
@@ -631,6 +634,50 @@ internal static class PipelineTests
         Check.Equal((8u, 32u), (sized.ShaderLimits.SubgroupMinSize, sized.ShaderLimits.SubgroupMaxSize), "The sizes that a subgroup can have");
     }
 
+    private static void BackendsGetCode()
+    {
+        // All of these are in one module, and the pipelines set its constant to different values.
+        const string code = """
+            override n = 1;
+            @group(0) @binding(0) var<storage, read_write> b : i32; @group(0) @binding(1) var t : texture_external;
+            @compute @workgroup_size(n) fn other() { }
+            @compute @workgroup_size(n) fn main() { b = n; }
+            @vertex fn v() -> @builtin(position) vec4f { return vec4f(f32(n)); }
+            @fragment fn f() -> @location(0) vec4f { return textureLoad(t, vec2(n)); }
+            """;
+        var (instance, device, backend) = OpenDevice();
+        using (instance)
+        {
+            GpuComputePipelineDescriptor compute = Describe(device, code, entry: "main", constants: ("n", 7));
+            Check.True(device.CreateComputePipeline(compute).IsValid && Loop.Run(() => device.CreateComputePipelineAsync(compute)).IsValid, "Both ways lead to a pipeline.");
+            string[] texts = [.. backend.Asked.Select(static asked => asked.Plan).OfType<ComputePipelinePlan>().Select(static plan => plan.Shader.ToString())];
+            Check.Equal(2, texts.Length, "Pipelines that the backend was asked for");
+            foreach (string text in texts)
+                Check.EqualText("compute @main workgroup 7, 1, 1\n\nvar @b : ptr<storage, i32, read_write> at 0, 0\n\nfn @main() {\n  store storage @b, 7i\n  return\n}\n", text, "The shader of a compute pipeline");
+
+            GpuShaderModule module = Module(device, code);
+            var render = new GpuRenderPipelineDescriptor
+            {
+                Vertex = new() { Module = module, Constants = new Dictionary<string, double> { ["n"] = 2 } },
+                Fragment = new() { Module = module, Constants = new Dictionary<string, double> { ["n"] = 3 }, Targets = [new() { Format = GpuTextureFormat.Rgba8Unorm }] },
+            };
+            Check.Equal(null, ErrorOf(device, () => device.CreateRenderPipeline(render)), "What is wrong with a render pipeline");
+            var plan = (RenderPipelinePlan)backend.Asked[^1].Plan;
+            Check.EqualText("vertex @v\noutput : vec4<f32> builtin position\n\nfn @v() {\n  return vec4<f32>(2f, 2f, 2f, 2f)\n}\n", plan.VertexShader.ToString(), "Its vertex shader");
+
+            // An external texture is a 2D texture there, as it is in the layout.
+            Check.EqualText("fragment @f\noutput : vec4<f32> location 0\n\nvar @t : ptr<handle, texture_2d<f32>, read> at 0, 1\n\nfn @f() {\n  %1 : texture_2d<f32> = load handle @t\n  %2 : vec4<f32> = textureLoad(%1, vec2<i32>(3i, 3i), 0u)\n  return %2\n}\n",
+                plan.FragmentShader!.ToString(), "Its fragment shader");
+
+            // A pipeline that only draws depths can do without a fragment shader.
+            var depths = new GpuRenderPipelineDescriptor { Vertex = new() { Module = module }, DepthStencil = new() { Format = GpuTextureFormat.Depth24Plus, DepthWriteEnabled = true, DepthCompare = GpuCompareFunction.Less } };
+            Check.Equal(null, ErrorOf(device, () => device.CreateRenderPipeline(depths)), "What is wrong with a pipeline for depths");
+            Check.Equal(("v", null), (((RenderPipelinePlan)backend.Asked[^1].Plan).VertexShader.EntryPoint.Name, ((RenderPipelinePlan)backend.Asked[^1].Plan).FragmentShader), "Its shaders");
+        }
+
+        AssertClean(backend);
+    }
+
     private static void PipelinesAreMadeAside()
     {
         var (instance, device, backend) = OpenDevice();
@@ -955,16 +1002,22 @@ internal static class PipelineTests
             var foreign = (IGpuBackendPipelineLayout)Layout(stranger, 0).Entry!.Resource;
             var target = new GpuColorTargetState { Format = GpuTextureFormat.Rgba8Unorm };
             DepthStencilPlan state = new(GpuTextureFormat.Depth24Plus, true, GpuCompareFunction.Less, new(), new(), 0, 0, 0, 0, 0);
-            RenderPipelinePlan right = new(layout, [], new(), null, new(), [target]);
+            RenderPipelinePlan right = new(layout, VertexCode, null, [], new(), null, new(), [target]);
             Assert("x was to have a layout that is not there.", right with { Layout = foreign });
             Assert("x was to end with no vertex buffer.", right with { VertexBuffers = [new() { ArrayStride = 4, Attributes = [] }, null] });
             Assert("x was to end with no color target.", right with { Targets = [target, null] });
             Assert("x was to draw to nothing.", right with { Targets = [] });
             Assert("x was to use depths that there are not.", right with { DepthStencil = state with { Format = GpuTextureFormat.Stencil8 } });
             Assert("x was to use stencil values that there are not.", right with { DepthStencil = state with { StencilBack = new() { PassOp = GpuStencilOperation.Zero } } });
+            Assert("x was to run a shader for the stage Compute where one for Vertex has to be.", right with { VertexShader = ComputeCode });
+            Assert("x was to run a shader for the stage Vertex where one for Fragment has to be.", right with { FragmentShader = VertexCode });
+            Assert("x was to run a shader with something wrong in it: In @main: '%1 : f32 = construct true'. These are not the parts of such a value.", right with
+            {
+                FragmentShader = IrModule.Read("fragment @main\nfn @main() {\n  %1 : f32 = construct true\n  return\n}\n"),
+            });
             Assert("", right with { DepthStencil = state, VertexBuffers = [null, new() { ArrayStride = 4, Attributes = [] }], Targets = [null, target] });
 
-            Thing.Make(device, "x", new ComputePipelinePlan(foreign), static (backend, plan, label) => backend.CreateComputePipeline(plan, label));
+            Thing.Make(device, "x", new ComputePipelinePlan(foreign, ComputeCode), static (backend, plan, label) => backend.CreateComputePipeline(plan, label));
             Check.Equal("x was to have a layout that is not there.", string.Join(' ', backend.Complaints), "Complaints");
             backend.Complaints.Clear();
 

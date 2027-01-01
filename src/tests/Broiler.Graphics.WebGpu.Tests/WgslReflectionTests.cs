@@ -24,6 +24,7 @@ internal static class WgslReflectionTests
     /// <summary>Reads a module that is right, and gives its only entry point.</summary>
     private static ShaderEntryPoint ReadEntryPoint(string source)
     {
+        TestModules.Add(source);
         ShaderModule module = ShaderModule.Read(source, (Extensions)~0);
         Check.Equal("", string.Join(" ", module.Problems), $"What is wrong with {source}");
         return module.EntryPoints.Single();

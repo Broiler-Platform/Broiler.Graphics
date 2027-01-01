@@ -41,6 +41,7 @@ internal static class WgslNameTests
     private static Declaration[]? Resolve(string source, out Module module, out IReadOnlyList<Problem> problems)
     {
         var list = new ProblemList();
+        TestModules.Add(source);
         module = Parser.Read(source, (Extensions)~0, list) ?? throw new CheckFailedException($"This does not fit the grammar: {string.Join(" ", list.Problems)} \"{source}\"");
         Check.Equal(0, list.Problems.Count, $"Problems before the names are looked up in \"{source}\"");
         Declaration[]? order = NameResolver.Resolve(source, module, list);

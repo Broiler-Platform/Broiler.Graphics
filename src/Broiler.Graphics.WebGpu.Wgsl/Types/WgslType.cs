@@ -320,12 +320,15 @@ internal sealed record ResultType(ResultKind Kind, WgslType Value) : WgslType
 
     public override WgslType With(Scalars scalar) => this with { Value = Value.With(scalar) };
 
-    public override int? FindMember(string name) => (Kind, name) switch
+    /// <summary>The names of its two members.</summary>
+    public string[] MemberNames => Kind switch
     {
-        (ResultKind.Frexp or ResultKind.Modf, "fract") or (ResultKind.CompareExchange, "old_value") => 0,
-        (ResultKind.Frexp, "exp") or (ResultKind.Modf, "whole") or (ResultKind.CompareExchange, "exchanged") => 1,
-        _ => null,
+        ResultKind.Frexp => ["fract", "exp"],
+        ResultKind.Modf => ["fract", "whole"],
+        _ => ["old_value", "exchanged"],
     };
+
+    public override int? FindMember(string name) => Array.IndexOf(MemberNames, name) is >= 0 and var number ? number : null;
 
     public override string ToString()
     {

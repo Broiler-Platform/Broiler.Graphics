@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readSignatures } from './functions.mjs';
-import { writeFunctions } from './generate.mjs';
+import { writeFunctionNames, writeFunctions } from './generate.mjs';
 
 // A chapter that has each form in which the specification describes functions.
 const chapter = `Text Macro: INT i32 or u32
@@ -367,4 +367,12 @@ test('the table for the compiler has the names of its types, and every function 
     '        ], Extensions.Subgroups, Limits: [new(1, 0, 63), new(2, 0, 127), new(3, 0, 4294967295)], Stages: ShaderStages.Fragment | ShaderStages.Compute, Rule: TriggeringRule.SubgroupUniformity, Uniformity: Uniformity.None, SameArgument: 2),',
   ]) assert.ok(text.includes(`${line}\n`), `${line}\n${text}`);
   assert.throws(() => writeFunctions({ wgsl: chapter }, null, [...names, 'abs']), /There is no signature for abs\./);
+});
+
+test('backends get the names of all functions, except for those that the compiler takes apart', () => {
+  const names = ['bitcast', 'abs', 'dot4U8Packed', 'textureSampleBaseClampToEdge', 'atan2', 'workgroupUniformLoad'];
+  const text = writeFunctionNames({ wgsl: '' }, null, names);
+  assert.deepEqual([...text.matchAll(/^ {4}(\w+),$/gm)].map(match => match[1]), ['Abs', 'Dot4U8Packed', 'Atan2']);
+  assert.throws(() => writeFunctionNames({ wgsl: '' }, null, names.slice(1)), /WGSL has no function bitcast any more\./);
+  assert.throws(() => writeFunctionNames({ wgsl: '' }, null, [...names, 'Abs']), /The name Abs would be the same in C#\./);
 });

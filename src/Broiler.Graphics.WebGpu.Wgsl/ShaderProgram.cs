@@ -1,11 +1,21 @@
+using System;
 using System.Collections.Generic;
+using Broiler.Graphics.WebGpu.Wgsl.Ir;
 
 namespace Broiler.Graphics.WebGpu.Wgsl;
 
 /// <summary>An entry point together with the values that a pipeline has for its constants. Nothing in it depends on these any more.</summary>
 public sealed class ShaderProgram
 {
-    internal ShaderProgram(IReadOnlyList<Problem> problems) => Problems = problems;
+    private readonly Lazy<IrModule>? _code;
+
+    /// <param name="problems">What is wrong with it.</param>
+    /// <param name="write">Writes its code, if nothing is wrong with it.</param>
+    internal ShaderProgram(IReadOnlyList<Problem> problems, Func<ShaderProgram, IrModule> write)
+    {
+        Problems = problems;
+        _code = problems.Count == 0 ? new Lazy<IrModule>(() => write(this)) : null;
+    }
 
     /// <summary>What is wrong with the constants, and what in the shader is wrong with them. All of these are errors. There are warnings only for modules.</summary>
     public IReadOnlyList<Problem> Problems { get; }
@@ -18,4 +28,10 @@ public sealed class ShaderProgram
 
     /// <summary>How many invocations a subgroup has to have. It is null if the device can choose.</summary>
     public uint? SubgroupSize { get; init; }
+
+    /// <summary>
+    /// What the entry point does, for whoever writes it in another language. It is null if no pipeline can use it. This is made when somebody asks for it the first time, and
+    /// that can happen on any thread.
+    /// </summary>
+    public IrModule? Code => _code?.Value;
 }

@@ -126,10 +126,12 @@ internal static partial class BackendContractTests
                 new BindGroupPlan(groupLayout, [new BoundResource(buffer, 0, 64), new BoundResource(sampler), new BoundResource(view)]),
                 static (backend, plan, label) => backend.CreateBindGroup(plan, label));
             var layout = Create(new PipelineLayoutPlan([null, groupLayout], 16), static (backend, plan, label) => backend.CreatePipelineLayout(plan, label));
-            Create(new ComputePipelinePlan(layout), static (backend, plan, label) => backend.CreateComputePipeline(plan, label));
+            Create(new ComputePipelinePlan(layout, ComputeCode), static (backend, plan, label) => backend.CreateComputePipeline(plan, label));
             Create(
                 new RenderPipelinePlan(
                     layout,
+                    VertexCode,
+                    null,
                     [new() { ArrayStride = 12, Attributes = [new GpuVertexAttribute(GpuVertexFormat.Float32x3, 0, 0)] }],
                     new GpuPrimitiveState { CullMode = GpuCullMode.Back },
                     new DepthStencilPlan(GpuTextureFormat.Depth24Plus, true, GpuCompareFunction.Less, new(), new(), 0xFF, 0xFF, 0, 0, 0),

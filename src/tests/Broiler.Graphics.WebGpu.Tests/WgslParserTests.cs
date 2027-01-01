@@ -63,6 +63,7 @@ internal static class WgslParserTests
     private static Module? Read(string source, out IReadOnlyList<Problem> problems)
     {
         var list = new ProblemList();
+        TestModules.Add(source);
         Module? module = Parser.Read(source, Every, list);
         problems = list.Problems;
         return module;

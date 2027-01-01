@@ -43,6 +43,8 @@ internal static class Program
         WgslUniformityTests.Register(tests);
         WgslReflectionTests.Register(tests);
         WgslConstantTests.Register(tests);
+        WgslVerifierTests.Register(tests);
+        WgslLoweringTests.Register(tests);
 
         int failures = 0;
         string current = "";

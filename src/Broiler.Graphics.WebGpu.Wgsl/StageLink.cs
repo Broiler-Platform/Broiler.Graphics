@@ -44,7 +44,7 @@ public enum Sampling
 }
 
 /// <summary>What a shader promises about the depth that it gives to a fragment. So hardware can leave out fragments without running it.</summary>
-internal enum DepthMode
+public enum DepthMode
 {
     /// <summary>It promises nothing.</summary>
     Any,

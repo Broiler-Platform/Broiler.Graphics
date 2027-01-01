@@ -155,7 +155,7 @@ internal sealed class InterfaceReader
         _ => store.LeastByteSize,
     };
 
-    private static TextureDimension FindDimension(TextureType texture) => texture.Name switch
+    internal static TextureDimension FindDimension(TextureType texture) => texture.Name switch
     {
         [.., '1', 'd'] => TextureDimension.D1,
         [.., '3', 'd'] => TextureDimension.D3,
@@ -184,12 +184,14 @@ internal sealed class InterfaceReader
         Interpolation = link.Interpolation,
         Sampling = link.Sampling,
         BlendSource = (uint?)link.BlendSource,
+        DepthMode = link.DepthMode,
+        IsInvariant = link.IsInvariant,
     };
 
     private static ShaderConstant MakeConstant(VariableDeclaration constant) => new(
         constant.Name.Text, (uint?)SyntaxAttribute.Find(constant.Attributes, AttributeKind.Id)?.GetNumber(), FindScalar(constant.ResolvedType!.Scalar), constant.Initializer is not null);
 
-    private static ShaderScalar FindScalar(Scalars scalar) => scalar switch
+    internal static ShaderScalar FindScalar(Scalars scalar) => scalar switch
     {
         Scalars.Bool => ShaderScalar.Bool,
         Scalars.I32 => ShaderScalar.I32,

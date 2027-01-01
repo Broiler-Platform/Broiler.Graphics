@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using Broiler.Graphics.WebGpu.Wgsl.Constants;
+using Broiler.Graphics.WebGpu.Wgsl.Ir;
 using Broiler.Graphics.WebGpu.Wgsl.Syntax;
 using Broiler.Graphics.WebGpu.Wgsl.Types;
 
@@ -12,6 +13,7 @@ namespace Broiler.Graphics.WebGpu.Wgsl;
 internal sealed class ProgramBuilder
 {
     private readonly ShaderModule _module;
+    private readonly InterfaceReader _entry;
     private readonly ShaderLimits _limits;
     private readonly ProblemList _problems = new(Explain);
 
@@ -22,6 +24,7 @@ internal sealed class ProgramBuilder
     private ProgramBuilder(ShaderModule module, InterfaceReader entry, ShaderLimits limits)
     {
         _module = module;
+        _entry = entry;
         _limits = limits;
         _function = entry.Function;
         _needed = entry.Needed;
@@ -37,8 +40,11 @@ internal sealed class ProgramBuilder
         // Each of these steps needs that there was nothing wrong before. If there are no constants, everything has been checked with the module.
         if (!builder._problems.HasErrors && entry.Constants.Count > 0)
             builder.CheckAgain(values);
-        return builder._problems.HasErrors || builder._function.Stage != ShaderStages.Compute ? new ShaderProgram(builder._problems.Problems) : builder.FindWorkgroup();
+        return builder._problems.HasErrors || builder._function.Stage != ShaderStages.Compute ? new ShaderProgram(builder._problems.Problems, builder.Write) : builder.FindWorkgroup();
     }
+
+    /// <summary>Writes the code of a program without problems.</summary>
+    private IrModule Write(ShaderProgram program) => Lowering.Lower(_function, _needed, _entry.Inputs, _entry.Outputs, program.WorkgroupSize, program.SubgroupSize);
 
     /// <summary>Reads what the pipeline sets, and checks that it sets all that it has to.</summary>
     /// <returns>The values by the names of the constants.</returns>
@@ -137,7 +143,7 @@ internal sealed class ProgramBuilder
             _problems.Add(attribute, $"A workgroup of {name} has {string.Join(" * ", size)} = {count} invocations, and maxComputeInvocationsPerWorkgroup is {_limits.MaxComputeInvocationsPerWorkgroup}.");
         uint? subgroup = FindSubgroup(size[0]);
         CheckStorage(name);
-        return new ShaderProgram(_problems.Problems) { WorkgroupSize = (size[0], size[1], size[2]), SubgroupSize = subgroup };
+        return new ShaderProgram(_problems.Problems, Write) { WorkgroupSize = (size[0], size[1], size[2]), SubgroupSize = subgroup };
     }
 
     /// <summary>Finds how large a subgroup has to be, if the shader says it.</summary>

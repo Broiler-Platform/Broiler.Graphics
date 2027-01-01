@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using Broiler.Graphics.WebGpu.Backends;
 using Broiler.Graphics.WebGpu.Wgsl;
+using Broiler.Graphics.WebGpu.Wgsl.Ir;
 
 namespace Broiler.Graphics.WebGpu;
 
@@ -99,11 +100,23 @@ public sealed class GpuPipelineException(GpuPipelineErrorReason reason, string m
 /// <param name="Stages">Its shaders.</param>
 /// <param name="Layout">Its layout. This is null only if there is a failure.</param>
 /// <param name="Failure">Why it cannot be created. Null if nothing is wrong so far.</param>
-/// <param name="Plan">What the backend gets. This is null as long as it is not certain that there is no failure.</param>
-internal sealed record PipelineDraft<TPlan>(ShaderLimits Limits, PipelineStage[] Stages, GpuPipelineLayout? Layout, CreationFailure? Failure, TPlan? Plan)
+/// <param name="MakePlan">Makes what the backend gets, out of the code of each shader. This is null as long as it is not certain that there is no failure.</param>
+internal sealed record PipelineDraft<TPlan>(ShaderLimits Limits, PipelineStage[] Stages, GpuPipelineLayout? Layout, CreationFailure? Failure, Func<IrModule[], TPlan>? MakePlan)
     where TPlan : class
 {
-    /// <summary>Checks the shaders with the constants of the pipeline. This is the part that takes its time.</summary>
-    /// <returns>The first thing that is wrong. Null if there is nothing.</returns>
-    public string? FindProgramProblem() => Stages.Select(stage => stage.FindProgramProblem(Limits)).FirstOrDefault(static problem => problem is not null);
+    /// <summary>Finishes the plan: it gives the constants of the pipeline to the shaders, and writes these as backends get them. This is the part that takes its time.</summary>
+    /// <param name="problem">The first thing that is wrong, if there is something. Then there is no plan.</param>
+    public TPlan? Finish(out string? problem)
+    {
+        var shaders = new IrModule[Stages.Length];
+        for (int i = 0; i < shaders.Length; i++)
+        {
+            if (Stages[i].Build(Limits, out problem) is not { } code)
+                return null;
+            shaders[i] = code;
+        }
+
+        problem = null;
+        return MakePlan!(shaders);
+    }
 }

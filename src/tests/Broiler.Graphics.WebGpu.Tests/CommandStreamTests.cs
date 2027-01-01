@@ -514,7 +514,7 @@ internal static class CommandStreamTests
                 new BindGroupPlan((IGpuBackendBindGroupLayout)groupLayout.Entry!.Resource, [new BoundResource((IGpuBackendSampler)_sampler.Entry!.Resource)]),
                 static (backend, plan, label) => backend.CreateBindGroup(plan, label));
             var layout = (IGpuBackendPipelineLayout)Thing.Make(device, "", new PipelineLayoutPlan([], 0), static (backend, plan, label) => backend.CreatePipelineLayout(plan, label)).Entry!.Resource;
-            Compute = Thing.Make(device, "compute", new ComputePipelinePlan(layout), static (backend, plan, label) => backend.CreateComputePipeline(plan, label));
+            Compute = Thing.Make(device, "compute", new ComputePipelinePlan(layout, ComputeCode), static (backend, plan, label) => backend.CreateComputePipeline(plan, label));
             Render = RenderPipeline("render");
             _bundlePipeline = RenderPipeline("render of the bundle");
 
@@ -532,7 +532,7 @@ internal static class CommandStreamTests
                 Thing.Make(device, label, new TextureViewPlan((IGpuBackendTexture)texture.Entry!.Resource, dimension, format, new TextureRange(GpuTextureAspect.All, 0, 1, 0, 1), GpuTextureUsage.CopySrc, "rgba"),
                     static (backend, plan, label) => backend.CreateTextureView(plan, label));
             Thing RenderPipeline(string label) =>
-                Thing.Make(device, label, new RenderPipelinePlan(layout, [], new GpuPrimitiveState(), null, new GpuMultisampleState(), [new() { Format = GpuTextureFormat.Rgba8Unorm }]),
+                Thing.Make(device, label, new RenderPipelinePlan(layout, VertexCode, null, [], new GpuPrimitiveState(), null, new GpuMultisampleState(), [new() { Format = GpuTextureFormat.Rgba8Unorm }]),
                     static (backend, plan, label) => backend.CreateRenderPipeline(plan, label));
         }
 

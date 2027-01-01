@@ -14,16 +14,17 @@ and samplers ([WG-C07](roadmap.webgpu.slices.md#wg-c07)), layouts and bind group
 ([WG-C09](roadmap.webgpu.slices.md#wg-c09)), command encoders with their copies
 ([WG-C10](roadmap.webgpu.slices.md#wg-c10)), the queue ([WG-C12](roadmap.webgpu.slices.md#wg-c12)), the
 adapter without a GPU ([WG-C13](roadmap.webgpu.slices.md#wg-c13)), and the way by which results reach the
-host ([WG-C14](roadmap.webgpu.slices.md#wg-c14)). Of the shader compiler, which is
-[M2](#m2-wgsl-understood), there are the first nine steps: from the source of a module to its tokens
+host ([WG-C14](roadmap.webgpu.slices.md#wg-c14)). The front end of the shader compiler, which is most of
+[M2](#m2-wgsl-understood), is complete: it leads from the source of a module to its tokens
 ([WG-S01](roadmap.webgpu.slices.md#wg-s01)), on to its syntax tree
 ([WG-S02](roadmap.webgpu.slices.md#wg-s02)), to what the names in it stand for
 ([WG-S03](roadmap.webgpu.slices.md#wg-s03)), to the types of all values
 ([WG-S04](roadmap.webgpu.slices.md#wg-s04)), to the values of constants
 ([WG-S05](roadmap.webgpu.slices.md#wg-s05)), to the rules for statements and functions
 ([WG-S06](roadmap.webgpu.slices.md#wg-s06)), to memory layout and entry points
-([WG-S07](roadmap.webgpu.slices.md#wg-s07)), to uniformity ([WG-S08](roadmap.webgpu.slices.md#wg-s08)), and
-to what a pipeline needs to know about a shader ([WG-S09](roadmap.webgpu.slices.md#wg-s09)). Two
+([WG-S07](roadmap.webgpu.slices.md#wg-s07)), to uniformity ([WG-S08](roadmap.webgpu.slices.md#wg-s08)), to
+what a pipeline needs to know about a shader ([WG-S09](roadmap.webgpu.slices.md#wg-s09)), and to the
+intermediate form that backends get ([WG-S10](roadmap.webgpu.slices.md#wg-s10)). Two
 [decisions](#decisions-to-take) have been taken, on where the code lives and on the revision of the
 specification. The others are open, and no person has reviewed the plan. It was drafted with AI assistance,
 after reading the repositories it names and measuring what it relies on
@@ -329,7 +330,8 @@ When a pipeline sets constants, the checks that look at values run once more, no
 open constants, and nothing behind it has to know that there were any.
 
 There is one front end and one IR. The IR is typed, structured (no jumps, as in WGSL itself) and has a
-verifier and a text form, so each writer can be tested without the others.
+verifier and a text form, so each writer can be tested without the others. Each of its instructions does one
+thing, and an index that only the running shader knows is in one kind of instruction and nowhere else.
 
 The safety passes belong to the IR and not to the writers: an index that leaves its array, a division by
 zero and memory that was never written must be harmless on every backend, and one implementation of each is
@@ -684,10 +686,11 @@ The first four help Broiler even if WebGPU is never finished.
 27. **[WG-S09](roadmap.webgpu.slices.md#wg-s09)**: reflection and pipeline constants in WGSL. Done.
 28. **[WG-C09](roadmap.webgpu.slices.md#wg-c09)**: pipelines in the core, checked against what the compiler
     tells about their shaders. Done.
-29. **[WG-S10](roadmap.webgpu.slices.md#wg-s10)**: the intermediate form. Pipelines give their shaders to
-    backends in this form, so these wait for it, and the longest chain of cards runs through it.
-30. **[WG-C11](roadmap.webgpu.slices.md#wg-c11)**: passes, bundles and conflicting uses, the last card of the
-    core in M2.
+29. **[WG-S10](roadmap.webgpu.slices.md#wg-s10)**: the intermediate form, in which pipelines give their
+    shaders to backends. Done.
+30. **[WG-C11](roadmap.webgpu.slices.md#wg-c11)**: passes, bundles and conflicting uses, the last card of M2.
+31. **[WG-S11](roadmap.webgpu.slices.md#wg-s11)**: the safety passes, which every backend needs in front of its
+    shader writer. The longest chain of cards goes on with it.
 
 ## Work in other repositories
 

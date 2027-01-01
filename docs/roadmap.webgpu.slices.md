@@ -550,6 +550,26 @@ while the shader runs.
 
 *M2 · M · Broiler.Graphics · needs WG-S09*
 
+**Status:** Done on 2027-01-01. A checked entry point becomes IR, with all that it uses and nothing else.
+Each instruction does one thing, each value has a type, and what a pipeline sets is a number already. A
+value comes from memory only with a load, and gets there only with a store or a built-in function. Blocks
+are in each other, never more than 512 of them, and there are no jumps. No value comes out of a block: what
+a branch decides is in a variable. An index that only the running shader knows is in one kind of
+instruction, which makes a pointer to a part of some memory. So WG-S11 has one place to guard. If a constant
+or another value gets such an index, it is put into memory first. An index that is known, but too large, is
+no mistake if it comes from a `let`, and then the shader gets the last part. The entry point gets each of
+its inputs by itself, and returns each of its outputs by itself. Backends find the IR as objects in the
+plans of both pipelines, and whatever thread makes a pipeline also makes its IR. For 5,000 lines, that takes
+a few hundredths of a second. The text form is there for people and for tests. In about 350 modules, one
+rule each is broken by hand, and the verifier finds exactly that. It finds nothing wrong with what becomes
+of the suite's own shaders. These are 208,000 entry points and functions, and each of them survives the trip
+through text. To see whether the code also does what the source says, the tests have a small machine that
+runs it one instruction after the other. The suite's execution tests for compute shaders pass there, as far
+as they need no textures and no subgroups. These are 56,600 cases. Some 30,000 random programs gave the same
+numbers on it as in Chromium on a GPU made of software, except where Chromium makes a mistake itself. In a
+loop, it does not set a variable without an initial value back to zero in each round. And its optimizer gets
+some signs wrong for vectors whose values it finds out, such as `==` for two vectors of zeros.
+
 - **Work:** Design the IR: typed values, structured control flow, loads and stores that name their address
   space, and none of WGSL's shorthand left. Write the lowering, a verifier and a text form. The lowering
   begins with an entry point whose constants have their values already. Give it to backends: the plans of
@@ -565,8 +585,10 @@ while the shader runs.
 *M4 · M · Broiler.Graphics · needs WG-S10*
 
 - **Work:** Make every operation harmless before a shader writer sees it. Clamp indices that the backend
-  does not guard itself. Give division by zero, large shifts and conversions from float to integer the
-  results WGSL fixes. Set variables to zero.
+  does not guard itself: `IrAccess` is the only instruction with any that are not known. Give division by
+  zero, large shifts and conversions from float to integer the results WGSL fixes. A view of a buffer begins
+  at a multiple of what its type needs, and it has to end inside of the buffer. Set the memory of workgroups
+  to zero. All other variables have a value from the beginning.
 - **Accept:** For each pass, the text form of a module shows the bare operation before it and the guarded
   one after it. A backend can declare a pass unnecessary, and a dump shows that it was left out.
 
@@ -731,7 +753,9 @@ while the shader runs.
 
 - **Work:** Write SPIR-V from the IR: types with their layout, constants, arithmetic, loads and stores,
   structured control flow, functions, workgroup memory, atomics, barriers, and the built-in values of
-  compute shaders.
+  compute shaders. Functions can have pointers as parameters, also to a part of a variable or of a buffer.
+  Where SPIR-V does not allow that, write the function once for each variable that it gets. And if a
+  function takes a buffer without a size, one that has a size keeps it there.
 - **Accept:** `spirv-val` accepts the output for every test module. The writer has a text dump, so that its
   tests do not need that tool.
 
@@ -1056,6 +1080,8 @@ while the shader runs.
 
 - **Work:** Turn the IR into a compact program and run it for several invocations at once. Fragments run in
   blocks of two by two, so that derivatives have neighbours to compare. No code is generated at run time.
+  The tests of WG-S10 have a machine that runs the IR one instruction after the other. It is slow, but it
+  shows what each of them has to do.
 - **Accept:** Exact operations give the same bits as constant evaluation, for every expression that it
   knows. Derivatives of simple functions come out as worked out by hand.
 

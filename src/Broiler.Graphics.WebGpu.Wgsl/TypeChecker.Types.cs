@@ -289,7 +289,7 @@ internal sealed partial class TypeChecker
     };
 
     /// <summary>What a shader gets for each channel of a texel.</summary>
-    private static Scalars FindChannel(string format) => format switch
+    internal static Scalars FindChannel(string format) => format switch
     {
         [.., 'u', 'i', 'n', 't'] => Scalars.U32,
         [.., 's', 'i', 'n', 't'] => Scalars.I32,

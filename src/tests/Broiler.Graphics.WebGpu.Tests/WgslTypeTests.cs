@@ -79,6 +79,7 @@ internal static class WgslTypeTests
     public static (Module Module, IReadOnlyList<Problem> Problems) FindTypes(string source)
     {
         var list = new ProblemList();
+        TestModules.Add(source);
         Module module = Parser.Read(source, (Extensions)~0, list) ?? throw new CheckFailedException($"This does not fit the grammar: {string.Join(" ", list.Problems)} \"{source}\"");
         Declaration[]? order = NameResolver.Resolve(source, module, list);
         Check.Equal("", string.Join(" ", list.Problems), $"Problems before the types are looked at in \"{source}\"");

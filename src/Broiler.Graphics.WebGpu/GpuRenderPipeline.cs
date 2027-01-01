@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Broiler.Graphics.WebGpu.Backends;
+using Broiler.Graphics.WebGpu.Wgsl.Ir;
 
 namespace Broiler.Graphics.WebGpu;
 
@@ -85,8 +86,9 @@ public sealed partial class GpuRenderPipeline : GpuPipeline
         if (draft.Failure is not null)
             return draft;
 
-        string? problem = FindProblems(device, descriptor, draft).FirstOrDefault();
-        return problem is null ? draft with { Plan = MakePlan(descriptor, draft.Layout!) } : draft with { Failure = CreationFailure.Mistake(problem) };
+        return FindProblems(device, descriptor, draft).FirstOrDefault() is { } problem
+            ? draft with { Failure = CreationFailure.Mistake(problem) }
+            : draft with { MakePlan = BeginPlan(descriptor, (IGpuBackendPipelineLayout)draft.Layout!.Entry!.Resource) };
     }
 
     /// <summary>Finds the shaders and the layout.</summary>
@@ -94,14 +96,15 @@ public sealed partial class GpuRenderPipeline : GpuPipeline
         Begin<RenderPipelinePlan>(device, descriptor, (GpuShaderStage.Vertex, descriptor.Vertex), (GpuShaderStage.Fragment, descriptor.Fragment));
 
     private static Created<IGpuBackendRenderPipeline> Make(IGpuBackendDevice backend, PipelineDraft<RenderPipelinePlan> draft, string label) =>
-        draft.FindProgramProblem() is { } problem ? CreationFailure.Mistake(problem) : backend.CreateRenderPipeline(draft.Plan!, label);
+        draft.Finish(out string? problem) is { } plan ? backend.CreateRenderPipeline(plan, label) : CreationFailure.Mistake(problem!);
 
-    /// <summary>Puts in what a descriptor leaves out. Lists are copied, because the application can change its own.</summary>
-    private static RenderPipelinePlan MakePlan(GpuRenderPipelineDescriptor descriptor, GpuPipelineLayout layout) => new(
-        (IGpuBackendPipelineLayout)layout.Entry!.Resource,
-        [.. descriptor.Vertex.Buffers.Take(CountUsed(descriptor.Vertex.Buffers)).Select(static buffer => buffer is null ? null : buffer with { Attributes = [.. buffer.Attributes] })],
-        descriptor.Primitive,
-        descriptor.DepthStencil is not { } state
+    /// <summary>Puts in what a descriptor leaves out. Lists are copied now, because the application can change its own before there are shaders.</summary>
+    private static Func<IrModule[], RenderPipelinePlan> BeginPlan(GpuRenderPipelineDescriptor descriptor, IGpuBackendPipelineLayout layout)
+    {
+        GpuVertexBufferLayout?[] buffers = [.. descriptor.Vertex.Buffers.Take(CountUsed(descriptor.Vertex.Buffers)).Select(static buffer => buffer is null ? null : buffer with { Attributes = [.. buffer.Attributes] })];
+        GpuColorTargetState?[] targets = descriptor.Fragment is { Targets: var all } ? [.. all.Take(CountUsed(all))] : [];
+        (GpuPrimitiveState primitive, GpuMultisampleState multisample) = (descriptor.Primitive, descriptor.Multisample);
+        DepthStencilPlan? depthStencil = descriptor.DepthStencil is not { } state
             ? null
             : new DepthStencilPlan(
                 state.Format,
@@ -113,9 +116,9 @@ public sealed partial class GpuRenderPipeline : GpuPipeline
                 state.StencilWriteMask,
                 state.DepthBias,
                 state.DepthBiasSlopeScale,
-                state.DepthBiasClamp),
-        descriptor.Multisample,
-        descriptor.Fragment is { Targets: var targets } ? [.. targets.Take(CountUsed(targets))] : []);
+                state.DepthBiasClamp);
+        return shaders => new RenderPipelinePlan(layout, shaders[0], shaders.ElementAtOrDefault(1), buffers, primitive, depthStencil, multisample, targets);
+    }
 
     /// <summary>How long a list is without the empty places at its end.</summary>
     private static int CountUsed<T>(IReadOnlyList<T?> list)
