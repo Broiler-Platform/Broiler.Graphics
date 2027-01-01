@@ -25,7 +25,7 @@ internal enum FuzzKind
     /// </summary>
     Unset,
 
-    /// <summary>The same, but short, and full of numbers that are infinite or no numbers at all.</summary>
+    /// <summary>The same, but short, and full of numbers that are infinite, far apart, or no numbers at all.</summary>
     Wild,
 
     /// <summary>Two random shaders that may or may not fit together.</summary>

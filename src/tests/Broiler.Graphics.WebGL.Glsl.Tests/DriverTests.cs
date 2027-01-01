@@ -215,6 +215,13 @@ internal static class DriverTests
             ("highp int least = -2147483647 - 1; highp int minus = -1; least /= minus;", "least > 2147000000"),
             ("highp ivec4 least = ivec4(-2147483647 - 1), minus = ivec4(-1, 1, 2, 0); least = least / minus;", "least.x > 2147000000 && least.y < -2147000000"),
             ("highp int least = (-2147483647 - 1) * int(one); highp int minus = -int(one); least = least / minus;", "least > 2147000000"),
+
+            // Mesa divides as well when it works out after how many rounds a comparison ends a loop.
+            ("float n; for (highp int i = 1; i > 0; i--) { if (i < -2147483647) break; n += 1.0; }", "n == 1.0"),
+            ("float n; highp int j = -1; for (int i = 0; i < 3; i++) { if (j > 2147483647) { n = 9.0; break; } j--; n += 1.0; }", "n == 3.0"),
+            ("float n; for (highp int i = 2; i > 0; i--) { n += 1.0; if (i >= -2147483646) continue; break; }", "n == 2.0"),
+            ("float n; for (highp int i = 1; i > 0; i--) { float is = float(i == -2147483647); if (is == 1.0) break; n += 1.0; }", "n == 1.0"),
+            ("float n; for (highp int i = 1; i != -2147483647; i--) { n += 1.0; if (n > 3.0) break; }", "n == 4.0"),
         })
         {
             foreach (string precision in new[] { "highp", "mediump" })

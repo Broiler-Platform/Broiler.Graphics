@@ -177,8 +177,16 @@ front end also keeps from it what would stall it or end the process:
   driver reads from an accidental address if it can tell in advance that the coordinates for a
   texture are not a number, as in `texture2D(image, vec2(0.0 / 0.0))`. And the smallest whole number
   divided by -1 stops the processor. If both are constants, that happens already when any of Mesa's
-  drivers translates the shader. The front end writes something else in both places. Neither harms
-  Chromium with its own driver.
+  drivers translates the shader. Mesa also divides like that by itself when it works out after how
+  many rounds something ends a loop. So one line is enough, without any division:
+
+  ```glsl
+  for (int i = 1; i > 0; i--) { if (i < -2147483647) break; }
+  ```
+
+  The front end writes something else for the coordinates and the divisions. And it hides from the
+  driver what ends a loop early, unless that only compares the counter with a small constant.
+  Nothing of this harms Chromium with its own driver.
 
 What it cannot prevent is a fault in the compiler behind a driver. Mesa's software driver uses LLVM,
 and version 20.1 crashes for a few large shaders with loops, also for the page's own text. Of about

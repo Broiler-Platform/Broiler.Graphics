@@ -12,6 +12,7 @@ internal sealed partial class GlslWriter
     private const int Comma = 1;
     private const int Assigning = 2;
     private const int Choosing = 3;
+    private const int Excluding = 5;
     private const int Multiplying = 10;
     private const int Unary = 12;
     private const int Postfix = 13;
@@ -141,7 +142,7 @@ internal sealed partial class GlslWriter
         GlslBinaryExpression { Sign: var sign } => sign switch
         {
             GlslTokenKind.LogicalOr => 4,
-            GlslTokenKind.LogicalXor => 5,
+            GlslTokenKind.LogicalXor => Excluding,
             GlslTokenKind.LogicalAnd => 6,
             GlslTokenKind.EqualTo or GlslTokenKind.NotEqualTo => 7,
             GlslTokenKind.Less or GlslTokenKind.Greater or GlslTokenKind.LessOrEqual or GlslTokenKind.GreaterOrEqual => 8,

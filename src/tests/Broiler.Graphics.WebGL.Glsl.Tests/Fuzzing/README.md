@@ -24,7 +24,7 @@ first few hundred of them.
 | Linking | Two random shaders | The driver links what the front end links, with no other variables. Chromium agrees about both |
 | Drawing | A valid program | The page's text and ours draw the same, on Mesa and in Chromium |
 | Unset | A program that reads variables before it sets them. Here, every loop hides its end from the driver, not only long ones | They are zero, so it draws the same as with the zeros written out |
-| Wild | A short program that divides by zero and reads textures at infinity | The process survives |
+| Wild | A short program that divides by zero, reads textures at infinity and ends loops with numbers far away | The process survives |
 | Grown, Large | A shader that is as much as the front end allows, or a little more | The front end needs less than 5 seconds and 1 GB, the driver less than 30 seconds at an eighth of the limit |
 
 ## Running it

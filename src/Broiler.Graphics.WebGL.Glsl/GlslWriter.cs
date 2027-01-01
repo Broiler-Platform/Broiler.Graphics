@@ -42,6 +42,9 @@ internal sealed partial class GlslWriter
     private readonly HashSet<string> _structuresWritten = new(StringComparer.Ordinal);
     private readonly HashSet<string> _builtInsInUse;
 
+    /// <summary>The loops around what is being written, the outermost one first.</summary>
+    private readonly List<GlslForStatement> _loops = [];
+
     /// <summary>The whole shader, except for the function that is being written.</summary>
     private readonly StringBuilder _shaderText = new();
 
@@ -52,6 +55,7 @@ internal sealed partial class GlslWriter
     private StringBuilder _text;
     private int _indent;
     private int _madeUpNames;
+    private int _hiddenOnes;
 
     private GlslWriter(GlslShader shader, GlslResources resources, GlslLimits limits, GlslDiagnostics diagnostics, bool samplersAreHigh)
     {
@@ -102,14 +106,6 @@ internal sealed partial class GlslWriter
         // Every declaration says its own precision. This is for constants, which have none.
         WriteLine("precision highp float;");
         WriteLine("precision highp int;");
-
-        if (_shader.HidesEnds)
-        {
-            // Nobody sets this one, so it is zero, and the driver does not know that. A number that comes from the
-            // place of the pixel would hide the end, too. But then the loops of two pixels could end at different
-            // times. That is harder to translate, and LLVM 20 makes mistakes with it.
-            WriteLine("uniform highp int zero;");
-        }
 
         if (_shader.Stage == GlslStage.Vertex)
         {
@@ -409,6 +405,28 @@ internal sealed partial class GlslWriter
     }
 
     private void WriteStart(string line) => WriteAtStart(() => WriteLine(line));
+
+    /// <summary>
+    /// A comparison that is always false, which the driver does not know. It compares a uniform that nobody sets, so
+    /// that is zero. A number that comes from the place of the pixel would do, too. But with it, the loops of two
+    /// pixels could end at different times. That is harder to translate, and LLVM 20 makes mistakes with it.
+    /// <para>
+    /// Each one is different. Behind <c>if (zero > 1) continue;</c> a driver knows how this comparison ends, and
+    /// would otherwise know it for all others.
+    /// </para>
+    /// </summary>
+    private string HiddenFalse()
+    {
+        if (_hiddenOnes++ == 0)
+        {
+            (StringBuilder text, int indent) = (_text, _indent);
+            (_text, _indent) = (_shaderText, 0);
+            WriteLine("uniform highp int zero;");
+            (_text, _indent) = (text, indent);
+        }
+
+        return Invariant($"zero > {_hiddenOnes}");
+    }
 
     /// <summary>Writes something to the start of <c>main</c>.</summary>
     private void WriteAtStart(Action write)

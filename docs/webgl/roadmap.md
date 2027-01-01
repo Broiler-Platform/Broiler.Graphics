@@ -354,9 +354,11 @@ not fit together.
   work that a shader makes, and a lower one for variables that are no uniforms. The heaviest
   recorded shader makes an eighth of the work that is allowed, and the heaviest demo that we could
   think of about half.
-- Two kinds of numbers ended the process, coordinates that are no number and one division. The front
-  end writes something else for them ([D-4](architecture.md#d-4-shaders-pass-a-front-end)). They are
-  the first entries for the driver list of M11-3.
+- Two kinds of numbers ended the process, coordinates that are no number and one division. Mesa also
+  makes this division by itself when it works out after how many rounds a loop ends, so one line
+  without any division was enough. The front end writes something else for all of them
+  ([D-4](architecture.md#d-4-shaders-pass-a-front-end)). They are the first entries for the driver
+  list of M11-3.
 - Mesa took half a minute for a shader with 60,000 structures that nothing used. They are left out now.
 - LLVM 20.1, the compiler of Mesa's software driver, crashed for 7 of about 150,000 random programs.
   It does so with the page's own text as well, so the front end cannot prevent it.
@@ -400,7 +402,9 @@ stricter here:
   less than there is. Arrays with four elements or more get their zeros from a loop, as in browsers,
   because drivers are slower with a list of them or make mistakes.
 - A division of whole numbers cannot overflow, and for Mesa's software driver the coordinates for a
-  texture are clamped. Both would end the process otherwise.
+  texture are clamped. A condition that ends a loop early gets a comparison added that is always
+  false, such as `^^ zero > 1`, and the driver does not know that. Without these, a page could end
+  the process.
 
 **Exit gate:** the front end and Chromium agree on every shader of `conformance/glsl` and
 `conformance/ogles` (457 pages), or the difference is listed with its section. Seven nights of

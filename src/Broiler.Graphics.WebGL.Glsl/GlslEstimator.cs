@@ -37,7 +37,6 @@ internal sealed class GlslEstimator
     /// <summary>A few nested calls can ask for more than any number type holds, so nothing here grows any further.</summary>
     private const long Most = long.MaxValue / 4;
 
-    private readonly GlslShader _shader;
     private readonly GlslResources _resources;
     private readonly GlslDiagnostics _diagnostics;
     private readonly long _limit;
@@ -52,9 +51,8 @@ internal sealed class GlslEstimator
     /// <summary>The last statement of the function. A return at this place is no jump.</summary>
     private GlslStatement? _last;
 
-    private GlslEstimator(GlslShader shader, GlslResources resources, GlslLimits limits, GlslDiagnostics diagnostics)
+    private GlslEstimator(GlslResources resources, GlslLimits limits, GlslDiagnostics diagnostics)
     {
-        _shader = shader;
         _resources = resources;
         _diagnostics = diagnostics;
         _limit = limits.DriverWork;
@@ -67,7 +65,7 @@ internal sealed class GlslEstimator
     /// </summary>
     public static long Check(GlslShader shader, GlslResources resources, GlslLimits limits, GlslDiagnostics diagnostics)
     {
-        var estimator = new GlslEstimator(shader, resources, limits, diagnostics);
+        var estimator = new GlslEstimator(resources, limits, diagnostics);
         try
         {
             // Variables get their initial values when the shader starts.
@@ -174,7 +172,6 @@ internal sealed class GlslEstimator
         if (all > _longestRepetition)
         {
             loop.HidesEnd = true;
-            _shader.HidesEnds = true;
             all = one;
         }
 

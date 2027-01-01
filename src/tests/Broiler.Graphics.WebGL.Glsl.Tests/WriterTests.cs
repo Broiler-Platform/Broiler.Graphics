@@ -27,6 +27,7 @@ internal static class WriterTests
         tests.Add(("writer: constants as numbers", ConstantsAreWritten));
         tests.Add(("writer: an index that is not constant stays inside", IndexesAreClamped));
         tests.Add(("writer: a driver cannot see where a long loop ends", LongLoopsHideTheirEnd));
+        tests.Add(("writer: a driver cannot see what ends a loop early", JumpsHideTheirCondition));
         tests.Add(("writer: a division of whole numbers cannot overflow", DivisionsAreSafe));
         tests.Add(("writer: functions of the language have their new names", FunctionsAreRenamed));
         tests.Add(("writer: coordinates for a driver that must only get numbers", CoordinatesAreClamped));
@@ -193,25 +194,57 @@ internal static class WriterTests
         AssertStatements("for (int k = 5; k == 5; k++) f += u;", "for (mediump int _k = 5; _k == 5; _k++) { _f += _u; }");
 
         // All rounds together, these are long, or never end.
-        AssertStatements("for (int k = 0; k < 10000; k++) f += u;", "for (mediump int _k = 0; _k < 10000 + zero; _k++) { _f += _u; }");
-        AssertStatements("for (int k = 9999; k >= 0; --k) f += u;", "for (mediump int _k = 9999; _k >= 0 + zero; --_k) { _f += _u; }");
-        AssertStatements("for (float k = 5000.0; k > -1.0; k -= 0.5) f += u;", "for (mediump float _k = 5000.0; _k > (-1.0) + float(zero); _k -= 0.5) { _f += _u; }");
+        AssertStatements("for (int k = 0; k < 10000; k++) f += u;", "for (mediump int _k = 0; _k < 10000 + int(zero > 1); _k++) { _f += _u; }");
+        AssertStatements("for (int k = 9999; k >= 0; --k) f += u;", "for (mediump int _k = 9999; _k >= 0 + int(zero > 1); --_k) { _f += _u; }");
+        AssertStatements("for (float k = 5000.0; k > -1.0; k -= 0.5) f += u;", "for (mediump float _k = 5000.0; _k > (-1.0) + float(zero > 1); _k -= 0.5) { _f += _u; }");
         AssertStatements("for (int k = 0; k != 1; k += 2147483647) f += u;", "for (mediump int _k = 0; _k != 1; _k += 2147483647) { _f += _u; }");
-        AssertStatements("for (int k = 0; k <= 1; k--) f += u;", "for (mediump int _k = 0; _k <= 1 + zero; _k--) { _f += _u; }");
-        AssertStatements("for (float k = 0.0; k < 1.0; k += 0.0) f += u;", "for (mediump float _k = 0.0; _k < 1.0 + float(zero); _k += 0.0) { _f += _u; }");
+        AssertStatements("for (int k = 0; k <= 1; k--) f += u;", "for (mediump int _k = 0; _k <= 1 + int(zero > 1); _k--) { _f += _u; }");
+        AssertStatements("for (float k = 0.0; k < 1.0; k += 0.0) f += u;", "for (mediump float _k = 0.0; _k < 1.0 + float(zero > 1); _k += 0.0) { _f += _u; }");
 
         // Of two such loops, only the outer one is too long. A function counts with everything that it does.
         AssertStatements(
             "for (int k = 0; k < 100; k++) for (int l = 0; l < 100; l++) f += u;",
-            "for (mediump int _k = 0; _k < 100 + zero; _k++) { for (mediump int _l = 0; _l < 100; _l++) { _f += _u; } }");
+            "for (mediump int _k = 0; _k < 100 + int(zero > 1); _k++) { for (mediump int _l = 0; _l < 100; _l++) { _f += _u; } }");
         AssertContains(
             Write(GlslStage.Fragment, "precision mediump float; uniform float u; void f() { for (int k = 0; k < 100; k++) gl_FragColor += sin(u); } void main() { for (int k = 0; k < 9; k++) f(); }"),
-            "void _main() {\n  for (mediump int _k = 0; _k < 9 + zero; _k++) {\n");
+            "void _main() {\n  for (mediump int _k = 0; _k < 9 + int(zero > 1); _k++) {\n");
 
         string shader = WriteBody("for (int k = 0; k < 10000; k++) f += u;");
-        AssertContains(shader, "precision highp int;\nuniform highp int zero;\n");
-        AssertContains(Write(GlslStage.Vertex, "uniform float u; void main() { for (int k = 0; k < 10000; k++) gl_Position.x += u; }"), "precision highp int;\nuniform highp int zero;\n");
+        AssertContains(shader, "uniform highp int zero;\nvoid _main() {\n");
+        AssertContains(Write(GlslStage.Vertex, "uniform float u; void main() { for (int k = 0; k < 10000; k++) gl_Position.x += u; }"), "uniform highp int zero;\nvoid _main() {\n");
         AssertEx.IsFalse(WriteBody("for (int k = 0; k < 100; k++) f += u;").Contains("zero", StringComparison.Ordinal));
+    }
+
+    private static void JumpsHideTheirCondition()
+    {
+        foreach ((string condition, string written) in new[]
+        {
+            // The difference of two whole numbers could be too much for Mesa. It finds them behind other types as well.
+            ("k < -2147483647", "_k < (-2147483647) ^^ zero > 1"),
+            ("i == 3", "_i == 3 ^^ zero > 1"),
+            ("b", "_b ^^ zero > 1"),
+            ("b || f > 1.0", "(_b || _f > 1.0) ^^ zero > 1"),
+            ("f == 1.0", "_f == 1.0 ^^ zero > 1"),
+            ("k > 2 && k == i", "_k > 2 && _k == _i ^^ zero > 1"),
+            ("k >= int(u)", "_k >= int(_u) ^^ zero > 1"),
+
+            // The counter and a constant that is not large are harmless.
+            ("k == 3", "_k == 3"),
+            ("-500000000 > k", "(-500000000) > _k"),
+            ("!(k < 2) && k != 5 || on", "!(_k < 2) && _k != 5 || _on"),
+        })
+        {
+            AssertStatements($"for (int k = 0; k < 9; k++) {{ if ({condition}) break; f += u; }}", $"for (mediump int _k = 0; _k < 9; _k++) {{ if ({written}) {{ break; }} _f += _u; }}");
+        }
+
+        // It can be any kind of jump, wherever it stands, but there has to be a loop around it.
+        AssertStatements(
+            "for (int k = 0; k < 9; k++) { if (b) f += u; else if (b) continue; for (int l = 0; l < 2; l++) { if (b) { if (b) return; } } }",
+            "for (mediump int _k = 0; _k < 9; _k++) { if (_b ^^ zero > 1) { _f += _u; } else if (_b ^^ zero > 2) { continue; } "
+                + "for (mediump int _l = 0; _l < 2; _l++) { if (_b ^^ zero > 3) { if (_b ^^ zero > 4) { return; } } } }");
+        AssertStatements(
+            "if (b) return; for (int k = 0; k < 9; k++) { if (b) for (int l = 0; l < 2; l++) break; if (b) f += u; }",
+            "if (_b) { return; } for (mediump int _k = 0; _k < 9; _k++) { if (_b) { for (mediump int _l = 0; _l < 2; _l++) { break; } } if (_b) { _f += _u; } }");
     }
 
     private static void DivisionsAreSafe()
@@ -306,7 +339,7 @@ internal static class WriterTests
             ("if (on) f = u; else if (b) { f = 1.0; } else f = 2.0;", "if (_on) { _f = _u; } else if (_b) { _f = 1.0; } else { _f = 2.0; }"),
             ("if (on) if (b) f = u; else f = 1.0;", "if (_on) { if (_b) { _f = _u; } else { _f = 1.0; } }"),
             ("{ f = u; { f = 1.0; } }", "{ _f = _u; { _f = 1.0; } }"),
-            ("for (int k = 5; k >= 0; k -= 2) { if (on) break; if (b) continue; f = u; }", "for (mediump int _k = 5; _k >= 0; _k -= 2) { if (_on) { break; } if (_b) { continue; } _f = _u; }"),
+            ("for (int k = 5; k >= 0; k -= 2) { if (on) break; if (b) continue; f = u; }", "for (mediump int _k = 5; _k >= 0; _k -= 2) { if (_on) { break; } if (_b ^^ zero > 1) { continue; } _f = _u; }"),
             ("for (float k = 0.0; k != 1.0; ++k) f = k;", "for (mediump float _k = 0.0; _k != 1.0; ++_k) { _f = _k; }"),
             ("if (on) discard; if (b) return; f = u;", "if (_on) { discard; } if (_b) { return; } _f = _u;"),
             ("float a = u, c = a; f = c;", "mediump float _a = _u; mediump float _c = _a; _f = _c;"),

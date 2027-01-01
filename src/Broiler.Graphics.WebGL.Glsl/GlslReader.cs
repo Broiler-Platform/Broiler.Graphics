@@ -23,9 +23,6 @@ internal sealed record GlslShader(
     /// </summary>
     public int DrawBuffers(GlslResources resources) =>
         Syntax.Extensions[GlslExtensions.DrawBuffers] == GlslExtensionBehavior.Disable ? 1 : resources.DrawBuffers;
-
-    /// <summary>There is a loop with <see cref="GlslForStatement.HidesEnd"/>.</summary>
-    public bool HidesEnds { get; set; }
 }
 
 /// <summary>Reads and checks WebGL 1 shaders. A shader is right if this leaves no error in the messages.</summary>

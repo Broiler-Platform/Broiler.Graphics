@@ -225,6 +225,8 @@ internal sealed class RandomShader
 
     private string Statement(int depth)
     {
+        if (_isWild && Maybe(0.06))
+            return FarLoop();
         _left = 40;
         switch (_random.Next(16))
         {
@@ -324,6 +326,37 @@ internal sealed class RandomShader
         return Maybe(0.6)
             ? $"for ({type} {name} = 0{point}; {name} {Pick("<", "!=", "<")} {rounds}{point}; {Pick($"{name}++", $"++{name}", $"{name} += 1{point}")}) {body}"
             : $"for ({type} {name} = {rounds}{point}; {name} {Pick(">=", ">")} 0{point}; {Pick($"{name}--", $"--{name}", $"{name} -= 1{point}")}) {body}";
+    }
+
+    /// <summary>
+    /// A loop that a comparison could end, but only with a number that is as far away as possible. The difference
+    /// to the first number is the smallest whole number, and the loop counts by -1. Around it there can be something
+    /// from which a driver learns more about what it compares.
+    /// </summary>
+    private string FarLoop()
+    {
+        string number = $"v{_madeUpNames++}", other = $"v{_madeUpNames++}";
+        int first = _random.Next(-1, 5);
+        string constant = first < 0 ? "2147483647" : $"(-2147483647 - 1 + {first})", far = Maybe(0.2) ? "k" : constant;
+        string never = first < 0
+            ? Pick($"{number} > {far}", $"{number} == {far}", $"{far} <= {number}", $"{number} >= {far}")
+            : Pick($"{number} < {far}", $"{number} <= {far}", $"{number} == {far}", $"{far} > {number}", $"!({number} >= {far})", $"equal(ivec2({number}), ivec2({far})).y");
+        string exit = Pick(
+            $"if ({never}) break;", $"if ({never}) {{ add(1.0); break; }}", $"if (!({never})) add(1.0); else break;", $"if (!({never})) continue; break;",
+            $"bool {other} = {never}; if ({other}) break;", $"float {other} = float({never}); if ({other} == 1.0) break;", $"if (bool(float({never}))) break;", $"if (on && {never}) break;");
+        string step = Pick($"{number}--", $"--{number}", $"{number} -= 1", $"{number} += -1");
+        string loop = Maybe(0.5)
+            ? $"for (int {number} = {first}; {number} > {first - 3}; {step}) {{ add(1.0); {exit} }}"
+            : $"int {number} = {first}; for (int {other}i = 0; {other}i < 3; {other}i++) {{ {(Maybe(0.5) ? $"{step}; {exit}" : $"{exit} {step};")} }}";
+        if (far == "k")
+            return $"if (k == {constant}) {{ {loop} }}";
+        string known = Pick("if (false_) continue;", "if (false_) break;", "if (!false_) add(1.0); else continue;", "if (false_ || false_) { add(1.0); continue; }");
+        return _random.Next(4) switch
+        {
+            0 => $"for (int {other}o = 0; {other}o < 2; {other}o++) {{ bool false_ = false; {known} {loop} }}",
+            1 => $"for (int {other}o = 5; {other}o == 5; {other}o += 0) {{ {loop} if (acc >= 0.0) break; }}",
+            _ => loop,
+        };
     }
 
     private string NewName()
@@ -507,7 +540,10 @@ internal sealed class RandomShader
             case 5 when _functions.Where(function => function.Result == type).ToArray() is { Length: > 0 } functions:
                 return Call(Pick(functions), depth - 1);
             case 6 when Place(type, isWritten: true) is { } target:
-                return new Code($"{target} {(IsNumber(type) ? Pick("=", "+=", "-=", "*=") : "=")} {In(Small(type, Part(type)), Assigning)}", Assigning);
+                // In a loop, a product could grow until only the last digits decide, and the language leaves those open.
+                if (IsNumber(type) && Maybe(0.2))
+                    return new Code($"{target} *= {(BaseOf(type) == "int" ? Pick("-1", "1") : Pick("-1.", "1."))}", Assigning);
+                return new Code($"{target} {(IsNumber(type) ? Pick("=", "+=", "-=") : "=")} {In(Small(type, Part(type)), Assigning)}", Assigning);
             case 7 when IsNumber(type) && Place(type, isWritten: true) is { } counted:
                 return Maybe(0.5) ? new Code($"{counted}{Pick("++", "--")}") : new Code($"{Pick("++", "--")}{counted}", Unary);
         }
