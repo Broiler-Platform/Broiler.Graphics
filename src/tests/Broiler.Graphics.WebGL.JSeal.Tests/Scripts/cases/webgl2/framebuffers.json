@@ -63,6 +63,17 @@
    "a draw buffer with NONE: ok",
    "1,-2,127,-128 ok"
   ],
+  "clearBuffer: a framebuffer that is not complete": [
+   "clearBufferfv FRAMEBUFFER",
+   "clearBufferfv FRAMEBUFFER",
+   "clearBufferiv FRAMEBUFFER",
+   "clearBufferiv FRAMEBUFFER",
+   "clearBufferuiv FRAMEBUFFER",
+   "clearBufferfi FRAMEBUFFER",
+   "clearBufferfv VALUE",
+   "clearBufferfv VALUE",
+   "clearBufferfv ENUM"
+  ],
   "clearBuffer: depths, stencil values, masks and boxes": [
    "the mask keeps the depths: ok gggggggg/gggggggg/gggggggg/gggggggg/gggggggg/gggggggg/gggggggg/gggggggg",
    "nearer on the left: ok rrrrgggg/rrrrgggg/rrrrgggg/rrrrgggg/rrrrgggg/rrrrgggg/rrrrgggg/rrrrgggg",
@@ -308,6 +319,8 @@
    "its own: ok ok",
    "what is not there: ok ok",
    "names of the drawing buffer: ENUM ENUM",
+   "more than there can be: OPERATION OPERATION",
+   "something else: ENUM ENUM",
    "0,255,0,255",
    "ok"
   ]

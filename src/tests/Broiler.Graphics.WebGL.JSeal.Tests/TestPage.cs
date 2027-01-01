@@ -21,6 +21,8 @@ internal sealed class TestPage : IWebGLScriptHost, IDisposable
     /// <summary>A browser can keep the context of a canvas here, too. The value must not keep the canvas.</summary>
     private readonly ConditionalWeakTable<object, WebGLContext> _contexts = [];
 
+    private bool _isDisposed;
+
     public TestPage(string engine, WebGLDevice device, WebGLBudget? budget = null)
     {
         (_device, _budget) = (device, budget);
@@ -53,17 +55,10 @@ internal sealed class TestPage : IWebGLScriptHost, IDisposable
     public TimeSpan Waited { get; private set; }
 
     /// <summary>Runs a script of the page, and answers with its last value as a text.</summary>
-    public string Run(string script)
-    {
-        using (WebGLTurn.Enter())
-            return Realm.ToJsString(Realm.EvaluateClassicScript(script, "page"));
-    }
+    public string Run(string script) => Finish(() => Realm.ToJsString(Realm.EvaluateClassicScript(script, "page")));
 
-    public string Call(string function, params ReadOnlySpan<JsValue> arguments)
-    {
-        using (WebGLTurn.Enter())
-            return Realm.ToJsString(Realm.Invoke(Realm.GetProperty(Realm.Global, function), JsValue.Undefined, arguments));
-    }
+    public string Call(string function, params JsValue[] arguments) =>
+        Finish(() => Realm.ToJsString(Realm.Invoke(Realm.GetProperty(Realm.Global, function), JsValue.Undefined, arguments)));
 
     /// <summary>Runs everything that waits, and what that brings with it. Time passes as fast as one likes.</summary>
     /// <param name="most">How many tasks at most.</param>
@@ -75,8 +70,11 @@ internal sealed class TestPage : IWebGLScriptHost, IDisposable
         {
             count++;
             Waited += next.Delay;
-            using (WebGLTurn.Enter())
+            Finish(() =>
+            {
                 next.Task();
+                return 0;
+            });
         }
 
         return count;
@@ -85,6 +83,13 @@ internal sealed class TestPage : IWebGLScriptHost, IDisposable
     public void Dispose()
     {
         Binding.Dispose();
+        DisposeOfRealm();
+    }
+
+    /// <summary>The scripts go. Tasks of the binding can still be there.</summary>
+    public void DisposeOfRealm()
+    {
+        _isDisposed = true;
         Realm.Dispose();
     }
 
@@ -122,6 +127,18 @@ internal sealed class TestPage : IWebGLScriptHost, IDisposable
     {
         lock (_tasks)
             _tasks.Add((task, delay));
+    }
+
+    /// <summary>Runs a task of the page. The promises that it settles belong to the same turn.</summary>
+    private T Finish<T>(Func<T> task)
+    {
+        using (WebGLTurn.Enter())
+        {
+            T result = task();
+            if (!_isDisposed)
+                Realm.DrainJobs();
+            return result;
+        }
     }
 
     private bool TakeTask(out (Action Task, TimeSpan Delay) next)

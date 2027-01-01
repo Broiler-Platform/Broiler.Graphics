@@ -273,6 +273,21 @@
    "whole numbers: 9729,9728,33071,33648,33071,1,2,34894,516 ok",
    "fractions: 9729,9728,33071,33648,33071,-0.5,1000000000,34894,516 ok"
   ],
+  "samplerParameteri: samplers of another context, and one that is gone": [
+   "ok ok 1 ok",
+   "OPERATION OPERATION  OPERATION",
+   "OPERATION OPERATION  OPERATION"
+  ],
+  "samplerParameterf: EXT_texture_filter_anisotropic": [
+   "samplerParameterf 2: ENUM null ENUM",
+   "samplerParameterf 2: ok 2 ok",
+   "samplerParameteri 4: ok 4 ok",
+   "samplerParameterf 0.5: VALUE 4 ok",
+   "samplerParameteri 0: VALUE 4 ok",
+   "samplerParameterf NaN: VALUE 4 ok",
+   "VALUE",
+   true
+  ],
   "samplers: one texture twice, each time in another way": [
    "ok 204,102,0,255",
    "ok"

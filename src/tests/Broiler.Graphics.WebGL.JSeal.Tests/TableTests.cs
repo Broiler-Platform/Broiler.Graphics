@@ -10,11 +10,14 @@ namespace Broiler.Graphics.WebGL.JSeal.Tests;
 
 /// <summary>
 /// docs/webgl/operations.md says which errors each operation can give. The cases have to show each of them, and
-/// a success, and nothing that the table does not know (roadmap M3-15).
+/// a success, and nothing that the table does not know (roadmap M3-15 and M8-8).
 /// </summary>
 internal static class TableTests
 {
     private const string None = "none";
+
+    /// <summary>Where the part about WebGL 2 begins: new operations, and those that have other errors there.</summary>
+    private const string PartOfWebGL2 = "\n## WebGL 2\n";
 
     /// <summary>
     /// What Chromium cannot answer: it has no budget, and it restores a context only after the script has ended.
@@ -33,6 +36,16 @@ internal static class TableTests
           gl.texImage2D(T, 0, gl.RGBA, 128, 128, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
           gl.generateMipmap(T);
           gl.drawingBufferStorage(0x8058, 1024, 1024);
+          if (isWebGL2) {
+            var L = gl.TEXTURE_2D_ARRAY;
+            gl.bindTexture(T, gl.createTexture());
+            gl.bindTexture(L, gl.createTexture());
+            gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, gl.RGBA8, 1024, 1024);
+            gl.texImage3D(L, 0, gl.RGBA8, 256, 256, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+            gl.compressedTexImage3D(L, 0, 0x83F0, 1024, 1024, 1, 0, all);
+            gl.texStorage2D(T, 1, gl.RGBA8, 1024, 1024);
+            gl.texStorage3D(L, 1, gl.RGBA8, 256, 256, 4);
+          }
           var ext = gl.getExtension("WEBGL_lose_context");
           ext.loseContext();
           allowRestoring(gl);
@@ -68,25 +81,53 @@ internal static class TableTests
               Object.defineProperty(prototype, name, it);
             });
           }
-          watch(WebGLRenderingContext.prototype);
+          watch((isWebGL2 ? WebGL2RenderingContext : WebGLRenderingContext).prototype);
+        })()
+        """;
+
+    /// <summary>The names of all operations that a page can call, with those of the extensions.</summary>
+    private const string Operations = """
+        (function () {
+          var gl = newContext(), prototypes = [Object.getPrototypeOf(gl)], names = [];
+          gl.getSupportedExtensions().forEach(function (name) { prototypes.push(Object.getPrototypeOf(gl.getExtension(name))); });
+          prototypes.forEach(function (it) {
+            Object.getOwnPropertyNames(it).forEach(function (name) {
+              if (it !== Object.prototype && name !== "constructor" && typeof Object.getOwnPropertyDescriptor(it, name).value === "function") names.push(name);
+            });
+          });
+          return names.join();
         })()
         """;
 
     /// <summary>
     /// The cases run on both kinds of context elsewhere, with the same answers. So one kind is enough for so many calls.
     /// </summary>
-    public static void Register(List<(string Name, Action Body)> tests) =>
-        tests.Add(("table: every operation has a case for success and one for each error", () =>
-        {
-            if (WebGLDevices.Get(WebGLDevices.Kinds[0]) is { } device)
-                HasNoGaps(device);
-        }));
-
-    private static void HasNoGaps(WebGLDevice device)
+    public static void Register(List<(string Name, Action Body)> tests)
     {
-        SortedDictionary<string, SortedSet<string>> table = ReadTable(), seen = new(StringComparer.Ordinal);
-        using var host = new ScriptHost(Engines.Names[0], device);
+        foreach (bool isWebGL2 in new[] { false, true })
+        {
+            tests.Add(($"table: every operation of WebGL {(isWebGL2 ? 2 : 1)} has a case for success and one for each error", () =>
+            {
+                if (WebGLDevices.Get(WebGLDevices.Kinds[0]) is { } device)
+                    HasNoGaps(device, isWebGL2);
+            }));
+        }
+
+        // What WebGL 2 does not take from OpenGL ES 3.0. Each rule has a number there, and here.
+        tests.Add(("table: every part of section 6 of WebGL 2 has a case", () =>
+        {
+            var cases = new CaseList("webgl2/rules", IsWebGL2: true);
+            Check.Equal(string.Join(' ', Enumerable.Range(1, 47).Select(part => $"6.{part}")), string.Join(' ', cases.ReadAnswers().Keys.Select(name => name.Split(':')[0])), "parts");
+        }));
+    }
+
+    private static void HasNoGaps(WebGLDevice device, bool isWebGL2)
+    {
+        using var host = new ScriptHost(Engines.Names[0], device, isWebGL2);
+        string[] operations = host.Realm.EvaluateHostScript(Operations, "operations.js").AsString!.Split(',');
+        SortedDictionary<string, SortedSet<string>> table = ReadTable(operations, isWebGL2), seen = new(StringComparer.Ordinal);
         var calls = new Stack<(string Name, bool Counts, bool HasError)>();
+        var gaps = new List<string>();
         host.Define("begin", (in call) =>
         {
             // A lost context does nothing, and that is no success.
@@ -115,17 +156,24 @@ internal static class TableTests
 
             (string name, bool counts, bool _) = calls.Pop();
             calls.Push((name, counts, true));
-            Check.Equal(name, parts[1], $"operation in \"{message}\"");
+            if (parts[1] != name)
+                gaps.Add($"{name}: another name in \"{message}\"");
             Note(name, parts[0] switch { "OUT_OF_MEMORY" => "MEMORY", "INVALID_FRAMEBUFFER_OPERATION" => "FRAMEBUFFER", var kind => kind["INVALID_".Length..] });
         };
 
         host.Realm.EvaluateHostScript(Watch, "watch.js");
         host.Run("cases/helpers.js");
-        foreach (CaseList list in CaseList.All.Where(list => !list.IsWebGL2))
+
+        // The sweeps over all names and all kinds of values show nothing that others do not, and they take long.
+        foreach (CaseList list in CaseList.All.Where(list => list.IsWebGL2 == isWebGL2 && list.Topic is not ("names" or "conversions")))
         {
             host.Run($"cases/{list.Script}.js");
-            foreach (string name in list.ReadAnswers().Keys)
+            foreach ((string name, JsonNode? answer) in list.ReadAnswers())
             {
+                // The others need WebGL 1.
+                if (answer is null)
+                    continue;
+
                 host.Call("runCase", JsValue.String(name));
                 host.CleanUp();
             }
@@ -134,7 +182,6 @@ internal static class TableTests
         host.Budget = new WebGLBudget(maxBytes: 80_000, maxContexts: 2);
         host.Realm.EvaluateHostScript(OwnCases, "own.js");
 
-        var gaps = new List<string>();
         foreach (string operation in table.Keys.Union(seen.Keys, StringComparer.Ordinal))
         {
             SortedSet<string> wanted = table.GetValueOrDefault(operation) ?? [], found = seen.GetValueOrDefault(operation) ?? [];
@@ -153,21 +200,41 @@ internal static class TableTests
     }
 
     /// <summary>The rows, such as <c>| `scissor` | 5.14.4 | `VALUE` |</c>, with "none" for a success.</summary>
-    private static SortedDictionary<string, SortedSet<string>> ReadTable()
+    private static SortedDictionary<string, SortedSet<string>> ReadTable(string[] operations, bool isWebGL2)
     {
+        string text = Engines.Read("operations.md");
+        int middle = text.IndexOf(PartOfWebGL2, StringComparison.Ordinal);
+        Check.That(middle > 0, "a part about WebGL 2");
         var table = new SortedDictionary<string, SortedSet<string>>(StringComparer.Ordinal);
-        foreach (string line in Engines.Read("operations.md").Split('\n'))
+        Add(text[..middle], mayReplace: false);
+        if (isWebGL2)
         {
-            string[] cells = [.. line.Split('|', StringSplitOptions.TrimEntries).Select(cell => cell.Trim('`'))];
-            if (cells.Length != 5 || !line.StartsWith("| `", StringComparison.Ordinal))
-                continue;
-
-            // Besides its errors, every operation has to work.
-            table.Add(cells[1], new SortedSet<string>(cells[3].Split(", ").Select(kind => kind.Trim('`')).Append(None), StringComparer.Ordinal));
+            // Some extensions are only for WebGL 1.
+            foreach (string operation in table.Keys.Except(operations).ToArray())
+                table.Remove(operation);
+            Add(text[middle..], mayReplace: true);
         }
 
-        IEnumerable<string> operations = DefinitionTests.ReadDefinition().Interfaces.SelectMany(it => it.Everything.Operations).Select(operation => operation.Key);
-        Check.Equal("", string.Join(' ', operations.Except(table.Keys)), "operations of the definition that are not in the table");
+        Check.Equal("", string.Join(' ', operations.Except(table.Keys)), "operations that are not in the table");
+        Check.Equal("", string.Join(' ', table.Keys.Except(operations)), "operations that exist only in the table");
         return table;
+
+        void Add(string part, bool mayReplace)
+        {
+            foreach (string line in part.Split('\n'))
+            {
+                string[] cells = [.. line.Split('|', StringSplitOptions.TrimEntries).Select(cell => cell.Trim('`'))];
+                if (cells.Length != 5 || !line.StartsWith("| `", StringComparison.Ordinal))
+                    continue;
+
+                // Besides its errors, every operation has to work.
+                var kinds = new SortedSet<string>(cells[3].Split(", ").Select(kind => kind.Trim('`')).Append(None), StringComparer.Ordinal);
+                if (mayReplace && table.TryGetValue(cells[1], out SortedSet<string>? other))
+                    Check.That(!kinds.SetEquals(other), $"'{cells[1]}' stands in both parts, so its errors differ");
+                else
+                    Check.That(!table.ContainsKey(cells[1]), $"one row for '{cells[1]}'");
+                table[cells[1]] = kinds;
+            }
+        }
     }
 }

@@ -149,6 +149,29 @@
    "TRANSFORM_FEEDBACK_VARYINGS 0 ok",
    "ACTIVE_ATTRIBUTES 1 ok",
    "ACTIVE_UNIFORMS 2 ok"
+  ],
+  "uniform: wrong locations and lists, for every function": [
+   "1ui ok OPERATION OPERATION ok, 1uiv ok OPERATION OPERATION ok VALUE OPERATION",
+   "2ui ok OPERATION OPERATION ok, 2uiv ok OPERATION OPERATION ok VALUE VALUE",
+   "3ui ok OPERATION OPERATION ok, 3uiv ok OPERATION OPERATION ok VALUE VALUE",
+   "4ui ok OPERATION OPERATION ok, 4uiv ok OPERATION OPERATION ok VALUE VALUE",
+   "Matrix2x3fv ok OPERATION OPERATION ok VALUE VALUE",
+   "Matrix2x4fv ok OPERATION OPERATION ok VALUE VALUE",
+   "Matrix3x2fv ok OPERATION OPERATION ok VALUE VALUE",
+   "Matrix3x4fv ok OPERATION OPERATION ok VALUE VALUE",
+   "Matrix4x2fv ok OPERATION OPERATION ok VALUE VALUE",
+   "Matrix4x3fv ok OPERATION OPERATION ok VALUE VALUE"
+  ],
+  "questions about a program of another context, and about one that is gone": [
+   "getFragDataLocation: 0 ok, -1 OPERATION, -1 VALUE",
+   "getUniformIndices: Array(0) ok, null OPERATION, null VALUE",
+   "getUniformBlockIndex: 0 ok, 0 OPERATION, 0 VALUE",
+   "getActiveUniforms: Array(35666) ok, null OPERATION, null VALUE",
+   "getActiveUniformBlockParameter: 0 ok, null OPERATION, null VALUE",
+   "getActiveUniformBlockName: B ok, null OPERATION, null VALUE",
+   "uniformBlockBinding: undefined ok, undefined OPERATION, undefined VALUE",
+   "getTransformFeedbackVarying: null VALUE, null OPERATION, null VALUE",
+   "transformFeedbackVaryings: undefined ok, undefined OPERATION, undefined VALUE"
   ]
  }
 }

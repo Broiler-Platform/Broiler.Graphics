@@ -1,0 +1,340 @@
+{
+ "chromium": "159.0.8154.112",
+ "answers": {
+  "6.1: Buffer Object Binding": [
+   "indices: OPERATION ok ok OPERATION OPERATION OPERATION OPERATION",
+   "ARRAY_BUFFER: ok OPERATION ok",
+   "COPY_READ_BUFFER: ok OPERATION ok",
+   "COPY_WRITE_BUFFER: ok OPERATION ok",
+   "PIXEL_PACK_BUFFER: ok OPERATION ok",
+   "PIXEL_UNPACK_BUFFER: ok OPERATION ok",
+   "TRANSFORM_FEEDBACK_BUFFER: ok OPERATION ok",
+   "UNIFORM_BUFFER: ok OPERATION ok"
+  ],
+  "6.2: Copying Buffers": [
+   "OPERATION",
+   "OPERATION",
+   "Uint8Array(5,6,7,8)",
+   "ok"
+  ],
+  "6.3: Preventing undefined behavior with Transform Feedback": [
+   "ok",
+   "OPERATION",
+   "ok"
+  ],
+  "6.4: Draw Buffers": [
+   true,
+   "nothing written in GLSL ES 1.00: OPERATION 0,255,0,255",
+   "nothing written: OPERATION 0,255,0,255",
+   "sometimes nothing written: ok 0,0,0,0 255,255,255,255",
+   "no output: OPERATION",
+   "no output and a mask: ok"
+  ],
+  "6.5: No Program Binaries": [
+   "none of them",
+   null,
+   "ENUM",
+   null,
+   "ENUM",
+   null,
+   "ENUM",
+   null,
+   "ENUM"
+  ],
+  "6.6: Range Checking": [
+   true,
+   "ok",
+   "255,0,0,255",
+   "allowed"
+  ],
+  "6.7: Active Uniform Block Backing": [
+   "OPERATION",
+   "OPERATION",
+   "OPERATION",
+   "ok"
+  ],
+  "6.8: Default Framebuffer": [
+   "none of them",
+   "complete",
+   "ok"
+  ],
+  "6.9: String Length Queries": [
+   "none of them",
+   null,
+   "ENUM",
+   null,
+   "ENUM",
+   null,
+   "ENUM",
+   null,
+   "ENUM"
+  ],
+  "6.10: Invalid Clears": [
+   "clearBufferfv OPERATION",
+   "clearBufferiv ok",
+   "clearBufferuiv OPERATION",
+   "clear OPERATION"
+  ],
+  "6.11: Invalid Texture Offsets": [
+   true,
+   true,
+   false,
+   false,
+   "ok"
+  ],
+  "6.12: Texel Fetches": [
+   "flat: ok 255,255,255,255 nothing nothing nothing nothing nothing - -",
+   "layers: ok 255,255,255,255 nothing nothing nothing nothing nothing nothing nothing",
+   "deep: ok 255,255,255,255 nothing nothing nothing nothing nothing nothing nothing",
+   "whole numbers: ok 255,255,255,255 nothing nothing nothing nothing nothing - -"
+  ],
+  "6.13: GLSL ES 1.00 Fragment Shader Output": [
+   true,
+   false,
+   false,
+   "ok"
+  ],
+  "6.14: No MapBufferRange": [
+   "none of them",
+   "null ENUM",
+   "null ENUM",
+   "null ENUM",
+   "null ENUM",
+   "null ENUM"
+  ],
+  "6.15: TIMEOUT_IGNORED": [
+   -1,
+   "-1 ok",
+   "0 VALUE",
+   "1 VALUE",
+   "-2 VALUE",
+   "18446744073709552000 VALUE"
+  ],
+  "6.16: clientWaitSync": [
+   true,
+   true,
+   "ok",
+   true,
+   "OPERATION"
+  ],
+  "6.17: Vertex Attribute Aliasing": [
+   "GLSL ES 3.00 false",
+   "only one is used false",
+   "GLSL ES 1.00 false",
+   "GLSL ES 1.00, and only one is used true",
+   "ok"
+  ],
+  "6.18: PRIMITIVE_RESTART_FIXED_INDEX is always enabled": [
+   "none of them",
+   "ENUM",
+   "ENUM",
+   false,
+   "ENUM",
+   "UNSIGNED_BYTE: ok 0,0,0,255",
+   "ok 0,0,0,255",
+   "UNSIGNED_SHORT: ok 0,0,0,255",
+   "ok 0,0,0,255",
+   "UNSIGNED_INT: ok 0,0,0,255",
+   "ok 0,0,0,255"
+  ],
+  "6.19: No texture swizzles": [
+   "none of them",
+   "ENUM",
+   null,
+   "ENUM",
+   "ENUM",
+   null,
+   "ENUM",
+   "ENUM",
+   null,
+   "ENUM",
+   "ENUM",
+   null,
+   "ENUM"
+  ],
+  "6.20: Queries should fail on a program that failed to link": [
+   false,
+   "getActiveAttrib: null OPERATION",
+   "getActiveUniform: null OPERATION",
+   "getAttribLocation: -1 OPERATION",
+   "getUniformLocation: null OPERATION",
+   "getFragDataLocation: -1 OPERATION"
+  ],
+  "6.21: Color values from a fragment shader must match the color buffer format": [
+   "vec4: RGBA8 ok, RGBA8I OPERATION, RGBA8UI OPERATION, RGB565 ok, SRGB8_ALPHA8 ok, R32I OPERATION",
+   "ivec4: RGBA8 OPERATION, RGBA8I ok, RGBA8UI OPERATION, RGB565 OPERATION, SRGB8_ALPHA8 OPERATION, R32I ok",
+   "uvec4: RGBA8 OPERATION, RGBA8I OPERATION, RGBA8UI ok, RGB565 OPERATION, SRGB8_ALPHA8 OPERATION, R32I OPERATION"
+  ],
+  "6.22: A sampler type must match the internal texture format": [
+   "sampler2D: RGBA8 ok, RGBA8_SNORM ok, RGBA8I OPERATION, RGBA8UI OPERATION, RGBA32F ok",
+   "isampler2D: RGBA8 OPERATION, RGBA8_SNORM OPERATION, RGBA8I ok, RGBA8UI OPERATION, RGBA32F OPERATION",
+   "usampler2D: RGBA8 OPERATION, RGBA8_SNORM OPERATION, RGBA8I OPERATION, RGBA8UI ok, RGBA32F OPERATION"
+  ],
+  "6.23: Queries' results must not be made available in the current frame": [
+   1000,
+   "ok"
+  ],
+  "6.24: GLSL ES 3.00 #extension directive location": [
+   true,
+   false,
+   true,
+   "ok"
+  ],
+  "6.25: Only std140 layout supported in uniform blocks": [
+   "none: true",
+   "layout(std140) : true",
+   "layout(shared) : false",
+   "layout(packed) : false",
+   "layout(shared) uniform; : false",
+   "layout(packed) uniform; : false",
+   "layout(row_major) : true",
+   "ok"
+  ],
+  "6.26: Disallowed variants of GLSL ES 3.00 operators": [
+   "float a[2], b[2], c[2] = true ? a : b; false",
+   "struct S { float a[2]; } a, b, c = true ? a : b; false",
+   "float a, b, c = true ? a : b; true",
+   "true ? f() : f(); false",
+   "float a[2], b[2], c[2] = (a, b); false",
+   "(f(), f()); false",
+   "struct S { float a[2]; } a, b, c = (a, b); false",
+   "float a, b, c = (a, b); true"
+  ],
+  "6.27: checkFramebufferStatus may return FRAMEBUFFER_INCOMPLETE_DIMENSIONS": [
+   "dimensions",
+   true,
+   "ok"
+  ],
+  "6.28: Uniform block matching": [
+   "none and none : true",
+   "none and layout(row_major) : false",
+   "none and layout(column_major) : true",
+   "layout(row_major) and none : false",
+   "layout(row_major) and layout(row_major) : true",
+   "layout(row_major) and layout(column_major) : false",
+   "layout(column_major) and none : true",
+   "layout(column_major) and layout(row_major) : false",
+   "layout(column_major) and layout(column_major) : true",
+   "ok"
+  ],
+  "6.29: Framebuffer contents after invalidation": [
+   true,
+   "ok"
+  ],
+  "6.30: No ArrayBufferView matching texture type FLOAT_32_UNSIGNED_INT_24_8_REV": [
+   "texImage2D without an array: ok",
+   "texImage2D Float32Array: OPERATION",
+   "texSubImage2D Float32Array: OPERATION",
+   "texImage3D Float32Array: OPERATION",
+   "texSubImage3D Float32Array: OPERATION",
+   "texImage2D Uint32Array: OPERATION",
+   "texSubImage2D Uint32Array: OPERATION",
+   "texImage3D Uint32Array: OPERATION",
+   "texSubImage3D Uint32Array: OPERATION",
+   "texImage2D Uint8Array: OPERATION",
+   "texSubImage2D Uint8Array: OPERATION",
+   "texImage3D Uint8Array: OPERATION",
+   "texSubImage3D Uint8Array: OPERATION"
+  ],
+  "6.31: VertexAttrib function must match shader attribute type": [
+   "vec4: vertexAttrib4f ok, vertexAttribI4i OPERATION, vertexAttribI4ui OPERATION, vertexAttribPointer ok, vertexAttribIPointer BYTE OPERATION, vertexAttribIPointer UNSIGNED_BYTE OPERATION, vertexAttribIPointer SHORT OPERATION, vertexAttribIPointer UNSIGNED_SHORT OPERATION, vertexAttribIPointer INT OPERATION, vertexAttribIPointer UNSIGNED_INT OPERATION",
+   "ivec4: vertexAttrib4f OPERATION, vertexAttribI4i ok, vertexAttribI4ui OPERATION, vertexAttribPointer OPERATION, vertexAttribIPointer BYTE ok, vertexAttribIPointer UNSIGNED_BYTE OPERATION, vertexAttribIPointer SHORT ok, vertexAttribIPointer UNSIGNED_SHORT OPERATION, vertexAttribIPointer INT ok, vertexAttribIPointer UNSIGNED_INT OPERATION",
+   "uvec4: vertexAttrib4f OPERATION, vertexAttribI4i OPERATION, vertexAttribI4ui ok, vertexAttribPointer OPERATION, vertexAttribIPointer BYTE OPERATION, vertexAttribIPointer UNSIGNED_BYTE ok, vertexAttribIPointer SHORT OPERATION, vertexAttribIPointer UNSIGNED_SHORT ok, vertexAttribIPointer INT OPERATION, vertexAttribIPointer UNSIGNED_INT ok"
+  ],
+  "6.32: Transform feedback primitive capture": [
+   true,
+   "Float32Array(0,0,0)",
+   "ok"
+  ],
+  "6.33: gl_FragDepth": [
+   "ok",
+   "ok",
+   "255,255,255,255",
+   "0,255,0,255"
+  ],
+  "6.34: Framebuffer color attachments": [
+   "unsupported",
+   true,
+   "ok"
+  ],
+  "6.35: Pixel store parameters for uploads from TexImageSource": [
+   "0,0,0: ok 0,0,0",
+   "16,16,0: ok 3,3,3",
+   "0,0,16: ok 0,2,4",
+   "16,0,16: ok 1,3,5"
+  ],
+  "6.36: Pixel store parameter constraints": [
+   "nothing: ok ok ok ok ok ok ok",
+   "one pixel skipped: OPERATION OPERATION ok OPERATION OPERATION ok OPERATION",
+   "and a longer row: ok ok ok ok ok ok ok",
+   "a row skipped: ok ok ok OPERATION OPERATION ok ok",
+   "and a higher image: ok ok ok ok ok ok ok",
+   "upside down: ok ok ok OPERATION OPERATION ok ok",
+   "with alpha: ok ok ok OPERATION OPERATION ok ok",
+   "from a buffer: ok ok ok ok",
+   "from a buffer, one pixel skipped: OPERATION OPERATION OPERATION OPERATION",
+   "from a buffer, a row skipped: ok ok OPERATION OPERATION",
+   "from a buffer, upside down: OPERATION OPERATION OPERATION OPERATION",
+   "from a buffer, with alpha: OPERATION OPERATION OPERATION OPERATION"
+  ],
+  "6.37: No ETC2 and EAC compressed texture formats": [
+   "none of them 0 ENUM ENUM ENUM ENUM ENUM ENUM ENUM ENUM ENUM ENUM ENUM ENUM ENUM ENUM ENUM ENUM ENUM ENUM ENUM ENUM"
+  ],
+  "6.38: The value of UNIFORM_BUFFER_OFFSET_ALIGNMENT must be divisible by 4": [
+   0,
+   "ok"
+  ],
+  "6.39: Sync objects' results must not be made available in the current frame": [
+   1000,
+   "ok"
+  ],
+  "6.40: blitFramebuffer rectangle width/height limitations": [
+   "ok",
+   "VALUE",
+   "VALUE",
+   "VALUE",
+   "VALUE",
+   "ok"
+  ],
+  "6.41: GenerateMipmap requires positive image dimensions": [
+   "0 x 0: OPERATION",
+   "0 x 4: OPERATION",
+   "1 x 1: ok",
+   "3 x 5: ok"
+  ],
+  "6.42: deleteQuery implicitly calls endQuery if the query is active": [
+   "ok",
+   null,
+   "OPERATION"
+  ],
+  "6.43: Required compressed texture formats": [
+   true,
+   "ok"
+  ],
+  "6.44: E.g. sampler2DShadow does not guarantee e.g. LINEAR filtering": [
+   "DEPTH_COMPONENT16 UNSIGNED_SHORT: ok 255,0,0,255",
+   "DEPTH_COMPONENT24 UNSIGNED_INT: ok 255,0,0,255",
+   "DEPTH_COMPONENT32F FLOAT: ok 255,0,0,255"
+  ],
+  "6.45: Clamped Constant Blend Color": [
+   true,
+   "ok"
+  ],
+  "6.46: Generic TRANSFORM_FEEDBACK_BUFFER state location": [
+   true,
+   true,
+   true,
+   false,
+   true,
+   true,
+   "ok"
+  ],
+  "6.47: Uninitialized Compressed Textures": [
+   "TypeError",
+   "ok",
+   "TypeError",
+   "ok",
+   "ok"
+  ]
+ }
+}

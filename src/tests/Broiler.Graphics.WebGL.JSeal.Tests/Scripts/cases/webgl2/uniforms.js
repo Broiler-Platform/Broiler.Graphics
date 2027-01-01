@@ -180,5 +180,25 @@ Object.assign(cases, {
   "getProgramParameter: names of WebGL 2": function (gl) {
     var it = filling(gl, "uniform A { vec4 a; }; uniform B { vec4 b; };", "colour = a + b;");
     return ["ACTIVE_UNIFORM_BLOCKS", "TRANSFORM_FEEDBACK_VARYINGS", "ACTIVE_ATTRIBUTES", "ACTIVE_UNIFORMS"].map(function (name) { return name + " " + gl.getProgramParameter(it, gl[name]) + " " + error(gl); });
+  },
+  "uniform: wrong locations and lists, for every function": function (gl) {
+    var source = "#version 300 es\nprecision mediump float; uniform uint a; uniform uvec2 b; uniform uvec3 c; uniform uvec4 d; uniform mat2x3 e; uniform mat2x4 f; uniform mat3x2 g; uniform mat3x4 h; uniform mat4x2 i; uniform mat4x3 j; out vec4 o; void main() { o = vec4(float(a + b.x + c.x + d.x) + e[0][0] + f[0][0] + g[0][0] + h[0][0] + i[0][0] + j[0][0]); }";
+    var vertex = "#version 300 es\nvoid main() { gl_Position = vec4(0); }", it = program(gl, vertex, source), other = program(gl, vertex, source), names = { a: ["1ui", "1uiv", 1], b: ["2ui", "2uiv", 2], c: ["3ui", "3uiv", 3], d: ["4ui", "4uiv", 4], e: ["Matrix2x3fv", 6], f: ["Matrix2x4fv", 8], g: ["Matrix3x2fv", 6], h: ["Matrix3x4fv", 12], i: ["Matrix4x2fv", 8], j: ["Matrix4x3fv", 12] }, list = function (length) { var all = []; while (all.length < length) all.push(1); return all; };
+    gl.useProgram(it);
+    return Object.keys(names).map(function (name) {
+      var wrong = gl.getUniformLocation(it, name === "a" ? "b" : "a"), line, all = names[name].slice(0, -1).map(function (end) {
+        var length = names[name][names[name].length - 1], args = /^Matrix/.test(end) ? [false, list(length)] : /v$/.test(end) ? [list(length)] : list(length);
+        line = [gl.getUniformLocation(it, name), gl.getUniformLocation(other, name), wrong, null].map(function (at) { gl["uniform" + end].apply(gl, [at].concat(args)); return " " + error(gl); }).join("");
+        if (/v$/.test(end)) [0, length + 1].forEach(function (size) { args[args.length - 1] = list(size); gl["uniform" + end].apply(gl, [gl.getUniformLocation(it, name)].concat(args)); line += " " + error(gl); });
+        return end + line;
+      });
+      return all.join(", ");
+    });
+  },
+  "questions about a program of another context, and about one that is gone": function (gl) {
+    var vertex = "#version 300 es\nuniform B { vec4 b; }; out vec4 v; void main() { gl_Position = v = b; }", fragment = "#version 300 es\nprecision mediump float; out vec4 o; void main() { o = vec4(1); }", other = newContext(), foreign = program(other, vertex, fragment), gone = program(gl, vertex, fragment), own = program(gl, vertex, fragment);
+    gl.deleteProgram(gone);
+    var calls = { getFragDataLocation: ["o"], getUniformIndices: [["b"]], getUniformBlockIndex: ["B"], getActiveUniforms: [[0], gl.UNIFORM_TYPE], getActiveUniformBlockParameter: [0, gl.UNIFORM_BLOCK_BINDING], getActiveUniformBlockName: [0], uniformBlockBinding: [0, 0], getTransformFeedbackVarying: [0], transformFeedbackVaryings: [["v"], gl.INTERLEAVED_ATTRIBS] };
+    return Object.keys(calls).map(function (name) { return name + ": " + [own, foreign, gone].map(function (it) { return show(gl[name].apply(gl, [it].concat(calls[name]))) + " " + error(gl); }).join(", "); });
   }
 });

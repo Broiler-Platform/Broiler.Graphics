@@ -310,6 +310,29 @@ Object.assign(cases, {
     say("fractions");
     return result;
   },
+  "samplerParameteri: samplers of another context, and one that is gone": function (gl) {
+    var own = gl.createSampler(), gone = gl.createSampler(), foreign = newContext().createSampler();
+    gl.deleteSampler(gone);
+    return [own, foreign, gone].map(function (it) {
+      var line = [];
+      gl.samplerParameteri(it, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); line.push(error(gl));
+      gl.samplerParameterf(it, gl.TEXTURE_MIN_LOD, 1); line.push(error(gl));
+      line.push(gl.getSamplerParameter(it, gl.TEXTURE_MIN_LOD), error(gl));
+      return line.join(" ");
+    });
+  },
+  "samplerParameterf: EXT_texture_filter_anisotropic": function (gl) {
+    var own = gl.createSampler(), A = 0x84FE, result = [], play = function (name, value) { gl[name](own, A, value); var first = error(gl); result.push(name + " " + value + ": " + first + " " + gl.getSamplerParameter(own, A) + " " + error(gl)); };
+    play("samplerParameterf", 2);
+    gl.getExtension("EXT_texture_filter_anisotropic");
+    play("samplerParameterf", 2);
+    play("samplerParameteri", 4);
+    play("samplerParameterf", 0.5);
+    play("samplerParameteri", 0);
+    play("samplerParameterf", NaN);
+    gl.samplerParameterf(own, A, 1000);
+    return result.concat(error(gl), gl.getSamplerParameter(own, A) >= 2);
+  },
   "samplers: one texture twice, each time in another way": function (gl) {
     var T = gl.TEXTURE_2D, it = filling(gl, "uniform sampler2D a, b; out vec4 o;", "o = vec4(texture(a, vec2(0.5)).r, texture(b, vec2(0.5)).r, 0, 1);"), sharp = gl.createSampler(), smooth = gl.createSampler(), own = newTexture(gl, "TEXTURE_2D");
     gl.texImage2D(T, 0, gl.R8, 2, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([0, 204]));

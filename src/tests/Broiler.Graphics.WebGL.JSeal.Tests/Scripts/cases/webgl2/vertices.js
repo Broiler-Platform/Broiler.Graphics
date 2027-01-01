@@ -100,6 +100,14 @@ Object.assign(cases, {
     return result;
   },
   // Both sides of an attribute have to have the same kind of numbers (6.31).
+  "vertexAttribI4i and the like: too few numbers, and no such attribute": function (gl) {
+    var none = gl.getParameter(gl.MAX_VERTEX_ATTRIBS);
+    return ["vertexAttribI4i", "vertexAttribI4ui", "vertexAttribI4iv", "vertexAttribI4uiv"].map(function (name) {
+      var args = /v$/.test(name) ? [[1, 2, 3, 4]] : [1, 2, 3, 4], line = [0, none - 1, none, -1].map(function (index) { gl[name].apply(gl, [index].concat(args)); return error(gl); });
+      if (/v$/.test(name)) [[], [1, 2, 3], [1, 2, 3, 4, 5]].forEach(function (list) { gl[name](0, list); line.push(error(gl)); });
+      return name + " " + line.join(" ");
+    });
+  },
   "drawing: kinds of attributes": function (gl) {
     var types = { vec4: "a.x", ivec4: "float(a.x) / 2.0", uvec4: "float(a.x) / 2.0", float: "a", int: "float(a) / 2.0", uint: "float(a) / 2.0", mat2: "a[1].x" }, result = [], data = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, data);

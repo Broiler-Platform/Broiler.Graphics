@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Nodes;
+using System.Threading;
 
 namespace Broiler.Graphics.WebGL.JSeal.Tests;
 
@@ -36,8 +37,14 @@ internal static class CanvasTests
             string answer = "";
             for (int step = 0; step < int.Parse(scenario[1]); step++)
             {
-                answer = page.Call("runStep", JsValue.String(scenario[0]), JsValue.Number(step));
-                page.RunTasks();
+                // The graphics card may need some time before a step can go on.
+                for (int tries = 0; tries < 500 && (tries == 0 || answer == "again"); tries++)
+                {
+                    if (tries > 0)
+                        Thread.Sleep(10);
+                    answer = page.Call("runStep", JsValue.String(scenario[0]), JsValue.Number(step));
+                    page.RunTasks();
+                }
             }
 
             if (answer != expected[scenario[0]]!.GetValue<string>())

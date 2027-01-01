@@ -168,6 +168,21 @@ Object.assign(cases, {
     gl.readBuffer(C + 1);
     return result.concat(read(gl, 3, 3, 1, 1, "RGBA_INTEGER", "INT", Int32Array, 4) + " " + error(gl));
   },
+  "clearBuffer: a framebuffer that is not complete": function (gl) {
+    framebuffer(gl);
+    var result = [], play = function (name, args) { gl[name].apply(gl, args); result.push(name + " " + error(gl)); };
+    play("clearBufferfv", [gl.COLOR, 0, [0, 0, 0, 0]]);
+    play("clearBufferfv", [gl.DEPTH, 0, [0]]);
+    play("clearBufferiv", [gl.COLOR, 0, [0, 0, 0, 0]]);
+    play("clearBufferiv", [gl.STENCIL, 0, [0]]);
+    play("clearBufferuiv", [gl.COLOR, 0, [0, 0, 0, 0]]);
+    play("clearBufferfi", [gl.DEPTH_STENCIL, 0, 0, 0]);
+    // Which mistake counts
+    play("clearBufferfv", [gl.COLOR, 99, [0, 0, 0, 0]]);
+    play("clearBufferfv", [gl.COLOR, 0, [0]]);
+    play("clearBufferfv", [gl.STENCIL, 0, [0]]);
+    return result;
+  },
   "clearBuffer: depths, stencil values, masks and boxes": function (gl) {
     filling(gl, "out vec4 a;", "a = vec4(0, 1, 0, 1);");
     var result = [], show = function (label) { gl.clearColor(1, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLES, 0, 3); result.push(label + ": " + error(gl) + " " + picture(gl, 8)); };
@@ -527,6 +542,8 @@ Object.assign(cases, {
     play("its own", [gl.COLOR_ATTACHMENT0]);
     play("what is not there", [gl.COLOR_ATTACHMENT5, gl.DEPTH_ATTACHMENT, gl.DEPTH_STENCIL_ATTACHMENT]);
     play("names of the drawing buffer", [gl.COLOR]);
+    play("more than there can be", [gl.COLOR_ATTACHMENT0 + gl.getParameter(gl.MAX_COLOR_ATTACHMENTS)]);
+    play("something else", [gl.RGBA]);
     gl.clearColor(0, 1, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.invalidateSubFramebuffer(F, [gl.COLOR_ATTACHMENT0], 0, 0, 2, 2);

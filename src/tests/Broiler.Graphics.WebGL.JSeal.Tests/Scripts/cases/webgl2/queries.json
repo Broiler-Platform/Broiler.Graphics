@@ -29,6 +29,19 @@
    "end: ok",
    "end the other: ok"
   ],
+  "queries: targets that do not exist": [
+   "ENUM",
+   "OPERATION",
+   "ENUM",
+   null,
+   "ENUM",
+   null,
+   "ENUM",
+   null,
+   "OPERATION",
+   null,
+   "ENUM"
+  ],
   "deleteQuery: an active one": [
    false,
    null,

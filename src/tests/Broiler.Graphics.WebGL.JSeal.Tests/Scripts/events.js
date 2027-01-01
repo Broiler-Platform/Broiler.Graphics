@@ -1,5 +1,6 @@
 // What happens to a canvas and its context over time. Each scenario is a list of steps. Everything that waits gets done
-// between two of them. Whoever runs the steps supplies newCanvas(width, height).
+// between two of them. A step that answers "again" has to wait for the graphics card, and is repeated a little later.
+// Whoever runs the steps supplies newCanvas(width, height).
 
 function kindOf(gl) {
   var it = gl.getError();
@@ -119,6 +120,78 @@ var scenarios = {
       try { newCanvas(4, 4).getContext("webgl", { get alpha() { throw new RangeError("mine"); } }); } catch (error) { it.log.push(error.name); }
     }
   ],
+  "one version for a canvas": [
+    function (it) {
+      var first = newCanvas(4, 4), second = newCanvas(4, 4), third = newCanvas(4, 4), gl = first.getContext("webgl2"), old = second.getContext("webgl");
+      it.log.push(gl instanceof WebGL2RenderingContext, gl instanceof WebGLRenderingContext, first.getContext("webgl2") === gl, first.getContext("webgl"), first.getContext("experimental-webgl"), gl.canvas === first);
+      it.log.push(old instanceof WebGL2RenderingContext, second.getContext("webgl2"), second.getContext("webgl") === old);
+      it.log.push(third.getContext("WebGL2"), third.getContext("experimental-webgl2"), third.getContext("webgl2", { alpha: false }).getContextAttributes().alpha);
+    }
+  ],
+  // What they say changes only from one task to the next. Promises belong to the same one.
+  "queries and fences": [
+    function (it) {
+      var gl = it.gl = newCanvas(8, 8).getContext("webgl2"), ids = gl.createProgram();
+      [["VERTEX_SHADER", "#version 300 es\nuniform float z; out float a; void main() { a = z; gl_Position = vec4(vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0), z, 1.0); }"], ["FRAGMENT_SHADER", "#version 300 es\nprecision mediump float; out vec4 o; void main() { o = vec4(1); }"]].forEach(function (pair) { var one = gl.createShader(gl[pair[0]]); gl.shaderSource(one, pair[1]); gl.compileShader(one); gl.attachShader(ids, one); });
+      gl.transformFeedbackVaryings(ids, ["a"], gl.INTERLEAVED_ATTRIBS);
+      gl.linkProgram(ids);
+      gl.useProgram(ids);
+      gl.enable(gl.DEPTH_TEST);
+      gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, gl.createBuffer());
+      gl.bufferData(gl.TRANSFORM_FEEDBACK_BUFFER, 64, gl.STATIC_COPY);
+      it.draw = function (z) { gl.uniform1f(gl.getUniformLocation(ids, "z"), z); gl.drawArrays(gl.TRIANGLES, 0, 3); };
+      it.ask = function (target, action, own) { own = own || gl.createQuery(); gl.beginQuery(gl[target], own); action(); gl.endQuery(gl[target]); return own; };
+      it.isDone = function () { return it.list.every(function (one) { return gl.getQueryParameter(one, gl.QUERY_RESULT_AVAILABLE); }); };
+      it.say = function (list) { return list.map(function (one) { return gl.getQueryParameter(one, gl.QUERY_RESULT_AVAILABLE) + " " + gl.getQueryParameter(one, gl.QUERY_RESULT); }).join(", "); };
+      it.sync = function (one) { return { 37146: "signaled before", 37147: "too early", 37148: "signaled", 37149: "failed" }[gl.clientWaitSync(one, 0, 0)] + " " + (gl.getSyncParameter(one, gl.SYNC_STATUS) === gl.SIGNALED); };
+      it.list = [it.ask("ANY_SAMPLES_PASSED", function () { it.draw(0); }), it.ask("ANY_SAMPLES_PASSED_CONSERVATIVE", function () { it.draw(0.5); }), it.ask("ANY_SAMPLES_PASSED", function () {}),
+        it.ask("TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN", function () { gl.beginTransformFeedback(gl.TRIANGLES); it.draw(0.9); gl.drawArrays(gl.TRIANGLES, 0, 6); gl.endTransformFeedback(); })];
+      it.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.finish();
+      it.log.push(it.say(it.list), it.sync(it.fence), kindOf(gl));
+      Promise.resolve().then(function () { it.log.push("promise: " + it.say(it.list), it.sync(it.fence)); });
+    },
+    function (it) {
+      var gl = it.gl;
+      if (!it.isDone()) return "again";
+      it.log.push(it.say(it.list), it.sync(it.fence), it.sync(it.fence), it.say(it.list));
+      // An old answer is gone when its query begins again.
+      it.ask("ANY_SAMPLES_PASSED", function () { it.draw(0.9); }, it.list[0]);
+      it.log.push(it.say(it.list), kindOf(gl));
+    },
+    function (it) { if (!it.isDone()) return "again"; it.log.push(it.say(it.list), kindOf(it.gl)); }
+  ],
+  "a context for WebGL 2 comes back": [
+    function (it) {
+      var canvas = newCanvas(16, 8), gl = it.gl = canvas.getContext("webgl2");
+      canvas.addEventListener("webglcontextlost", function (event) { event.preventDefault(); it.log.push("lost"); });
+      canvas.addEventListener("webglcontextrestored", function (event) { it.log.push("restored"); });
+      it.ext = gl.getExtension("WEBGL_lose_context");
+      it.own = [gl.createVertexArray(), gl.createSampler(), gl.createQuery(), gl.createTransformFeedback(), gl.createBuffer()];
+      gl.bindVertexArray(it.own[0]);
+      gl.bindSampler(3, it.own[1]);
+      gl.beginQuery(gl.ANY_SAMPLES_PASSED, it.own[2]);
+      gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, it.own[3]);
+      gl.bindBufferBase(gl.UNIFORM_BUFFER, 2, it.own[4]);
+      gl.enable(gl.RASTERIZER_DISCARD);
+      gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 5);
+      it.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      it.log.push(kindOf(gl));
+      it.ext.loseContext();
+      it.log.push(kindOf(gl), gl.getParameter(gl.VERTEX_ARRAY_BINDING), gl.isSampler(it.own[1]));
+    },
+    function (it) { it.ext.restoreContext(); },
+    function (it) {
+      var gl = it.gl;
+      it.log.push(kindOf(gl), gl.getParameter(gl.VERTEX_ARRAY_BINDING), gl.getQuery(gl.ANY_SAMPLES_PASSED, gl.CURRENT_QUERY), gl.getParameter(gl.TRANSFORM_FEEDBACK_BINDING), gl.getIndexedParameter(gl.UNIFORM_BUFFER_BINDING, 2), gl.isEnabled(gl.RASTERIZER_DISCARD), gl.getParameter(gl.UNPACK_SKIP_ROWS), red(gl), kindOf(gl));
+      it.log.push(gl.isVertexArray(it.own[0]), gl.isSampler(it.own[1]), gl.isQuery(it.own[2]), gl.isTransformFeedback(it.own[3]), gl.isSync(it.fence), kindOf(gl));
+      gl.bindVertexArray(it.own[0]); it.log.push(kindOf(gl));
+      gl.bindSampler(0, it.own[1]); it.log.push(kindOf(gl));
+      gl.beginQuery(gl.ANY_SAMPLES_PASSED, it.own[2]); it.log.push(kindOf(gl));
+      gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, it.own[3]); it.log.push(kindOf(gl));
+      it.log.push(gl.getSyncParameter(it.fence, gl.SYNC_STATUS), kindOf(gl));
+    }
+  ],
   "events that a page makes itself": [
     function (it) {
       var make = function (action) { try { var event = action(); return [event.type, JSON.stringify(event.statusMessage), event.cancelable, event.bubbles, event instanceof WebGLContextEvent, event instanceof Event].join(" "); } catch (error) { return error.name; } };
@@ -138,7 +211,7 @@ function scenarioNames() { return Object.keys(scenarios).map(function (name) { r
 var running = null;
 function runStep(name, index) {
   if (index === 0) running = { log: [] };
-  try { scenarios[name][index](running); } catch (error) { running.log.push("the step itself threw " + error); }
+  try { if (scenarios[name][index](running) === "again") return "again"; } catch (error) { running.log.push("the step itself threw " + error); }
   running.log.push("|");
   return running.log.map(String).join(" ");
 }

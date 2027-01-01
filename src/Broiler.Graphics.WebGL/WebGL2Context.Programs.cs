@@ -64,9 +64,16 @@ public sealed partial class WebGL2Context
         return name == GL_UNIFORM_IS_ROW_MAJOR ? WebGLValue.List(booleans) : WebGLValue.List(numbers);
     }
 
-    /// <summary><c>getUniformBlockIndex</c>. The answer is <c>INVALID_INDEX</c> if the program has no such block.</summary>
-    public uint GetUniformBlockIndex(WebGLProgram program, string name) =>
-        TryGetLinked(program, name, "getUniformBlockIndex", out LinkedProgram? linked) ? linked.GetBlockIndex(name) : LinkedProgram.NoIndex;
+    /// <summary>
+    /// <c>getUniformBlockIndex</c>: the number of a block of uniforms, or <c>INVALID_INDEX</c> if there is none. For a program
+    /// that is gone or belongs to another context, it is 0, as in Chromium.
+    /// </summary>
+    public uint GetUniformBlockIndex(WebGLProgram program, string name)
+    {
+        if (TryGetLinked(program, name, "getUniformBlockIndex", out LinkedProgram? linked))
+            return linked.GetBlockIndex(name);
+        return Exists(program) && program.Linked is null ? LinkedProgram.NoIndex : 0;
+    }
 
     /// <summary><c>getActiveUniformBlockParameter</c></summary>
     public WebGLValue GetActiveUniformBlockParameter(WebGLProgram program, uint index, uint name)

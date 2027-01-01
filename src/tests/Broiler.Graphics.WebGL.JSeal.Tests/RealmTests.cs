@@ -71,7 +71,7 @@ internal static class RealmTests
                 switch (what)
                 {
                     case 'R':
-                        page.Realm.Dispose();
+                        page.DisposeOfRealm();
                         break;
                     case 'B':
                         page.Binding.Dispose();

@@ -69,8 +69,10 @@ async function recordEvents() {
     const page = await open();
     let answer;
     for (let i = 0; i < steps; i++) {
-      answer = await page.evaluate(([name, i]) => runStep(name, i), [name, i]);
-      await page.waitForTimeout(300);
+      for (let tries = 0; tries < 50 && (tries === 0 || answer === 'again'); tries++) {
+        answer = await page.evaluate(([name, i]) => runStep(name, i), [name, i]);
+        await page.waitForTimeout(300);
+      }
     }
     await page.close();
     return [name, answer];

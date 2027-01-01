@@ -31,6 +31,18 @@ Object.assign(cases, {
     gl.endQuery(gl.TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN); say("end the other");
     return result;
   },
+  "queries: targets that do not exist": function (gl) {
+    var fresh = gl.createQuery(), used = gl.createQuery(), result = [];
+    gl.beginQuery(gl.ANY_SAMPLES_PASSED, used);
+    gl.endQuery(gl.ANY_SAMPLES_PASSED);
+    gl.beginQuery(gl.SAMPLES, fresh);
+    result.push(error(gl));
+    gl.beginQuery(gl.SAMPLES, used);
+    result.push(error(gl));
+    gl.endQuery(gl.SAMPLES);
+    result.push(error(gl), gl.getQuery(gl.SAMPLES, gl.CURRENT_QUERY), error(gl), gl.getQuery(gl.ANY_SAMPLES_PASSED, gl.SAMPLES), error(gl));
+    return result.concat(gl.getQueryParameter(fresh, gl.QUERY_RESULT), error(gl), gl.getQueryParameter(used, gl.SAMPLES), error(gl));
+  },
   // An active query that is deleted ends, and another one can begin (6.42).
   "deleteQuery: an active one": function (gl) {
     var own = gl.createQuery(), other = gl.createQuery(), T = gl.ANY_SAMPLES_PASSED, result = [];
