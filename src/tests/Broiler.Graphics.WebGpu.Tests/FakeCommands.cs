@@ -16,6 +16,9 @@ internal sealed class FakeCommands(FakeDevice device) : ICommandTarget
     private readonly HashSet<uint> _queries = [];
     private readonly Stack<string> _groups = new();
     private string? _pass;
+
+    /// <summary>What is set in the pass that is open. Null if there is none, or if the device is not strict.</summary>
+    private FakePass? _state;
     private int _groupsOutside;
 
     /// <summary>The names of the commands that have come so far.</summary>
@@ -49,6 +52,8 @@ internal sealed class FakeCommands(FakeDevice device) : ICommandTarget
         _uses.Clear();
         if (HasBytes(source, sourceOffset, size) && HasBytes(destination, destinationOffset, size))
             device.CopyLater(source, sourceOffset, destination, destinationOffset, size);
+        device.Contents?.Read((FakeDevice.Buffer)source, sourceOffset, size);
+        device.Contents?.Write((FakeDevice.Buffer)destination, destinationOffset, size);
     }
 
     public void CopyBufferToTexture(IGpuBackendBuffer source, in TexelLayout sourceLayout, IGpuBackendTexture destination, in TexelRegion destinationRegion)
@@ -58,6 +63,7 @@ internal sealed class FakeCommands(FakeDevice device) : ICommandTarget
         CheckAnnounced(destination, ResourceUses.CopyDestination);
         CheckTexels(source, sourceLayout, destination, destinationRegion);
         _uses.Clear();
+        device.Contents?.Write((FakeDevice.Texture)destination, destinationRegion);
     }
 
     public void CopyTextureToBuffer(IGpuBackendTexture source, in TexelRegion sourceRegion, IGpuBackendBuffer destination, in TexelLayout destinationLayout)
@@ -67,6 +73,8 @@ internal sealed class FakeCommands(FakeDevice device) : ICommandTarget
         CheckAnnounced(destination, ResourceUses.CopyDestination);
         CheckTexels(destination, destinationLayout, source, sourceRegion);
         _uses.Clear();
+        device.Contents?.Read((FakeDevice.Texture)source, sourceRegion);
+        device.Contents?.Write((FakeDevice.Buffer)destination, 0, ((FakeDevice.Buffer)destination).Plan.Size);
     }
 
     public void CopyTextureToTexture(IGpuBackendTexture source, in TexelRegion sourceRegion, IGpuBackendTexture destination, in TexelRegion destinationRegion)
@@ -82,6 +90,8 @@ internal sealed class FakeCommands(FakeDevice device) : ICommandTarget
         (TexturePlan from, TexturePlan to) = (((FakeDevice.Texture)source).Plan, ((FakeDevice.Texture)destination).Plan);
         Watch(TextureFormats.Get(from.Format).Linear == TextureFormats.Get(to.Format).Linear && from.SampleCount == to.SampleCount, "The two sides of a copy did not have the same kind of texels.");
         _uses.Clear();
+        device.Contents?.Read((FakeDevice.Texture)source, sourceRegion);
+        device.Contents?.Write((FakeDevice.Texture)destination, destinationRegion);
     }
 
     public void ClearBuffer(IGpuBackendBuffer buffer, ulong offset, ulong size)
@@ -91,12 +101,14 @@ internal sealed class FakeCommands(FakeDevice device) : ICommandTarget
         _uses.Clear();
         if (HasBytes(buffer, offset, size))
             device.CopyLater(source: null, 0, buffer, offset, size);
+        device.Contents?.Write((FakeDevice.Buffer)buffer, offset, size);
     }
 
     public void ClearTexture(IGpuBackendTexture texture, in TextureRange range)
     {
         CheckOutside(true);
         Touch(texture);
+        device.Contents?.Clear((FakeDevice.Texture)texture, range);
     }
 
     public void ResolveQuerySet(IGpuBackendQuerySet querySet, uint firstQuery, uint queryCount, IGpuBackendBuffer destination, ulong destinationOffset)
@@ -107,6 +119,7 @@ internal sealed class FakeCommands(FakeDevice device) : ICommandTarget
         HasBytes(destination, destinationOffset, 8ul * queryCount);
         Watch(destinationOffset % 256 == 0, "Answers to queries did not begin at a place for that.");
         _uses.Clear();
+        device.Contents?.Write((FakeDevice.Buffer)destination, destinationOffset, 8ul * queryCount);
     }
 
     public void WriteTimestamp(IGpuBackendQuerySet querySet, uint queryIndex)
@@ -115,13 +128,19 @@ internal sealed class FakeCommands(FakeDevice device) : ICommandTarget
         CheckQueries(querySet, queryIndex, 1);
     }
 
-    public void BeginComputePass(string label) => Begin("compute");
+    public void BeginComputePass(string label)
+    {
+        Begin("compute");
+        _state = device.Contents is null ? null : new FakePass(device, Watch, IsAnnounced);
+    }
 
     public void EndComputePass() => End("compute");
 
     public void BeginRenderPass(in RenderPassPlan pass)
     {
         Begin("render");
+        _state = device.Contents is null ? null : new FakePass(device, Watch, IsAnnounced, pass);
+        device.Contents?.Begin(pass);
         foreach (ColorAttachment color in pass.ColorAttachments)
         {
             CheckAttachment(color.View, ResourceUses.ColorAttachment);
@@ -135,14 +154,24 @@ internal sealed class FakeCommands(FakeDevice device) : ICommandTarget
 
     public void EndRenderPass()
     {
+        _state?.End();
+        device.Contents?.End();
         End("render");
         Watch(_queries.Count == 0, "A query was announced, and then not made.");
         _uses.Clear();
     }
 
-    public void SetComputePipeline(IGpuBackendComputePipeline pipeline) => Set("compute", pipeline);
+    public void SetComputePipeline(IGpuBackendComputePipeline pipeline)
+    {
+        Set("compute", pipeline);
+        _state?.SetPipeline((FakeDevice.ComputePipeline)pipeline);
+    }
 
-    public void SetRenderPipeline(IGpuBackendRenderPipeline pipeline) => Set("render", pipeline);
+    public void SetRenderPipeline(IGpuBackendRenderPipeline pipeline)
+    {
+        Set("render", pipeline);
+        _state?.SetPipeline((FakeDevice.RenderPipeline)pipeline);
+    }
 
     public void SetBindGroup(uint index, IGpuBackendBindGroup bindGroup, ReadOnlySpan<uint> dynamicOffsets)
     {
@@ -152,13 +181,19 @@ internal sealed class FakeCommands(FakeDevice device) : ICommandTarget
         IReadOnlyList<BoundResource> resources = ((FakeDevice.BindGroup)bindGroup).Plan.Resources;
         for (int i = 0; i < resources.Count; i++)
             Touch(((IDisposable?)resources[i].Buffer ?? (IDisposable?)resources[i].Sampler ?? resources[i].TextureView)!);
+        _state?.SetBindGroup(index, (FakeDevice.BindGroup)bindGroup, dynamicOffsets);
     }
 
-    public void SetImmediates(uint offset, ReadOnlySpan<byte> data) => CheckInside(_pass ?? "render");
+    public void SetImmediates(uint offset, ReadOnlySpan<byte> data)
+    {
+        CheckInside(_pass ?? "render");
+        _state?.SetImmediates(offset, data);
+    }
 
     public void DispatchWorkgroups(uint countX, uint countY, uint countZ)
     {
         CheckInside("compute");
+        _state?.Dispatch(countX, countY, countZ);
         _uses.Clear();
     }
 
@@ -166,36 +201,82 @@ internal sealed class FakeCommands(FakeDevice device) : ICommandTarget
     {
         CheckInside("compute");
         CheckAnnounced(indirectBuffer, ResourceUses.Indirect);
+        _state?.DispatchIndirect((FakeDevice.Buffer)indirectBuffer, indirectOffset);
         _uses.Clear();
     }
 
-    public void SetViewport(float x, float y, float width, float height, float minDepth, float maxDepth) => CheckInside("render");
+    public void SetViewport(float x, float y, float width, float height, float minDepth, float maxDepth)
+    {
+        CheckInside("render");
+        _state?.SetViewport(x, y, width, height, minDepth, maxDepth);
+    }
 
-    public void SetScissorRect(uint x, uint y, uint width, uint height) => CheckInside("render");
+    public void SetScissorRect(uint x, uint y, uint width, uint height)
+    {
+        CheckInside("render");
+        _state?.SetScissorRect(x, y, width, height);
+    }
 
-    public void SetBlendConstant(in GpuColor color) => CheckInside("render");
+    public void SetBlendConstant(in GpuColor color)
+    {
+        CheckInside("render");
+        _state?.SetBlendConstant(color);
+    }
 
-    public void SetStencilReference(uint reference) => CheckInside("render");
+    public void SetStencilReference(uint reference)
+    {
+        CheckInside("render");
+        _state?.SetStencilReference(reference);
+    }
 
-    public void SetIndexBuffer(IGpuBackendBuffer buffer, GpuIndexFormat indexFormat, ulong offset, ulong size) => SetBuffer(buffer, ResourceUses.Index);
+    public void SetIndexBuffer(IGpuBackendBuffer buffer, GpuIndexFormat indexFormat, ulong offset, ulong size)
+    {
+        SetBuffer(buffer, ResourceUses.Index);
+        _state?.SetIndexBuffer((FakeDevice.Buffer)buffer, indexFormat, offset, size);
+    }
 
-    public void SetVertexBuffer(uint slot, IGpuBackendBuffer buffer, ulong offset, ulong size) => SetBuffer(buffer, ResourceUses.Vertex);
+    public void SetVertexBuffer(uint slot, IGpuBackendBuffer buffer, ulong offset, ulong size)
+    {
+        SetBuffer(buffer, ResourceUses.Vertex);
+        _state?.SetVertexBuffer(slot, (FakeDevice.Buffer)buffer, offset, size);
+    }
 
-    public void Draw(uint vertexCount, uint instanceCount, uint firstVertex, uint firstInstance) => CheckInside("render");
+    public void Draw(uint vertexCount, uint instanceCount, uint firstVertex, uint firstInstance)
+    {
+        CheckInside("render");
+        _state?.Draw(vertexCount, instanceCount, firstVertex, firstInstance);
+    }
 
-    public void DrawIndexed(uint indexCount, uint instanceCount, uint firstIndex, int baseVertex, uint firstInstance) => CheckInside("render");
+    public void DrawIndexed(uint indexCount, uint instanceCount, uint firstIndex, int baseVertex, uint firstInstance)
+    {
+        CheckInside("render");
+        _state?.DrawIndexed(indexCount, instanceCount, firstIndex, baseVertex, firstInstance);
+    }
 
-    public void DrawIndirect(IGpuBackendBuffer indirectBuffer, ulong indirectOffset) => SetBuffer(indirectBuffer, ResourceUses.Indirect);
+    public void DrawIndirect(IGpuBackendBuffer indirectBuffer, ulong indirectOffset)
+    {
+        SetBuffer(indirectBuffer, ResourceUses.Indirect);
+        _state?.DrawIndirect((FakeDevice.Buffer)indirectBuffer, indirectOffset, isIndexed: false);
+    }
 
-    public void DrawIndexedIndirect(IGpuBackendBuffer indirectBuffer, ulong indirectOffset) => SetBuffer(indirectBuffer, ResourceUses.Indirect);
+    public void DrawIndexedIndirect(IGpuBackendBuffer indirectBuffer, ulong indirectOffset)
+    {
+        SetBuffer(indirectBuffer, ResourceUses.Indirect);
+        _state?.DrawIndirect((FakeDevice.Buffer)indirectBuffer, indirectOffset, isIndexed: true);
+    }
 
     public void BeginOcclusionQuery(uint queryIndex)
     {
         CheckInside("render");
         Watch(_queries.Remove(queryIndex), "A query was not announced before the pass.");
+        _state?.BeginQuery(queryIndex);
     }
 
-    public void EndOcclusionQuery(uint queryIndex) => CheckInside("render");
+    public void EndOcclusionQuery(uint queryIndex)
+    {
+        CheckInside("render");
+        _state?.EndQuery(queryIndex);
+    }
 
     public void PushDebugGroup(string groupLabel)
     {
@@ -296,6 +377,29 @@ internal sealed class FakeCommands(FakeDevice device) : ICommandTarget
         foreach ((object other, TextureRange otherRange, _) in _uses)
             Watch(other != thing || !Overlap(range, otherRange), "Something was announced twice.");
         _uses.Add((thing, range, uses));
+        device.Contents?.Use(thing, range, uses);
+    }
+
+    /// <summary>Whether all of something was announced with a use, whatever the pieces are.</summary>
+    private bool IsAnnounced(object thing, TextureRange range, ResourceUses use)
+    {
+        if (thing is not FakeDevice.Texture)
+            return _uses.Exists(announced => announced.Thing == thing && announced.Uses.HasFlag(use));
+
+        for (uint level = range.BaseMipLevel; level < range.BaseMipLevel + range.MipLevelCount; level++)
+        {
+            for (uint layer = range.BaseArrayLayer; layer < range.BaseArrayLayer + range.ArrayLayerCount; layer++)
+            {
+                foreach (GpuTextureAspect aspect in range.Aspect == GpuTextureAspect.All ? (GpuTextureAspect[])[GpuTextureAspect.DepthOnly, GpuTextureAspect.StencilOnly] : [range.Aspect])
+                {
+                    var one = new TextureRange(aspect, level, 1, layer, 1);
+                    if (!_uses.Exists(announced => announced.Thing == thing && announced.Uses.HasFlag(use) && Overlap(one, announced.Range)))
+                        return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     private static bool Overlap(in TextureRange a, in TextureRange b) =>
@@ -338,6 +442,7 @@ internal sealed class FakeCommands(FakeDevice device) : ICommandTarget
         CheckInside(pass, kind);
         Watch(_groups.Count == _groupsOutside, "A debug group did not end in its pass.");
         _pass = null;
+        _state = null;
         _groupsOutside = 0;
     }
 

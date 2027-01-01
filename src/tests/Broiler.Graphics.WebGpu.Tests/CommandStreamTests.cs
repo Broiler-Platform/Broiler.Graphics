@@ -274,7 +274,13 @@ internal static class CommandStreamTests
             CommandStream stream = device.Resources!.Streams.Rent();
             stream.CopyBufferToBuffer(BufferTests.Create(device, 4, GpuBufferUsage.CopySrc), 0, BufferTests.Create(device, 4, GpuBufferUsage.CopyDst), 0, 4);
             stream.ClearUnwritten();
-            new Things(device).RecordEveryCommand(stream);
+            var things = new Things(device);
+            things.RecordEveryCommand(stream);
+
+            // The encoders use some tables in their own way.
+            GpuTexture texture = device.CreateTexture(new() { Size = new(1), Format = GpuTextureFormat.R8Unorm, Usage = GpuTextureUsage.RenderAttachment });
+            stream.NoteContent(texture, new TextureRange(GpuTextureAspect.All, 0, 1, 0, 1), isLoaded: false, isStored: true);
+            stream.Scope.Add(texture, default, ResourceUses.ColorAttachment);
             Check.True(CountTables().All(static table => table.Count > 0), "Each table of the stream has something in it.");
             backend.Finish(SubmitAsIs(device, stream));
             instance.Sweep();

@@ -17,18 +17,12 @@ namespace Broiler.Graphics.WebGpu.Conformance;
 using Regex = System.Text.RegularExpressions.Regex;
 
 /// <summary>
-/// Compares the parser of the core with the specification of WGSL: the parser has to take its examples, and it has to take exactly what the grammar takes. For
-/// that, each rule of the grammar is broken in every way, and there are longer modules that are made up at random.
+/// Compares the parser of the core with the specification of WGSL: it has to take exactly what the grammar takes. For that, each rule of the grammar is broken in every way, and
+/// there are longer modules that are made up at random. Then there are the examples of the specification, see <see cref="ExampleCheck"/>.
 /// </summary>
 internal static class GrammarCheck
 {
     private const int RandomModules = 50_000;
-
-    /// <summary>The examples that are a part of a function, although nothing says so.</summary>
-    private static readonly string[] Unmarked = ["Type inference for literals"];
-
-    /// <summary>The examples that are no modules, but one expression per line.</summary>
-    private static readonly string[] Expressions = ["Zero-valued vectors", "Zero-valued arrays"];
 
     public static bool Run()
     {
@@ -37,34 +31,8 @@ internal static class GrammarCheck
         string revision = pins.RootElement.GetProperty("specification").GetProperty("revision").GetString()![..12];
         string folder = Path.Combine(root, ".cache", "webgpu", $"specification-{revision}", "wgsl");
         var grammar = new Grammar(File.ReadAllText(Path.Combine(folder, "syntax.bnf")));
-        bool isRight = CheckExamples(File.ReadAllText(Path.Combine(folder, "index.bs")));
+        bool isRight = ExampleCheck.Run(File.ReadAllText(Path.Combine(folder, "index.bs")));
         return CheckMadeUpModules(grammar) && isRight;
-    }
-
-    /// <summary>Every example has to fit the grammar. In some of them there are mistakes on purpose, but none of these is one of the grammar.</summary>
-    private static bool CheckExamples(string specification)
-    {
-        MatchCollection examples = Regex.Matches(specification, @"<div class=['""]?example([^'"">]*)['""]?([^>]*)>\s*(?:<span[^>]*></span>\s*)?<xmp[^>]*>(.*?)</xmp>", RegexOptions.Singleline);
-        int count = 0;
-        var problems = new List<string>();
-        foreach (Match example in examples)
-        {
-            string kind = example.Groups[1].Value, code = example.Groups[3].Value;
-            string heading = Regex.Match(example.Groups[2].Value, @"heading=(['""])(.*?)\1").Groups[2].Value;
-            string module = kind.Contains("function-scope") || Unmarked.Contains(heading) ? $"fn example() {{{code}}}"
-                : kind.Contains("type-scope") ? $"alias example = {code};"
-                : Expressions.Contains(heading) ? Regex.Replace(code, @"^\s*(\S.*?)\s*(//.*)?$", "const_assert $1;", RegexOptions.Multiline)
-                : code;
-            count++;
-            var list = new ProblemList();
-            if (Parser.Read(module, (Extensions)~0, list) is null)
-                problems.Add($"\"{heading}\" ({kind.Trim()}): {string.Join(" ", list.Problems.Select(problem => problem.Message))}");
-        }
-
-        Console.WriteLine($"grammar: {count} examples of the specification, {problems.Count} do not fit");
-        foreach (string problem in problems)
-            Console.WriteLine($"  {problem}");
-        return problems.Count == 0;
     }
 
     private static bool CheckMadeUpModules(Grammar grammar)

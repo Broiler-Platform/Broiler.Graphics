@@ -240,6 +240,28 @@ for the depth of a color format, which the suite refuses.
 
 *M2 · L · Broiler.Graphics · needs WG-C09, WG-C10, WG-C12*
 
+**Status:** Done on 2027-01-01. Whole sessions of the suite's own tests were written down, from the first
+buffer to the submission, and the core was asked the same: 38,580 different ones from the validation tests
+and 75,361 from the operation tests, with 6,120,000 calls in all. Each error comes where the suite expects
+it, and nowhere else. The test backend watched the promises to backends all the time: at each draw and
+dispatch, everything is there that the pipeline needs, and nobody reads what nobody has written. Chromium
+judged 9,500 more sessions, which were made up at random, with 810,000 calls. It differs from the core in
+one point: two bindings that shaders can write to may share memory if no stage sees both of them. The
+specification allows that, and Chromium does not.
+
+In four places the suite differs from the text of the specification, and the core goes with the suite. A
+dynamic offset has to leave room for all that the bind group has there, and not only for the least size in
+the layout. In one pass, a part of a texture cannot be written through one binding, and both read and
+written through another one. A pass that began while another one was open gives an error of its own when it
+ends. And a query set for occlusion that was destroyed makes the submission wrong even if the pass asks no
+query. Where the suite says nothing and Chromium differs, the core goes with the text: a color to clear with
+has to be made of numbers that 32 bits can hold, and a bundle encoder for two samples is no error by itself,
+but its bundles fit no pass.
+
+Only whole mip levels are known to have something in them. So a slice of a 3D texture that a pass discards
+is cleared right after the pass, if the others stay. In the core, a draw takes about a tenth of a
+microsecond and a dispatch about half of one, and neither allocates anything.
+
 - **Work:** Compute passes, render passes and render bundles: the calls that set state, the checks before
   each draw and dispatch, which include the size of a buffer if the layout leaves that open, and the rule
   against using a resource in two conflicting ways at once. For that rule each dispatch stands alone, while
@@ -779,7 +801,8 @@ some signs wrong for vectors whose values it finds out, such as `==` for two vec
 
 - **Work:** Compute pipelines, dispatches, and the barriers between them, taken from the lists in the
   stream. An indirect dispatch whose counts exceed the limit must do nothing, which takes a small check on
-  the GPU first.
+  the GPU first. The same holds if a shader asks for the number of its workgroup or its invocation, and
+  there are more than 32 bits can count.
 - **Accept:** Writing in one dispatch and reading in the next is right, and the validation layers report a
   barrier that a test leaves out on purpose. Indirect counts are tested below, at and above the limit.
   Shaders compute what constant evaluation computes for the same expression. The suite's `robust_access`,
@@ -873,8 +896,9 @@ some signs wrong for vectors whose values it finds out, such as `==` for two vec
 *M5 · M · Broiler.Graphics · needs WG-V10*
 
 - **Work:** An indirect draw takes its numbers from a buffer, so the core cannot check them. Make sure that
-  it never reads outside the index and vertex buffers: by a guarantee of the driver where it gives one, by
-  a small check on the GPU elsewhere.
+  it never reads outside the index and vertex buffers: by a guarantee of the driver where it gives one, by a
+  small check on the GPU elsewhere. If the first instance is not 0, nothing may be drawn on a device without
+  `indirect-first-instance`.
 - **Accept:** The suite's `robust_access_vertex` file joins the M5 set. Numbers at the limits of 32 bits are
   harmless.
 
@@ -1249,7 +1273,8 @@ some signs wrong for vectors whose values it finds out, such as `==` for two vec
   refuse, names, inheritance, members on the prototype, and the same object for the same question. State
   sits in a weak table keyed by the object's identity. Raise every error with JSeal's `Error`: an exception
   of .NET inside a member can be caught by the script on Broiler.JS, and on the VM it goes past every
-  `catch`.
+  `catch`. A page can give a render pass a texture where the core takes only a view. The binding makes that
+  view.
 - **Accept:** A test reads every interface back from script and finds its members on the prototype, with the
   names, lengths and flags that Web IDL prescribes. A method called on the wrong object throws `TypeError`.
 

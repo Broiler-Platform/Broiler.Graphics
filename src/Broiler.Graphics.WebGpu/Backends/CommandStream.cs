@@ -21,6 +21,7 @@ public sealed partial class CommandStream
     private readonly List<TexelCopy> _texelCopies = [];
     private readonly List<RenderPass> _renderPasses = [];
     private readonly List<ColorAttachment> _colorAttachments = [];
+    private readonly List<AttachmentContent> _attachmentContents = [];
     private readonly List<CommandStream> _bundles = [];
 
     /// <summary>How many of the uses belong to a pass, dispatch or bundle already.</summary>
@@ -35,6 +36,9 @@ public sealed partial class CommandStream
 
     /// <summary>Every object that the commands name, each of them once.</summary>
     internal ReadOnlySpan<GpuResource> Objects => CollectionsMarshal.AsSpan(_objects);
+
+    /// <summary>What the open render pass uses, or the next dispatch. In the stream of a render bundle, it is all that the bundle uses.</summary>
+    internal UsageScope Scope { get; } = new();
 
     /// <summary>Whether any of the commands names an object.</summary>
     internal bool Names(GpuResource resource) => _indices.ContainsKey(resource);
@@ -67,8 +71,10 @@ public sealed partial class CommandStream
         _texelCopies.Clear();
         _renderPasses.Clear();
         _colorAttachments.Clear();
+        _attachmentContents.Clear();
         _bundles.Clear();
         _clears.Clear();
+        Scope.Clear();
         _assignedUses = 0;
     }
 

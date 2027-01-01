@@ -86,6 +86,12 @@ internal sealed class FakeDevice : IGpuBackendDevice
     /// <summary>What has gone back, by name, in this order.</summary>
     public List<string> Returned { get; } = [];
 
+    /// <summary>What has something in it, if the device is strict.</summary>
+    public FakeContents? Contents { get; private set; }
+
+    /// <summary>Each draw and each dispatch, with all that is set and that its pipeline uses. This is for strict devices, if a test wants to know it.</summary>
+    public List<string>? Draws { get; set; }
+
     /// <summary>What each submission had it do, if a test wants to know that.</summary>
     public List<string>? Dumps { get; set; }
 
@@ -184,6 +190,12 @@ internal sealed class FakeDevice : IGpuBackendDevice
                 return _finished;
         }
     }
+
+    /// <summary>
+    /// Has the device look at more: nothing may be read that nobody has written, and at a draw or a dispatch, everything has to be there that the core promises. This is for
+    /// what comes from encoders and the queue, and not for streams that a test puts together by hand.
+    /// </summary>
+    public void BeStrict() => Contents = new FakeContents(Watch);
 
     /// <summary>Lets the GPU finish everything up to a submission.</summary>
     public void Finish(ulong serial)
@@ -340,13 +352,13 @@ internal sealed class FakeDevice : IGpuBackendDevice
         Watch(plan.Groups.All(layout => layout is null || IsThere((BindGroupLayout)layout)), $"{label} was to have the layout of a group that is not there.");
         Watch(plan.Groups.Count == 0 || plan.Groups[^1] is not null, $"{label} was to end with no group.");
         Watch(plan.ImmediateSize % 4 == 0, $"{label} was to have {plan.ImmediateSize} bytes of immediate data.");
-        return Refuse(plan, label) is { } failure ? failure : new PipelineLayout(this, label);
+        return Refuse(plan, label) is { } failure ? failure : new PipelineLayout(this, label, plan);
     }
 
     Created<IGpuBackendComputePipeline> IGpuBackendDevice.CreateComputePipeline(ComputePipelinePlan plan, string label)
     {
         WatchCode(plan.Shader, ShaderStages.Compute, label);
-        return RefusePipeline(plan, plan.Layout, label) is { } failure ? failure : new ComputePipeline(this, label);
+        return RefusePipeline(plan, plan.Layout, label) is { } failure ? failure : new ComputePipeline(this, label, plan);
     }
 
     Created<IGpuBackendRenderPipeline> IGpuBackendDevice.CreateRenderPipeline(RenderPipelinePlan plan, string label)
@@ -364,7 +376,7 @@ internal sealed class FakeDevice : IGpuBackendDevice
             WatchOnAnyThread(format.Stencil is not null || (state.StencilFront, state.StencilBack).Equals((new GpuStencilFaceState(), new GpuStencilFaceState())), $"{label} was to use stencil values that there are not.");
         }
 
-        return RefusePipeline(plan, plan.Layout, label) is { } failure ? failure : new RenderPipeline(this, label);
+        return RefusePipeline(plan, plan.Layout, label) is { } failure ? failure : new RenderPipeline(this, label, plan);
     }
 
     private void WatchCode(IrModule code, ShaderStages stage, string label)
@@ -471,6 +483,7 @@ internal sealed class FakeDevice : IGpuBackendDevice
         {
             CheckReach();
             source.CopyTo(Bytes.AsSpan((int)offset));
+            Device.Contents?.Write(this, offset, (ulong)source.Length);
         }
 
         private void CheckReach()
@@ -512,9 +525,18 @@ internal sealed class FakeDevice : IGpuBackendDevice
         public BindGroupPlan Plan { get; } = plan;
     }
 
-    private sealed class PipelineLayout(FakeDevice device, string name) : Resource(device, name), IGpuBackendPipelineLayout;
+    public sealed class PipelineLayout(FakeDevice device, string name, PipelineLayoutPlan plan) : Resource(device, name), IGpuBackendPipelineLayout
+    {
+        public PipelineLayoutPlan Plan { get; } = plan;
+    }
 
-    private sealed class ComputePipeline(FakeDevice device, string name) : Resource(device, name), IGpuBackendComputePipeline;
+    public sealed class ComputePipeline(FakeDevice device, string name, ComputePipelinePlan plan) : Resource(device, name), IGpuBackendComputePipeline
+    {
+        public ComputePipelinePlan Plan { get; } = plan;
+    }
 
-    private sealed class RenderPipeline(FakeDevice device, string name) : Resource(device, name), IGpuBackendRenderPipeline;
+    public sealed class RenderPipeline(FakeDevice device, string name, RenderPipelinePlan plan) : Resource(device, name), IGpuBackendRenderPipeline
+    {
+        public RenderPipelinePlan Plan { get; } = plan;
+    }
 }

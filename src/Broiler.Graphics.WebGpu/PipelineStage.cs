@@ -43,7 +43,7 @@ internal sealed record PipelineStage(GpuShaderStage Stage, GpuShaderModule Modul
     {
         foreach (ShaderResource resource in EntryPoint.Resources)
         {
-            if (Find(resource) is not { } entry)
+            if (Find(layout, resource) is not { Entry: var entry })
             {
                 yield return $"The shader has '{resource.Name}' in binding {resource.Binding} of group {resource.Group}, and the layout of the pipeline has nothing there.";
                 continue;
@@ -58,7 +58,7 @@ internal sealed record PipelineStage(GpuShaderStage Stage, GpuShaderModule Modul
 
         foreach ((ShaderResource texture, ShaderSampler sampler) in EntryPoint.SamplerUses)
         {
-            if (Find(texture) is { Texture: { SampleType: not GpuTextureSampleType.Float } found } && Find(sampler) is { Sampler.Type: GpuSamplerBindingType.Filtering })
+            if (Find(layout, texture) is { Entry.Texture: { SampleType: not GpuTextureSampleType.Float } found } && Find(layout, sampler) is { Entry.Sampler.Type: GpuSamplerBindingType.Filtering })
             {
                 yield return $"The shader reads '{texture.Name}' with the sampler '{sampler.Name}', which the layout lets filter. That takes a texture with the sample type {GpuTextureSampleType.Float}, "
                     + $"or a sampler of the type {GpuSamplerBindingType.NonFiltering}, and the sample type is {found.SampleType}.";
@@ -67,9 +67,32 @@ internal sealed record PipelineStage(GpuShaderStage Stage, GpuShaderModule Modul
 
         if (EntryPoint.ImmediateSize > layout.ImmediateSize)
             yield return $"The shader for the stage {Stage} has {EntryPoint.ImmediateSize} bytes of immediate data, and the layout of the pipeline {layout.ImmediateSize}.";
+    }
 
-        GpuBindGroupLayoutEntry? Find(ShaderResource resource) =>
-            resource.Group < layout.Groups.Count ? layout.Groups[(int)resource.Group]?.Entries.FirstOrDefault(entry => entry.Binding == resource.Binding) : null;
+    /// <summary>The buffers of the shader whose size a layout leaves open, so that each draw or dispatch has to look at it.</summary>
+    /// <remarks>https://www.w3.org/TR/webgpu/#minimum-buffer-binding-size</remarks>
+    public IEnumerable<BufferNeed> FindOpenBuffers(GpuPipelineLayout layout)
+    {
+        foreach (ShaderBuffer buffer in EntryPoint.Resources.OfType<ShaderBuffer>())
+        {
+            if (Find(layout, buffer) is { Entry.Buffer.MinBindingSize: 0, Index: var index })
+                yield return new BufferNeed((int)buffer.Group, index, buffer.MinBindingSize);
+        }
+    }
+
+    /// <summary>Finds what a layout has in the place of something that the shader uses.</summary>
+    /// <returns>It, and where it is among the bindings of its group. Null if there is nothing.</returns>
+    private static (int Index, GpuBindGroupLayoutEntry Entry)? Find(GpuPipelineLayout layout, ShaderResource resource)
+    {
+        if (resource.Group >= layout.Groups.Count || layout.Groups[(int)resource.Group] is not { } group)
+            return null;
+        foreach ((int index, GpuBindGroupLayoutEntry entry) in group.Entries.Index())
+        {
+            if (entry.Binding == resource.Binding)
+                return (index, entry);
+        }
+
+        return null;
     }
 
     /// <summary>Gives the constants their values, and writes the shader as backends get it. It can take as long as reading the module did, and any thread may do it.</summary>

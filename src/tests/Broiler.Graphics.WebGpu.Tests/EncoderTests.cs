@@ -24,6 +24,8 @@ internal static class EncoderTests
         (nameof(GpuCommandEncoder.PushDebugGroup), static (encoder, things) => encoder.PushDebugGroup("group")),
         (nameof(GpuCommandEncoder.InsertDebugMarker), static (encoder, things) => encoder.InsertDebugMarker("mark")),
         (nameof(GpuCommandEncoder.PopDebugGroup), static (encoder, things) => encoder.PopDebugGroup()),
+        (nameof(GpuCommandEncoder.BeginComputePass), static (encoder, things) => End(encoder.BeginComputePass())),
+        (nameof(GpuCommandEncoder.BeginRenderPass), static (encoder, things) => End(encoder.BeginRenderPass(new() { ColorAttachments = [things.Attachment] }))),
     ];
 
     public static void Register(List<(string Name, Action Body)> tests)
@@ -48,6 +50,15 @@ internal static class EncoderTests
     private static GpuCommandEncoder Encoder(GpuDevice device) => device.CreateCommandEncoder(new GpuCommandEncoderDescriptor { Label = "e" });
 
     private static GpuCommandBuffer Finish(GpuCommandEncoder encoder) => encoder.Finish(new GpuCommandBufferDescriptor { Label = "c" });
+
+    /// <summary>Ends a pass, if it has begun.</summary>
+    private static void End(GpuEncoder pass)
+    {
+        if (!pass.IsValid)
+            return;
+        (pass as GpuComputePassEncoder)?.End();
+        (pass as GpuRenderPassEncoder)?.End();
+    }
 
     private static void CommandsAreRecorded()
     {
@@ -272,7 +283,8 @@ internal static class EncoderTests
     {
         Check.Equal(
             string.Join(' ', typeof(GpuCommandEncoder)
-                .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+                .GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                .Where(static method => method.DeclaringType!.IsAssignableTo(typeof(GpuEncoder)))
                 .Select(static method => method.Name)
                 .Where(static name => name != nameof(GpuCommandEncoder.Finish))
                 .Distinct()
@@ -291,9 +303,11 @@ internal static class EncoderTests
             foreach ((string name, Action<GpuCommandEncoder, Things> call) in Commands)
                 Check.Equal($"The command encoder \"e\" was finished before, so it does not take {name} any more.", ErrorOf(device, () => call(encoder, things)), $"What the device says of {name}");
 
-            bool hasBegun = true;
-            Check.Equal("The command encoder \"e\" was finished before, so it does not take BeginSomePass any more.", ErrorOf(device, () => hasBegun = encoder.BeginPass("BeginSomePass")), "What it says of a pass");
-            Check.True(!hasBegun, "The pass does not begin.");
+            GpuComputePassEncoder? pass = null;
+            ErrorOf(device, () => pass = encoder.BeginComputePass(new() { Label = "p" }));
+            Check.True(!pass!.IsValid, "The pass does not begin.");
+            Check.Equal(null, ErrorOf(device, () => pass.DispatchWorkgroups(1)), "What the device says of a command in it");
+            Check.Equal("The compute pass \"p\" cannot end. The command encoder \"e\" was finished in the meantime.", ErrorOf(device, pass.End), "What it says of its end");
 
             GpuCommandBuffer? second = null;
             Check.Equal("The command buffer \"c\" could not be created. The command encoder \"e\" was finished before.", ErrorOf(device, () => second = Finish(encoder)), "What it says when the encoder is finished again");
@@ -323,47 +337,61 @@ internal static class EncoderTests
                 GpuCommandEncoder encoder = Encoder(device);
                 Check.Equal(null, ErrorOf(device, () =>
                 {
-                    Check.True(encoder.BeginPass("BeginSomePass"), "The pass begins.");
+                    GpuComputePassEncoder pass = encoder.BeginComputePass();
                     call(encoder, things);
-                    Check.True(encoder.EndPass(problem: null), "The pass ends.");
+                    pass.End();
                 }), "What the device says before the encoder is finished");
                 Check.Equal($"The command buffer \"c\" could not be created. Command 2 of the command encoder \"e\", {name}, {Refusal}", ErrorOf(device, () => Finish(encoder)), $"What it says of {name}");
             }
 
-            // This holds for other passes too. But an encoder that is invalid still has passes, one after the other.
-            GpuCommandEncoder invalid = Encoder(device);
-            Check.True(invalid.BeginPass("BeginSomePass") && !invalid.BeginPass("BeginAnotherPass") && !invalid.IsValid, "A pass cannot begin in another one.");
-            invalid.EndPass(problem: null);
-            Check.True(invalid.BeginPass("BeginSomePass") && !invalid.IsValid, "It can begin after that, even if the encoder is invalid.");
-            invalid.EndPass(problem: null);
-            Check.Equal($"The command buffer \"c\" could not be created. Command 2 of the command encoder \"e\", BeginAnotherPass, {Refusal}", ErrorOf(device, () => Finish(invalid)), "What the device says of that");
+            // This holds for other passes too, and it does not matter which of the two ends first. But an encoder that is invalid still has passes, one after the other.
+            foreach (bool isInnerFirst in (bool[])[false, true])
+            {
+                GpuCommandEncoder invalid = Encoder(device);
+                GpuComputePassEncoder outer = invalid.BeginComputePass(new() { Label = "outer" });
+                GpuRenderPassEncoder inner = invalid.BeginRenderPass(new() { Label = "inner", ColorAttachments = [things.Attachment] });
+                Check.Equal((true, false, false), (outer.IsValid, inner.IsValid, invalid.IsValid), "Whether the two passes and the encoder are valid");
+                if (!isInnerFirst)
+                    Check.Equal(null, ErrorOf(device, outer.End), "What the device says of the end of the outer one");
+                Check.Equal("The render pass \"inner\" cannot end. It began while another pass was open.", ErrorOf(device, inner.End), "What it says of the end of the inner one");
+                if (isInnerFirst)
+                    Check.Equal(null, ErrorOf(device, outer.End), "What it says then of the end of the outer one");
+                Check.Equal("The compute pass \"outer\" cannot end. It has ended before.", ErrorOf(device, outer.End), "What it says when that ends again");
+                GpuComputePassEncoder next = invalid.BeginComputePass();
+                Check.True(next.IsValid, "Another pass can begin after that, even if the encoder is invalid.");
+                Check.Equal(null, ErrorOf(device, next.End), "What is wrong with its end");
+                Check.Equal($"The command buffer \"c\" could not be created. Command 2 of the command encoder \"e\", BeginRenderPass, {Refusal}", ErrorOf(device, () => Finish(invalid)), "What the device says of all this");
+            }
 
             // What is wrong in a pass is wrong in the encoder, once the pass has ended.
             GpuCommandEncoder wrong = Encoder(device);
-            wrong.BeginPass("BeginSomePass");
-            wrong.EndPass("The pass does not work.");
+            GpuComputePassEncoder mistaken = wrong.BeginComputePass(new() { Label = "p" });
+            mistaken.InsertDebugMarker("");
+            mistaken.PopDebugGroup();
+            Check.Equal((false, true), (mistaken.IsValid, wrong.IsValid), "Whether the pass and the encoder are valid");
+            mistaken.End();
+            Check.True(!wrong.IsValid, "The encoder is invalid as well when the pass has ended.");
             wrong.PopDebugGroup();
-            Check.Equal("The command buffer \"c\" could not be created. The pass does not work.", ErrorOf(device, () => Finish(wrong)), "What it says of a pass that is wrong");
+            Check.Equal("The command buffer \"c\" could not be created. Command 2 of the compute pass \"p\", PopDebugGroup, is wrong. No debug group is open.", ErrorOf(device, () => Finish(wrong)), "What it says of a pass that is wrong");
 
             // An open pass keeps the encoder from being finished, but not from having ended.
             GpuCommandEncoder open = Encoder(device);
             GpuCommandBuffer? commands = null;
             open.ClearBuffer(things.Destination);
-            open.BeginPass("BeginSomePass");
+            GpuComputePassEncoder left = open.BeginComputePass(new() { Label = "p" });
             Check.Equal("The command buffer \"c\" could not be created. A pass of the command encoder \"e\" is still open.", ErrorOf(device, () => commands = Finish(open)), "What it says of an open pass");
             Check.True(!commands!.IsValid, "The command buffer is invalid.");
-            Check.True(!open.EndPass(problem: null), "The pass cannot end any more.");
+            Check.Equal(null, ErrorOf(device, left.PopDebugGroup), "What it says of a command in the pass after that");
+            Check.Equal("The compute pass \"p\" cannot end. The command encoder \"e\" was finished in the meantime.", ErrorOf(device, left.End), "What it says of its end");
             Check.Equal("The command encoder \"e\" was finished before, so it does not take PopDebugGroup any more.", ErrorOf(device, open.PopDebugGroup), "What it says of a command after that");
 
+            // Passes and commands can take turns.
             GpuCommandEncoder right = Encoder(device);
             Check.Equal(null, ErrorOf(device, () =>
             {
-                Check.True(!right.EndPass("There is no such pass."), "No pass ends that has not begun.");
-                right.BeginPass("BeginSomePass");
-                right.EndPass(problem: null);
+                right.BeginComputePass().End();
                 right.ClearBuffer(things.Destination, 0, 4);
-                right.BeginPass("BeginSomePass");
-                right.EndPass(problem: null);
+                right.BeginComputePass().End();
                 commands = Finish(right);
             }), "What is wrong with passes and commands that take turns");
             device.Queue.Submit(commands);
@@ -440,7 +468,7 @@ internal static class EncoderTests
                 Array.ForEach(Commands, command => command.Call(encoder, things));
                 commands = Finish(encoder);
             }), "What is wrong with that");
-            Check.Equal("source destination picture copy queries results", string.Join(' ', commands!.Commands!.Objects.ToArray().Select(static thing => thing.Label)), "What the queue gets to see");
+            Check.Equal("source destination picture copy queries results attachment view attachment", string.Join(' ', commands!.Commands!.Objects.ToArray().Select(static thing => thing.Label)), "What the queue gets to see");
 
             // An empty copy uses its things as well, although the backend does not hear of it.
             encoder = Encoder(device);
@@ -486,7 +514,7 @@ internal static class EncoderTests
             Check.Equal(null, ErrorOf(encoder.Device, () =>
             {
                 Array.ForEach(Commands, command => command.Call(encoder, things));
-                encoder.BeginPass("BeginSomePass");
+                encoder.BeginComputePass();
                 commands = Finish(encoder);
             }), "What the device says");
             Check.True(!commands!.IsValid, "There is nothing to submit.");
@@ -577,8 +605,12 @@ internal static class EncoderTests
                     GpuCommandEncoder encoder = device.CreateCommandEncoder();
                     for (int recorded = 0; recorded < count; recorded += Commands.Length)
                     {
-                        foreach ((_, Action<GpuCommandEncoder, Things> call) in Commands)
-                            call(encoder, things);
+                        // A pass is an object of its own, and has tests of its own.
+                        foreach ((string name, Action<GpuCommandEncoder, Things> call) in Commands)
+                        {
+                            if (!name.StartsWith("Begin", StringComparison.Ordinal))
+                                call(encoder, things);
+                        }
                     }
 
                     device.Queue.Submit(encoder.Finish());
@@ -690,6 +722,13 @@ internal static class EncoderTests
         public GpuTexture Picture { get; } = device.CreateTexture(new GpuTextureDescriptor { Label = "picture", Size = new(16, 16), Format = GpuTextureFormat.Rgba8Unorm, Usage = GpuTextureUsage.CopySrc | GpuTextureUsage.CopyDst });
 
         public GpuTexture Copy { get; } = device.CreateTexture(new GpuTextureDescriptor { Label = "copy", Size = new(16, 16), Format = GpuTextureFormat.Rgba8Unorm, Usage = GpuTextureUsage.CopyDst });
+
+        public GpuRenderPassColorAttachment Attachment { get; } = new()
+        {
+            View = device.CreateTexture(new() { Label = "attachment", Size = new(16, 16), Format = GpuTextureFormat.Rgba8Unorm, Usage = GpuTextureUsage.RenderAttachment }).CreateView(new() { Label = "attachment view" }),
+            LoadOp = GpuLoadOp.Clear,
+            StoreOp = GpuStoreOp.Store,
+        };
 
         public GpuQuerySet Queries { get; } = CreateQueries(device, "queries", 4);
 

@@ -73,14 +73,15 @@ Broiler.Graphics has no Skia package to remove.
 tasks in [roadmap.webgpu.slices.md](roadmap.webgpu.slices.md). It is a proposal, and most of its decisions
 are open. The first parts are built: the projects, the object model of the core, its command streams, the
 contract for backends, tables of limits, features and texture formats, errors and the loss of a device,
-buffers, textures, samplers, layouts and bind groups, command encoders with their copies, the queue, an
-adapter without a GPU for tests, and the way by which results reach the application. With that, milestone M1
-of the plan is complete. The front end of the shader compiler is complete as well. It turns the source of a
-module into a syntax tree, finds out what its names stand for, gives every value a type, calculates the
-constants, checks the rules for statements and functions, lays out the memory, checks the entry points,
-finds calls to which not all invocations of a shader may get, tells what a pipeline needs to know about a
-shader, and writes each shader down in a form for backends. With that, the core checks pipelines against
-their shaders, and gives these to backends. The backends for real GPUs are still to come.
+buffers, textures, samplers, layouts and bind groups, pipelines, command encoders with their copies, passes
+and render bundles, the queue, an adapter without a GPU for tests, and the way by which results reach the
+application. There is also the front end of the shader compiler. It turns the source of a module into a
+syntax tree, finds out what its names stand for, gives every value a type, calculates the constants, checks
+the rules for statements and functions, lays out the memory, checks the entry points, finds calls to which
+not all invocations of a shader may get, tells what a pipeline needs to know about a shader, and writes each
+shader down in a form for backends. With that, the core checks pipelines against their shaders, and gives
+these to backends. So milestones M1 and M2 of the plan are complete. The backends for real GPUs are still to
+come.
 
 Today's packages would change in two places:
 

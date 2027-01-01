@@ -7,6 +7,9 @@ namespace Broiler.Graphics.WebGpu.Backends;
 // before they call. What belongs to a promise of ICommandTarget and can be kept here is kept here.
 public sealed partial class CommandStream
 {
+    /// <summary>Names an object that no command uses. The queue looks at it all the same.</summary>
+    internal void Hold(GpuResource resource) => Name(resource);
+
     /// <summary>Notes how the open render pass, or the dispatch that comes next, uses a buffer.</summary>
     internal void UseBuffer(GpuResource buffer, ResourceUses uses) =>
         _uses.Add() = new Use(UseKind.Buffer, Name<IGpuBackendBuffer>(buffer), uses, default, 0);
@@ -69,6 +72,7 @@ public sealed partial class CommandStream
             Width = width,
             Height = height,
             ColorAttachments = new Slice(_colorAttachments.Count, 0),
+            Contents = new Slice(_attachmentContents.Count, 0),
             OcclusionQuerySet = occlusionQuerySet is null ? null : Name<IGpuBackendQuerySet>(occlusionQuerySet),
         });
 
@@ -105,6 +109,16 @@ public sealed partial class CommandStream
             Get<IGpuBackendTextureView>(Name<IGpuBackendTextureView>(view)),
             depthLoadOp, depthStoreOp, depthClearValue, isDepthReadOnly,
             stencilLoadOp, stencilStoreOp, stencilClearValue, isStencilReadOnly);
+
+    /// <summary>Notes for the open render pass what becomes of a texture that it draws to, or of a part of it.</summary>
+    /// <param name="isLoaded">Whether the pass needs what was there. If nobody has written it, it has to be zero then.</param>
+    /// <param name="isStored">Whether something is there when the pass has ended.</param>
+    internal void NoteContent(GpuTexture texture, in TextureRange range, bool isLoaded, bool isStored)
+    {
+        _attachmentContents.Add(new AttachmentContent(Name<IGpuBackendTexture>(texture), range, isLoaded, isStored));
+        ref RenderPass pass = ref OpenRenderPass;
+        pass.Contents = pass.Contents with { Count = pass.Contents.Count + 1 };
+    }
 
     internal void EndRenderPass()
     {
@@ -378,12 +392,16 @@ public sealed partial class CommandStream
     /// <summary>A copy to or from a texture. A buffer has a layout and no region.</summary>
     private readonly record struct TexelCopy(int Source, int Destination, TexelLayout Layout, TexelRegion SourceRegion, TexelRegion DestinationRegion);
 
+    /// <summary>What becomes of a part of a texture that a render pass draws to.</summary>
+    private readonly record struct AttachmentContent(int Texture, TextureRange Range, bool IsLoaded, bool IsStored);
+
     private struct RenderPass
     {
         public required string Label;
         public required uint Width;
         public required uint Height;
         public required Slice ColorAttachments;
+        public required Slice Contents;
         public required int? OcclusionQuerySet;
         public DepthStencilAttachment? DepthStencilAttachment;
         public Slice Uses;

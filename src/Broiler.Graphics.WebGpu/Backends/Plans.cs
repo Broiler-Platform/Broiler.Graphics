@@ -38,7 +38,14 @@ public sealed record TexturePlan(
 /// <summary>Some levels and layers of a texture.</summary>
 /// <param name="Aspect">Depth or stencil, if the format has both and only one is meant. <see cref="GpuTextureAspect.All"/> otherwise.</param>
 /// <param name="BaseArrayLayer">0 for a 3D texture, which has one layer.</param>
-public readonly record struct TextureRange(GpuTextureAspect Aspect, uint BaseMipLevel, uint MipLevelCount, uint BaseArrayLayer, uint ArrayLayerCount);
+public readonly record struct TextureRange(GpuTextureAspect Aspect, uint BaseMipLevel, uint MipLevelCount, uint BaseArrayLayer, uint ArrayLayerCount)
+{
+    /// <summary>Whether this has something in common with another range of the same texture.</summary>
+    internal bool Overlaps(in TextureRange other) =>
+        (Aspect == other.Aspect || Aspect == GpuTextureAspect.All || other.Aspect == GpuTextureAspect.All)
+        && BaseMipLevel < other.BaseMipLevel + other.MipLevelCount && other.BaseMipLevel < BaseMipLevel + MipLevelCount
+        && BaseArrayLayer < other.BaseArrayLayer + other.ArrayLayerCount && other.BaseArrayLayer < BaseArrayLayer + ArrayLayerCount;
+}
 
 /// <summary>A view to create.</summary>
 /// <param name="Format">For a view of only depth or only stencil, the format of that part.</param>

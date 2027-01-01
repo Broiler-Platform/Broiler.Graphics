@@ -1,22 +1,24 @@
 # WebGPU roadmap
 
-**Status, 2027-01-01: proposal, with the first parts built.** [M1](#m1-a-device-that-says-no-correctly) is
-complete: a C# program can create every object that needs no shader, record copies, submit them, and read
-the result back. It does that on an adapter without a GPU, because there is no backend for a real one yet.
-Built are the projects with the test that guards them ([WG-C01](roadmap.webgpu.slices.md#wg-c01)), the
-pinned conformance suite, which both script engines load ([WG-Q01](roadmap.webgpu.slices.md#wg-q01)), and in
-the core the object model ([WG-C02](roadmap.webgpu.slices.md#wg-c02)), the command streams with the contract
-for backends ([WG-C03](roadmap.webgpu.slices.md#wg-c03)), limits, features and texture formats
+**Status, 2027-01-01: proposal, with the first parts built.** [M1](#m1-a-device-that-says-no-correctly) and
+[M2](#m2-wgsl-understood) are complete: a C# program can create every object of the core, record copies,
+dispatches and draws, submit them, and read back what was copied. All of it is checked as the specification
+says, and so are the shaders. It runs on an adapter without a GPU, which carries out the copies and nothing
+else, because there is no backend for a real one yet. Built are the projects with the test that guards them
+([WG-C01](roadmap.webgpu.slices.md#wg-c01)), the pinned conformance suite, which both script engines load
+([WG-Q01](roadmap.webgpu.slices.md#wg-q01)), and in the core the object model
+([WG-C02](roadmap.webgpu.slices.md#wg-c02)), the command streams with the contract for backends
+([WG-C03](roadmap.webgpu.slices.md#wg-c03)), limits, features and texture formats
 ([WG-C04](roadmap.webgpu.slices.md#wg-c04)), errors and the loss of a device
 ([WG-C05](roadmap.webgpu.slices.md#wg-c05)), buffers ([WG-C06](roadmap.webgpu.slices.md#wg-c06)), textures
 and samplers ([WG-C07](roadmap.webgpu.slices.md#wg-c07)), layouts and bind groups
 ([WG-C08](roadmap.webgpu.slices.md#wg-c08)), pipelines that are checked against their shaders
 ([WG-C09](roadmap.webgpu.slices.md#wg-c09)), command encoders with their copies
-([WG-C10](roadmap.webgpu.slices.md#wg-c10)), the queue ([WG-C12](roadmap.webgpu.slices.md#wg-c12)), the
+([WG-C10](roadmap.webgpu.slices.md#wg-c10)), passes and render bundles
+([WG-C11](roadmap.webgpu.slices.md#wg-c11)), the queue ([WG-C12](roadmap.webgpu.slices.md#wg-c12)), the
 adapter without a GPU ([WG-C13](roadmap.webgpu.slices.md#wg-c13)), and the way by which results reach the
-host ([WG-C14](roadmap.webgpu.slices.md#wg-c14)). The front end of the shader compiler, which is most of
-[M2](#m2-wgsl-understood), is complete: it leads from the source of a module to its tokens
-([WG-S01](roadmap.webgpu.slices.md#wg-s01)), on to its syntax tree
+host ([WG-C14](roadmap.webgpu.slices.md#wg-c14)). The front end of the shader compiler leads from the source
+of a module to its tokens ([WG-S01](roadmap.webgpu.slices.md#wg-s01)), on to its syntax tree
 ([WG-S02](roadmap.webgpu.slices.md#wg-s02)), to what the names in it stand for
 ([WG-S03](roadmap.webgpu.slices.md#wg-s03)), to the types of all values
 ([WG-S04](roadmap.webgpu.slices.md#wg-s04)), to the values of constants
@@ -493,14 +495,17 @@ Done when:
 
 The compiler front end, and the checks that need to know what is in a shader.
 
+**Status:** Done on 2027-01-01.
+
 Slices: [WG-S01](roadmap.webgpu.slices.md#wg-s01) to [WG-S10](roadmap.webgpu.slices.md#wg-s10),
 [WG-C09](roadmap.webgpu.slices.md#wg-c09), [WG-C11](roadmap.webgpu.slices.md#wg-c11).
 
 Done when:
 
-- the 132 examples in the WGSL specification get the verdict that its text gives them. This takes a list made
-  by hand: the markup expects errors in 7 of them, the text calls 3 of those valid, and other examples mix
-  valid and invalid lines;
+- the 132 examples in the WGSL specification get the verdict that its text gives them. This takes a list
+  made by hand: the markup expects errors in 7 of them, the text calls 3 of those valid, and other examples
+  mix valid and invalid lines. The list is in the conformance program. Where an example breaks a rule that
+  the specification has elsewhere, the rule counts;
 - the IR of every accepted module passes the verifier and survives a round trip through its text form;
 - pipelines are checked against their shaders on the null adapter; and
 - compile time and memory grow in proportion to the size of the source, up to the limits WGSL sets.
@@ -689,6 +694,7 @@ The first four help Broiler even if WebGPU is never finished.
 29. **[WG-S10](roadmap.webgpu.slices.md#wg-s10)**: the intermediate form, in which pipelines give their
     shaders to backends. Done.
 30. **[WG-C11](roadmap.webgpu.slices.md#wg-c11)**: passes, bundles and conflicting uses, the last card of M2.
+    Done.
 31. **[WG-S11](roadmap.webgpu.slices.md#wg-s11)**: the safety passes, which every backend needs in front of its
     shader writer. The longest chain of cards goes on with it.
 

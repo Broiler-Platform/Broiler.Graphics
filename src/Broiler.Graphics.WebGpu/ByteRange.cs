@@ -34,6 +34,9 @@ internal sealed class WrittenBytes
         _ranges.Insert(first, range);
     }
 
+    /// <summary>Forgets everything, as if nothing was ever written.</summary>
+    public void Clear() => _ranges.Clear();
+
     /// <summary>Whether all of a part of the buffer was written. The part is not empty.</summary>
     public bool Includes(ByteRange part)
     {

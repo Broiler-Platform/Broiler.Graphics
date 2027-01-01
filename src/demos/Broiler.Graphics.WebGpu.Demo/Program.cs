@@ -28,8 +28,8 @@ internal static class Program
             foreach (uint[] row in picture.Chunk(7))
                 Console.WriteLine($"  {string.Concat(row.Select(static texel => texel == 0 ? "." : $"{texel}"))}");
 
-            string? problem = await Samples.CreateEverythingAsync(device) ?? await Samples.CreatePipelinesAsync(device);
-            Console.WriteLine(problem ?? "Every object can be created, and pipelines with their shaders as well.");
+            string? problem = await Samples.CreateEverythingAsync(device) ?? await Samples.ComputeAndDrawAsync(device);
+            Console.WriteLine(problem ?? "Every object can be created, and nothing is wrong with passes that compute and draw.");
             return problem is null ? 0 : 1;
         });
     }

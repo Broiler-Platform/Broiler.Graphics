@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 
 namespace Broiler.Graphics.WebGpu.Backends;
 
@@ -13,6 +15,7 @@ public sealed partial class CommandStream
     /// <remarks>All that was submitted before has gone through this already, and nothing comes in between.</remarks>
     internal void ClearUnwritten()
     {
+        int computePass = 0;
         for (int i = 0; i < _records.Count; i++)
         {
             ref readonly Record record = ref _records[i];
@@ -64,7 +67,55 @@ public sealed partial class CommandStream
                         Fill(resolve.Destination, new ByteRange(resolve.DestinationOffset, resolve.DestinationOffset + 8ul * resolve.QueryCount));
                         break;
                     }
+
+                case Kind.BeginComputePass:
+                    computePass = i;
+                    break;
+
+                // Nothing can be cleared inside of a pass. But nothing in it can take away what is there, so it may as well be cleared before.
+                case Kind.DispatchWorkgroups:
+                    Need(computePass, record.Dispatch.Uses);
+                    break;
+
+                case Kind.DispatchWorkgroupsIndirect:
+                    Need(computePass, record.Indirect.Uses);
+                    break;
+
+                case Kind.BeginRenderPass:
+                    {
+                        RenderPass pass = _renderPasses[record.Index];
+                        ReadOnlySpan<AttachmentContent> contents = CollectionsMarshal.AsSpan(_attachmentContents).Slice(pass.Contents.Start, pass.Contents.Count);
+                        foreach (ref readonly AttachmentContent content in contents)
+                        {
+                            if (content.IsLoaded)
+                                Need(i, content.Texture, content.Range);
+                        }
+
+                        Need(i, pass.Uses);
+                        foreach (ref readonly AttachmentContent content in contents)
+                            GetTexture(content.Texture).SetWritten(content.Range, content.IsStored);
+                        break;
+                    }
             }
+        }
+    }
+
+    /// <summary>
+    /// A pass or a dispatch uses some things. Shaders may read all of them, and where they write, they may leave something out. So there has to be something in
+    /// every place.
+    /// </summary>
+    /// <param name="command">Where the pass begins.</param>
+    private void Need(int command, Slice uses)
+    {
+        for (int i = uses.Start; i < uses.Start + uses.Count; i++)
+        {
+            ref readonly Use use = ref _uses[i];
+            if (use.Kind == UseKind.Buffer)
+                Need(command, use.Object, GetBuffer(use.Object).AllBytes);
+
+            // What a pass does with the textures that it draws to, it has told in another way.
+            else if (use.Kind == UseKind.Texture && (use.Uses & (ResourceUses.ColorAttachment | ResourceUses.DepthStencilAttachment)) == 0)
+                Need(command, use.Object, use.Range);
         }
     }
 

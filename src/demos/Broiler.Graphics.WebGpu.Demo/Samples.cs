@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 
 namespace Broiler.Graphics.WebGpu.Demo;
 
-/// <summary>What there is to do without passes: bring something into memory of the GPU, copy it there, get it back, and create pipelines.</summary>
+/// <summary>What an application does with WebGPU: bring something into memory of the GPU, copy it there, get it back, and have shaders compute and draw.</summary>
 /// <remarks>The tests run these too, and look at what they return.</remarks>
 internal static class Samples
 {
@@ -130,7 +130,7 @@ internal static class Samples
         return texels;
     }
 
-    /// <summary>Creates one of every object that needs no shader. These are for passes, and those are still to come.</summary>
+    /// <summary>Creates one of every object that needs no shader.</summary>
     /// <returns>What is wrong with any of them. Null if nothing is.</returns>
     public static async Task<string?> CreateEverythingAsync(GpuDevice device)
     {
@@ -161,10 +161,11 @@ internal static class Samples
         return (await device.PopErrorScopeAsync())?.Message;
     }
 
-    /// <summary>Creates a pipeline that draws a picture, and one that doubles numbers. Another thread does most of the work.</summary>
-    /// <returns>What is wrong with one of them. Null if nothing is.</returns>
-    public static async Task<string?> CreatePipelinesAsync(GpuDevice device)
+    /// <summary>Doubles some numbers, and draws a picture. Another thread does most of the work for the two pipelines.</summary>
+    /// <returns>What is wrong with any of this. Null if nothing is. On an adapter without a GPU, no shader runs, so there is nothing else to see.</returns>
+    public static async Task<string?> ComputeAndDrawAsync(GpuDevice device)
     {
+        const GpuTextureFormat ScreenFormat = GpuTextureFormat.Bgra8Unorm;
         GpuShaderModule shaders = device.CreateShaderModule(new GpuShaderModuleDescriptor { Label = "shaders", Code = Shaders });
         if ((await shaders.GetCompilationInfoAsync()).Messages is [var message, ..])
             return $"In line {message.LineNum} of the shaders: {message.Message}";
@@ -176,7 +177,7 @@ internal static class Samples
                 Label = "drawing",
                 Vertex = new() { Module = shaders, Buffers = [new() { ArrayStride = 8, Attributes = [new(GpuVertexFormat.Float32x2, 0, 0)] }] },
                 Primitive = new() { Topology = GpuPrimitiveTopology.TriangleStrip },
-                Fragment = new() { Module = shaders, Targets = [new() { Format = GpuTextureFormat.Bgra8Unorm }] },
+                Fragment = new() { Module = shaders, Targets = [new() { Format = ScreenFormat }] },
             });
             GpuComputePipeline doubling = await device.CreateComputePipelineAsync(new GpuComputePipelineDescriptor
             {
@@ -190,8 +191,37 @@ internal static class Samples
             GpuBuffer numbers = device.CreateBuffer(new GpuBufferDescriptor { Label = "numbers", Size = 64, Usage = GpuBufferUsage.Storage });
             GpuTexture picture = device.CreateTexture(new GpuTextureDescriptor { Label = "picture", Size = new(64, 64), Format = GpuTextureFormat.Rgba8Unorm, Usage = GpuTextureUsage.TextureBinding });
             GpuSampler soft = device.CreateSampler(new GpuSamplerDescriptor { MagFilter = GpuFilterMode.Linear, MinFilter = GpuFilterMode.Linear });
-            device.CreateBindGroup(new GpuBindGroupDescriptor { Layout = drawing.GetBindGroupLayout(0), Entries = [new(0, offset), new(1, picture.CreateView()), new(2, soft)] });
-            device.CreateBindGroup(new GpuBindGroupDescriptor { Layout = doubling.GetBindGroupLayout(0), Entries = [new(0, numbers)] });
+            GpuBindGroup forDrawing = device.CreateBindGroup(new GpuBindGroupDescriptor { Layout = drawing.GetBindGroupLayout(0), Entries = [new(0, offset), new(1, picture.CreateView()), new(2, soft)] });
+            GpuBindGroup forDoubling = device.CreateBindGroup(new GpuBindGroupDescriptor { Layout = doubling.GetBindGroupLayout(0), Entries = [new(0, numbers)] });
+
+            GpuCommandEncoder encoder = device.CreateCommandEncoder();
+            GpuComputePassEncoder computing = encoder.BeginComputePass();
+            computing.SetPipeline(doubling);
+            computing.SetBindGroup(0, forDoubling);
+            computing.DispatchWorkgroups(1);
+            computing.End();
+
+            // Two triangles in a strip cover everything. What is drawn in the same way again and again goes into a bundle.
+            GpuBuffer corners = device.CreateBuffer(new GpuBufferDescriptor { Label = "corners", Size = 32, Usage = GpuBufferUsage.Vertex | GpuBufferUsage.CopyDst });
+            device.Queue.WriteBuffer(corners, 0, MemoryMarshal.AsBytes((ReadOnlySpan<float>)[-1, -1, 1, -1, -1, 1, 1, 1]));
+            GpuRenderBundleEncoder bundles = device.CreateRenderBundleEncoder(new GpuRenderBundleEncoderDescriptor { ColorFormats = [ScreenFormat] });
+            bundles.SetPipeline(drawing);
+            bundles.SetBindGroup(0, forDrawing);
+            bundles.SetVertexBuffer(0, corners);
+            bundles.Draw(4);
+            GpuRenderBundle bundle = bundles.Finish();
+
+            GpuTexture screen = device.CreateTexture(new GpuTextureDescriptor { Label = "screen", Size = new(320, 200), Format = ScreenFormat, Usage = GpuTextureUsage.RenderAttachment });
+            GpuRenderPassEncoder pass = encoder.BeginRenderPass(new GpuRenderPassDescriptor
+            {
+                ColorAttachments = [new() { View = screen.CreateView(), ClearValue = new(0, 0, 0, 1), LoadOp = GpuLoadOp.Clear, StoreOp = GpuStoreOp.Store }],
+            });
+            pass.ExecuteBundles(bundle);
+            pass.SetViewport(10, 10, 32, 20, 0, 1);
+            pass.ExecuteBundles(bundle);
+            pass.End();
+            device.Queue.Submit(encoder.Finish());
+            await device.Queue.OnSubmittedWorkDoneAsync();
             return (await device.PopErrorScopeAsync())?.Message;
         }
         catch (GpuPipelineException exception)

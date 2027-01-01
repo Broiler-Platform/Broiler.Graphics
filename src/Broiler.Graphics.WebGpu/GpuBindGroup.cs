@@ -66,12 +66,20 @@ public sealed class GpuBindGroup : GpuResource
     {
         Layout = layout;
         Bindings = bindings;
+        Uses = [.. bindings.Where(static binding => binding.Uses != ResourceUses.None).Select(static binding => binding.ToUse())];
+        WritableBindings = [.. bindings.Index().Where(static binding => binding.Item.Uses is ResourceUses.Storage or UsageScope.WriteOnlyStorage).Select(static binding => binding.Index)];
     }
 
     internal GpuBindGroupLayout Layout { get; }
 
     /// <summary>What is in it, in the order of the layout.</summary>
     internal IReadOnlyList<GroupBinding> Bindings { get; }
+
+    /// <summary>The buffers and textures in it, and what shaders do with them. It does not matter which stages see them.</summary>
+    internal ResourceUse[] Uses { get; }
+
+    /// <summary>Which of the bindings shaders can write to.</summary>
+    internal int[] WritableBindings { get; }
 
     private protected override string Kind => "bind group";
 
@@ -246,6 +254,18 @@ internal readonly record struct GroupBinding(GpuBindGroupLayoutEntry Entry, GpuB
     /// <summary>Whether something is destroyed that the GPU would need.</summary>
     public bool IsDestroyed => Buffer is { IsDestroyed: true } || TextureView is { Texture.IsDestroyed: true };
 
+    /// <summary>What shaders do with it. A sampler counts for nothing here.</summary>
+    /// <remarks>https://www.w3.org/TR/webgpu/#binding-usage</remarks>
+    public ResourceUses Uses => Entry switch
+    {
+        { Buffer.Type: GpuBufferBindingType.Uniform } => ResourceUses.Uniform,
+        { Buffer.Type: GpuBufferBindingType.Storage } or { StorageTexture.Access: GpuStorageTextureAccess.ReadWrite } => ResourceUses.Storage,
+        { Buffer: not null } or { StorageTexture.Access: GpuStorageTextureAccess.ReadOnly } => ResourceUses.StorageRead,
+        { StorageTexture: not null } => UsageScope.WriteOnlyStorage,
+        { Sampler: null } => ResourceUses.Sampled,
+        _ => ResourceUses.None,
+    };
+
     public static GroupBinding Create(GpuBindGroupLayoutEntry entry, GpuBindingResource resource) => resource.Thing switch
     {
         GpuBuffer buffer => new GroupBinding(entry, buffer, resource.Offset, GetSize(buffer, resource), null, null),
@@ -256,6 +276,9 @@ internal readonly record struct GroupBinding(GpuBindGroupLayoutEntry Entry, GpuB
 
     /// <summary>How many bytes of a buffer are meant.</summary>
     public static ulong GetSize(GpuBuffer buffer, GpuBindingResource resource) => resource.Size ?? buffer.GetRest(resource.Offset);
+
+    /// <summary>The same for a whole buffer, or for all that the view shows of a texture.</summary>
+    public ResourceUse ToUse() => Buffer is not null ? new ResourceUse(Buffer, default, Uses) : new ResourceUse(TextureView!.Texture, TextureView.Shape.Range, Uses);
 
     public BoundResource ToBackend() =>
         Buffer is not null ? new BoundResource((IGpuBackendBuffer)Buffer.Entry!.Resource, Offset, Size)

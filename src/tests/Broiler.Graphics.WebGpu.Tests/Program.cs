@@ -23,6 +23,14 @@ internal static class Program
         PipelineTests.Register(tests);
         RenderPipelineTests.Register(tests);
         EncoderTests.Register(tests);
+        StrictBackendTests.Register(tests);
+        UsageScopeTests.Register(tests);
+        PassTests.Register(tests);
+        ComputePassTests.Register(tests);
+        RenderPassTests.Register(tests);
+        DrawTests.Register(tests);
+        RenderBundleTests.Register(tests);
+        PassModelTests.Register(tests);
         TexelCopyTests.Register(tests);
         QueueTests.Register(tests);
         QueueModelTests.Register(tests);

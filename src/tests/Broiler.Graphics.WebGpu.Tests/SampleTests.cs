@@ -33,7 +33,7 @@ internal static class SampleTests
                 string.Join('|', picture.Chunk(100).Select(static row => string.Concat(row))),
                 "The larger picture, row by row");
             Check.Equal(null, Loop.Run(() => Samples.CreateEverythingAsync(device)), "What is wrong with any of the objects");
-            Check.Equal(null, Loop.Run(() => Samples.CreatePipelinesAsync(device)), "What is wrong with any of the pipelines");
+            Check.Equal(null, Loop.Run(() => Samples.ComputeAndDrawAsync(device)), "What is wrong with the pipelines, or with the passes");
             Check.Equal("", string.Join(' ', notes), "Notes for whoever develops the host");
         }
     }

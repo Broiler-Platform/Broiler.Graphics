@@ -37,16 +37,22 @@ public class GpuProgrammableStage
 /// <summary>What the GPU does with some shaders, and with all that is around them. This is what both kinds of pipelines have in common.</summary>
 public abstract class GpuPipeline : GpuResource
 {
+    /// <param name="stages">Its shaders.</param>
     /// <param name="layout">This can be null only if the pipeline is invalid.</param>
     /// <param name="backend">Null if it could not be created.</param>
-    private protected GpuPipeline(GpuDevice device, string label, GpuPipelineLayout? layout, IDisposable? backend)
+    private protected GpuPipeline(GpuDevice device, string label, IReadOnlyList<PipelineStage> stages, GpuPipelineLayout? layout, IDisposable? backend)
         : base(device, label, backend)
     {
         Layout = layout;
+        if (backend is not null)
+            Needs = PipelineNeeds.Of(stages, layout!);
     }
 
     /// <summary>Says which bind groups it takes. Only an invalid pipeline can have none.</summary>
     internal GpuPipelineLayout? Layout { get; }
+
+    /// <summary>What has to be there when its shaders run. Null if it is invalid.</summary>
+    internal PipelineNeeds? Needs { get; }
 
     /// <summary>Gives the layout for one of its bind groups. This is another object each time, and it has no label.</summary>
     /// <param name="index">Which group it is. If the pipeline does not use this one, there is nothing in the layout.</param>

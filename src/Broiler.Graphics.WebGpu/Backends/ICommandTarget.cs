@@ -15,9 +15,11 @@ namespace Broiler.Graphics.WebGpu.Backends;
 /// reference, so a backend has no defaults to know.</item>
 /// <item>A pipeline is set before what belongs to its layout. When a pipeline with another layout is set, then its bind groups and
 /// immediate data are all set again. So a backend can pass each of them on at once.</item>
-/// <item>At a draw or a dispatch, everything that the pipeline needs is set.</item>
-/// <item>No copy and no clear is empty. All of them stay within their buffers and textures, and the two sides of a copy never overlap. In
-/// buffers, offsets and sizes are multiples of 4. For texels, <see cref="TexelLayout"/> and <see cref="TexelRegion"/> say more.</item>
+/// <item>At a draw or a dispatch, everything that the pipeline needs is set. Of the immediate data, that is all that the layout has room for. Vertex
+/// buffers and the index buffer stay set until others come, whatever becomes of the pipeline.</item>
+/// <item>No copy, no clear, no draw and no dispatch is empty, unless the numbers for it come from a buffer. Copies and clears stay within their
+/// buffers and textures, and the two sides of a copy never overlap. In buffers, offsets and sizes are multiples of 4. For texels,
+/// <see cref="TexelLayout"/> and <see cref="TexelRegion"/> say more.</item>
 /// <item>There are no render bundles. Their commands come as if they had been recorded in the pass.</item>
 /// <item>Passes do not nest. Debug groups end in the pass where they began, or outside if they began there.</item>
 /// </list>
@@ -80,15 +82,24 @@ public interface ICommandTarget
 
     void DispatchWorkgroups(uint countX, uint countY, uint countZ);
 
-    /// <summary>Dispatches as many workgroups as three numbers in a buffer say. If one is beyond the limit, there must be no dispatch at all.</summary>
+    /// <summary>Dispatches as many workgroups as three numbers in a buffer say.</summary>
+    /// <remarks>
+    /// There must be no dispatch at all if one of them is beyond the limit. The same holds if the shader asks for <c>workgroup_index</c> or
+    /// <c>global_invocation_index</c>, and there are more workgroups or invocations than 32 bits can count.
+    /// </remarks>
+    /// <param name="indirectOffset">In bytes. A multiple of 4, as for the draws that take their numbers from a buffer.</param>
     void DispatchWorkgroupsIndirect(IGpuBackendBuffer indirectBuffer, ulong indirectOffset);
 
+    /// <summary>Sets where the corners of what is drawn go.</summary>
+    /// <remarks>This can lie outside of the attachments, in part or as a whole. Its width and its height can be 0, and then nothing is drawn.</remarks>
     void SetViewport(float x, float y, float width, float height, float minDepth, float maxDepth);
 
+    /// <summary>Sets which pixels can be drawn. They are all within the attachments, and there can be none.</summary>
     void SetScissorRect(uint x, uint y, uint width, uint height);
 
     void SetBlendConstant(in GpuColor color);
 
+    /// <param name="reference">From 0 to 255.</param>
     void SetStencilReference(uint reference);
 
     void SetIndexBuffer(IGpuBackendBuffer buffer, GpuIndexFormat indexFormat, ulong offset, ulong size);
@@ -99,8 +110,14 @@ public interface ICommandTarget
 
     void DrawIndexed(uint indexCount, uint instanceCount, uint firstIndex, int baseVertex, uint firstInstance);
 
+    /// <summary>Draws with the four numbers of <see cref="Draw"/> from a buffer.</summary>
+    /// <remarks>
+    /// Nobody has checked these, nor the indices of an indexed draw, and they may lead beyond the end of a vertex buffer. Nothing may be drawn if
+    /// the first instance is not 0 and the device does not have <see cref="GpuFeatures.IndirectFirstInstance"/>.
+    /// </remarks>
     void DrawIndirect(IGpuBackendBuffer indirectBuffer, ulong indirectOffset);
 
+    /// <summary>Draws with the five numbers of <see cref="DrawIndexed"/> from a buffer. All that <see cref="DrawIndirect"/> says holds here too.</summary>
     void DrawIndexedIndirect(IGpuBackendBuffer indirectBuffer, ulong indirectOffset);
 
     void BeginOcclusionQuery(uint queryIndex);
@@ -185,7 +202,7 @@ public readonly ref struct RenderPassPlan
     /// <summary>The height of every attachment.</summary>
     public required uint Height { get; init; }
 
-    /// <summary>By their index. One without a view stands for an empty place.</summary>
+    /// <summary>By their index. One without a view stands for an empty place, and the last one has a view. So there are as many as the targets that a pipeline in this pass has.</summary>
     public required ReadOnlySpan<ColorAttachment> ColorAttachments { get; init; }
 
     /// <summary>Null if the pass has none.</summary>
@@ -198,7 +215,7 @@ public readonly ref struct RenderPassPlan
 /// <summary>A texture that a render pass draws colors to.</summary>
 /// <param name="DepthSlice">Which slice, if the view is 3D. 0 otherwise.</param>
 /// <param name="ResolveTarget">Where each pixel goes as one sample when the pass ends, if that is wanted.</param>
-/// <param name="ClearValue">What it holds at first if <paramref name="LoadOp"/> says so.</param>
+/// <param name="ClearValue">What it holds at first if <paramref name="LoadOp"/> says so, and 0 otherwise. For a format with integers, these are integers of 32 bits.</param>
 public readonly record struct ColorAttachment(
     IGpuBackendTextureView? View,
     uint DepthSlice,
@@ -208,7 +225,9 @@ public readonly record struct ColorAttachment(
     GpuColor ClearValue);
 
 /// <summary>A texture that a render pass uses for depth and stencil.</summary>
-/// <remarks>A part that is only read, or that the format does not have, is loaded and stored.</remarks>
+/// <remarks>A part that is only read is loaded and stored. One that the format does not have looks the same.</remarks>
+/// <param name="DepthClearValue">From 0 to 1, and 0 if nothing is cleared.</param>
+/// <param name="StencilClearValue">From 0 to 255, and 0 if nothing is cleared.</param>
 public readonly record struct DepthStencilAttachment(
     IGpuBackendTextureView View,
     GpuLoadOp DepthLoadOp,

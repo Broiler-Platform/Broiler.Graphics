@@ -25,6 +25,7 @@ public sealed class GpuBindGroupLayout : GpuResource
     {
         Entries = entries;
         Owner = owner;
+        DynamicBindings = [.. entries.Index().Where(static entry => entry.Item.Buffer is { HasDynamicOffset: true }).Select(static entry => entry.Index)];
     }
 
     private GpuBindGroupLayout(GpuBindGroupLayout original)
@@ -32,6 +33,7 @@ public sealed class GpuBindGroupLayout : GpuResource
     {
         Entries = original.Entries;
         Owner = original.Owner;
+        DynamicBindings = original.DynamicBindings;
     }
 
     /// <summary>The bindings, in the order of their numbers.</summary>
@@ -40,10 +42,28 @@ public sealed class GpuBindGroupLayout : GpuResource
     /// <summary>What stands for the pipeline that it was made for, if that was left to the shaders. Then it fits no other pipeline. Null if anybody can use it.</summary>
     internal object? Owner { get; }
 
+    /// <summary>Which of the entries take a dynamic offset. The offsets come in the same order.</summary>
+    internal int[] DynamicBindings { get; }
+
     private protected override string Kind => "bind group layout";
 
     /// <summary>Whether another layout can stand in for this one, and the other way round.</summary>
-    internal bool IsEquivalentTo(GpuBindGroupLayout other) => this == other || (Owner == other.Owner && Entries.SequenceEqual(other.Entries));
+    internal bool IsEquivalentTo(GpuBindGroupLayout other)
+    {
+        if (Owner != other.Owner || Entries.Count != other.Entries.Count)
+            return false;
+
+        // This runs for draws as well, so it allocates nothing. Often both have the same list.
+        if (Entries == other.Entries)
+            return true;
+        for (int i = 0; i < Entries.Count; i++)
+        {
+            if (Entries[i] != other.Entries[i])
+                return false;
+        }
+
+        return true;
+    }
 
     /// <summary>Gives out a layout that a pipeline has. This is another object each time.</summary>
     /// <param name="layout">It, or null if the pipeline has no group there. Then there is nothing in the one that is given out.</param>

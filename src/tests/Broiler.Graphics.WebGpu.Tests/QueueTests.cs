@@ -975,6 +975,7 @@ internal static class QueueTests
     private static void UnwrittenBuffersAreCleared()
     {
         var (instance, device, backend) = OpenDevice();
+        backend.BeStrict();
         using (instance)
         {
             backend.Dumps = [];
@@ -1087,6 +1088,7 @@ internal static class QueueTests
     private static void UnwrittenTexturesAreCleared()
     {
         var (instance, device, backend) = OpenDevice(GpuFeatures.TextureCompressionBc);
+        backend.BeStrict();
         using (instance)
         {
             backend.Dumps = [];
@@ -1162,7 +1164,7 @@ internal static class QueueTests
                 """, encoder => encoder.CopyBufferToTexture(new(buffer), new(blocks, 4), new(4, 4)), "A copy into the last level of a compressed texture");
 
             // Depth and stencil are apart.
-            GpuTexture both = Texture(device, "both", format: Depth24PlusStencil8), second = Texture(device, "second", format: Depth24PlusStencil8);
+            GpuTexture both = Texture(device, "both", format: Depth24PlusStencil8), second = new PassThings(device).Texture("second", Depth24PlusStencil8);
             AssertCommands("""
                 CopyBufferToTexture("b", at 0, 256 a row, 16 rows an image, "both", level 0, layer 0, StencilOnly, (0, 0, 0), 16 x 16 x 1)
                 CopyTextureToBuffer("both", level 0, layer 0, StencilOnly, (0, 0, 0), 16 x 16 x 1, "b", at 0, 256 a row, 16 rows an image)
@@ -1178,7 +1180,14 @@ internal static class QueueTests
             }, "Copies of depth and stencil");
 
             // What a pass has discarded is as if nobody had ever written it.
-            second.SetWritten(new TextureRange(All, 0, 1, 0, 1), isWritten: false);
+            device.Queue.Submit(Record(device, "c", encoder => encoder.BeginRenderPass(new()
+            {
+                ColorAttachments = [],
+                DepthStencilAttachment = new()
+                {
+                    View = second.CreateView(), DepthLoadOp = GpuLoadOp.Load, DepthStoreOp = GpuStoreOp.Discard, StencilLoadOp = GpuLoadOp.Load, StencilStoreOp = GpuStoreOp.Discard,
+                },
+            }).End()));
             AssertCommands("""
                 ClearTexture("second", level 0, layer 0, DepthOnly)
                 ClearTexture("second", level 0, layer 0, StencilOnly)
@@ -1198,6 +1207,7 @@ internal static class QueueTests
     private static void CpuClearsItsBuffers()
     {
         var (instance, device, backend) = OpenDevice();
+        backend.BeStrict();
         using (instance)
         {
             // This is so large that it cannot be cleared in one go, and its size is no multiple of 4.

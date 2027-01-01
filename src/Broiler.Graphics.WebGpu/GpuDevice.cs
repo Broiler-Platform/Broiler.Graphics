@@ -188,6 +188,14 @@ public sealed partial class GpuDevice : GpuObject
         return GpuQuerySet.Create(this, descriptor);
     }
 
+    /// <summary>Creates a render bundle encoder, to record draws with that render passes can carry out again and again.</summary>
+    /// <exception cref="ArgumentException">The device lacks the feature for one of the formats.</exception>
+    public GpuRenderBundleEncoder CreateRenderBundleEncoder(GpuRenderBundleEncoderDescriptor descriptor)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return GpuRenderBundleEncoder.Create(this, descriptor);
+    }
+
     /// <summary>Creates a command encoder, to record commands with.</summary>
     public GpuCommandEncoder CreateCommandEncoder(GpuCommandEncoderDescriptor? descriptor = null) => new(this, descriptor?.Label ?? "");
 

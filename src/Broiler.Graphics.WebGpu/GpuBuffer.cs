@@ -178,6 +178,9 @@ public sealed class GpuBuffer : GpuResource
         Device.RemoveMapped(this);
     }
 
+    /// <summary>All that the backend has for it. This can be a few bytes more than <see cref="Size"/>.</summary>
+    internal ByteRange AllBytes => new(0, Allocate(Size));
+
     /// <summary>How much there is from an offset up to the end of the buffer.</summary>
     internal ulong GetRest(ulong offset) => offset < Size ? Size - offset : 0;
 
@@ -197,17 +200,16 @@ public sealed class GpuBuffer : GpuResource
     /// <remarks>This comes before the GPU uses the buffer for the first time. Later, the CPU would have to wait until the GPU has finished.</remarks>
     internal void ClearUnwritten()
     {
-        var all = new ByteRange(0, Allocate(Size));
-        if (IsWritten(all))
+        if (IsWritten(AllBytes))
             return;
 
-        foreach (ByteRange range in FindUnwritten(all))
+        foreach (ByteRange range in FindUnwritten(AllBytes))
         {
             for (ulong start = range.Start; start < range.End; start += (ulong)Zeros.Length)
                 Backend.Write(start, Zeros.AsSpan(0, (int)Math.Min(range.End - start, (ulong)Zeros.Length)));
         }
 
-        AddWritten(all);
+        AddWritten(AllBytes);
     }
 
     /// <summary>How much the backend is asked for: never nothing, and a multiple of 4. Some APIs have no empty buffers, and clear four bytes at a time.</summary>

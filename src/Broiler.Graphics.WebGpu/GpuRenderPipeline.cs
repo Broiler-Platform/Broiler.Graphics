@@ -31,10 +31,11 @@ public sealed partial class GpuRenderPipeline : GpuPipeline
 {
     private const string KindName = "render pipeline";
 
-    private GpuRenderPipeline(GpuDevice device, string label, GpuPipelineLayout? layout, IGpuBackendRenderPipeline? backend)
-        : base(device, label, layout, backend)
-    {
-    }
+    private GpuRenderPipeline(GpuDevice device, string label, PipelineDraft<RenderPipelinePlan> draft, DrawNeeds? needs, IGpuBackendRenderPipeline? backend)
+        : base(device, label, draft.Stages, draft.Layout, backend) => DrawNeeds = needs;
+
+    /// <summary>What it needs of a pass, and of the buffers there. This is null only if it is invalid.</summary>
+    internal DrawNeeds? DrawNeeds { get; }
 
     private protected override string Kind => KindName;
 
@@ -42,8 +43,8 @@ public sealed partial class GpuRenderPipeline : GpuPipeline
     internal static GpuRenderPipeline Create(GpuDevice device, GpuRenderPipelineDescriptor descriptor)
     {
         RequireFeatures(device, descriptor);
-        PipelineDraft<RenderPipelinePlan> draft = Prepare(device, descriptor);
-        return new GpuRenderPipeline(device, descriptor.Label, draft.Layout, device.Create(KindName, descriptor.Label, draft.Failure, draft, Make));
+        PipelineDraft<RenderPipelinePlan> draft = Prepare(device, descriptor, out DrawNeeds? needs);
+        return new GpuRenderPipeline(device, descriptor.Label, draft, needs, device.Create(KindName, descriptor.Label, draft.Failure, draft, Make));
     }
 
     /// <summary>Creates a pipeline without making the page wait for the compiler. If that cannot be, the task fails.</summary>
@@ -58,10 +59,10 @@ public sealed partial class GpuRenderPipeline : GpuPipeline
             return device.Results.Fail<GpuRenderPipeline>(exception);
         }
 
-        PipelineDraft<RenderPipelinePlan> draft = Prepare(device, descriptor);
+        PipelineDraft<RenderPipelinePlan> draft = Prepare(device, descriptor, out DrawNeeds? needs);
         string label = descriptor.Label;
         return device.CreatePipelineAsync<PipelineDraft<RenderPipelinePlan>, IGpuBackendRenderPipeline, GpuRenderPipeline>(
-            KindName, label, draft.Failure, draft, Make, backend => new GpuRenderPipeline(device, label, draft.Layout, backend));
+            KindName, label, draft.Failure, draft, Make, backend => new GpuRenderPipeline(device, label, draft, needs, backend));
     }
 
     /// <summary>Throws if a descriptor uses something that there is not without a feature of the device. Everything else that is wrong with it becomes an error of the device.</summary>
@@ -79,16 +80,19 @@ public sealed partial class GpuRenderPipeline : GpuPipeline
     }
 
     /// <summary>Checks a descriptor, and makes a plan out of it.</summary>
+    /// <param name="needs">What a draw with the pipeline will need. This comes now as well, because the application can change its lists. Null if something is wrong.</param>
     /// <remarks>https://www.w3.org/TR/webgpu/#dom-gpudevice-createrenderpipeline</remarks>
-    private static PipelineDraft<RenderPipelinePlan> Prepare(GpuDevice device, GpuRenderPipelineDescriptor descriptor)
+    private static PipelineDraft<RenderPipelinePlan> Prepare(GpuDevice device, GpuRenderPipelineDescriptor descriptor, out DrawNeeds? needs)
     {
+        needs = null;
         PipelineDraft<RenderPipelinePlan> draft = Begin(device, descriptor);
         if (draft.Failure is not null)
             return draft;
+        if (FindProblems(device, descriptor, draft).FirstOrDefault() is { } problem)
+            return draft with { Failure = CreationFailure.Mistake(problem) };
 
-        return FindProblems(device, descriptor, draft).FirstOrDefault() is { } problem
-            ? draft with { Failure = CreationFailure.Mistake(problem) }
-            : draft with { MakePlan = BeginPlan(descriptor, (IGpuBackendPipelineLayout)draft.Layout!.Entry!.Resource) };
+        needs = DrawNeeds.Of(descriptor);
+        return draft with { MakePlan = BeginPlan(descriptor, (IGpuBackendPipelineLayout)draft.Layout!.Entry!.Resource) };
     }
 
     /// <summary>Finds the shaders and the layout.</summary>
