@@ -7,7 +7,7 @@ The tests compare the shader front end with Chromium on what is in this folder.
 | `shaders.jsonl.br` | 9,963 different shaders that 540 pages of the Khronos WebGL conformance suite compile, with Chromium's verdict and message for each |
 | `programs.jsonl.br` | 6,380 programs that these pages link from those shaders, with Chromium's verdict and the attributes and uniforms that it reports |
 | `corner-cases.json` | 904 small shaders written for questions that the specification leaves open, with Chromium's answers |
-| `links.json` | 347 pairs of small shaders, written for questions about linking, with Chromium's answers |
+| `links.json` | 353 pairs of small shaders, written for questions about linking, with Chromium's answers |
 | `snippets.json` | About 2,800 pieces of shaders, one rule at a time, sorted into those that Chromium accepts and those that it refuses |
 | `tables.json` | Which types every operator, constructor and built-in function takes and gives, and what about 1,300 constant expressions come to |
 
@@ -32,11 +32,12 @@ differences:
 | More than 4,096 numbers in a variable that is no uniform, or 16,384 in all of them | refuses | accepts 16,383 in one | A limit of the front end. Mesa needs half a minute for an array of that size, inside the application. The largest variable of these shaders has 128 numbers, and no shader has more than 1,311 in all |
 | Too much work for a driver, such as 20 short functions that each call the one before twice | refuses | accepts, and does not answer for minutes | A limit of the front end, for the same reason. The largest shader of the five engines comes to a tenth of it |
 
-When two shaders are linked, there are three more:
+When two shaders are linked, there are four more:
 
 | Program | Front end | Chromium | Reason |
 | --- | --- | --- | --- |
 | Uniforms that only fit if small ones go into the gaps beside large ones | accepts | refuses | Whatever fits by the rules of the specification has to be accepted (GLSL ES 1.00, Appendix A, 7; WebGL 1.0, 6.26) |
+| Varyings that fill all the room, if the vertex shader also sets `gl_PointSize` | accepts | refuses | Of the variables that the language gives a shader, only those of the fragment shader take up room (GLSL ES 1.00, Appendix A, 7). Mesa has all of it |
 | An invariant `gl_FragCoord` or `gl_PointCoord`, if the vertex shader declares `gl_Position` or `gl_PointSize` as invariant but never sets it | accepts | refuses | Only the declaration counts (GLSL ES 1.00, 4.6.4) |
 | A uniform whose structure has a sampler before another field in one shader, and after it in the other | refuses | accepts | The order of the fields is part of the type (GLSL ES 1.00, 4.2.4) |
 

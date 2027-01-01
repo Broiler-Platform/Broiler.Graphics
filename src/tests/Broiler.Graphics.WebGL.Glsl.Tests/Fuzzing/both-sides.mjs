@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 // ---- what may differ ----------------------------------------------------------------------------------------
 
 const LOST = 'Chromium loses its context, mostly for programs with several samplers in structures.';
+const WRONG = 'Chromium makes a mistake with our text. From the page\'s it draws the same as Mesa does from both.';
 
 // What our side refuses, or what only Chromium does, on purpose. Corpus/README.md has the reasons. "ours" and "theirs"
 // are for the first error of the side that refuses.
@@ -30,8 +31,10 @@ const ALLOWED = [
   { why: 'The order of the fields is part of the type, also for samplers (GLSL ES 1.00, 4.2.4).', ours: /has a field '\w+' in the vertex shader where it has '\w+' in the fragment shader/, when: it => it.ours.text.includes('sampler') },
   { why: 'Only the declaration counts for what is invariant (GLSL ES 1.00, 4.6.4).', theirs: /can only be declared invariant if and only if/ },
   { why: 'Uniforms fill the gaps that others leave (GLSL ES 1.00, Appendix A, 7; WebGL 1.0, 6.26).', theirs: /uniforms count exceeds/ },
+  { why: 'gl_PointSize takes up no room for varyings (GLSL ES 1.00, Appendix A, 7).', theirs: /^Could not pack varying/, when: it => it.fitsWithoutPointSize },
   { why: LOST, what: 'Chromium loses the context' },
   { why: 'Chromium makes a mistake with the page\'s text. From ours it draws the same as Mesa does from both.', what: 'another colour', when: it => it.mesa && it.mesa[0] === it.mesa[1] && it.theirs.ours.colours === it.mesa[0] },
+  { why: WRONG, what: 'another colour', when: it => it.mesa && it.mesa[0] === it.mesa[1] && it.theirs.page.colours === it.mesa[0] },
 ];
 
 // When it links, Chromium also mentions how varyings differ that nothing reads, as in "Types of varying 'a' differ
@@ -40,10 +43,10 @@ const isRemark = line => /^[A-Z][\w -]*s of varying '.* differ between /.test(li
 const firstError = log => (/^ERROR: .*$/m.exec(log)?.[0] ?? log.trim().split('\n').find((line, i, all) => !isRemark(line) || i === all.length - 1)).trim();
 
 /** Why a difference is all right, if it is. */
-export function whyAllowed({ ours, theirs, difference, mesa }) {
-  if (!difference) return null;
-  const mine = difference.what.startsWith('only our side') ? firstError(ours.log) : null, other = difference.what.startsWith('only Chromium') ? firstError(theirs.log) : null;
-  return ALLOWED.find(it => (it.ours ? it.ours.test(mine ?? '') : it.theirs ? it.theirs.test(other ?? '') : it.what === difference.what) && (it.when?.({ ours, theirs, mesa }) ?? true))?.why;
+export function whyAllowed(it) {
+  if (!it.difference) return null;
+  const { what } = it.difference, mine = what.startsWith('only our side') ? firstError(it.ours.log) : '', other = what.startsWith('only Chromium') ? firstError(it.theirs.log ?? it.theirs.page.log) : '';
+  return ALLOWED.find(rule => (rule.ours ? rule.ours.test(mine) : rule.theirs ? rule.theirs.test(other) : rule.what === what) && (rule.when?.(it) ?? true))?.why;
 }
 
 // ---- the two sides ------------------------------------------------------------------------------------------
@@ -247,6 +250,12 @@ async function ask(broiler, questions) {
   const results = questions.map((it, i) => ({ ours: ours[i], theirs: theirs[i], difference: compare(it.kind, ours[i], theirs[i]) }));
 
   for (const [i, it] of results.entries()) {
+    // If Chromium finds no room for a varying, is that only because it counts gl_PointSize?
+    if (questions[i].kind === 'Linking' && /Could not pack varying/.test(it.difference?.what)) {
+      const [vertex, fragment] = it.ours.text.replaceAll('gl_PointSize', 'gl_Position.x').split(BETWEEN);
+      it.fitsWithoutPointSize = (await askChromium([{ kind: 'Linking', vertex, fragment }]))[0].accepted;
+    }
+
     // With two different colours, a third one says who is right.
     it.mesa = it.ours.mesa;
     if (it.difference?.what === 'another colour') it.mesa ??= (await broiler.ask([{ ...questions[i], text: it.ours.text, draws: true }]))[0].mesa;
@@ -278,12 +287,17 @@ export async function openBothSides(app = '../bin/Release/net10.0/Broiler.Graphi
   };
 }
 
-/** Writes down how often each reason was needed. Answers whether the comparison is worth something. */
-export function summarize(explained, all) {
+/** Writes down how often each reason was needed. Answers whether that is all right. */
+export function summarize(explained, all, drawn = 0) {
   for (const [why, times] of explained) console.log(`  ${times} times: ${why}`);
 
   // It is about one in a thousand. If it were all of them, nothing would have been compared.
   const lost = explained.get(LOST) ?? 0, isLostTooOften = lost > Math.max(10, all / 100);
   if (isLostTooOften) console.log(`Chromium has lost its context for ${lost} of ${all} shaders, which is too often for a comparison.`);
-  return !isLostTooOften;
+
+  // This was one in 15,000. If it were more, something in our text would bring Chromium to its mistake, and other
+  // drivers could make the same one.
+  const wrong = explained.get(WRONG) ?? 0, isWrongTooOften = wrong > Math.max(10, drawn / 1000);
+  if (isWrongTooOften) console.log(`Chromium has drawn our text of ${wrong} out of ${drawn} programs wrongly, which is too often for a coincidence.`);
+  return !isLostTooOften && !isWrongTooOften;
 }

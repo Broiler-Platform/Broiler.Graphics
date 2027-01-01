@@ -26,11 +26,14 @@ const { values: options } = parseArgs({
 });
 const { ask, close } = await openBothSides(options.app, !options.judge);
 
-// Leaves out lines, then statements and then words, for as long as the same thing differs.
+// Leaves out lines, then statements and then words, for as long as the same thing differs. The lines that make a colour
+// stay as they are, and nothing gets divided by zero. Otherwise, the rest could be about numbers that nobody has defined.
 async function shorten(question, text, what) {
-  const end = Date.now() + 60_000;
+  const end = Date.now() + 60_000, kept = text.split('\n').filter(line => /acc = mod\(|gl_FragColor = vec4\(floor\(acc/.test(line));
   const differs = async list => {
-    const [it] = await ask([{ ...question, text: list.join('') }]);
+    const shorter = list.join('');
+    if (!kept.every(line => shorter.includes(line)) || /\bmod\([^;]*, *(0?\.0*|0)\)|\/ *(0?\.0*|0)(?![\d.])/.test(shorter)) return false;
+    const [it] = await ask([{ ...question, text: shorter }]);
     return it.difference?.what === what && !whyAllowed(it);
   };
   for (let length = Infinity; text.length < length;) {
@@ -98,6 +101,7 @@ if (options.judge) {
 }
 
 console.log(`${options.judge ? 'Judged' : `From ${options.from} on`}: ${[...totals].map(([kind, it]) => `${it.all} ${kind} (${it.accepted} accepted)`).join(', ') || 'nothing'}, ${found} differences that nothing explains.`);
-const isUseful = summarize(explained, [...totals.values()].reduce((sum, it) => sum + it.all, 0));
+const count = kinds => kinds.reduce((sum, kind) => sum + (totals.get(kind)?.all ?? 0), 0);
+const isUseful = summarize(explained, count([...totals.keys()]), count(['Drawing', 'Unset']));
 await close();
 process.exitCode = found > 0 || !isUseful ? 1 : 0;

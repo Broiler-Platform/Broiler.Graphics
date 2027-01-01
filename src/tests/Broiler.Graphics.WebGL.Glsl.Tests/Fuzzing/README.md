@@ -78,11 +78,16 @@ Then there are five possibilities:
   corpus has the reasons.
 - **The generator is wrong**, because its shader has no single right result. The language leaves open what
   comes out if one expression changes a variable and uses it as well, for example.
-- **A compiler behind the driver is wrong**, but only with our text. That is still a finding, because something in
-  our text brings it to its mistake, and the front end can write something else. Mesa's software driver translates
-  shaders with LLVM. If the result is right with `GALLIVM_PERF=nopt` in the environment, LLVM is the one. That is how
-  the hidden ends of loops became the same for all pixels. And since Chromium read wrong numbers from some arrays,
-  they get their zeros from a loop from four elements on.
+- **A compiler behind the driver is wrong**, but only with our text. That is still a finding, because something
+  in our text brings it to its mistake, and the front end can write something else. Mesa's software driver
+  translates shaders with LLVM. If the result is right with `GALLIVM_PERF=nopt` in the environment, LLVM is the
+  one. That is how the hidden ends of loops became the same for all pixels. And since Chromium read wrong numbers
+  from some arrays, they get their zeros from a loop from four elements on.
+
+Chromium's software driver is wrong about some vectors, too, and there the page's own text is enough. After
+`bvec4 q; bvec2 b = not(q.yx);`, `b` is false in both parts. So if only Chromium's drawing of our text is another
+one, and the other three are the same, that is explained. The run only fails if it happens more often than chance
+allows.
 
 Mesa also draws the page's own text wrongly now and then. So if it draws something else from ours, the run with a
 driver does not know who is right. It calls the file `unsure-…`, and Chromium has to say it:

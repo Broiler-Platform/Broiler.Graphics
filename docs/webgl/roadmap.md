@@ -326,7 +326,7 @@ expressions; precision.
 **Where it stands:** the front end and Chromium agree on 9,940 of the 9,963 recorded shaders. In 15,
 two underscores follow each other in a name, which WebGL allows (6.44) and Chromium does not. The other
 8 need extensions that the front end does not have yet. The two also agree on about 2,800 pieces of
-shaders, on 347 pairs of small ones, and on every combination of types for operators, constructors and
+shaders, on 353 pairs of small ones, and on every combination of types for operators, constructors and
 built-in functions. The few other differences are on purpose, and [a list][differences] gives the
 section for each.
 
@@ -372,10 +372,11 @@ not fit together.
   sure about such details, a script changes one word of each recorded piece in every way and asks
   both sides. That makes 3.6 million shaders, and the two agree about all of them, or the difference
   is on the list.
-- Chromium's own compiler reads wrong numbers from some short arrays of whole numbers if all their
-  zeros stand in the shader. Mesa does not. Now such arrays get their zeros from a loop, as browsers
-  do it. It also drew one program wrong from the page's own text, and Mesa does that now and then.
-  So if Mesa draws something else from ours than from the page's text, Chromium has to judge.
+- Chromium with its software driver reads wrong numbers from some arrays and vectors of whole
+  numbers and bools if all their zeros stand in the shader. Mesa does not. Arrays now get their
+  zeros from a loop, as browsers do it. Vectors stay as they are, because pages have the same
+  problem with their own text, and it was one program in 15,000. Mesa draws a page's own text
+  wrongly now and then. So if it draws something else from ours, Chromium has to judge.
 
 [differences]: ../../src/tests/Broiler.Graphics.WebGL.Glsl.Tests/Corpus/README.md#where-the-front-end-decides-differently
 [faults]: ../../src/tests/Broiler.Graphics.WebGL.Glsl.Tests/Fuzzing/README.md#mistakes-of-drivers
