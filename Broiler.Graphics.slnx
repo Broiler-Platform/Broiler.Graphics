@@ -28,6 +28,10 @@
     <Project Path="src/Broiler.Graphics.WebGL.Glsl/Broiler.Graphics.WebGL.Glsl.csproj" />
     <Project Path="src/Broiler.Graphics.WebGL.JSeal/Broiler.Graphics.WebGL.JSeal.csproj" />
   </Folder>
+  <Folder Name="/generators/">
+    <!-- Writes the interfaces that scripts see (docs/webgl). Not shipped. -->
+    <Project Path="src/generators/Broiler.Graphics.WebGL.JSeal.Generator/Broiler.Graphics.WebGL.JSeal.Generator.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="src/tests/Broiler.Graphics.Tests/Broiler.Graphics.Tests.csproj" />
     <!-- Windows-only: builds under the *-Windows configurations exclusively. -->

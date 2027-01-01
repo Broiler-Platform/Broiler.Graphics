@@ -1,40 +1,72 @@
+using Broiler.Graphics.Imaging;
 using Broiler.Graphics.Tests.Shared;
 using Broiler.JSeal;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
 
 namespace Broiler.Graphics.WebGL.JSeal.Tests;
 
 /// <summary>
 /// A realm with the binding and what the scripts in this folder expect from whoever runs them. In Chromium,
-/// record.mjs and compare.mjs supply the same.
+/// record.mjs and compare.mjs supply the same. Canvases and images are plain objects here. This class knows what they
+/// stand for.
 /// </summary>
-internal sealed class ScriptHost : IDisposable
+internal sealed class ScriptHost : IWebGLScriptHost, IDisposable
 {
     private const uint InvalidOperation = 0x0502;
 
+    private static readonly Dictionary<string, WebGLImage> s_images = ReadImages();
+
+    private readonly WebGLDevice _device;
     private readonly List<WebGLContext> _contexts = [];
+    private readonly ConditionalWeakTable<object, WebGLContext> _canvases = [];
+    private readonly ConditionalWeakTable<object, WebGLImage> _images = [];
+    private (int Width, int Height) _size;
+    private string _diagnostic = "";
 
     public ScriptHost(string engine, WebGLDevice device)
     {
+        _device = device;
         Realm = Engines.CreateRealm(engine);
-        Binding = WebGLBinding.Install(Realm);
+        Binding = WebGLBinding.Install(Realm, this);
 
         // newContext(attributes, width, height). All three can be left out.
         Define("newContext", (in call) =>
         {
-            int width = call.Length > 1 ? (int)call[1].AsNumber : 8;
-            int height = call.Length > 2 ? (int)call[2].AsNumber : 8;
-            if (!device.TryCreateContext(Attributes(call[0]), width, height, out WebGLContext? gl, out string diagnostic, Budget))
-                throw new InvalidOperationException(diagnostic);
-            _contexts.Add(gl);
-            gl.ErrorRecorded += message => ErrorRecorded?.Invoke(message);
-            return Binding.Wrap(gl);
+            _size = (call.Length > 1 ? (int)call[1].AsNumber : 8, call.Length > 2 ? (int)call[2].AsNumber : 8);
+            JsValue gl = Binding.GetContext(Realm.NewObject(), "webgl", Options(call[0]));
+            return gl.IsNull ? throw new InvalidOperationException(_diagnostic) : gl;
         });
 
         // The core refuses to draw vertices that do not exist. Chromium makes something up.
         Define("outside", (in call) =>
             JsValue.String(Binding.TryGetContext(call[0], out WebGLContext? gl) && gl.GetError() is var error and not InvalidOperation ? $"error {error}" : "allowed"));
+
+        // The functions of images.js
+        Define("image", (in call) => NewImage(s_images[call[0].AsString!]));
+        foreach (string name in new[] { "imageData", "paint" })
+        {
+            Define(name, (in call) =>
+            {
+                (int width, int height) = ((int)call[0].AsNumber, (int)call[1].AsNumber);
+                byte[] bytes = [.. Binding.Lists.ReadIntegers(call[2])!.Select(value => (byte)value)];
+                return NewImage(new WebGLImage { Picture = bytes.Length == 0 ? null : new BBitmap(width, height, bytes), IsOriginClean = true });
+            });
+        }
+
+        // An engine without a document has no such class.
+        Realm.DefineValue(Realm.Global, "DOMException", Realm.NewConstructor("DOMException", (in call) =>
+        {
+            JsValue it = Realm.NewObject();
+            Realm.DefineValue(it, "message", call[0]);
+            Realm.DefineValue(it, "name", call[1]);
+            return it;
+        }, 2));
     }
 
     /// <summary>What the core says about wrong calls, and about surprises of the driver.</summary>
@@ -79,22 +111,67 @@ internal sealed class ScriptHost : IDisposable
     public void Dispose()
     {
         CleanUp();
+        Binding.Dispose();
         Realm.Dispose();
     }
 
-    /// <summary>The usual ones for a test: no smooth edges, a stencil buffer, and the picture stays.</summary>
-    private WebGLContextAttributes Attributes(JsValue given)
-    {
-        return new WebGLContextAttributes
-        {
-            Alpha = Get("alpha", true),
-            Depth = Get("depth", true),
-            Stencil = Get("stencil", true),
-            Antialias = Get("antialias", false),
-            PremultipliedAlpha = Get("premultipliedAlpha", true),
-            PreserveDrawingBuffer = Get("preserveDrawingBuffer", true),
-        };
+    // ---- what a document does ----------------------------------------------------------------------
 
-        bool Get(string name, bool otherwise) => given.IsObject && Realm.HasProperty(given, name) ? Realm.ToBoolean(Realm.GetProperty(given, name)) : otherwise;
+    public bool TryCreateContext(JsValue canvas, WebGLContextAttributes attributes, [NotNullWhen(true)] out WebGLContext? context, out string diagnostic)
+    {
+        bool isThere = _device.TryCreateContext(attributes, _size.Width, _size.Height, out context, out diagnostic, Budget);
+        _diagnostic = diagnostic;
+        if (context is null)
+            return false;
+
+        _contexts.Add(context);
+        _canvases.Add(canvas.ObjectIdentity!, context);
+        context.ErrorRecorded += message => ErrorRecorded?.Invoke(message);
+        return isThere;
+    }
+
+    public bool TryGetImage(JsValue value, [NotNullWhen(true)] out WebGLImage? image)
+    {
+        image = value.ObjectIdentity is not { } identity ? null
+            : _canvases.TryGetValue(identity, out WebGLContext? context) ? new WebGLImage { Picture = context.CopyDrawingBuffer(), IsOriginClean = true }
+            : _images.TryGetValue(identity, out WebGLImage? known) ? known
+            : null;
+        return image is not null;
+    }
+
+    /// <summary>Nobody listens. There are other tests for events.</summary>
+    public bool DispatchContextEvent(JsValue canvas, string type, string statusMessage) => false;
+
+    public void QueueTask(Action task, TimeSpan delay)
+    {
+    }
+
+    private JsValue NewImage(WebGLImage image)
+    {
+        JsValue it = Realm.NewObject();
+        _images.Add(it.ObjectIdentity!, image);
+        return it;
+    }
+
+    /// <summary>The usual ones for a test: no smooth edges, a stencil buffer, and the picture stays.</summary>
+    private JsValue Options(JsValue given)
+    {
+        JsValue options = Realm.NewObject();
+        foreach ((string name, bool value) in new[] { ("alpha", true), ("depth", true), ("stencil", true), ("antialias", false), ("premultipliedAlpha", true), ("preserveDrawingBuffer", true) })
+            Realm.DefineValue(options, name, given.IsObject && Realm.HasProperty(given, name) ? Realm.GetProperty(given, name) : JsValue.Boolean(value));
+        return options;
+    }
+
+    /// <summary>The pictures of images.json, and images that are of no use.</summary>
+    private static Dictionary<string, WebGLImage> ReadImages()
+    {
+        var images = new Dictionary<string, WebGLImage>();
+        foreach ((string name, string data) in JsonSerializer.Deserialize<Dictionary<string, string>>(Engines.Read("images.json"))!)
+            images.Add(name, new WebGLImage { Picture = BBitmap.Decode(new MemoryStream(Convert.FromBase64String(data))), IsOriginClean = true });
+        images.Add("foreign", images["colours"] with { IsOriginClean = false });
+        images.Add("video", new WebGLImage { IsOriginClean = true, Unsupported = "HTMLVideoElement" });
+        foreach (string name in new[] { "broken", "loading", "empty" })
+            images.Add(name, new WebGLImage { IsOriginClean = true });
+        return images;
     }
 }

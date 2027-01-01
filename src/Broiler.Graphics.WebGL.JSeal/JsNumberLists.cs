@@ -5,98 +5,114 @@ using System.Runtime.InteropServices;
 namespace Broiler.Graphics.WebGL.JSeal;
 
 /// <summary>
-/// Turns lists of numbers from scripts into arrays, and arrays into typed arrays for scripts. JSeal can neither
-/// walk through a list nor create a typed array.
+/// Turns lists of numbers from scripts into arrays, and arrays into typed arrays for scripts. JSeal has nothing of its
+/// own for that.
 /// </summary>
-internal sealed class JsNumberLists
+internal sealed class JsNumberLists(IJsRealm realm, JsIntrinsics intrinsics)
 {
-    /// <summary>
-    /// The page can replace every function of the language. So this runs before any of its scripts, and keeps
-    /// the engine's own. Only the iterator of a list is asked for as the page has made it, as Web IDL says.
-    /// </summary>
-    private const string Helpers = """
-        (function () {
-          "use strict";
-          var call = Function.prototype.call.bind(Function.prototype.call);
-          var getter = function (prototype, name) { return Object.getOwnPropertyDescriptor(prototype, name).get; };
-          var arrays = Object.getPrototypeOf(Uint8Array.prototype);
-          var bufferOf = getter(arrays, "buffer");
-          var lengthOf = getter(arrays, "length");
-          var set = arrays.set;
-          var iterator = Symbol.iterator;
-          var Mistake = TypeError;
-          var isObject = function (value) { return value !== null && (typeof value === "object" || typeof value === "function"); };
+    private const double TwoTo32 = 4294967296.0;
 
-          // A typed array converts each number that is put into it, and does so by itself.
-          var read = function (List) {
-            return function (value) {
-              if (!isObject(value)) throw new Mistake("is not a list of numbers");
-              var begin = value[iterator];
-              if (typeof begin !== "function") throw new Mistake("is not a list of numbers");
-              var steps = call(begin, value);
-              if (!isObject(steps)) throw new Mistake("is not a list of numbers");
-              var next = steps.next;
-              var list = new List(16);
-              var length = 0;
-              while (true) {
-                var step = call(next, steps);
-                if (!isObject(step)) throw new Mistake("is not a list of numbers");
-                if (step.done) return [call(bufferOf, list), length];
-                var number = +step.value;
-                if (length === call(lengthOf, list)) {
-                  var longer = new List(length * 2);
-                  call(set, longer, list);
-                  list = longer;
-                }
-                list[length] = number;
-                length = length + 1;
-              }
-            };
-          };
-          var make = function (List) { return function (buffer) { return new List(buffer); }; };
-          return [read(Float32Array), read(Int32Array), read(Uint32Array), make(Float32Array), make(Int32Array), make(Uint32Array)];
-        })()
-        """;
-
-    private readonly IJsRealm _realm;
-    private readonly JsValue[] _functions = new JsValue[6];
-
-    public JsNumberLists(IJsRealm realm)
-    {
-        _realm = realm;
-        JsValue helpers = realm.EvaluateHostScript(Helpers, "broiler:webgl/lists");
-        for (uint i = 0; i < _functions.Length; i++)
-            _functions[i] = realm.GetIndex(helpers, i);
-    }
+    /// <summary>A list can go on for ever. No operation has a use for more than a few thousand numbers.</summary>
+    private const int MostNumbers = 1 << 24;
 
     /// <summary>
-    /// <c>sequence&lt;GLfloat&gt;</c>. This runs code of the page if the list has any. A value that is no list is a
-    /// <c>TypeError</c>.
+    /// The prototype that the iterators of arrays share, and its function <c>next</c>. The only way to them is such an
+    /// iterator, and a realm of Broiler.JS that has made one never leaves the memory (roadmap, U-9). So this waits for
+    /// the first list.
     /// </summary>
-    public float[] ReadFloats(JsValue list) => Read<float>(_functions[0], list);
+    private (JsValue Prototype, JsValue Next)? _arrayIterator;
+
+    /// <summary>
+    /// <c>sequence&lt;GLfloat&gt;</c>. This runs code of the page if the list has any. The answer is null if the value is
+    /// no list.
+    /// </summary>
+    public float[]? ReadFloats(JsValue list) => Read(list, static number => (float)number);
 
     /// <summary><c>sequence&lt;GLint&gt;</c></summary>
-    public int[] ReadIntegers(JsValue list) => Read<int>(_functions[1], list);
+    public int[]? ReadIntegers(JsValue list) => Read(list, ToInt32);
 
     /// <summary><c>sequence&lt;GLenum&gt;</c></summary>
-    public uint[] ReadUnsignedIntegers(JsValue list) => Read<uint>(_functions[2], list);
+    public uint[]? ReadUnsignedIntegers(JsValue list) => Read(list, static number => unchecked((uint)ToInt32(number)));
 
     /// <summary>A new <c>Float32Array</c></summary>
-    public JsValue Create(float[] numbers) => Create(_functions[3], MemoryMarshal.AsBytes(numbers.AsSpan()));
+    public JsValue Create(float[] numbers) => Create(intrinsics.Float32Array, MemoryMarshal.AsBytes(numbers.AsSpan()));
 
     /// <summary>A new <c>Int32Array</c></summary>
-    public JsValue Create(int[] numbers) => Create(_functions[4], MemoryMarshal.AsBytes(numbers.AsSpan()));
+    public JsValue Create(int[] numbers) => Create(intrinsics.Int32Array, MemoryMarshal.AsBytes(numbers.AsSpan()));
 
     /// <summary>A new <c>Uint32Array</c></summary>
-    public JsValue Create(uint[] numbers) => Create(_functions[5], MemoryMarshal.AsBytes(numbers.AsSpan()));
+    public JsValue Create(uint[] numbers) => Create(intrinsics.Uint32Array, MemoryMarshal.AsBytes(numbers.AsSpan()));
 
-    private T[] Read<T>(JsValue function, JsValue list) where T : unmanaged
+    /// <summary>What JavaScript makes of a number when it needs 32 bits.</summary>
+    public static int ToInt32(double number)
     {
-        JsValue parts = _realm.Invoke(function, JsValue.Undefined, [list]);
-        if (!_realm.TryGetArrayBufferBytes(_realm.GetIndex(parts, 0), out byte[]? bytes))
-            throw new InvalidOperationException("The engine has not given back its own array.");
-        return MemoryMarshal.Cast<byte, T>(bytes)[..(int)_realm.GetIndex(parts, 1).AsNumber].ToArray();
+        int small = (int)number;
+        if (small == number)
+            return small;
+        return double.IsFinite(number) ? unchecked((int)(long)(Math.Truncate(number) % TwoTo32)) : 0;
     }
 
-    private JsValue Create(JsValue function, ReadOnlySpan<byte> bytes) => _realm.Invoke(function, JsValue.Undefined, [_realm.NewArrayBuffer(bytes)]);
+    private JsValue Create(JsValue constructor, ReadOnlySpan<byte> bytes) => realm.Construct(constructor, [realm.NewArrayBuffer(bytes)]);
+
+    /// <summary>
+    /// Walks through a list as Web IDL says: with the iterator that the page has given it, and each number is converted
+    /// before the next one is asked for.
+    /// </summary>
+    private T[]? Read<T>(JsValue list, Func<double, T> convert)
+    {
+        if (!list.IsObject)
+            return null;
+
+        JsValue begin = realm.Invoke(intrinsics.ReflectGet, JsValue.Undefined, [list, intrinsics.Iterator]);
+        if (!begin.IsFunction)
+            return null;
+
+        var numbers = new T[4];
+        int count = 0;
+        if (list.IsArray && begin == intrinsics.ArrayValues && HasOwnSteps())
+        {
+            // Nobody can see that this goes without the iterator. Converting a number can change the length.
+            for (uint i = 0; i < realm.GetProperty(list, "length").AsNumber; i++)
+                Add(realm.GetIndex(list, i));
+            return numbers[..count];
+        }
+
+        JsValue steps = realm.Invoke(begin, list);
+        if (!steps.IsObject)
+            return null;
+
+        JsValue next = realm.GetProperty(steps, "next");
+        while (true)
+        {
+            JsValue step = realm.Invoke(next, steps);
+            if (!step.IsObject)
+                return null;
+            if (realm.ToBoolean(realm.GetProperty(step, "done")))
+                return numbers[..count];
+            Add(realm.GetProperty(step, "value"));
+        }
+
+        // If the page has replaced "next" before its first list, this does not notice. Chromium never looks.
+        bool HasOwnSteps()
+        {
+            if (_arrayIterator is not var (prototype, next))
+            {
+                prototype = realm.GetPrototype(realm.Invoke(begin, list));
+                next = realm.GetProperty(prototype, "next");
+                _arrayIterator = (prototype, next);
+            }
+
+            return realm.GetProperty(prototype, "next") == next;
+        }
+
+        void Add(JsValue value)
+        {
+            T number = convert(value.IsNumber ? value.AsNumber : realm.ToNumber(value));
+            if (count == MostNumbers)
+                throw realm.Error(JsErrorKind.RangeError, "The list is too long.");
+            if (count == numbers.Length)
+                Array.Resize(ref numbers, count * 2);
+            numbers[count++] = number;
+        }
+    }
 }

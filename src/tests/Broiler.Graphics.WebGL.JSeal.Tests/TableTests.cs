@@ -159,10 +159,8 @@ internal static class TableTests
             table.Add(cells[1], new SortedSet<string>(cells[3].Split(", ").Select(kind => kind.Trim('`')).Append(None), StringComparer.Ordinal));
         }
 
-        // Extensions have no names on the global object, so the scripts have to find their operations.
-        JsonObject methods = JsonNode.Parse(Engines.Read("interface.json"))!["methods"]!.AsObject();
-        methods.Remove("texElementSubImage2D");
-        Check.Equal("", string.Join(' ', methods.Select(pair => pair.Key).Except(table.Keys)), "operations of the interface that are not in the table");
+        IEnumerable<string> operations = DefinitionTests.ReadDefinition().Interfaces.SelectMany(it => it.Operations).Select(operation => operation.Key);
+        Check.Equal("", string.Join(' ', operations.Except(table.Keys)), "operations of the definition that are not in the table");
         return table;
     }
 }

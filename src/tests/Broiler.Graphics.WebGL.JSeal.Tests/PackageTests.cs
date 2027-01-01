@@ -21,7 +21,7 @@ internal static class PackageTests
         {
             Expect(typeof(GlslFrontEnd));
             Expect(typeof(WebGLContext), "Broiler.Graphics", "Broiler.Graphics.WebGL.Glsl", "Broiler.Native.OpenGLES", "Broiler.Native.Windows");
-            Expect(typeof(WebGLBinding), "Broiler.Graphics.WebGL", "Broiler.JSeal");
+            Expect(typeof(WebGLBinding), "Broiler.Graphics", "Broiler.Graphics.WebGL", "Broiler.JSeal");
         }));
         tests.Add(("packages: have no unsafe code", () =>
         {

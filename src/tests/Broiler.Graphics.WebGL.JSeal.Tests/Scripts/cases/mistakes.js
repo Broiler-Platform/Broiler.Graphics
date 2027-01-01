@@ -58,6 +58,30 @@ Object.assign(cases, {
       depths: { 2: "DEPTH_COMPONENT", 6: "DEPTH_COMPONENT", 7: shorts }, "depths with texels": { 2: "DEPTH_COMPONENT", 6: "DEPTH_COMPONENT", 7: shorts, 8: all }, "few bytes": { 8: new Uint8Array(3) }, shorts: { 8: all }, "type 565": { 7: "UNSIGNED_SHORT_5_6_5" }, "format RGB": { 6: "RGB" }
     });
   },
+  // The functions for images are described in images.js.
+  "texImage2D: an image and two mistakes": function (gl) {
+    var own = colours(gl), good = [gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image("colours")];
+    return combine(gl, "texImage2D", good, {
+      target: { 0: 1 }, "another target": { 0: "TEXTURE_CUBE_MAP" }, "level -1": { 1: -1 }, "level 99": { 1: 99 }, "level 1 and three wide": { 1: 1, 5: image("wide") }, internal: { 2: 1 }, "internal RGB": { 2: "RGB" }, "internal S3TC": { 2: 0x83F0 },
+      format: { 3: 1 }, "format RGB": { 3: "RGB" }, "format depth": { 3: "DEPTH_COMPONENT" }, "all depth": { 2: "DEPTH_COMPONENT", 3: "DEPTH_COMPONENT", 4: "UNSIGNED_SHORT" }, type: { 4: 1 }, "type 565": { 4: "UNSIGNED_SHORT_5_6_5" }, "type float": { 4: "FLOAT" },
+      broken: { 5: image("broken") }, "no texture": unbind(gl, "bindTexture", "TEXTURE_2D", own)
+    });
+  },
+  "texSubImage2D: an image and two mistakes": function (gl) {
+    var own = colours(gl), good = [gl.TEXTURE_2D, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, image("colours")];
+    return combine(gl, "texSubImage2D", good, {
+      target: { 0: 1 }, "level -1": { 1: -1 }, "level 99": { 1: 99 }, "level 1": { 1: 1 }, "x -1": { 2: -1 }, "x 3": { 2: 3 }, "x far": { 2: 0x7FFFFFFF }, "y 3": { 3: 3 }, format: { 4: 1 }, "format RGB": { 4: "RGB" }, "format depth": { 4: "DEPTH_COMPONENT" },
+      type: { 5: 1 }, "type 565": { 5: "UNSIGNED_SHORT_5_6_5" }, "type float": { 5: "FLOAT" }, broken: { 6: image("broken") }, "no texture": unbind(gl, "bindTexture", "TEXTURE_2D", own),
+      "a depth texture": function () { var it = texture(gl, 4, 4, gl.DEPTH_COMPONENT, gl.UNSIGNED_SHORT); return function () { gl.bindTexture(gl.TEXTURE_2D, own); }; }
+    });
+  },
+  "texImage2D: an image and two mistakes on a side of a cube": function (gl) {
+    colours(gl);
+    cube(gl, 4);
+    return combine(gl, "texImage2D", [gl.TEXTURE_CUBE_MAP_POSITIVE_X, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image("colours")], {
+      "level -1": { 1: -1 }, "level 99": { 1: 99 }, "not square": { 5: image("wide") }, broken: { 5: image("broken") }, format: { 3: 1 }, "format RGB": { 3: "RGB" }, "type 565": { 4: "UNSIGNED_SHORT_5_6_5" }, "all depth": { 2: "DEPTH_COMPONENT", 3: "DEPTH_COMPONENT", 4: "UNSIGNED_SHORT" }
+    });
+  },
   "texSubImage2D: two mistakes on a side of a cube": function (gl) {
     var shorts = gl.UNSIGNED_SHORT, all = new Uint16Array(64);
     colours(gl);

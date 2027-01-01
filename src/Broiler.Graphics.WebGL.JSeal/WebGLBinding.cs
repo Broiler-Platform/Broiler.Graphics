@@ -1,5 +1,6 @@
 using Broiler.JSeal;
 using System;
+using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
@@ -18,21 +19,19 @@ namespace Broiler.Graphics.WebGL.JSeal;
 /// turn before each script and each callback.
 /// </para>
 /// <para>
-/// All operations are there. What needs a document is not: the property <c>canvas</c>, the events for a lost
-/// context, and images, videos and canvases as the source of a texture (docs/webgl/roadmap.md, M5).
+/// Names, parameters and constants come from the interface definition of WebGL. A generator has written that part.
 /// </para>
 /// </remarks>
-public sealed partial class WebGLBinding
+public sealed partial class WebGLBinding : IDisposable
 {
-    /// <summary>JSeal's contracts have no symbols, so a script has to set this one.</summary>
-    private const string TagHelper = """
-        (function (prototype, name) { Object.defineProperty(prototype, Symbol.toStringTag, { value: name, configurable: true }); })
-        """;
-
     private const JsPropertyFlags ReadOnly = JsPropertyFlags.Enumerable | JsPropertyFlags.Configurable;
+    private const string ContextEvent = "WebGLContextEvent";
+
+    private static readonly FrozenDictionary<string, InterfaceDefinition> s_byName = s_definitions.ToFrozenDictionary(it => it.Name);
+    private static readonly FrozenDictionary<Type, InterfaceDefinition> s_byType = s_definitions.Where(it => it.Type is not null).ToFrozenDictionary(it => it.Type!);
 
     private readonly IJsRealm _realm;
-    private readonly JsValue _setTag;
+    private readonly JsIntrinsics _intrinsics;
 
     /// <summary>What an object of the page stands for. It lives as long as the page has the object.</summary>
     private readonly ConditionalWeakTable<object, object> _natives = [];
@@ -43,49 +42,28 @@ public sealed partial class WebGLBinding
     /// </summary>
     private readonly ConditionalWeakTable<object, StrongBox<JsValue>> _wrappers = [];
 
-    /// <summary>The prototype for each type of the core that a page gets objects of.</summary>
-    private readonly Dictionary<Type, JsValue> _prototypes = [];
+    /// <summary>The interfaces that somebody has asked for.</summary>
+    private readonly Dictionary<string, (JsValue Constructor, JsValue Prototype)> _interfaces = new(StringComparer.Ordinal);
 
-    private WebGLBinding(IJsRealm realm)
+    private WebGLBinding(IJsRealm realm, IWebGLScriptHost? host)
     {
         _realm = realm;
-        Views = new InterimBufferViews(realm);
-        Lists = new JsNumberLists(realm);
-        _setTag = realm.EvaluateHostScript(TagHelper, "broiler:webgl/interfaces");
-
-        (JsValue context, JsValue prototype) = DefineInterface("WebGLRenderingContext");
-        _prototypes.Add(typeof(WebGLContext), prototype);
-        foreach ((string name, uint value) in WebGLConstants.All)
+        Host = host;
+        JsIntrinsics? intrinsics = null;
+        InOneStep(() =>
         {
-            realm.DefineValue(context, name, JsValue.Number(value), JsPropertyFlags.Enumerable);
-            realm.DefineValue(prototype, name, JsValue.Number(value), JsPropertyFlags.Enumerable);
-        }
-
-        DefineOperations();
-
-        (JsValue Constructor, JsValue Prototype) parent = DefineInterface("WebGLObject");
-        _prototypes.Add(typeof(WebGLBuffer), DefineInterface("WebGLBuffer", parent).Prototype);
-        _prototypes.Add(typeof(WebGLFramebuffer), DefineInterface("WebGLFramebuffer", parent).Prototype);
-        _prototypes.Add(typeof(WebGLProgram), DefineInterface("WebGLProgram", parent).Prototype);
-        _prototypes.Add(typeof(WebGLRenderbuffer), DefineInterface("WebGLRenderbuffer", parent).Prototype);
-        _prototypes.Add(typeof(WebGLShader), DefineInterface("WebGLShader", parent).Prototype);
-        _prototypes.Add(typeof(WebGLTexture), DefineInterface("WebGLTexture", parent).Prototype);
-        _prototypes.Add(typeof(WebGLUniformLocation), DefineInterface("WebGLUniformLocation").Prototype);
-
-        JsValue activeInfo = DefineInterface("WebGLActiveInfo").Prototype;
-        _prototypes.Add(typeof(WebGLActiveInfo), activeInfo);
-        DefineAttribute<WebGLActiveInfo>(activeInfo, "size", static it => JsValue.Number(it.Size));
-        DefineAttribute<WebGLActiveInfo>(activeInfo, "type", static it => JsValue.Number(it.Type));
-        DefineAttribute<WebGLActiveInfo>(activeInfo, "name", static it => JsValue.String(it.Name));
-
-        JsValue precision = DefineInterface("WebGLShaderPrecisionFormat").Prototype;
-        _prototypes.Add(typeof(WebGLShaderPrecisionFormat), precision);
-        DefineAttribute<WebGLShaderPrecisionFormat>(precision, "rangeMin", static it => JsValue.Number(it.RangeMin));
-        DefineAttribute<WebGLShaderPrecisionFormat>(precision, "rangeMax", static it => JsValue.Number(it.RangeMax));
-        DefineAttribute<WebGLShaderPrecisionFormat>(precision, "precision", static it => JsValue.Number(it.Precision));
-
-        _vertexArrayParent = parent;
+            intrinsics = new JsIntrinsics(realm);
+            foreach (InterfaceDefinition definition in s_definitions.Where(it => it.HasObject))
+                DefineOnGlobal(definition.Name, () => Interface(definition).Constructor);
+            if (intrinsics.Event.IsFunction)
+                DefineOnGlobal(ContextEvent, () => EventInterface().Constructor);
+        });
+        _intrinsics = intrinsics!;
+        Views = new InterimBufferViews(realm, _intrinsics);
+        Lists = new JsNumberLists(realm, _intrinsics);
     }
+
+    internal IWebGLScriptHost? Host { get; }
 
     internal IJsBufferViews Views { get; }
 
@@ -93,17 +71,23 @@ public sealed partial class WebGLBinding
 
     /// <summary>
     /// Defines the interfaces on the global object of a realm. This has to happen before the first script of
-    /// the page runs, and once for each realm.
+    /// the page runs, and once for each realm. It costs next to nothing: an interface gets its members when somebody
+    /// asks for it.
     /// </summary>
-    public static WebGLBinding Install(IJsRealm realm)
+    /// <param name="host">
+    /// The document of the page. Without one, scripts can only use contexts that the host gives them with
+    /// <see cref="Wrap"/>, and images cannot become textures. If the document has events, their constructor <c>Event</c>
+    /// has to be on the global object already.
+    /// </param>
+    public static WebGLBinding Install(IJsRealm realm, IWebGLScriptHost? host = null)
     {
         ArgumentNullException.ThrowIfNull(realm);
-        return new WebGLBinding(realm);
+        return new WebGLBinding(realm, host);
     }
 
     /// <summary>
-    /// The object with which a script draws. It is what <c>canvas.getContext("webgl")</c> should answer, and
-    /// the same one every time.
+    /// The object with which a script draws into a context that the host has created, and that it will dispose of itself.
+    /// The answer is the same object every time. For the canvas of a page, there is <see cref="GetContext"/>.
     /// </summary>
     public JsValue Wrap(WebGLContext context)
     {
@@ -116,26 +100,26 @@ public sealed partial class WebGLBinding
 
     internal bool TryGet<T>(JsValue value, [NotNullWhen(true)] out T? native) where T : class
     {
-        native = value.ObjectIdentity is { } identity && _natives.TryGetValue(identity, out object? found) ? found as T : null;
+        native = value.ObjectIdentity is { } identity && _natives.TryGetValue(identity, out object? found)
+            ? found as T ?? (found as CanvasContext)?.Context as T
+            : null;
         return native is not null;
     }
 
     /// <summary>The object of the page for something of the core, or null for nothing.</summary>
-    private JsValue ToJs(object? native)
+    internal JsValue ToJs(object? native)
     {
         if (native is null)
             return JsValue.Null;
         if (_wrappers.TryGetValue(native, out StrongBox<JsValue>? known))
             return known.Value;
 
-        JsValue wrapper = _realm.NewObject();
-        _realm.SetPrototype(wrapper, native is WebGLExtension extension ? PrototypeOf(extension) : PrototypeOf(native.GetType()));
-        _natives.Add(wrapper.ObjectIdentity!, native);
+        JsValue wrapper = NewObject(PrototypeOf(native), native);
         _wrappers.Add(native, new StrongBox<JsValue>(wrapper));
         return wrapper;
     }
 
-    private JsValue ToJs(WebGLValue value) => value.Kind switch
+    internal JsValue ToJs(WebGLValue value) => value.Kind switch
     {
         WebGLValueKind.Boolean => JsValue.Boolean(value.AsBoolean),
         WebGLValueKind.Number => JsValue.Number(value.AsNumber),
@@ -148,39 +132,104 @@ public sealed partial class WebGLBinding
         _ => JsValue.Null,
     };
 
-    /// <summary>A copy of a dictionary, with its members in the order of the alphabet, as Web IDL says.</summary>
-    private JsValue ToJs(WebGLContextAttributes? attributes)
+    /// <summary>What scripts call something of the core.</summary>
+    internal static string NameOf(Type type) => s_byType[type].Name;
+
+    // ---- members, for the generated part -----------------------------------------------------------
+
+    internal void DefineConstants(JsValue target, (string Name, uint Value)[] constants)
     {
-        if (attributes is null)
-            return JsValue.Null;
-
-        JsValue copy = _realm.NewObject();
-        Add("alpha", JsValue.Boolean(attributes.Alpha));
-        Add("antialias", JsValue.Boolean(attributes.Antialias));
-        Add("depth", JsValue.Boolean(attributes.Depth));
-        Add("desynchronized", JsValue.Boolean(attributes.Desynchronized));
-        Add("failIfMajorPerformanceCaveat", JsValue.Boolean(attributes.FailIfMajorPerformanceCaveat));
-        Add("powerPreference", JsValue.String(attributes.PowerPreference switch
-        {
-            WebGLPowerPreference.LowPower => "low-power",
-            WebGLPowerPreference.HighPerformance => "high-performance",
-            _ => "default",
-        }));
-        Add("premultipliedAlpha", JsValue.Boolean(attributes.PremultipliedAlpha));
-        Add("preserveDrawingBuffer", JsValue.Boolean(attributes.PreserveDrawingBuffer));
-        Add("stencil", JsValue.Boolean(attributes.Stencil));
-        return copy;
-
-        void Add(string name, JsValue value) => _realm.DefineValue(copy, name, value);
+        foreach ((string name, uint value) in constants)
+            _realm.DefineValue(target, name, JsValue.Number(value), JsPropertyFlags.Enumerable);
     }
 
-    private JsValue PrototypeOf(Type type) => _prototypes.TryGetValue(type, out JsValue prototype) ? prototype
-        : throw new InvalidOperationException($"Scripts have no interface for {type.Name}.");
+    /// <param name="owner">The name of the interface, for messages.</param>
+    internal void DefineAttribute<T>(JsValue prototype, string owner, string name, Getter<T> read, Command<T>? write) where T : class =>
+        _realm.DefineAccessor(
+            prototype,
+            name,
+            (in call) => read(Receiver<T>(call), this),
+            write is null ? null : (in call) =>
+            {
+                T it = Receiver<T>(call);
+                using WebGLTurn turn = WebGLTurn.Enter();
+                write(it, new WebGLArguments(this, call, name, owner));
+                return JsValue.Undefined;
+            },
+            ReadOnly);
 
-    /// <summary>Defines an interface that nobody can construct. The properties are as Web IDL wants them.</summary>
-    private (JsValue Constructor, JsValue Prototype) DefineInterface(string name, (JsValue Constructor, JsValue Prototype) parent = default)
+    /// <param name="owner">The name of the interface, for messages.</param>
+    /// <param name="required">How many arguments there have to be.</param>
+    internal void DefineOperation<T>(JsValue prototype, string owner, string name, int required, Operation<T> body) where T : class
     {
-        JsValue constructor = _realm.NewConstructor(name, static (in JsCall call) => throw call.Realm.Error(JsErrorKind.TypeError, "Illegal constructor"));
+        JsValue method = _realm.NewMethod(name, (in call) =>
+        {
+            T it = Receiver<T>(call);
+            if (call.Length < required)
+            {
+                throw call.Realm.Error(JsErrorKind.TypeError,
+                    $"Failed to execute '{name}' on '{owner}': {required} argument{(required == 1 ? "" : "s")} required, but only {call.Length} present.");
+            }
+
+            using WebGLTurn turn = WebGLTurn.Enter();
+            return body(it, new WebGLArguments(this, call, name, owner));
+        }, required);
+        _realm.DefineValue(prototype, name, method);
+    }
+
+    /// <summary>
+    /// A page can take a method and call it on anything. Only the right kind of object will do, and not even one
+    /// that inherits from it.
+    /// </summary>
+    private T Receiver<T>(in JsCall call) where T : class =>
+        TryGet(call.This, out T? it) ? it : throw call.Realm.Error(JsErrorKind.TypeError, "Illegal invocation");
+
+    // ---- dictionaries ------------------------------------------------------------------------------
+
+    private delegate bool Parser<T>(string text, out T value);
+
+    private bool ReadBoolean(JsValue from, string name, bool otherwise)
+    {
+        JsValue value = _realm.GetProperty(from, name);
+        return value.IsUndefined ? otherwise : _realm.ToBoolean(value);
+    }
+
+    private T ReadEnumeration<T>(JsValue from, string name, Parser<T> parse, T otherwise)
+    {
+        JsValue value = _realm.GetProperty(from, name);
+        if (value.IsUndefined)
+            return otherwise;
+
+        string text = _realm.ToJsString(value);
+        return parse(text, out T found) ? found : throw _realm.Error(JsErrorKind.TypeError, $"'{text}' is no value for '{name}'.");
+    }
+
+    // ---- interfaces --------------------------------------------------------------------------------
+
+    private JsValue PrototypeOf(object native) => Interface(native is WebGLExtension extension ? s_byName[extension.Name] : s_byType[native.GetType()]).Prototype;
+
+    /// <summary>An interface with all of its members. The first time, they are made.</summary>
+    private (JsValue Constructor, JsValue Prototype) Interface(InterfaceDefinition definition)
+    {
+        if (_interfaces.TryGetValue(definition.Name, out (JsValue, JsValue) known))
+            return known;
+
+        (JsValue Constructor, JsValue Prototype) parent = definition.Parent is null ? default : Interface(s_byName[definition.Parent]);
+        InOneStep(() =>
+        {
+            (JsValue constructor, JsValue prototype) = definition.HasObject
+                ? NewInterface(definition.Name, 0, parent, static (in call) => throw call.Realm.Error(JsErrorKind.TypeError, "Illegal constructor"))
+                : (JsValue.Undefined, NewPrototype(definition.Name, parent.Prototype));
+            definition.Define?.Invoke(this, constructor, prototype);
+            _interfaces.Add(definition.Name, (constructor, prototype));
+        });
+        return _interfaces[definition.Name];
+    }
+
+    /// <summary>Makes an interface object and its prototype. Their properties are as Web IDL wants them.</summary>
+    private (JsValue Constructor, JsValue Prototype) NewInterface(string name, int length, (JsValue Constructor, JsValue Prototype) parent, JsNativeFunction body)
+    {
+        JsValue constructor = _realm.NewConstructor(name, body, length);
         JsValue prototype = _realm.GetProperty(constructor, "prototype");
         _realm.DefineValue(constructor, "prototype", prototype, JsPropertyFlags.None);
         if (parent.Prototype.IsObject)
@@ -190,19 +239,79 @@ public sealed partial class WebGLBinding
         }
 
         SetTag(prototype, name);
-        _realm.DefineValue(_realm.Global, name, constructor, JsPropertyFlags.NonEnumerable);
         return (constructor, prototype);
     }
 
-    private void SetTag(JsValue prototype, string name) => _realm.Invoke(_setTag, JsValue.Undefined, [prototype, JsValue.String(name)]);
+    /// <summary>The prototype of an interface that has no interface object.</summary>
+    private JsValue NewPrototype(string name, JsValue parent)
+    {
+        JsValue prototype = _realm.NewObject();
+        if (parent.IsObject)
+            _realm.SetPrototype(prototype, parent);
+        SetTag(prototype, name);
+        return prototype;
+    }
 
-    private void DefineAttribute<T>(JsValue prototype, string name, Func<T, JsValue> read) where T : class =>
-        _realm.DefineAccessor(prototype, name, (in call) => read(Receiver<T>(call)), null, ReadOnly);
+    /// <summary>JSeal cannot define a property whose name is a symbol, so the engine has to do it.</summary>
+    private void SetTag(JsValue prototype, string name)
+    {
+        // The page can have put something on the prototype of all objects, and this must not inherit it.
+        JsValue descriptor = _realm.NewObject();
+        _realm.SetPrototype(descriptor, JsValue.Null);
+        _realm.DefineValue(descriptor, "value", JsValue.String(name));
+        _realm.DefineValue(descriptor, "configurable", JsValue.True);
+        _realm.Invoke(_intrinsics.DefineProperty, JsValue.Undefined, [prototype, _intrinsics.ToStringTag, descriptor]);
+    }
 
     /// <summary>
-    /// A page can take a method and call it on anything. Only the right kind of object will do, and not even one
-    /// that inherits from it.
+    /// Puts the name of an interface on the global object, but makes the interface only when somebody reads it. Most
+    /// pages never do. From then on, it is an ordinary property, as it is in browsers from the beginning.
     /// </summary>
-    private T Receiver<T>(in JsCall call) where T : class =>
-        TryGet(call.This, out T? it) ? it : throw call.Realm.Error(JsErrorKind.TypeError, "Illegal invocation");
+    private void DefineOnGlobal(string name, Func<JsValue> make)
+    {
+        bool isOrdinary = false;
+        _realm.DefineAccessor(
+            _realm.Global,
+            name,
+            (in _) =>
+            {
+                JsValue constructor = make();
+                Replace(constructor);
+                return constructor;
+            },
+            (in call) =>
+            {
+                Replace(call[0]);
+                return JsValue.Undefined;
+            },
+            JsPropertyFlags.Configurable);
+
+        void Replace(JsValue value)
+        {
+            // A page can keep the getter and call it again after it has deleted the property.
+            if (isOrdinary)
+                return;
+
+            isOrdinary = true;
+            _realm.DefineValue(_realm.Global, name, value, JsPropertyFlags.NonEnumerable);
+        }
+    }
+
+    private JsValue NewObject(JsValue prototype, object native)
+    {
+        JsValue it = _realm.NewObject();
+        _realm.SetPrototype(it, prototype);
+        _natives.Add(it.ObjectIdentity!, native);
+        return it;
+    }
+
+    /// <summary>
+    /// Does something as if a script had called for it. On the VM, each access of a host from outside is an invocation
+    /// with a thread of its own. Inside of one, everything together takes a twentieth of the time.
+    /// </summary>
+    private void InOneStep(Action action) => _realm.Invoke(_realm.NewMethod("", (in _) =>
+    {
+        action();
+        return JsValue.Undefined;
+    }), JsValue.Undefined);
 }

@@ -4,7 +4,6 @@ using Broiler.JSeal;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json.Nodes;
 
 namespace Broiler.Graphics.WebGL.JSeal.Tests;
 
@@ -15,7 +14,6 @@ internal static class InterfaceTests
     {
         foreach (string engine in Engines.Names)
         {
-            tests.Add(($"interface: {engine} has the constants and methods of Chromium", () => LikeChromium(engine)));
             WebGLDevices.Add(tests, $"interface: {engine} sees one object for each context", device => OneObject(engine, device));
             WebGLDevices.Add(tests, $"interface: {engine} names extensions as the specification does", device => NamesExtensions(engine, device));
             WebGLDevices.Add(tests, $"interface: {engine} says which attributes the context has", device => SaysAttributes(engine, device));
@@ -26,39 +24,6 @@ internal static class InterfaceTests
         }
 
         WebGLDevices.Add(tests, "interface: the turn of the host spans all calls of a script", HostTurn);
-    }
-
-    private static void LikeChromium(string engine)
-    {
-        JsonNode chromium = JsonNode.Parse(Engines.Read("interface.json"))!;
-        using IJsRealm realm = Engines.CreateRealm(engine);
-        WebGLBinding.Install(realm);
-        JsonNode own = JsonNode.Parse(realm.EvaluateHostScript("""
-            (function () {
-              var result = { constants: {}, methods: {} };
-              Object.getOwnPropertyNames(WebGLRenderingContext.prototype).forEach(function (name) {
-                var value = Object.getOwnPropertyDescriptor(WebGLRenderingContext.prototype, name).value;
-                if (typeof value === "number") result.constants[name] = value;
-                else if (typeof value === "function" && name !== "constructor") result.methods[name] = value.length;
-                if (typeof value === "number" && WebGLRenderingContext[name] !== value) throw new Error(name);
-              });
-              return JSON.stringify(result);
-            })()
-            """, "interface.js").AsString!)!;
-
-        // Chromium has one constant that the interface definition does not have.
-        JsonObject expected = chromium["constants"]!.AsObject();
-        Check.That(expected.Remove("RGB8"), "RGB8 in Chromium");
-        Check.That(JsonNode.DeepEquals(Sorted(expected), Sorted(own["constants"]!.AsObject())), "the same constants");
-        Check.Equal(297, own["constants"]!.AsObject().Count, "constants");
-
-        // It also has a method that is still a proposal.
-        JsonObject methods = chromium["methods"]!.AsObject();
-        Check.That(methods.Remove("texElementSubImage2D"), "texElementSubImage2D in Chromium");
-        Check.Equal(Sorted(methods).ToJsonString(), Sorted(own["methods"]!.AsObject()).ToJsonString(), "methods and their lengths");
-        Check.Equal(137, methods.Count, "methods");
-
-        static JsonObject Sorted(JsonObject from) => new(from.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => KeyValuePair.Create(pair.Key, pair.Value?.DeepClone())));
     }
 
     private static void OneObject(string engine, WebGLDevice device)
@@ -83,10 +48,6 @@ internal static class InterfaceTests
         Check.That(!ReferenceEquals(stranger.Wrap(first).ObjectIdentity, binding.Wrap(first).ObjectIdentity), "another object in another realm");
     }
 
-    /// <summary>
-    /// A page can put code into its arguments. When that has run, the memory that the call copies has to be
-    /// the one that is there then.
-    /// </summary>
     /// <summary>In Chromium, the objects have the names of its classes, such as WebGLLoseContext.</summary>
     private static void NamesExtensions(string engine, WebGLDevice device)
     {
@@ -114,6 +75,10 @@ internal static class InterfaceTests
         }
     }
 
+    /// <summary>
+    /// A page can put code into its arguments. When that has run, the memory that the call copies has to be
+    /// the one that is there then.
+    /// </summary>
     private static void ConvertsFirst(string engine, WebGLDevice device)
     {
         using IJsRealm realm = Engines.CreateRealm(engine);
@@ -188,8 +153,8 @@ internal static class InterfaceTests
             TypeError: Failed to execute 'attachShader' on 'WebGLRenderingContext': parameter 1 is not of type 'WebGLProgram'.
             TypeError: Failed to execute 'readPixels' on 'WebGLRenderingContext': parameter 7 is not of type 'ArrayBufferView'.
             TypeError: Failed to execute 'clear' on 'WebGLRenderingContext': 1 argument required, but only 0 present.
-            TypeError: Failed to execute 'texImage2D' on 'WebGLRenderingContext': Images, videos and canvases cannot become textures yet.
-            TypeError: Failed to execute 'texSubImage2D' on 'WebGLRenderingContext': Images, videos and canvases cannot become textures yet.
+            TypeError: Failed to execute 'texImage2D' on 'WebGLRenderingContext': parameter 6 is no image, no canvas and no ImageData.
+            TypeError: Failed to execute 'texSubImage2D' on 'WebGLRenderingContext': parameter 7 is no image, no canvas and no ImageData.
             """.ReplaceLineEndings("\n"), answer, "messages");
     }
 

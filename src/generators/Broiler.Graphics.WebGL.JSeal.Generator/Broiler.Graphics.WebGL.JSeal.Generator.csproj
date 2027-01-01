@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>Broiler.Graphics.WebGL.JSeal.Generator</RootNamespace>
+    <AssemblyName>Broiler.Graphics.WebGL.JSeal.Generator</AssemblyName>
+    <Description>Writes the interfaces of Broiler.Graphics.WebGL.JSeal from the definitions of Khronos. Not shipped.</Description>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+</Project>

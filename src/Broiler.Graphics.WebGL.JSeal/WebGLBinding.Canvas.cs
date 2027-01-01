@@ -1,0 +1,183 @@
+using Broiler.JSeal;
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+
+namespace Broiler.Graphics.WebGL.JSeal;
+
+// Canvases and their contexts: how they come into being, get lost, come back and go away.
+public sealed partial class WebGLBinding
+{
+    private static readonly TimeSpan s_firstWait = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan s_longestWait = TimeSpan.FromMinutes(1);
+
+    /// <summary>The context of each canvas that has one. When nobody has either of them any more, both go.</summary>
+    private readonly ConditionalWeakTable<object, CanvasContext> _canvases = [];
+
+    /// <summary>
+    /// The way back from a context to its canvas. Somebody who paints can have the context for longer than the page has
+    /// the canvas, and does not need that.
+    /// </summary>
+    private readonly ConditionalWeakTable<WebGLContext, WeakReference<CanvasContext>> _owners = [];
+
+    private bool _isDisposed;
+
+    /// <summary>
+    /// What <c>canvas.getContext(type, options)</c> answers for the types <c>webgl</c> and <c>experimental-webgl</c>. All
+    /// other types are for the host, and so is the rule that a canvas has one type for life. For them, this answers
+    /// <c>null</c>.
+    /// </summary>
+    /// <remarks>
+    /// The first call creates the context, and every other one gives back the same object. If there can be no context, the
+    /// canvas gets the event <c>webglcontextcreationerror</c>, and the answer is <c>null</c>.
+    /// </remarks>
+    /// <param name="canvas">The object of the page for the canvas. It has to be the same one every time.</param>
+    /// <param name="options">The second argument of <c>getContext</c>, or <see cref="JsValue.Missing"/>.</param>
+    public JsValue GetContext(JsValue canvas, string type, JsValue options)
+    {
+        if (Host is null)
+            throw new InvalidOperationException("The binding has no host that could create a context. See WebGLBinding.Install.");
+        if (!canvas.IsObject)
+            throw new ArgumentException("A canvas is an object.", nameof(canvas));
+        if (type is not ("webgl" or "experimental-webgl") || _isDisposed)
+            return JsValue.Null;
+        if (_canvases.TryGetValue(canvas.ObjectIdentity!, out CanvasContext? known))
+            return known.Object;
+
+        // HTML ignores options that are no object.
+        WebGLContextAttributes attributes = options.IsObject ? ReadWebGLContextAttributes(options) : new WebGLContextAttributes();
+
+        // Reading them has run code of the page, and that can have asked for a context as well.
+        if (_canvases.TryGetValue(canvas.ObjectIdentity!, out known))
+            return known.Object;
+
+        using WebGLTurn turn = WebGLTurn.Enter();
+        if (!Host.TryCreateContext(canvas, attributes, out WebGLContext? context, out _))
+        {
+            // The reason can tell which graphics card somebody has. So it stays with the host.
+            Host.DispatchContextEvent(canvas, "webglcontextcreationerror", "WebGL is not available.");
+            return JsValue.Null;
+        }
+
+        var created = new CanvasContext(this, context, canvas);
+        created.Object = NewObject(Interface(s_byType[typeof(WebGLContext)]).Prototype, created);
+        _canvases.Add(canvas.ObjectIdentity!, created);
+        Watch(created);
+        return created.Object;
+    }
+
+    /// <summary>
+    /// Disposes of all contexts that <see cref="GetContext"/> has created. To be called when the page goes away, before or
+    /// after its realm. Scripts that still run find lost contexts.
+    /// </summary>
+    public void Dispose()
+    {
+        _isDisposed = true;
+        foreach ((_, CanvasContext canvas) in _canvases)
+            canvas.Context.Dispose();
+    }
+
+    /// <summary><c>canvas</c>. A context that the host has created by itself has none.</summary>
+    private JsValue CanvasOf(WebGLContext context) =>
+        _owners.TryGetValue(context, out WeakReference<CanvasContext>? weak) && weak.TryGetTarget(out CanvasContext? it) ? it.Canvas : JsValue.Null;
+
+    /// <summary>
+    /// A canvas and its context. A page that has one of them has both: the tables lead from the object of each to here, and
+    /// from here it goes to the other one.
+    /// </summary>
+    private sealed class CanvasContext(WebGLBinding binding, WebGLContext context, JsValue canvas)
+    {
+        public WebGLBinding Binding { get; } = binding;
+
+        public WebGLContext Context { get; } = context;
+
+        public JsValue Canvas { get; } = canvas;
+
+        /// <summary>The object of the page for the context.</summary>
+        public JsValue Object { get; set; }
+
+        /// <summary>How long to wait if the context cannot be restored now.</summary>
+        public TimeSpan Wait { get; set; } = s_firstWait;
+    }
+
+    // ---- events ------------------------------------------------------------------------------------
+
+    /// <summary>The context knows who listens to it. That must not keep the canvas, nor the page.</summary>
+    private void Watch(CanvasContext canvas)
+    {
+        var weak = new WeakReference<CanvasContext>(canvas);
+        _owners.Add(canvas.Context, weak);
+        canvas.Context.Lost += () => Later(weak, static it => it.Binding.TellLoss(it));
+        canvas.Context.RestoringRequested += () => Later(weak, static it => it.Binding.Restore(it));
+    }
+
+    private static void Later(WeakReference<CanvasContext> canvas, Action<CanvasContext> action, TimeSpan delay = default)
+    {
+        if (!canvas.TryGetTarget(out CanvasContext? it) || it.Binding._isDisposed)
+            return;
+
+        it.Binding.Host!.QueueTask(() =>
+        {
+            if (!it.Binding._isDisposed && it.Context.IsContextLost)
+                action(it);
+        }, delay);
+    }
+
+    /// <summary>The page hears of a loss, and says whether it wants the context back.</summary>
+    private void TellLoss(CanvasContext canvas)
+    {
+        if (Host!.DispatchContextEvent(canvas.Canvas, "webglcontextlost", "") && !_isDisposed)
+            canvas.Context.AllowRestoring();
+    }
+
+    private void Restore(CanvasContext canvas)
+    {
+        if (canvas.Context.TryRestore(out _))
+        {
+            canvas.Wait = s_firstWait;
+            Host!.DispatchContextEvent(canvas.Canvas, "webglcontextrestored", "");
+            return;
+        }
+
+        // A graphics card that was reset needs its time.
+        Later(new WeakReference<CanvasContext>(canvas), static it => it.Binding.Restore(it), canvas.Wait);
+        canvas.Wait = canvas.Wait + canvas.Wait < s_longestWait ? canvas.Wait + canvas.Wait : s_longestWait;
+    }
+
+    /// <summary>What belongs to a <c>WebGLContextEvent</c> that a script has created.</summary>
+    private sealed record EventData(string StatusMessage);
+
+    /// <summary>
+    /// <c>WebGLContextEvent</c>. It inherits from the <c>Event</c> of the document, whatever that is, so the document has to
+    /// create the object.
+    /// </summary>
+    private (JsValue Constructor, JsValue Prototype) EventInterface()
+    {
+        if (_interfaces.TryGetValue(ContextEvent, out (JsValue, JsValue) known))
+            return known;
+
+        JsValue parent = _intrinsics.Event;
+        InOneStep(() =>
+        {
+            (JsValue constructor, JsValue prototype) = NewInterface(ContextEvent, 1, (parent, _realm.GetProperty(parent, "prototype")), (in call) =>
+            {
+                if (call.NewTarget.IsNullish)
+                    throw call.Realm.Error(JsErrorKind.TypeError, $"{ContextEvent} is a constructor and needs 'new'.");
+                if (call.Length == 0)
+                    throw call.Realm.Error(JsErrorKind.TypeError, $"Failed to construct '{ContextEvent}': 1 argument required, but only 0 present.");
+                if (call[1] is { IsNullish: false, IsObject: false })
+                    throw call.Realm.Error(JsErrorKind.TypeError, $"Failed to construct '{ContextEvent}': parameter 2 is no object.");
+
+                // The members of the parent's dictionary come first.
+                JsValue it = call.Realm.Construct(parent, call[1].IsObject ? [call[0], call[1]] : [call[0]]);
+                JsValue message = call[1].IsObject ? call.Realm.GetProperty(call[1], "statusMessage") : JsValue.Undefined;
+                _natives.Add(it.ObjectIdentity!, new EventData(message.IsUndefined ? "" : call.Realm.ToJsString(message)));
+                call.Realm.SetPrototype(it, call.Realm.GetProperty(call.NewTarget, "prototype"));
+                return it;
+            });
+            new InterfaceBuilder<EventData>(this, ContextEvent, constructor, prototype).Attribute("statusMessage", static (it, _) => JsValue.String(it.StatusMessage));
+            _interfaces.Add(ContextEvent, (constructor, prototype));
+        });
+        return _interfaces[ContextEvent];
+    }
+}

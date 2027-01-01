@@ -23,7 +23,9 @@ Object.assign(cases, {
       result.push(Object.getPrototypeOf(kind) === WebGLObject, Object.getPrototypeOf(kind.prototype) === WebGLObject.prototype, kind.name === names[index], kind.length,
         kind.prototype.constructor === kind, prototype.writable, prototype.enumerable, prototype.configurable);
     });
-    return result.concat(Object.getOwnPropertyNames(WebGLBuffer.prototype).join(), Object.getOwnPropertyNames(WebGLObject.prototype).join());
+    // The definition has got a new attribute, and this Chromium does not know it yet.
+    var own = Object.getOwnPropertyNames(WebGLObject.prototype).filter(function (name) { return name !== "label"; });
+    return result.concat(Object.getOwnPropertyNames(WebGLBuffer.prototype).join(), own.join());
   },
   "interface: on the global object": function (gl) {
     return ["WebGLRenderingContext", "WebGLObject", "WebGLBuffer", "WebGLProgram", "WebGLShader", "WebGLUniformLocation"].map(function (name) {

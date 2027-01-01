@@ -26,6 +26,9 @@
     <Compile Include="../Shared/WebGLDevices.cs" Link="WebGLDevices.cs" />
     <Compile Include="../Broiler.Graphics.WebGL.Tests/Check.cs" Link="Check.cs" />
     <Compile Include="../Broiler.Graphics.WebGL.Tests/StandInDriver.cs" Link="StandInDriver.cs" />
+    <!-- What writes the interfaces. Its model of the definition says what scripts have to find. -->
+    <Compile Include="../../generators/Broiler.Graphics.WebGL.JSeal.Generator/WebIdl.cs" Link="Generator/WebIdl.cs" />
+    <Compile Include="../../generators/Broiler.Graphics.WebGL.JSeal.Generator/BindingWriter.cs" Link="Generator/BindingWriter.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -33,6 +36,10 @@
     <EmbeddedResource Include="Scripts\cases\*" LogicalName="cases/%(Filename)%(Extension)" />
     <EmbeddedResource Include="Scripts\random.js" LogicalName="random.js" />
     <EmbeddedResource Include="Scripts\interface.json" LogicalName="interface.json" />
+    <EmbeddedResource Include="Scripts\shape.js;Scripts\page.js;Scripts\events.js;Scripts\events.json" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\..\generators\Broiler.Graphics.WebGL.JSeal.Generator\Definitions\*" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\..\Broiler.Graphics.WebGL.JSeal\Generated\*.cs" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Scripts\images.json" LogicalName="images.json" />
     <EmbeddedResource Include="Scripts\*.png" LogicalName="%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\..\demos\Broiler.Graphics.WebGL.Demo\*.js" LogicalName="%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\..\..\docs\webgl\operations.md" LogicalName="operations.md" />

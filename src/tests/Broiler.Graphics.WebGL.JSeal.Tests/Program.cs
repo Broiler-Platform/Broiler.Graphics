@@ -23,11 +23,25 @@ internal static class Program
 
         var tests = new List<(string Name, Action Body)>();
         PackageTests.Register(tests);
+        RealmTests.Register(tests);
+        DefinitionTests.Register(tests);
+        ImageTests.Register(tests);
+        InstallTests.Register(tests);
         InterfaceTests.Register(tests);
+        CanvasTests.Register(tests);
+        ConversionTests.Register(tests);
+        LifetimeTests.Register(tests);
         MemoryTests.Register(tests);
         OperationTests.Register(tests);
         TableTests.Register(tests);
         PictureTests.Register(tests);
+
+        if (args is ["--list"])
+        {
+            foreach ((string name, _) in tests)
+                Console.WriteLine(name);
+            return 0;
+        }
 
         // Tests whose names have one of these words, if there are any. Parts can then run at the same time.
         if (args.Length > 0)
@@ -51,6 +65,8 @@ internal static class Program
                 failures.Add(name);
                 Console.WriteLine($"  [FAIL] {name}");
                 Console.WriteLine($"         {ex.GetType().Name}: {ex.Message}");
+                if (Environment.GetEnvironmentVariable("BROILER_TEST_TRACE") == "1")
+                    Console.WriteLine(ex.StackTrace);
             }
         }
 
