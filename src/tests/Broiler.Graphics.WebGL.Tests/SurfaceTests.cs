@@ -25,6 +25,7 @@ internal static class SurfaceTests
         WebGLDevices.Add(tests, "surface: whoever disposes of it waits, too", DisposeWaits);
         WebGLDevices.Add(tests, "surface: a context that comes back is for others when it is ready", ComesBack);
         WebGLDevices.Add(tests, "surface: what alpha means", Alpha);
+        WebGLDevices.Add(tests, "surface: the colours are sRGB, whatever the page has chosen", OtherColorSpaces);
         WebGLDevices.Add(tests, "surface: a drawing buffer that is too large", TooLarge);
         WebGLDevices.Add(tests, "surface: another size, asked for by the page", ByPage);
         tests.Add(("surface: every one has a number of its own", () => Check.Equal(100, Enumerable.Range(0, 100).Select(_ => ILiveSurface.NewId()).Distinct().Count(), "numbers")));
@@ -65,6 +66,47 @@ internal static class SurfaceTests
         gl.ClearColor(1, 0, 0, 1);
         gl.Clear(GL_COLOR_BUFFER_BIT);
         gl.Disable(GL_SCISSOR_TEST);
+    }
+
+    /// <summary>
+    /// The numbers come from the definitions in CSS Color 4. With an alpha of 0.6, the page has written colours that are
+    /// multiplied with it, and the painter gets such colours, too.
+    /// </summary>
+    private static void OtherColorSpaces(WebGLDevice device)
+    {
+        foreach ((WebGLColorSpace space, string full, string multiplied) in new[]
+        {
+            (WebGLColorSpace.Srgb, "51,102,153,255 153,128,51,255", "51,102,153,153 153,128,51,153"),
+            (WebGLColorSpace.DisplayP3, "27,104,157,255 158,127,30,255", "24,103,153,153 153,127,28,153"),
+            (WebGLColorSpace.SrgbLinear, "124,170,203,255 203,188,124,255", "94,128,153,153 153,142,94,153"),
+            (WebGLColorSpace.DisplayP3Linear, "110,171,207,255 207,187,114,255", "83,129,153,153 153,141,86,153"),
+        })
+        {
+            foreach ((float alpha, string expected) in new[] { (1, full), (0.6f, multiplied) })
+            {
+                using WebGLContext gl = device.CreateContext(2, 1);
+                using (WebGLTurn.Enter())
+                {
+                    FillCorner(gl);
+                    gl.DrawingBufferColorSpace = space;
+                    Check.Equal(space == WebGLColorSpace.Srgb ? "255,0,0,255" : "0,0,0,0", Pixel(gl, 0, 0), "pixel after the change");
+                    gl.Enable(GL_SCISSOR_TEST);
+                    for (int x = 0; x < 2; x++)
+                    {
+                        gl.Scissor(x, 0, 1, 1);
+                        gl.ClearColor(x == 0 ? 0.2f : 0.6f, x == 0 ? 0.4f : 0.5f, x == 0 ? 0.6f : 0.2f, alpha);
+                        gl.Clear(GL_COLOR_BUFFER_BIT);
+                    }
+
+                    Check.Equal($"51,102,153,{(alpha == 1 ? 255 : 153)}", Pixel(gl, 0, 0), "what the page reads");
+                }
+
+                byte[] picture = [.. Enumerable.Repeat((byte)9, 12)];
+                Check.That(gl.Surface.TryCopyFrame(2, 1, picture, 12), "a picture");
+                string[] pixels = [.. picture.Chunk(4).Select(pixel => string.Join(',', pixel))];
+                Check.Equal($"{expected} 9,9,9,9", string.Join(' ', pixels), $"picture in {space} with an alpha of {alpha}");
+            }
+        }
     }
 
     private static void Versions(WebGLDevice device)

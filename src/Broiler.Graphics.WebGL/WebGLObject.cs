@@ -25,6 +25,11 @@ public abstract class WebGLObject
     /// </summary>
     ~WebGLObject() => Context.Abandon(this);
 
+    /// <summary>
+    /// <c>label</c>: a name that the page gives the object, for people who look for a mistake. It changes nothing else.
+    /// </summary>
+    public string Label { get; set; } = "";
+
     internal WebGLContext Context { get; }
 
     /// <summary>

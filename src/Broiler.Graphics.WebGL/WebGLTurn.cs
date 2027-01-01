@@ -40,7 +40,11 @@ public readonly ref struct WebGLTurn : IDisposable
             return;
 
         s_depth = _depth - 1;
-        if (s_depth == 0 && BCurrentContext.Owner is WebGLContext context)
+        if (s_depth > 0)
+            return;
+
+        if (BCurrentContext.Owner is WebGLContext context)
             context.Release();
+        WebGLContext.DisposeOfLeftOver();
     }
 }

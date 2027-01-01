@@ -1,5 +1,6 @@
 using Broiler.Graphics.Rendering;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
@@ -12,6 +13,9 @@ namespace Broiler.Graphics.WebGL;
 public sealed partial class WebGLContext
 {
     private const uint ContextLostWebGL = 0x9242;
+
+    /// <summary>Contexts that nobody has any more. The next turn that ends disposes of them, whichever thread it is on.</summary>
+    private static readonly ConcurrentQueue<WebGLContext> s_leftOver = [];
 
     private readonly List<uint> _errors = [];
 
@@ -41,10 +45,21 @@ public sealed partial class WebGLContext
     private (int Width, int Height) _canvasSize;
 
     private bool _isLostByPage;
+
+    /// <summary>Whether the page wants the context back.</summary>
     private bool _canBeRestored;
+
+    /// <summary>Whether the host has been asked to restore the context, and has not done it yet.</summary>
+    private bool _isToBeRestored;
 
     /// <summary>The operation that ran last, for <see cref="AsksDriverAlways"/>.</summary>
     private string _lastOperation = "";
+
+    /// <summary>
+    /// Nobody has the context any more. In an open turn, its thread still has it, so it is not current anywhere. But
+    /// finalizers have a thread of their own, and on that one not every driver can destroy it.
+    /// </summary>
+    ~WebGLContext() => s_leftOver.Enqueue(this);
 
     /// <summary>
     /// Raised when the context is lost. In a browser, the page then gets the event <c>webglcontextlost</c>. If it
@@ -53,8 +68,10 @@ public sealed partial class WebGLContext
     public event Action? Lost;
 
     /// <summary>
-    /// Raised when a page wants a context back that it has given up itself, with <c>restoreContext</c>. The host
-    /// calls <see cref="TryRestore"/>, though not from here, because that is only allowed once the script is done.
+    /// Raised when it is time to restore the context. If the page has given it up itself, that is when it calls
+    /// <c>restoreContext</c>. Otherwise it is soon after <see cref="AllowRestoring"/>, or later if there are too many
+    /// contexts now. The host calls <see cref="TryRestore"/>, though not from here, because that is only allowed once the
+    /// script is done.
     /// </summary>
     public event Action? RestoringRequested;
 
@@ -108,18 +125,40 @@ public sealed partial class WebGLContext
             Fail(GL_INVALID_OPERATION, Operation, "The context was not lost with loseContext.");
         else if (!_canBeRestored)
             Fail(GL_INVALID_OPERATION, Operation, "The page has not prevented the default of webglcontextlost.");
-        else
-        {
-            _canBeRestored = false;
-            RestoringRequested?.Invoke();
-        }
+        else if (!_isToBeRestored)
+            RequestRestoring();
     }
 
     /// <summary>
     /// To be called by the host after the page has heard of the loss and wants the context back. In a browser, it
     /// says so by preventing the default of the event.
     /// </summary>
-    public void AllowRestoring() => _canBeRestored = IsContextLost && !_isDisposed;
+    public void AllowRestoring()
+    {
+        if (!IsContextLost || _isDisposed)
+            return;
+
+        _canBeRestored = true;
+        if (!_isLostByPage && _budget.HasRoomFor(this))
+            RequestRestoring();
+    }
+
+    /// <summary>Disposes of the contexts that nobody has any more.</summary>
+    internal static void DisposeOfLeftOver()
+    {
+        while (s_leftOver.TryDequeue(out WebGLContext? context))
+            context.Dispose();
+    }
+
+    /// <summary>There is room for the context again, or the page wants it back.</summary>
+    internal void RequestRestoring()
+    {
+        if (!IsContextLost || _isDisposed || !_canBeRestored)
+            return;
+
+        _isToBeRestored = true;
+        RestoringRequested?.Invoke();
+    }
 
     /// <summary>
     /// Gives a lost context a new life: a new drawing buffer, and all values as at the beginning. Objects from
@@ -276,8 +315,11 @@ public sealed partial class WebGLContext
             Monitor.PulseAll(_ownership);
         }
 
-        if (loss is not null)
-            SayLost(loss);
+        if (loss is null)
+            return;
+
+        SayLost(loss);
+        _budget.OfferRoom();
     }
 
     /// <summary>Waits until nobody on another thread has borrowed the context. The lock is held, except for that time.</summary>
@@ -308,7 +350,10 @@ public sealed partial class WebGLContext
         if (_borrower == Environment.CurrentManagedThreadId)
             _unsaidLoss = diagnostic;
         else
+        {
             SayLost(diagnostic);
+            _budget.OfferRoom();
+        }
     }
 
     private void SayLost(string diagnostic)
@@ -328,7 +373,7 @@ public sealed partial class WebGLContext
 
         IsContextLost = true;
         _isLostByPage = isByPage;
-        _canBeRestored = false;
+        _canBeRestored = _isToBeRestored = false;
         _errors.Clear();
         _errors.Add(ContextLostWebGL);
 

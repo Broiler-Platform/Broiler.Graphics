@@ -68,6 +68,9 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
 
     public bool RefusesContexts { get; set; }
 
+    /// <summary>How many contexts it refuses before it gives one again.</summary>
+    public int RefusesNextContexts { get; set; }
+
     public bool RefusesRobustContexts { get; init; }
 
     public bool RefusesThread { get; set; }
@@ -147,6 +150,11 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
         diagnostic = "No context.";
         if (RefusesContexts || (RefusesRobustContexts && isRobust))
             return false;
+        if (RefusesNextContexts > 0)
+        {
+            RefusesNextContexts--;
+            return false;
+        }
 
         if (real is null)
             context = new NativeContext(++_created, 0);

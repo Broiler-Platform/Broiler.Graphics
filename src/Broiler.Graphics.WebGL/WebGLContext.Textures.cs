@@ -1,3 +1,4 @@
+using Broiler.Graphics.Imaging;
 using System;
 using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
@@ -100,6 +101,16 @@ public sealed partial class WebGLContext
     public void TexImage2D(uint target, int level, uint internalFormat, int width, int height, int border, uint format, uint type, ReadOnlySpan<byte> pixels) =>
         SetImage(target, level, internalFormat, width, height, border, format, type, hasTexels: true, new ClientBytes(pixels));
 
+    /// <summary>
+    /// <c>texImage2D</c> with an image, a canvas or anything else that has pixels. They decide the size.
+    /// </summary>
+    /// <param name="picture">
+    /// Its colours are sRGB and not multiplied with their alpha. Null stands for an image without pixels, such as one
+    /// that is still loading. That is an error. Whether a page may see the pixels is for the caller to find out.
+    /// </param>
+    public void TexImage2D(uint target, int level, uint internalFormat, uint format, uint type, BBitmap? picture) =>
+        SetImage(target, level, internalFormat, picture?.Width ?? 0, picture?.Height ?? 0, border: 0, format, type, hasTexels: true, new ClientBytes(picture));
+
     /// <summary><c>texSubImage2D</c> with memory of the script. Null is an error.</summary>
     public void TexSubImage2D(uint target, int level, int x, int y, int width, int height, uint format, uint type, IWebGLClientMemory? pixels) =>
         SetPart(target, level, x, y, width, height, format, type, pixels is not null, pixels is null ? default : new ClientBytes(pixels));
@@ -107,6 +118,10 @@ public sealed partial class WebGLContext
     /// <summary><c>texSubImage2D</c> with bytes.</summary>
     public void TexSubImage2D(uint target, int level, int x, int y, int width, int height, uint format, uint type, ReadOnlySpan<byte> pixels) =>
         SetPart(target, level, x, y, width, height, format, type, hasTexels: true, new ClientBytes(pixels));
+
+    /// <summary><c>texSubImage2D</c> with an image, a canvas or anything else that has pixels.</summary>
+    public void TexSubImage2D(uint target, int level, int x, int y, uint format, uint type, BBitmap? picture) =>
+        SetPart(target, level, x, y, picture?.Width ?? 0, picture?.Height ?? 0, format, type, hasTexels: true, new ClientBytes(picture));
 
     /// <summary><c>compressedTexImage2D</c> with memory of the script.</summary>
     public void CompressedTexImage2D(uint target, int level, uint internalFormat, int width, int height, int border, IWebGLClientMemory data)
@@ -242,7 +257,7 @@ public sealed partial class WebGLContext
             return;
         if (TextureFormat.Find(internalFormat, type: 0, _extensions) is not null)
         {
-            Fail(GL_INVALID_OPERATION, Operation, "Compressed images need compressedTexImage2D.");
+            Fail(pixels.IsPicture ? GL_INVALID_VALUE : GL_INVALID_OPERATION, Operation, "Compressed images need compressedTexImage2D.");
             return;
         }
 
@@ -252,8 +267,9 @@ public sealed partial class WebGLContext
             return;
         }
 
-        if (!IsFormatAndType(format, type, Operation) || !IsLevelFor(format, level, Operation) || !IsImage(target, level, width, height, border, Operation) ||
-            !IsSquare(target, width, height, Operation) || !IsTargetFor(format, target, Operation) || (hasTexels && !CanUpload(format, Operation)))
+        // For images, two of these checks come earlier. Chromium does it like that.
+        if (!IsFormatAndType(format, type, Operation) || (pixels.IsPicture && !IsSquare(target, width, height, Operation)) || !HasPixels(pixels, format, Operation) ||
+            !IsLevelFor(format, level, Operation) || !IsImage(target, level, width, height, border, Operation) || !IsSquare(target, width, height, Operation) || !IsTargetFor(format, target, Operation) || (hasTexels && !CanUpload(format, Operation)))
         {
             return;
         }
@@ -270,7 +286,9 @@ public sealed partial class WebGLContext
         if (!TryDefine(texture, target, side, level, texels, width, height, Operation))
             return;
 
-        if (hasTexels)
+        if (pixels.Picture is { } picture)
+            Upload(target, level, 0, 0, texels, picture);
+        else if (hasTexels)
             Upload(target, level, 0, 0, width, texels, rows, pixels);
         else
             FillWithZeros(target, level, width, height, texels);
@@ -280,8 +298,8 @@ public sealed partial class WebGLContext
     {
         const string Operation = "texSubImage2D";
         if (!Begin() || !TryGetSide(target, Operation, out WebGLTexture? texture, out int side) || !IsLevel(target, level, Operation) ||
-            !IsFormatAndType(format, type, Operation) || !IsLevelFor(format, level, Operation) || !IsImage(target, level, width, height, border: 0, Operation) ||
-            !CanUpload(format, Operation))
+            !IsFormatAndType(format, type, Operation) || !HasPixels(pixels, format, Operation) || !IsLevelFor(format, level, Operation) ||
+            !IsImage(target, level, width, height, border: 0, Operation) || !CanUpload(format, Operation))
         {
             return;
         }
@@ -308,7 +326,11 @@ public sealed partial class WebGLContext
             Fail(GL_INVALID_OPERATION, Operation, "The texture has no image there.");
         else if (texels.Format != format || texels.Type != type)
             Fail(GL_INVALID_OPERATION, Operation, "The texture has another format or another type.");
-        else if (IsInside(image, x, y, width, height, Operation))
+        else if (!IsInside(image, x, y, width, height, Operation))
+            return;
+        else if (pixels.Picture is { } picture)
+            Upload(target, level, x, y, texels, picture);
+        else
             Upload(target, level, x, y, width, texels, rows, pixels);
     }
 
@@ -537,6 +559,40 @@ public sealed partial class WebGLContext
         finally
         {
             ArrayPool<byte>.Shared.Return(block);
+        }
+    }
+
+    /// <summary>Puts a picture into an image, in the format that the page wants.</summary>
+    private void Upload(uint target, int level, int x, int y, TextureFormat format, BBitmap picture)
+    {
+        SetUnpackAlignment(1);
+        (int width, int height) = (picture.Width, picture.Height);
+        int step = Math.Clamp(LongestCopy / (width * BytesPerPixel), 1, height);
+        byte[] pixels = ArrayPool<byte>.Shared.Rent(step * width * BytesPerPixel);
+        byte[] texels = ArrayPool<byte>.Shared.Rent(step * width * format.ByteLength);
+        try
+        {
+            for (int first = 0; first < height; first += step)
+            {
+                int count = Math.Min(step, height - first);
+                Span<byte> from = pixels.AsSpan(0, count * width * BytesPerPixel);
+                Span<byte> to = texels.AsSpan(0, count * width * format.ByteLength);
+                picture.Rgba.Slice(first * width * BytesPerPixel, from.Length).CopyTo(from);
+                if (_state.UnpackColorspaceConversion != GL_NONE)
+                    ColorSpaces.Convert(from, WebGLColorSpace.Srgb, UnpackColorSpace);
+                if (_state.UnpackPremultiplyAlpha)
+                    Texels.MultiplyByAlpha(from);
+                Texels.Convert(from, format, to);
+                TexelRows rows = TexelRows.Of(width, count, format.ByteLength, alignment: 1);
+                if (_state.UnpackFlipY)
+                    Texels.Flip(to, rows);
+                Send(target, level, x, y + (_state.UnpackFlipY ? height - first - count : first), width, format, rows, to);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(pixels);
+            ArrayPool<byte>.Shared.Return(texels);
         }
     }
 
@@ -822,6 +878,20 @@ public sealed partial class WebGLContext
             return true;
 
         Fail(GL_INVALID_VALUE, operation, "The area ends beyond the greatest number.");
+        return false;
+    }
+
+    /// <summary>Whether an image can be used at all. What does not come from an image can.</summary>
+    private bool HasPixels(ClientBytes pixels, uint format, string operation)
+    {
+        if (!pixels.IsPicture)
+            return true;
+        if (format is GL_DEPTH_COMPONENT or GL_DEPTH_STENCIL)
+            Fail(GL_INVALID_OPERATION, operation, "An image has no depths.");
+        else if (pixels.Picture is null)
+            Fail(GL_INVALID_VALUE, operation, "The image has no pixels. It may be broken, or still loading.");
+        else
+            return true;
         return false;
     }
 

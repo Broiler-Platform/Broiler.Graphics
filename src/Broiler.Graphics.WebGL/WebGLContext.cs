@@ -13,12 +13,16 @@ namespace Broiler.Graphics.WebGL;
 /// </summary>
 /// <remarks>
 /// <para>
-/// This is an early preview. It has all operations of WebGL 1, except that images, videos and canvases cannot
-/// become textures yet (docs/webgl/roadmap.md, M5).
+/// This is an early preview. It has all operations of WebGL 1. Videos cannot become textures yet
+/// (docs/webgl/roadmap.md, U-9).
 /// </para>
 /// <para>
 /// The operations need an open <see cref="WebGLTurn"/>. A context works on any thread, but only on one at
 /// a time.
+/// </para>
+/// <para>
+/// Whoever has created a context should dispose of it. If nobody has it any more, it goes at the end of a later turn,
+/// but until the garbage collector has found it, it keeps its memory on the graphics card.
 /// </para>
 /// <para>Numbers in brackets, such as (6.7), are sections of the WebGL 1.0 specification.</para>
 /// </remarks>
@@ -56,6 +60,7 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
         _native = native;
         _budget = budget;
         Attributes = attributes with { Antialias = attributes.Antialias && device.Limits.Samples > 0 };
+        Reference = new WeakReference<WebGLContext>(this, trackResurrection: true);
         _surface = new WebGLSurface(this);
         LastUse = WebGLDevice.NextUse();
     }
@@ -65,6 +70,13 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
     /// <see cref="GetError"/>. Browsers show the words in their console.
     /// </summary>
     public event Action<string>? ErrorRecorded;
+
+    /// <summary>
+    /// For those who have to know all contexts, such as the device. They must not keep them: what is bound in a context
+    /// leads to objects of its page, and from there to the canvas and to everything else. This still works when the
+    /// garbage collector has found the context, until it is destroyed.
+    /// </summary>
+    internal WeakReference<WebGLContext> Reference { get; }
 
     /// <summary>What kind of drawing buffer it has. This can be less than what was asked for.</summary>
     public WebGLContextAttributes Attributes { get; }
@@ -80,6 +92,31 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
 
     /// <summary><c>drawingBufferFormat</c>: RGBA8, or RGB8 if there is no alpha.</summary>
     public uint DrawingBufferFormat => IsContextLost ? 0 : Attributes.Alpha ? GL_RGBA8 : GL_RGB8;
+
+    /// <summary>
+    /// <c>drawingBufferColorSpace</c>: what the colours of the picture are. Whoever paints it gets sRGB in any case. A
+    /// change empties the drawing buffer.
+    /// </summary>
+    public WebGLColorSpace DrawingBufferColorSpace
+    {
+        get;
+        set
+        {
+            if (field == value)
+                return;
+
+            field = value;
+            using WebGLTurn turn = WebGLTurn.Enter();
+            if (Begin())
+                StartDrawingBuffer();
+        }
+    }
+
+    /// <summary>
+    /// <c>unpackColorSpace</c>: what the colours of images become on their way into a texture. With
+    /// <c>UNPACK_COLORSPACE_CONVERSION_WEBGL</c> set to <c>NONE</c>, they stay as they are.
+    /// </summary>
+    public WebGLColorSpace UnpackColorSpace { get; set; }
 
     /// <summary>
     /// The picture, for whoever paints the page. Copying it counts as showing it: unless the page has asked
@@ -154,6 +191,7 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
         ReadDrawingBuffer(pixels, stride);
         if (Attributes is { Alpha: true, PremultipliedAlpha: true })
             Texels.DivideByAlpha(pixels);
+        ColorSpaces.Convert(pixels, DrawingBufferColorSpace, WebGLColorSpace.Srgb);
 
         var picture = new BBitmap(width, height);
         for (int y = 0; y < height; y++)
@@ -195,7 +233,12 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
             GiveUp(isByPage: false);
         }
 
+        GC.SuppressFinalize(this);
+
+        // It can have been lost before, and then it may still wait for its return.
+        _budget.Remove(this);
         _device.Remove(this);
+        _budget.OfferRoom();
     }
 
     /// <summary>
@@ -222,6 +265,8 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
             if (isRightSize)
             {
                 ReadDrawingBuffer(rgba, stride);
+                if (DrawingBufferColorSpace != WebGLColorSpace.Srgb)
+                    ConvertPicture(rgba, stride);
                 _wasPresented = true;
                 _surface.Taken();
             }
@@ -234,6 +279,21 @@ public sealed partial class WebGLContext : IDisposable, IBCurrentContextOwner
         finally
         {
             EndBorrowing();
+        }
+    }
+
+    /// <summary>Turns the colours of the picture into sRGB. Alpha may not be in them while that happens.</summary>
+    private void ConvertPicture(Span<byte> rgba, int stride)
+    {
+        bool isMultiplied = Attributes is { Alpha: true, PremultipliedAlpha: true };
+        for (int y = 0; y < _drawingBuffer.Height; y++)
+        {
+            Span<byte> row = rgba.Slice(y * stride, _drawingBuffer.Width * BytesPerPixel);
+            if (isMultiplied)
+                Texels.DivideByAlpha(row);
+            ColorSpaces.Convert(row, DrawingBufferColorSpace, WebGLColorSpace.Srgb);
+            if (isMultiplied)
+                Texels.MultiplyByAlpha(row);
         }
     }
 

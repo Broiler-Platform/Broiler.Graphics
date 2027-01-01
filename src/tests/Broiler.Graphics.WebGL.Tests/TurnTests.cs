@@ -1,6 +1,7 @@
 using Broiler.Graphics.Tests.Shared;
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using static Broiler.Graphics.WebGL.Tests.Drawing;
 using static Broiler.Native.OpenGLES.GlesConstants;
@@ -25,6 +26,7 @@ internal static class TurnTests
         WebGLDevices.Add(tests, "turn: two contexts take turns", TwoContexts);
         WebGLDevices.Add(tests, "turn: a context that is gone does nothing", LostContext);
         WebGLDevices.Add(tests, "turn: a driver that takes the context away", DriverTakesContext);
+        WebGLDevices.Add(tests, "turn: contexts that nobody has any more go at the end of one", LeftOver);
     }
 
     private static void NeedsTurn(WebGLDevice device)
@@ -238,6 +240,65 @@ internal static class TurnTests
         }
 
         Check.Equal(0, driver.Contexts, "contexts left");
+    }
+
+    /// <summary>
+    /// A host can forget to dispose of a context, and a page drops canvases all the time. What is bound in a context leads
+    /// back to it, and the device knows it, but none of that keeps it. A script that is at work does.
+    /// </summary>
+    private static void LeftOver(WebGLDevice real)
+    {
+        StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device);
+        using (device)
+        using (WebGLContext kept = device.CreateContext())
+        {
+            Forget(device);
+            Collect();
+            Check.Equal(2, driver.Contexts, "contexts before a turn");
+            using (WebGLTurn.Enter())
+            {
+                using (WebGLTurn.Enter())
+                    kept.Flush();
+                Check.Equal(2, driver.Contexts, "contexts inside a turn");
+            }
+
+            Check.Equal((1, false), (driver.Contexts, kept.IsContextLost), "contexts after a turn");
+
+            using (WebGLTurn.Enter())
+            {
+                Forget(device);
+                Collect();
+                OnNewThread(() => WebGLTurn.Enter().Dispose());
+                Check.Equal(2, driver.Contexts, "contexts while one of them is current");
+            }
+
+            Collect();
+            WebGLTurn.Enter().Dispose();
+            Check.Equal((1, 1), (driver.Contexts, device.ContextCount), "contexts after the turn");
+
+            // The device finds all others, whether the garbage collector has found them or not.
+            Forget(device);
+            Collect();
+            Forget(device);
+            device.Dispose();
+            Check.Equal((0, 0), (driver.Contexts, device.ContextCount), "contexts after the device has gone");
+            WebGLTurn.Enter().Dispose();
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Forget(WebGLDevice device)
+    {
+        WebGLContext gl = device.CreateContext();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        gl.BindBuffer(GL_ARRAY_BUFFER, gl.CreateBuffer());
+        gl.Lost += () => gl.Flush();
+    }
+
+    private static void Collect()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
     }
 
     private static void OnNewThread(Action body)

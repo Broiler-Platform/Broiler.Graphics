@@ -73,9 +73,15 @@ internal static class Texels
     }
 
     /// <summary>Picks from red, green, blue and alpha what a texture keeps, and gives it the right type.</summary>
-    /// <param name="format">One with bytes or floating-point numbers.</param>
+    /// <remarks>Types with few bits lose the lowest ones. Chromium does not round either.</remarks>
     public static void Convert(ReadOnlySpan<byte> rgba, TextureFormat format, Span<byte> texels)
     {
+        if (format.Type is not (GL_UNSIGNED_BYTE or GL_FLOAT or TextureFormat.HalfFloatOes))
+        {
+            Cut(rgba, format.Type, MemoryMarshal.Cast<byte, ushort>(texels));
+            return;
+        }
+
         ReadOnlySpan<byte> channels = format.Format switch
         {
             GL_ALPHA => [3],
@@ -137,6 +143,31 @@ internal static class Texels
         }
 
         static int Scale(byte value, int greatest) => ((value * greatest) + 127) / 255;
+    }
+
+    private static void Cut(ReadOnlySpan<byte> rgba, uint type, Span<ushort> texels)
+    {
+        for (int i = 0; i < texels.Length; i++)
+        {
+            ReadOnlySpan<byte> pixel = rgba.Slice(i * 4, 4);
+            texels[i] = (ushort)(type switch
+            {
+                GL_UNSIGNED_SHORT_5_6_5 => (pixel[0] >> 3 << 11) | (pixel[1] >> 2 << 5) | (pixel[2] >> 3),
+                GL_UNSIGNED_SHORT_4_4_4_4 => (pixel[0] >> 4 << 12) | (pixel[1] >> 4 << 8) | (pixel[2] >> 4 << 4) | (pixel[3] >> 4),
+                _ => (pixel[0] >> 3 << 11) | (pixel[1] >> 3 << 6) | (pixel[2] >> 3 << 1) | (pixel[3] >> 7),
+            });
+        }
+    }
+
+    /// <summary>Multiplies colours with their alpha. Here Chromium does round.</summary>
+    public static void MultiplyByAlpha(Span<byte> rgba)
+    {
+        for (int i = 0; i < rgba.Length; i += 4)
+        {
+            int alpha = rgba[i + 3];
+            for (int channel = i; alpha != byte.MaxValue && channel < i + 3; channel++)
+                rgba[channel] = (byte)(((rgba[channel] * alpha) + 127) / 255);
+        }
     }
 
     /// <summary>

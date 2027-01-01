@@ -26,6 +26,7 @@ internal static class BudgetTests
         WebGLDevices.Add(tests, "budget: contexts share it", Shared);
         WebGLDevices.Add(tests, "budget: a drawing buffer becomes smaller", SmallerDrawingBuffer);
         WebGLDevices.Add(tests, "budget: too many contexts", TooManyContexts);
+        WebGLDevices.Add(tests, "budget: a lost context waits until there is room", WaitsForRoom);
         WebGLDevices.Add(tests, "budget: a context in use on another thread stays", InUseElsewhere);
         tests.Add(("budget: only sensible numbers", () =>
         {
@@ -390,6 +391,54 @@ internal static class BudgetTests
             gl!.Lost += () => lost.Add(name);
             gl.ErrorRecorded += messages.Add;
             return gl;
+        }
+    }
+
+    /// <summary>
+    /// If each context came back at once, it would take the place of another one, and so on without an end. So it waits
+    /// until one goes. Who has waited longest is first.
+    /// </summary>
+    private static void WaitsForRoom(WebGLDevice device)
+    {
+        var budget = new WebGLBudget(maxBytes: long.MaxValue, maxContexts: 2);
+        var events = new List<string>();
+        var contexts = new List<WebGLContext>();
+        foreach (string name in new[] { "a", "b", "c", "d", "e", "f" })
+        {
+            Check.That(device.TryCreateContext(new WebGLContextAttributes(), 8, 8, out WebGLContext? gl, out string diagnostic, budget), diagnostic);
+            gl!.RestoringRequested += () => events.Add(name);
+            contexts.Add(gl);
+        }
+
+        // Nobody wants "a" back.
+        foreach (int i in new[] { 3, 2, 1, 3 })
+            contexts[i].AllowRestoring();
+        Expect("", "no room yet");
+        contexts[4].Dispose();
+        Expect("d", "the first one that said so");
+
+        // "d" was asked, but there is still room, and the next one that goes makes more.
+        using (WebGLTurn.Enter())
+        {
+            contexts[5].GetExtension("WEBGL_lose_context");
+            contexts[5].LoseContext();
+        }
+
+        Expect("c", "the second one");
+        Check.That(contexts[3].TryRestore(out string why) && contexts[2].TryRestore(out why), why);
+        Expect("", "two contexts again");
+
+        // One that is gone does not wait any more.
+        contexts[1].Dispose();
+        contexts[2].Dispose();
+        Expect("", "nobody waits");
+        foreach (WebGLContext gl in contexts)
+            gl.Dispose();
+
+        void Expect(string names, string what)
+        {
+            Check.Equal(names, string.Join(' ', events), what);
+            events.Clear();
         }
     }
 

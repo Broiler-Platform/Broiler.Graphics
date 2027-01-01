@@ -11,7 +11,11 @@ namespace Broiler.Graphics.WebGL;
 public sealed class WebGLBudget
 {
     private readonly Lock _lock = new();
-    private readonly List<WebGLContext> _contexts = [];
+    private readonly List<WeakReference<WebGLContext>> _contexts = [];
+
+    /// <summary>Contexts that had to go for others, and whose pages want them back. The first one waits longest.</summary>
+    private readonly List<WeakReference<WebGLContext>> _waiting = [];
+
     private long _bytesInUse;
 
     /// <param name="maxBytes">
@@ -64,22 +68,22 @@ public sealed class WebGLBudget
             {
                 if (_contexts.Count < MaxContexts)
                 {
-                    _contexts.Add(context);
+                    _contexts.Add(context.Reference);
                     return;
                 }
 
-                foreach (WebGLContext it in _contexts)
+                foreach (WeakReference<WebGLContext> it in _contexts)
                 {
-                    if (oldest is null || it.LastUse < oldest.LastUse)
-                        oldest = it;
+                    if (it.TryGetTarget(out WebGLContext? other) && (oldest is null || other.LastUse < oldest.LastUse))
+                        oldest = other;
                 }
             }
 
             // One that a script is using on another thread stays, and there are too many for a while.
-            if (!oldest!.TryLoseForOthers())
+            if (oldest is null || !oldest.TryLoseForOthers())
             {
                 lock (_lock)
-                    _contexts.Add(context);
+                    _contexts.Add(context.Reference);
                 return;
             }
         }
@@ -88,6 +92,42 @@ public sealed class WebGLBudget
     internal void Remove(WebGLContext context)
     {
         lock (_lock)
-            _contexts.Remove(context);
+        {
+            _contexts.Remove(context.Reference);
+            _waiting.Remove(context.Reference);
+        }
+    }
+
+    /// <summary>Whether a lost context can come back at once. If not, it waits for <see cref="OfferRoom"/>.</summary>
+    internal bool HasRoomFor(WebGLContext context)
+    {
+        lock (_lock)
+        {
+            if (_contexts.Count < MaxContexts)
+                return true;
+            if (!_waiting.Contains(context.Reference))
+                _waiting.Add(context.Reference);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// To be called after a context has gone. If there is room now, the one that waits longest hears of it. That raises
+    /// an event, so nothing may be locked.
+    /// </summary>
+    internal void OfferRoom()
+    {
+        WeakReference<WebGLContext> next;
+        lock (_lock)
+        {
+            if (_waiting.Count == 0 || _contexts.Count >= MaxContexts)
+                return;
+
+            next = _waiting[0];
+            _waiting.RemoveAt(0);
+        }
+
+        if (next.TryGetTarget(out WebGLContext? context))
+            context.RequestRestoring();
     }
 }

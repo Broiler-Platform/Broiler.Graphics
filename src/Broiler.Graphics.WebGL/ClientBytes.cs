@@ -1,8 +1,9 @@
+using Broiler.Graphics.Imaging;
 using System;
 
 namespace Broiler.Graphics.WebGL;
 
-/// <summary>Bytes from a caller: the memory of a script, or a span from C#.</summary>
+/// <summary>Texels from a caller: the memory of a script, a span from C#, or a picture.</summary>
 internal readonly ref struct ClientBytes
 {
     private readonly IWebGLClientMemory? _memory;
@@ -19,6 +20,22 @@ internal readonly ref struct ClientBytes
         _bytes = bytes;
         ByteLength = bytes.Length;
     }
+
+    /// <param name="picture">Null if there is an image, but it has no pixels.</param>
+    public ClientBytes(BBitmap? picture)
+    {
+        IsPicture = true;
+        Picture = picture;
+        ByteLength = long.MaxValue;
+    }
+
+    /// <summary>
+    /// Whether the texels come from an image, a canvas or something like that. They go into the format that the page
+    /// wants, so there is always enough.
+    /// </summary>
+    public bool IsPicture { get; }
+
+    public BBitmap? Picture { get; }
 
     public long ByteLength { get; }
 

@@ -20,7 +20,7 @@ public sealed class WebGLDevice : IDisposable
 {
     private static long s_lastUse;
 
-    private readonly HashSet<WebGLContext> _contexts = [];
+    private readonly HashSet<WeakReference<WebGLContext>> _contexts = [];
     private readonly WebGLBudget _budget;
     private bool _isDisposed;
 
@@ -165,13 +165,14 @@ public sealed class WebGLDevice : IDisposable
         ArgumentOutOfRangeException.ThrowIfNegative(height);
         ObjectDisposedException.ThrowIf(_isDisposed, this);
         context = null;
+        WebGLContext.DisposeOfLeftOver();
         if (!Driver.TryCreateContext(IsRobust, out NativeContext native, out diagnostic))
             return false;
 
         budget ??= _budget;
         var created = new WebGLContext(this, native, attributes, budget);
         lock (_contexts)
-            _contexts.Add(created);
+            _contexts.Add(created.Reference);
         budget.Add(created);
         if (!created.TryInitialize(width, height, out diagnostic))
         {
@@ -190,18 +191,22 @@ public sealed class WebGLDevice : IDisposable
             return;
 
         _isDisposed = true;
-        WebGLContext[] left;
+        WeakReference<WebGLContext>[] left;
         lock (_contexts)
             left = [.. _contexts];
-        foreach (WebGLContext context in left)
-            context.Dispose();
+        foreach (WeakReference<WebGLContext> it in left)
+        {
+            if (it.TryGetTarget(out WebGLContext? context))
+                context.Dispose();
+        }
+
         Driver.Dispose();
     }
 
     internal void Remove(WebGLContext context)
     {
         lock (_contexts)
-            _contexts.Remove(context);
+            _contexts.Remove(context.Reference);
     }
 
     /// <summary>How many contexts there are.</summary>

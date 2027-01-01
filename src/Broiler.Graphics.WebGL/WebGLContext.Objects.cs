@@ -261,7 +261,7 @@ public sealed partial class WebGLContext
         if (!value.IsDeleted)
             return true;
 
-        Fail(GL_INVALID_OPERATION, operation, "The object is deleted.");
+        Fail(GL_INVALID_OPERATION, operation, $"{Name(value)} is deleted.");
         return false;
     }
 
@@ -270,11 +270,14 @@ public sealed partial class WebGLContext
     {
         ArgumentNullException.ThrowIfNull(value);
         if (value.Context != this)
-            Fail(GL_INVALID_OPERATION, operation, "The object belongs to another context.");
+            Fail(GL_INVALID_OPERATION, operation, $"{Name(value)} belongs to another context.");
         else if (value.Life != _life)
-            Fail(GL_INVALID_OPERATION, operation, "The object is from before the context was lost.");
+            Fail(GL_INVALID_OPERATION, operation, $"{Name(value)} is from before the context was lost.");
         else
             return true;
         return false;
     }
+
+    /// <summary>An object for a message, with the label that the page may have given it.</summary>
+    private static string Name(WebGLObject value) => value.Label.Length == 0 ? "The object" : $"The object '{value.Label}'";
 }

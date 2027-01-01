@@ -21,6 +21,7 @@ internal static class LossTests
         WebGLDevices.Add(tests, "loss: the graphics card was reset", Reset);
         WebGLDevices.Add(tests, "loss: noticed by the one who paints", WhilePainting);
         WebGLDevices.Add(tests, "loss: a page gives its context up and wants it back", ByPage);
+        WebGLDevices.Add(tests, "loss: a page does not have to ask for what the driver has taken", ByItself);
         WebGLDevices.Add(tests, "loss: a context that is restored starts from the beginning", FromTheBeginning);
         WebGLDevices.Add(tests, "loss: another size in between", AnotherSize);
         WebGLDevices.Add(tests, "loss: the driver has no context to restore", NothingToRestore);
@@ -140,8 +141,10 @@ internal static class LossTests
         gl.RestoreContext();
         Check.Equal("lost wanted", string.Join(' ', events), "events");
         Check.That(gl.IsContextLost, "a context that is still lost");
+
+        // Once is enough, but twice is no mistake.
         gl.RestoreContext();
-        Check.Errors(gl, GL_INVALID_OPERATION);
+        Check.Errors(gl);
         Check.That(gl.TryRestore(out string diagnostic), diagnostic);
         Check.Equal("lost wanted", string.Join(' ', events), "events");
         using (WebGLTurn.Enter())
@@ -162,6 +165,32 @@ internal static class LossTests
         gl.RestoreContext();
         Check.Errors(gl, ContextLost, GL_INVALID_OPERATION);
         Check.Equal("lost wanted lost lost", string.Join(' ', events), "events");
+    }
+
+    /// <summary>
+    /// If the page wants the context back, the host is asked to restore it. But if the driver cannot give one yet, the
+    /// host has to try again by itself.
+    /// </summary>
+    private static void ByItself(WebGLDevice real)
+    {
+        StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device);
+        using (device)
+        using (WebGLContext gl = device.CreateContext())
+        {
+            int requests = 0;
+            gl.RestoringRequested += () => requests++;
+            gl.AllowRestoring();
+            driver.RefusesThread = true;
+            using (WebGLTurn.Enter())
+                gl.Flush();
+            driver.RefusesThread = false;
+            Check.Equal((true, 0), (gl.IsContextLost, requests), "a loss, and requests before the page has said anything");
+            gl.AllowRestoring();
+            Check.Equal(1, requests, "requests");
+            driver.RefusesNextContexts = 1;
+            Check.That(!gl.TryRestore(out _) && gl.TryRestore(out string diagnostic), "a context at the second attempt");
+            Check.Equal((false, 1), (gl.IsContextLost, requests), "no loss any more, and requests");
+        }
     }
 
     private static void FromTheBeginning(WebGLDevice device)

@@ -50,6 +50,7 @@ public sealed partial class WebGLContext
         GC.Collect();
         GC.WaitForPendingFinalizers();
         DeleteAbandoned();
+        DisposeOfLeftOver();
         return TryTake(bytes);
     }
 
