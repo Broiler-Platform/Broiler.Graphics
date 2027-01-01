@@ -259,6 +259,7 @@ public partial class WebGLContext
             {
                 TookThread();
                 DeleteAbandoned();
+                BeginLinks();
                 return true;
             }
         }
@@ -411,6 +412,7 @@ public partial class WebGLContext
         _bytesInUse = 0;
         _drawingBufferCharge = 0;
         _abandoned.Clear();
+        _waitingLinks.Clear();
         _ownFramebuffer = 0;
         _blackTextures.Clear();
         _driverUnpack = new PixelStore();

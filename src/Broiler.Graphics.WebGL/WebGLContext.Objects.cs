@@ -206,8 +206,7 @@ public partial class WebGLContext
                     Detach(program, vertex);
                 if (program.FragmentShader is { } fragment)
                     Detach(program, fragment);
-                program.Linked?.Delete();
-                program.Linked = null;
+                program.TakeLinked()?.Delete();
                 break;
             case WebGLRenderbuffer:
                 _gl.DeleteRenderbuffers(name);

@@ -252,7 +252,7 @@ internal static class PreprocessorTests
         for (int i = 0; i < 30; i++)
             doubling.Append($"#define M{i + 1} M{i} M{i}\n#define N{i + 1}(x) N{i}(x x)\n");
         const string TooMuch = "macros describe too much text";
-        Reading.Refuse(doubling + "M30", 63, "more than 524288 tokens");
+        Reading.Refuse(doubling + "M30", 63, $"more than {GlslLimits.Default.Tokens} tokens");
         Reading.Refuse(doubling + "N30(float;)", 63, TooMuch);
         Reading.Refuse(doubling + "#if M30\n#endif", 63, TooMuch);
         Reading.Refuse("#define A(x)\nA(" + new string('a', 200).Replace("a", "a ") + ")", 2, TooMuch, limits: GlslLimits.Default with { ExpansionSteps = 100 });

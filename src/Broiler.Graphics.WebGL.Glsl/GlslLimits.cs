@@ -25,8 +25,11 @@ internal sealed record GlslLimits
     /// </summary>
     public int TokenLength { get; init; } = 256;
 
-    /// <summary>Tokens left when all macros are replaced.</summary>
-    public int Tokens { get; init; } = 1 << 19;
+    /// <summary>
+    /// Tokens left when all macros are replaced. A million of them take less than 200 MB and a second. A page of the
+    /// conformance suite makes its shaders longer until they take half a second to compile, and needs nearly as many.
+    /// </summary>
+    public int Tokens { get; init; } = 1 << 20;
 
     /// <summary>
     /// Tokens looked at while macros are replaced, those that end up nowhere included. Without this

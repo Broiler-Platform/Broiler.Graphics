@@ -76,13 +76,19 @@ public sealed class WebGLShader : WebGLObject
     /// <summary>What the page wrote last. It counts from the next time that the shader is compiled.</summary>
     internal string Source { get; set; } = "";
 
-    /// <summary>What came of compiling it last, or null.</summary>
-    internal GlslTranslation? Translation { get; set; }
+    /// <summary>Compiling it, the last time that the page wanted it. Null if it never did.</summary>
+    internal ShaderCompilation? Compilation { get; set; }
+
+    /// <summary>What came of that, or null. This waits until it is done.</summary>
+    internal GlslTranslation? Translation => Compilation?.Result;
 }
 
 /// <summary>A vertex shader and a fragment shader that work together.</summary>
 public sealed class WebGLProgram : WebGLObject
 {
+    private LinkedProgram? _linked;
+    private string _infoLog = "";
+
     // The driver's program belongs to the link, and each link has a new one.
     internal WebGLProgram(WebGLContext context) : base(context, 0)
     {
@@ -98,13 +104,43 @@ public sealed class WebGLProgram : WebGLObject
     /// </summary>
     internal Dictionary<string, uint> WantedLocations { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>The last link, as long as nobody has needed its result.</summary>
+    internal PendingLink? Pending { get; set; }
+
     /// <summary>
     /// What the last link made, or null if there was none or it failed. A program in use whose link fails
-    /// has nothing left to draw with (WebGL 1.0, 6.43).
+    /// has nothing left to draw with (WebGL 1.0, 6.43). This waits until the link is done, and the context has to be current.
     /// </summary>
-    internal LinkedProgram? Linked { get; set; }
+    internal LinkedProgram? Linked
+    {
+        get
+        {
+            Context.FinishLink(this);
+            return _linked;
+        }
+        set => _linked = value;
+    }
 
-    internal string InfoLog { get; set; } = "";
+    /// <summary>Why the last link or the last <c>validateProgram</c> failed. This waits as well.</summary>
+    internal string InfoLog
+    {
+        get
+        {
+            Context.FinishLink(this);
+            return _infoLog;
+        }
+        set => _infoLog = value;
+    }
+
+    /// <summary>Takes away what the last link made, without waiting for a result that nobody needs any more.</summary>
+    internal LinkedProgram? TakeLinked()
+    {
+        Pending?.Abandon();
+        Pending = null;
+        LinkedProgram? linked = _linked;
+        _linked = null;
+        return linked;
+    }
 
     /// <summary>What the last <c>validateProgram</c> found.</summary>
     internal bool IsValid { get; set; }

@@ -15,7 +15,6 @@ namespace Broiler.Graphics.WebGL.Tests;
 /// </summary>
 internal static class ExtensionTests
 {
-    private const uint CompletionStatus = 0x91B1;
     private const uint QueryCounterBits = 0x8864;
     private const uint TimeElapsed = 0x88BF;
     private const uint Timestamp = 0x8E28;
@@ -40,7 +39,6 @@ internal static class ExtensionTests
         WebGLDevices.Add(tests, "extension: fractions with 16 bits in textures", LongFractions);
         WebGLDevices.Add(tests, "extension: fractions with 16 bits in framebuffers", LongColors);
         WebGLDevices.Add(tests, "extension: the clock of the graphics card", Clock);
-        WebGLDevices.Add(tests, "extension: a shader is always ready", Completion);
         WebGLDevices.Add(tests, "extension: floating-point colours where Chromium differs", FloatColors);
         WebGLDevices.Add(tests, "extension: many draws where Chromium differs", ManyDraws);
         WebGLDevices.Add(tests, "extension: nothing happens after the context was lost", Lost);
@@ -227,29 +225,6 @@ internal static class ExtensionTests
         bool IsReady(WebGLQuery query) => gl.GetQueryParameter(query, GL_QUERY_RESULT_AVAILABLE).AsBoolean;
 
         double ResultOf(WebGLQuery query) => gl.GetQueryParameter(query, GL_QUERY_RESULT).AsNumber;
-    }
-
-    /// <summary>
-    /// The layer checks shaders itself, and the driver gets them at the next draw. So nothing is ever under way, and a page that
-    /// asks again and again until it is done does not have to wait.
-    /// </summary>
-    private static void Completion(WebGLDevice device)
-    {
-        foreach (bool isWebGL2 in new[] { false, true })
-        {
-            using WebGLContext gl = isWebGL2 ? device.CreateWebGL2Context() : device.CreateContext();
-            using WebGLTurn turn = WebGLTurn.Enter();
-            WebGLProgram program = Link(gl);
-            WebGLShader shader = Compile(gl, GL_VERTEX_SHADER, "this is no shader");
-            gl.GetProgramParameter(program, CompletionStatus);
-            gl.GetShaderParameter(shader, CompletionStatus);
-            Check.Errors(gl, GL_INVALID_ENUM);
-            Check.That(gl.GetExtension("KHR_parallel_shader_compile") is not null, "the extension");
-            Check.That(gl.GetProgramParameter(program, CompletionStatus).AsBoolean && gl.GetShaderParameter(shader, CompletionStatus).AsBoolean, "that both are ready");
-            Check.Errors(gl);
-            gl.LoseContext();
-            Check.That(gl.GetProgramParameter(program, CompletionStatus).AsBoolean && gl.GetShaderParameter(shader, CompletionStatus).AsBoolean, "that nobody waits for a lost context");
-        }
     }
 
     private static void FloatColors(WebGLDevice device)

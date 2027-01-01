@@ -89,10 +89,13 @@ internal sealed class LinkedProgram
     /// <summary>Those that are whole numbers with a sign, and without.</summary>
     public (uint Signed, uint Unsigned) IntegerAttributes { get; private set; }
 
-    /// <summary>Gives the shaders to the driver, or says why that is not possible.</summary>
+    /// <summary>The driver's shaders, until it has linked them.</summary>
+    private (uint Vertex, uint Fragment) _shaders;
+
+    /// <summary>Gives the shaders to the driver. It may go on with them while the page does something else.</summary>
     /// <param name="interface">Two shaders that fit together.</param>
     /// <param name="capturesSeparately">Whether transform feedback fills a buffer for each variable.</param>
-    public static LinkedProgram? TryLink(GlesFunctions gl, GlslProgram @interface, bool capturesSeparately, out string log)
+    public static LinkedProgram Begin(GlesFunctions gl, GlslProgram @interface, bool capturesSeparately)
     {
         uint name = gl.CreateProgram();
         var linked = new LinkedProgram(gl, name, @interface)
@@ -104,33 +107,44 @@ internal sealed class LinkedProgram
         linked.PlaceAttributes();
         if (@interface.CapturedVaryings.Count > 0)
             gl.TransformFeedbackVaryings(name, [.. @interface.CapturedVaryings.Select(it => it.DriverName)], capturesSeparately ? GL_SEPARATE_ATTRIBS : GL_INTERLEAVED_ATTRIBS);
-        log = "";
 
-        uint vertex = Compile(gl, GL_VERTEX_SHADER, @interface.VertexSource);
-        uint fragment = Compile(gl, GL_FRAGMENT_SHADER, @interface.FragmentSource);
-        gl.AttachShader(name, vertex);
-        gl.AttachShader(name, fragment);
+        linked._shaders = (Compile(gl, GL_VERTEX_SHADER, @interface.VertexSource), Compile(gl, GL_FRAGMENT_SHADER, @interface.FragmentSource));
+        gl.AttachShader(name, linked._shaders.Vertex);
+        gl.AttachShader(name, linked._shaders.Fragment);
         gl.LinkProgram(name);
+        return linked;
+    }
+
+    /// <summary>Whether the driver is done. Only one that compiles on threads of its own knows the question.</summary>
+    public bool IsDone()
+    {
+        Span<int> isDone = [1];
+        _gl.GetProgramiv(Name, WebGLContext.CompletionStatus, isDone);
+        return isDone[0] != 0;
+    }
+
+    /// <summary>Waits for the driver. If that has refused the program, the program is gone, and the log says why.</summary>
+    public bool TryFinish(out string log)
+    {
         Span<int> status = [0];
-        gl.GetProgramiv(name, GL_LINK_STATUS, status);
+        _gl.GetProgramiv(Name, GL_LINK_STATUS, status);
 
         // No page has done anything wrong if this fails, for the front end has checked everything. Still,
         // the driver has the last word, and what it says is the only hint at the reason.
-        if (status[0] == 0)
-            log = $"The graphics driver refused the program. {LogsOf(gl, vertex, fragment, name)}";
-        gl.DetachShader(name, vertex);
-        gl.DetachShader(name, fragment);
-        gl.DeleteShader(vertex);
-        gl.DeleteShader(fragment);
-        if (status[0] == 0)
+        bool isLinked = status[0] != 0;
+        log = isLinked ? "" : $"The graphics driver refused the program. {LogsOf(_gl, _shaders.Vertex, _shaders.Fragment, Name)}";
+        _gl.DetachShader(Name, _shaders.Vertex);
+        _gl.DetachShader(Name, _shaders.Fragment);
+        DeleteShaders();
+        if (!isLinked)
         {
-            linked.Delete();
-            return null;
+            Delete();
+            return false;
         }
 
-        foreach (LinkedBlock block in linked.Blocks)
-            block.DriverIndex = gl.GetUniformBlockIndex(name, block.Info.DriverName);
-        return linked;
+        foreach (LinkedBlock block in Blocks)
+            block.DriverIndex = _gl.GetUniformBlockIndex(Name, block.Info.DriverName);
+        return true;
     }
 
     /// <summary>The number of an attribute, or -1 if the program does not have it.</summary>
@@ -206,7 +220,19 @@ internal sealed class LinkedProgram
     }
 
     /// <summary>Deletes the driver's program.</summary>
-    public void Delete() => _gl.DeleteProgram(Name);
+    public void Delete()
+    {
+        DeleteShaders();
+        _gl.DeleteProgram(Name);
+    }
+
+    private void DeleteShaders()
+    {
+        // The number 0 stands for none, and the driver does nothing then.
+        _gl.DeleteShader(_shaders.Vertex);
+        _gl.DeleteShader(_shaders.Fragment);
+        _shaders = default;
+    }
 
     /// <summary>
     /// Gives each attribute the number that the front end has chosen for it. Without this every driver does it in its own

@@ -340,7 +340,8 @@ internal static class MemoryTests
             Check.Equal($"{program.Linked!.Name}", string.Join(' ', InDriver(device)), "programs and shaders after two links that failed");
             driver.RefusesPrograms = false;
             gl.LinkProgram(another);
-            Check.Equal(2, InDriver(device).Count(), "programs and shaders after another good link");
+            Check.That(another.Linked is not null, "another good link");
+            Check.Equal(2, InDriver(device).Count(), "programs and shaders after that");
             Check.Errors(gl);
         }
 

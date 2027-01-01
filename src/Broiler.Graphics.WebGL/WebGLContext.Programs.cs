@@ -11,10 +11,13 @@ namespace Broiler.Graphics.WebGL;
 public partial class WebGLContext
 {
     /// <summary>
-    /// <c>COMPLETION_STATUS_KHR</c> of <c>KHR_parallel_shader_compile</c>. Nothing goes on in the background yet, so the
-    /// answer is always yes. That is also what a page has to get from a lost context, or it would wait for ever.
+    /// <c>COMPLETION_STATUS_KHR</c> of <c>KHR_parallel_shader_compile</c>. From a lost context, a page has to get the answer
+    /// that everything is done, or it would wait for ever.
     /// </summary>
-    private const uint CompletionStatus = 0x91B1;
+    internal const uint CompletionStatus = 0x91B1;
+
+    /// <summary>Links that the driver has not got yet, the oldest one first.</summary>
+    private readonly Queue<PendingLink> _waitingLinks = [];
 
     /// <summary>The longest name that an operation takes (WebGL 1.0, 6.23; WebGL 2.0, 5.3.2).</summary>
     private int LongestName => IsWebGL2 ? 1024 : 256;
@@ -32,7 +35,7 @@ public partial class WebGLContext
 
     /// <summary><c>compileShader</c></summary>
     /// <remarks>
-    /// The front end checks the shader here. The driver gets what it has written instead when a program is
+    /// The front end checks the shader, maybe on another thread. The driver gets what it has written instead when a program is
     /// linked, because only then it is certain which version of the shader that will be.
     /// </remarks>
     public void CompileShader(WebGLShader shader)
@@ -41,7 +44,7 @@ public partial class WebGLContext
             return;
 
         GlslStage stage = shader.Type == GL_VERTEX_SHADER ? GlslStage.Vertex : GlslStage.Fragment;
-        shader.Translation = GlslFrontEnd.Translate(stage, shader.Source, ShaderExtensions, _limits.Shaders);
+        shader.Compilation = ShaderCompilation.Start(stage, shader.Source, ShaderExtensions, _limits.Shaders);
     }
 
     /// <summary><c>getShaderParameter</c></summary>
@@ -59,7 +62,7 @@ public partial class WebGLContext
             case GL_DELETE_STATUS:
                 return WebGLValue.From(shader.IsDeleted);
             case CompletionStatus when Has(WebGLExtensions.ParallelShaderCompile):
-                return WebGLValue.From(true);
+                return WebGLValue.From(shader.Compilation is not { IsDone: false });
             default:
                 Fail(GL_INVALID_ENUM, "getShaderParameter", "Shaders have no such parameter.");
                 return WebGLValue.Null;
@@ -157,12 +160,12 @@ public partial class WebGLContext
             return;
         }
 
-        LinkedProgram? before = program.Linked;
-        program.Linked = Link(program, out string log);
+        LinkedProgram? before = program.TakeLinked();
+        program.Pending = StartLink(program, out string log);
         program.InfoLog = log;
         program.IsValid = false;
 
-        // The page sees the new program at once if it is in use, and nothing any more if the link failed.
+        // The page sees the new program at once if it is in use, and nothing any more if the link failed. So this has to wait.
         if (program == _state.Program)
             _gl.UseProgram(program.Linked?.Name ?? 0);
         before?.Delete();
@@ -195,7 +198,8 @@ public partial class WebGLContext
             case GL_TRANSFORM_FEEDBACK_VARYINGS when IsWebGL2:
                 return WebGLValue.From(program.Linked?.Captures.Count ?? 0);
             case CompletionStatus when Has(WebGLExtensions.ParallelShaderCompile):
-                return WebGLValue.From(true);
+                BeginLinks();
+                return WebGLValue.From(program.Pending?.IsDone(_gl, _limits.Shaders, _device.LinksInParallel) ?? true);
             default:
                 Fail(GL_INVALID_ENUM, "getProgramParameter", "Programs have no such parameter.");
                 return WebGLValue.Null;
@@ -276,7 +280,30 @@ public partial class WebGLContext
     public WebGLUniformLocation? GetUniformLocation(WebGLProgram program, string name) =>
         TryGetLinked(program, name, "getUniformLocation", out LinkedProgram? linked) && !IsReserved(name) ? linked.FindUniform(program, name) : null;
 
-    private LinkedProgram? Link(WebGLProgram program, out string log)
+    /// <summary>Waits until the last link of a program is done. The context has to be current.</summary>
+    internal void FinishLink(WebGLProgram program)
+    {
+        if (program.Pending is not { } pending)
+            return;
+
+        program.Pending = null;
+        program.Linked = pending.Finish(_gl, _limits.Shaders, out string log);
+        program.InfoLog = log;
+        BeginLinks();
+    }
+
+    /// <summary>
+    /// Gives the driver what is through the front end by now, if it can work on several programs at the same time. Other
+    /// drivers get each program when somebody needs it.
+    /// </summary>
+    private void BeginLinks()
+    {
+        while (_device.LinksInParallel && _waitingLinks.TryPeek(out PendingLink? link) && link.TryBegin(_gl, _limits.Shaders))
+            _waitingLinks.Dequeue();
+    }
+
+    /// <summary>Starts a link, or says at once why it cannot work.</summary>
+    private PendingLink? StartLink(WebGLProgram program, out string log)
     {
         if (program is not { VertexShader: { } vertex, FragmentShader: { } fragment })
         {
@@ -284,17 +311,20 @@ public partial class WebGLContext
             return null;
         }
 
-        if (vertex.Translation is null || fragment.Translation is null)
+        if (vertex.Compilation is null || fragment.Compilation is null)
         {
-            log = $"The {(vertex.Translation is null ? "vertex" : "fragment")} shader is not compiled.";
+            log = $"The {(vertex.Compilation is null ? "vertex" : "fragment")} shader is not compiled.";
             return null;
         }
 
+        // What the page wants later counts for the next link.
+        log = "";
         (IReadOnlyList<string> captures, bool isSeparate) = program.WantedCaptures;
-        var request = new GlslLinkRequest { AttributeLocations = program.WantedLocations, CapturedVaryings = captures, CapturesSeparately = isSeparate };
-        GlslProgram linked = GlslFrontEnd.Link(vertex.Translation, fragment.Translation, _limits.Shaders, request);
-        log = linked.InfoLog;
-        return linked.IsLinked ? LinkedProgram.TryLink(_gl, linked, isSeparate, out log) : null;
+        var request = new GlslLinkRequest { AttributeLocations = new Dictionary<string, uint>(program.WantedLocations, StringComparer.Ordinal), CapturedVaryings = captures, CapturesSeparately = isSeparate };
+        var link = new PendingLink(vertex.Compilation, fragment.Compilation, request, isSeparate);
+        if (_device.LinksInParallel)
+            _waitingLinks.Enqueue(link);
+        return link;
     }
 
     private static void Detach(WebGLProgram program, WebGLShader shader)

@@ -41,6 +41,7 @@ public sealed class WebGLDevice : IDisposable
         if (options.ShaderTrust != WebGLShaderTrust.HostAuthored)
             LimitsOfWebGL2 = LimitsOfWebGL2 with { Extensions = LimitsOfWebGL2.Extensions & ~WebGLExtensions.DisjointTimerQuery };
         IsRobust = isRobust;
+        LinksInParallel = functions.Extensions.Contains("GL_KHR_parallel_shader_compile") || functions.Extensions.Contains("GL_ARB_parallel_shader_compile");
         Description = $"{functions.GetString(GL_VERSION)} ({functions.GetString(GL_RENDERER)})";
     }
 
@@ -58,6 +59,9 @@ public sealed class WebGLDevice : IDisposable
     /// Untrusted content will need such a driver.
     /// </summary>
     public bool IsRobust { get; }
+
+    /// <summary>Whether the driver compiles shaders on threads of its own, and can say when it is done.</summary>
+    internal bool LinksInParallel { get; }
 
     /// <summary>
     /// Whether the core looks at the indices of each draw itself. A driver may go astray if one of them is beyond the
