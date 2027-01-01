@@ -31,12 +31,14 @@ internal sealed class ProblemList
     public void Add(Name place, string message) => Add(place.Start, place.Text.Length, message);
 
     /// <summary>Shows a part of a module in a message, or the beginning of it if it is long.</summary>
-    public static string Quote(ReadOnlySpan<char> text)
+    public static string Quote(ReadOnlySpan<char> text, int most = 40) => $"'{Shorten(text, most)}'";
+
+    /// <summary>A text, or its beginning if it is longer than that.</summary>
+    public static string Shorten(ReadOnlySpan<char> text, int most = 40)
     {
-        const int most = 40;
         if (text.Length <= most)
-            return $"'{text}'";
+            return text.ToString();
         // Some characters have two units, which belong together.
-        return $"'{text[..(char.IsHighSurrogate(text[most - 1]) ? most - 1 : most)]}…'";
+        return $"{text[..(char.IsHighSurrogate(text[most - 1]) ? most - 1 : most)]}…";
     }
 }

@@ -1,0 +1,281 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Broiler.Graphics.WebGpu.Wgsl.Types;
+
+/// <summary>Things that not every variable can have, wherever they are in its type.</summary>
+[Flags]
+internal enum Contents
+{
+    None = 0,
+    Atomics = 1 << 0,
+
+    /// <summary>Atomics with 64 bits, which are <c>atomic&lt;vec2&lt;u32>></c>.</summary>
+    LongAtomics = 1 << 1,
+    Arrays = 1 << 2,
+}
+
+/// <summary>A type of WGSL. Two of them are equal if the specification says that they are the same type.</summary>
+internal abstract record WgslType
+{
+    /// <summary>The scalar type that it is made of, if that is only one.</summary>
+    public virtual Scalars Scalar => Scalars.None;
+
+    /// <summary>Whether it is made of numbers that have no type of their own yet.</summary>
+    public bool IsAbstract => (Scalar & Scalars.Abstract) != 0;
+
+    /// <summary>Whether an expression can make a value of it, and a function can return one.</summary>
+    public virtual bool IsConstructible => false;
+
+    /// <summary>Whether a buffer can have it that the CPU fills.</summary>
+    public virtual bool IsHostShareable => false;
+
+    /// <summary>When its size is known. It is null for what has no size, such as a texture or a pointer.</summary>
+    public virtual Phase? Footprint => null;
+
+    public virtual Contents Contents => Contents.None;
+
+    /// <summary>How many types are in each other here, as the specification counts it.</summary>
+    public virtual int Depth => 0;
+
+    /// <summary>The same type made of another scalar type.</summary>
+    public virtual WgslType With(Scalars scalar) => this;
+
+    /// <summary>The type of the member that has this name, or null if there is none.</summary>
+    public virtual WgslType? FindMember(string name) => null;
+
+    public abstract override string ToString();
+
+    protected static string GetName(Scalars scalar) => scalar switch
+    {
+        Scalars.AbstractInt or Scalars.AbstractFloat => $"{scalar}",
+        _ => $"{scalar}".ToLowerInvariant(),
+    };
+}
+
+/// <param name="Kind">Exactly one of the scalar types.</param>
+internal sealed record ScalarType(Scalars Kind) : WgslType
+{
+    public static readonly ScalarType Bool = new(Scalars.Bool);
+
+    public override Scalars Scalar => Kind;
+
+    public override bool IsConstructible => true;
+
+    public override bool IsHostShareable => !IsAbstract && Kind != Scalars.Bool;
+
+    public override Phase? Footprint => Phase.Module;
+
+    public override WgslType With(Scalars scalar) => new ScalarType(scalar);
+
+    public override string ToString() => GetName(Kind);
+}
+
+internal sealed record VectorType(int Size, Scalars Component) : WgslType
+{
+    public override Scalars Scalar => Component;
+
+    public override bool IsConstructible => true;
+
+    public override bool IsHostShareable => !IsAbstract && Component != Scalars.Bool;
+
+    public override Phase? Footprint => Phase.Module;
+
+    public override int Depth => 1;
+
+    public override WgslType With(Scalars scalar) => this with { Component = scalar };
+
+    public override string ToString() => $"vec{Size}<{GetName(Component)}>";
+}
+
+internal sealed record MatrixType(int Columns, int Rows, Scalars Component) : WgslType
+{
+    public VectorType Column => new(Rows, Component);
+
+    public override Scalars Scalar => Component;
+
+    public override bool IsConstructible => true;
+
+    public override bool IsHostShareable => !IsAbstract;
+
+    public override Phase? Footprint => Phase.Module;
+
+    public override int Depth => 2;
+
+    public override WgslType With(Scalars scalar) => this with { Component = scalar };
+
+    public override string ToString() => $"mat{Columns}x{Rows}<{GetName(Component)}>";
+}
+
+/// <param name="Content">i32, u32 or vec2&lt;u32>.</param>
+internal sealed record AtomicType(WgslType Content) : WgslType
+{
+    public override bool IsHostShareable => true;
+
+    public override Phase? Footprint => Phase.Module;
+
+    public override Contents Contents => Content is VectorType ? Contents.Atomics | Contents.LongAtomics : Contents.Atomics;
+
+    public override string ToString() => $"atomic<{Content}>";
+}
+
+/// <param name="Count">How many elements there are. It is null if the size of a buffer decides that.</param>
+internal sealed record ArrayType(WgslType Element, Count? Count) : WgslType
+{
+    public override Scalars Scalar => Element.Scalar;
+
+    public override bool IsConstructible => Footprint == Phase.Module && Element.IsConstructible;
+
+    public override bool IsHostShareable => Footprint != Phase.Pipeline && Element.IsHostShareable;
+
+    public override Phase? Footprint => Count?.Phase ?? Phase.Run;
+
+    public override Contents Contents => Element.Contents | Contents.Arrays;
+
+    public override int Depth => 1 + Element.Depth;
+
+    public override WgslType With(Scalars scalar) => this with { Element = Element.With(scalar) };
+
+    public override string ToString() => Count is { } count ? $"array<{Element}, {count}>" : $"array<{Element}>";
+}
+
+/// <summary>A structure that a module declares. Its name is enough to tell it from others. In messages, a very long name is cut.</summary>
+internal sealed record StructType : WgslType
+{
+    private readonly Dictionary<string, WgslType> _types = [];
+
+    public StructType(string name, (string Name, WgslType Type)[] members)
+    {
+        Name = name;
+        Members = members;
+        foreach ((string member, WgslType type) in members)
+            _types.TryAdd(member, type);
+
+        // Structures can be in each other in very many ways. So each one looks only at its own members, and only once.
+        IsConstructible = members.All(member => member.Type.IsConstructible);
+        IsHostShareable = members.All(member => member.Type.IsHostShareable);
+        Footprint = members.Max(member => member.Type.Footprint);
+        Contents = members.Aggregate(Contents.None, (contents, member) => contents | member.Type.Contents);
+        Depth = 1 + members.Max(member => member.Type.Depth);
+    }
+
+    public string Name { get; }
+
+    public (string Name, WgslType Type)[] Members { get; }
+
+    public override bool IsConstructible { get; }
+
+    public override bool IsHostShareable { get; }
+
+    public override Phase? Footprint { get; }
+
+    public override Contents Contents { get; }
+
+    public override int Depth { get; }
+
+    public override WgslType? FindMember(string name) => _types.GetValueOrDefault(name);
+
+    public bool Equals(StructType? other) => Name == other?.Name;
+
+    public override int GetHashCode() => Name.GetHashCode(StringComparison.Ordinal);
+
+    public override string ToString() => ProblemList.Shorten(Name);
+}
+
+internal enum ResultKind
+{
+    Frexp,
+    Modf,
+    CompareExchange,
+}
+
+/// <summary>A structure that a built-in function returns. No module can write its name.</summary>
+/// <param name="Value">The type that the function works with.</param>
+internal sealed record ResultType(ResultKind Kind, WgslType Value) : WgslType
+{
+    public override Scalars Scalar => Value.Scalar;
+
+    public override bool IsConstructible => true;
+
+    public override Phase? Footprint => Phase.Module;
+
+    public override int Depth => 1 + Value.Depth;
+
+    public override WgslType With(Scalars scalar) => this with { Value = Value.With(scalar) };
+
+    public override WgslType? FindMember(string name) => (Kind, name) switch
+    {
+        (ResultKind.Frexp or ResultKind.Modf, "fract") or (ResultKind.Modf, "whole") or (ResultKind.CompareExchange, "old_value") => Value,
+        (ResultKind.Frexp, "exp") => Value.With(IsAbstract ? Scalars.AbstractInt : Scalars.I32),
+        (ResultKind.CompareExchange, "exchanged") => ScalarType.Bool,
+        _ => null,
+    };
+
+    public override string ToString()
+    {
+        string scalar = IsAbstract ? "abstract" : GetName(Scalar);
+        return Kind switch
+        {
+            ResultKind.CompareExchange => $"__atomic_compare_exchange_result<{scalar}>",
+            _ => $"__{$"{Kind}".ToLowerInvariant()}_result_{(Value is VectorType vector ? $"vec{vector.Size}_" : "")}{scalar}",
+        };
+    }
+}
+
+/// <summary>Memory that a module can look at as different types.</summary>
+/// <param name="Size">How many bytes it has. It is null if the size of the buffer decides that.</param>
+internal sealed record BufferType(Count? Size) : WgslType
+{
+    public override bool IsHostShareable => Footprint != Phase.Pipeline;
+
+    public override Phase? Footprint => Size?.Phase ?? Phase.Run;
+
+    public override string ToString() => Size is { } size ? $"buffer<{size}>" : "buffer";
+}
+
+/// <param name="Name">What a module writes, without the template list: <c>texture_2d</c>.</param>
+/// <param name="Channel">What a shader gets when it reads a texel: f32, i32 or u32. It is none for depth and external textures, which always have f32.</param>
+/// <param name="Format">Which texels it has, if it is a storage texture.</param>
+/// <param name="Access">What a shader can do with the texels, if it is a storage texture.</param>
+internal sealed record TextureType(string Name, Scalars Channel = Scalars.None, string? Format = null, Access Access = Access.None) : WgslType
+{
+    public override string ToString() => this switch
+    {
+        { Format: not null } => $"{Name}<{Format}, {Describe(Access)}>",
+        { Channel: not Scalars.None } => $"{Name}<{GetName(Channel)}>",
+        _ => Name,
+    };
+
+    public static string Describe(Access access) => access == Access.ReadWrite ? "read_write" : $"{access}".ToLowerInvariant();
+}
+
+internal sealed record SamplerType(bool IsComparison) : WgslType
+{
+    public override string ToString() => IsComparison ? "sampler_comparison" : "sampler";
+}
+
+internal sealed record PointerType(AddressSpace Space, WgslType Store, Access Access) : WgslType
+{
+    public override string ToString() => Space == AddressSpace.Storage
+        ? $"ptr<storage, {Store}, {TextureType.Describe(Access)}>"
+        : $"ptr<{$"{Space}".ToLowerInvariant()}, {Store}>";
+}
+
+/// <summary>A place in memory, which is what the name of a variable stands for. No module can write this type. In most places, a value becomes of it.</summary>
+/// <param name="IsComponent">Whether this is a part of a vector. There are no pointers to these.</param>
+internal sealed record ReferenceType(AddressSpace Space, WgslType Store, Access Access, bool IsComponent = false) : WgslType
+{
+    public override string ToString() => $"{Store}";
+}
+
+/// <summary>Some components of a vector in memory, in some order, such as <c>v.zx</c>. The specification calls it a swizzle view.</summary>
+/// <param name="Vector">The type of the whole vector.</param>
+/// <param name="Components">Which ones these are. The first one of a vector is 0.</param>
+internal sealed record SwizzleType(AddressSpace Space, VectorType Vector, int[] Components) : WgslType
+{
+    /// <summary>The type of a value with these components.</summary>
+    public VectorType Value => Vector with { Size = Components.Length };
+
+    public override string ToString() => $"{Value}";
+}

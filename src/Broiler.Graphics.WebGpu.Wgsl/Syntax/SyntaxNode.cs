@@ -1,8 +1,8 @@
 namespace Broiler.Graphics.WebGpu.Wgsl.Syntax;
 
 /// <summary>
-/// A part of a module, as the parser has recognized it. The tree of these is what is written. Of what it means, it has only the declaration that each name stands
-/// for, and that comes later.
+/// A part of a module, as the parser has recognized it. The tree of these is what is written. Of what it means, it has the declaration that each name stands for,
+/// and the types of values and declarations. These come later.
 /// </summary>
 /// <param name="start">Where it begins in the source. This counts UTF-16 units, as the API does.</param>
 /// <param name="end">Where it has ended.</param>

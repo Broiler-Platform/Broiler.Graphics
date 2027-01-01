@@ -143,6 +143,7 @@ internal sealed partial class Parser
                 Take();
                 Expression value = ReadExpression();
                 Expect(TokenKind.ParenRight);
+                value.HasParentheses = true;
                 return value;
             default:
                 Miss("an expression");

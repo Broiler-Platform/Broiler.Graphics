@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Broiler.Graphics.WebGpu.Wgsl.Types;
 
 namespace Broiler.Graphics.WebGpu.Wgsl.Syntax;
 
@@ -14,6 +15,12 @@ internal sealed record Module(
 internal abstract class Declaration(Name name, int start, int end) : SyntaxNode(start, end)
 {
     public Name Name { get; } = name;
+
+    /// <summary>
+    /// What its name stands for: the type of a value, the reference to a variable, the type that a function returns, or a type itself. The
+    /// <see cref="TypeChecker"/> finds it. It is null for a function that returns nothing, and if something is wrong.
+    /// </summary>
+    public WgslType? ResolvedType { get; set; }
 }
 
 internal enum VariableKind

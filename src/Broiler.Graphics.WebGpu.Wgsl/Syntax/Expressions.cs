@@ -1,13 +1,30 @@
 using System;
+using Broiler.Graphics.WebGpu.Wgsl.Types;
 
 namespace Broiler.Graphics.WebGpu.Wgsl.Syntax;
 
-/// <summary>Something that has a value, or else a type, because these are written in the same way. Brackets around it leave no trace.</summary>
+/// <summary>Something that has a value, or else a type, because these are written in the same way.</summary>
 /// <param name="height">How many expressions are in each other here, at the most, with this one.</param>
 internal abstract class Expression(int start, int end, int height) : SyntaxNode(start, end)
 {
     /// <summary>How many expressions are in each other here. Whoever goes through them with a method that calls itself needs so many calls.</summary>
     public int Height { get; } = height;
+
+    /// <summary>Whether there are parentheses around it. They matter only for the size of an array, which is another one then.</summary>
+    public bool HasParentheses { get; set; }
+
+    /// <summary>
+    /// The type of what it stands for. The <see cref="TypeChecker"/> finds it. It stays null for the name of a type, and for whatever something is wrong with.
+    /// </summary>
+    public WgslType? Type { get; set; }
+
+    /// <summary>
+    /// The type that it gets where it is used. It differs from <see cref="Type"/> if the value comes from memory, or if a number gets a type of its own there.
+    /// </summary>
+    public WgslType? TargetType { get; set; }
+
+    /// <summary>When its value is known.</summary>
+    public Phase Phase { get; set; }
 
     protected static int FindHeight(Expression[] expressions)
     {

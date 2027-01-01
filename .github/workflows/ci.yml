@@ -60,7 +60,7 @@ jobs:
         run: node --test eng/resolve-preview-version.test.mjs
 
       - name: Test the scripts of the WebGPU work
-        run: node --test eng/webgpu/fetch.test.mjs eng/webgpu/generate.test.mjs eng/webgpu/wgsl.test.mjs
+        run: node --test eng/webgpu/fetch.test.mjs eng/webgpu/functions.test.mjs eng/webgpu/generate.test.mjs eng/webgpu/wgsl.test.mjs
 
       - name: Build
         run: |

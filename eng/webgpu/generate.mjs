@@ -1,6 +1,7 @@
 // Writes what the pinned specifications spell out, so that nobody types it by hand. For the WebGPU core, these are enums and flags,
 // limits, features, and what each texture format can do. For the WGSL compiler, these are the words and signs of the language, its
-// extensions, the names that it declares itself, and the characters that names can have. What this writes is committed.
+// extensions, the names that it declares itself, its built-in functions, and the characters that names can have. What this writes is
+// committed.
 //
 //   node eng/webgpu/fetch.mjs               once before, because it fetches what this reads
 //   node eng/webgpu/generate.mjs
@@ -10,6 +11,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPins } from './fetch.mjs';
+import { readSignatures } from './functions.mjs';
 import { readEnum, readFeatures, readFlags, readFormats, readIdl, readLimits } from './specification.mjs';
 import { readExtensions, readKeywords, readLanguageExtensions, readPredeclared, readProperty, readReservedWords, readSigns, readUnicodeVersion } from './wgsl.mjs';
 
@@ -332,6 +334,82 @@ ${Object.entries(names).map(([kind, list]) => `        ${list.map((name, index) 
 }`;
 }
 
+// How the compiler calls the types in an overload. A number behind a $ stands for a variable.
+const patterns = [
+  [/^\$(\d)$/, number => `T${number}`],
+  [/^(any|constructible|bool|[iu]32|f16|f32|AbstractInt|AbstractFloat)$/, capitalize],
+  [/^sampler$/, () => 'Sampler'],
+  [/^sampler_comparison$/, () => 'ComparisonSampler'],
+  [/^vec([N234])<(.*)>$/, (size, type) => `Vec(${size}, ${toPattern(type)})`],
+  [/^mat([CR234])x([CR234])<(.*)>$/, (columns, rows, type) => `Mat(${columns}, ${rows}, ${toPattern(type)})`],
+  [/^(texture_storage_\w+)<(.*),(\w+)>$/, (name, type, access) =>
+    `Texture("${name}"${type === 'format' ? '' : `, ${toPattern(type)}`}${access === 'none' ? '' : `, Access.${toIdentifier(access)}`})`],
+  [/^(texture_\w+)<(.*)>$/, (name, type) => `Texture("${name}", ${toPattern(type)})`],
+  [/^(texture_\w+)$/, name => `Texture("${name}")`],
+  [/^ptr<([\w|]+),(.*?)(?:,\w+)?>$/, (spaces, type) => `Pointer(${spaces.split('|').map(space => `AddressSpace.${toIdentifier(space)}`).join(' | ')}, ${toPattern(type)})`],
+  [/^atomic<(.*)>$/, type => `Atomic(${toPattern(type)})`],
+  [/^array<any>$/, () => 'UnsizedArray'],
+  [/^buffer(<N>)?$/, () => 'Buffer'],
+  [/^__(frexp|modf)_result_(vecN_)?(\w+)$/, (name, vector, scalar) => {
+    const type = scalar === 'abstract' ? 'AbstractFloat' : scalar;
+    return `Result(ResultKind.${toIdentifier(name)}, ${toPattern(vector ? `vecN<${type}>` : type)})`;
+  }],
+  [/^__atomic_compare_exchange_result<(.*)>$/, type => `Result(ResultKind.CompareExchange, ${toPattern(type)})`],
+];
+
+function toPattern(type) {
+  for (const [form, write] of patterns) {
+    const parts = type.match(form);
+    if (parts) return write(...parts.slice(1));
+  }
+  throw new Error(`The compiler has nothing for the type ${type}.`);
+}
+
+// The sets of scalar types that have a name of their own.
+const sets = {
+  All: ['bool', 'AbstractInt', 'i32', 'u32', 'AbstractFloat', 'f32', 'f16'],
+  Numbers: ['AbstractInt', 'i32', 'u32', 'AbstractFloat', 'f32', 'f16'],
+  Floats: ['AbstractFloat', 'f32', 'f16'],
+};
+
+function toSet(scalars) {
+  const name = Object.keys(sets).find(name => sets[name].length === scalars.length && sets[name].every(scalar => scalars.includes(scalar)));
+  return name ? `Scalars.${name}` : sets.All.filter(scalar => scalars.includes(scalar)).map(scalar => `Scalars.${capitalize(scalar)}`).join(' | ');
+}
+
+export function writeFunctions({ wgsl }, pins, needed = readPredeclared(wgsl).Function) {
+  const signatures = readSignatures(wgsl), names = [...new Set(signatures.map(({ name }) => name))];
+  const missing = needed.find(name => !names.includes(name));
+  if (missing) throw new Error(`There is no signature for ${missing}.`);
+
+  const writeAttributes = attributes => ['const', 'must_use'].filter(name => attributes.includes(name)).map(toIdentifier).join(' | ') || 'None';
+  const writeOverload = ({ variables, template, parameters, result }) => {
+    const last = [result && toPattern(result), template && `${result ? '' : 'Template: '}${toPattern(template)}`].filter(text => text);
+    return `new([${variables.map(toSet).join(', ')}], [${parameters.map(toPattern).join(', ')}]${last.map(text => `, ${text}`).join('')})`;
+  };
+  return `/// <summary>
+/// The built-in functions, with every version that the specification lists. Functions that make a value of a type have the name of the type. Those for arrays,
+/// for structures and for zero values are not here, because they have any number of versions.
+/// </summary>
+internal static class BuiltInFunctions
+{
+    /// <returns>All versions, or nothing if there is no such function.</returns>
+    public static Signature[] Find(string name) => name switch
+    {
+${names.map(name => `        "${name}" => Get${capitalize(name)}(),`).join('\n')}
+        _ => [],
+    };
+${names.map(name => `
+    private static Signature[] Get${capitalize(name)}() =>
+    [
+${signatures.filter(signature => signature.name === name).map(({ text, where, attributes, extension, constants, overloads }) => `        new(${writeAttributes(attributes)}, "${text}", "${where.join('; ')}",
+        [
+${overloads.map(overload => `            ${writeOverload(overload)},`).join('\n')}
+        ]${extension ? `, Extensions.${toIdentifier(extension)}` : ''}${constants.length > 0 ? `, Constants: [${constants.join(', ')}]` : ''}),`).join('\n')}
+    ];`).join('\n')}
+}`;
+}
+
 export function writeNameCharacters({ wgsl, unicode }, { unicode: { version } }) {
   const needed = readUnicodeVersion(wgsl);
   if (needed !== version) throw new Error(`WGSL goes by Unicode ${needed}, and pins.json has ${version}.`);
@@ -371,6 +449,10 @@ const files = {
   'Broiler.Graphics.WebGpu.Wgsl/Vocabulary.g.cs': { from: 'wgsl', using: ['System'], write: writeVocabulary },
   'Broiler.Graphics.WebGpu.Wgsl/Extensions.g.cs': { from: 'wgsl', using: ['System'], write: writeExtensions },
   'Broiler.Graphics.WebGpu.Wgsl/Predeclared.g.cs': { from: 'wgsl', using: [], write: writePredeclared },
+  'Broiler.Graphics.WebGpu.Wgsl/Functions/BuiltInFunctions.g.cs': {
+    from: 'wgsl', write: writeFunctions,
+    using: ['Broiler.Graphics.WebGpu.Wgsl.Types', 'static Broiler.Graphics.WebGpu.Wgsl.Functions.FunctionAttributes', 'static Broiler.Graphics.WebGpu.Wgsl.Functions.Pattern'],
+  },
   'Broiler.Graphics.WebGpu.Wgsl/NameCharacters.g.cs': { from: 'unicode', using: ['System'], write: writeNameCharacters },
 };
 
@@ -382,7 +464,7 @@ export function writeFiles(sources, pins) {
 ${notices[from](sources, pins)}
 // </auto-generated>
 
-${using.map(name => `using ${name};\n`).join('')}${using.length > 0 ? '\n' : ''}namespace ${file.split('/')[0]};
+${using.map(name => `using ${name};\n`).join('')}${using.length > 0 ? '\n' : ''}namespace ${file.split('/').slice(0, -1).join('.')};
 
 ${write(sources, pins)}
 `]));
