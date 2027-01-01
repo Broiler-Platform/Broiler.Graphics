@@ -172,10 +172,12 @@ internal sealed partial class FuzzRun
             }
 
             // If only our text did it again and again, something in it would make LLVM fail, and could be avoided.
+            // Most of all it is loops. In programs of the kind Unset, ours has more of them that stay loops.
             bool Crashes(string whose) => Start(null, ["--worker", "--file", kept, whose, "--context", context, "--out", folder]) > MostFindings;
             string with = (Crashes("--ours"), Crashes("--page")) switch { (true, true) => "both texts", (true, false) => "only our text", (false, true) => "only the page's text", _ => "no text alone" };
-            crashes[with] = crashes.GetValueOrDefault(with) + 1;
-            say($"LLVM has crashed with {with}\n  {kept}");
+            string what = $"{made.Kind} with {with}";
+            crashes[what] = crashes.GetValueOrDefault(what) + 1;
+            say($"LLVM has crashed: {what}\n  {kept}");
         }
 
         // A few are normal. But if it were one shader after the other, this run would not have shown anything.
@@ -186,7 +188,7 @@ internal sealed partial class FuzzRun
             findings++;
         }
 
-        say($"In all: {findings} findings, {all} crashes of LLVM{string.Concat(crashes.Select(entry => $", {entry.Value} with {entry.Key}"))}");
+        say($"In all: {findings} findings, {all} crashes of LLVM{string.Concat(crashes.Select(entry => $", {entry.Value} for {entry.Key}"))}");
         return findings;
     }
 

@@ -362,10 +362,10 @@ internal static class WriterTests
             "mediump float _a = 0.0; mediump ivec2 _c = ivec2(0); mediump mat2 _d = mat2(0.0); bool _e = false; struct_S _g = struct_S(0.0, vec2(0.0)); "
                 + "mediump float _h[2] = float[2](0.0, 0.0); _f = _a + float(_c.x) + _d[0].x + float(_e) + _g._x + _h[0];");
 
-        // A long list of zeros would be longer than a loop, and drivers are quicker with a loop from eight elements on.
+        // A long list of zeros would be longer than a loop, and drivers are better with a loop from four elements on.
         AssertStatements("vec4 a[17]; f = a[0].x;", "mediump vec4 _a[17]; for (int i1 = 0; i1 < 17; i1++) { _a[i1] = vec4(0.0); } _f = _a[0].x;");
-        AssertStatements("bool a[8]; b = a[0];", "bool _a[8]; for (int i1 = 0; i1 < 8; i1++) { _a[i1] = false; } _b = _a[0];");
-        AssertStatements("bool a[7]; b = a[0];", "bool _a[7] = bool[7](false, false, false, false, false, false, false); _b = _a[0];");
+        AssertStatements("bool a[4]; b = a[0];", "bool _a[4]; for (int i1 = 0; i1 < 4; i1++) { _a[i1] = false; } _b = _a[0];");
+        AssertStatements("bool a[3]; b = a[0];", "bool _a[3] = bool[3](false, false, false); _b = _a[0];");
 
         // Outside of functions a driver only takes constants, so the rest happens when the shader starts.
         string shader = Write(GlslStage.Fragment, "precision mediump float; uniform float u; float a, b = 2.0, c = u, d = c * b; struct L { vec4 x[20]; bool y; }; L e; void main() { gl_FragColor = vec4(a + b + c + d) + e.x[0]; }");

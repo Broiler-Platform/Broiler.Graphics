@@ -31,7 +31,7 @@ const ALLOWED = [
   { why: 'Only the declaration counts for what is invariant (GLSL ES 1.00, 4.6.4).', theirs: /can only be declared invariant if and only if/ },
   { why: 'Uniforms fill the gaps that others leave (GLSL ES 1.00, Appendix A, 7; WebGL 1.0, 6.26).', theirs: /uniforms count exceeds/ },
   { why: LOST, what: 'Chromium loses the context' },
-  { why: 'Chromium makes a mistake with one of the two. Mesa draws the same from both, and agrees with the other.', what: 'another colour', when: it => it.mesa && it.mesa[0] === it.mesa[1] && [it.theirs.page.colours, it.theirs.ours.colours].includes(it.mesa[0]) },
+  { why: 'Chromium makes a mistake with the page\'s text. From ours it draws the same as Mesa does from both.', what: 'another colour', when: it => it.mesa && it.mesa[0] === it.mesa[1] && it.theirs.ours.colours === it.mesa[0] },
 ];
 
 // When it links, Chromium also mentions how varyings differ that nothing reads, as in "Types of varying 'a' differ

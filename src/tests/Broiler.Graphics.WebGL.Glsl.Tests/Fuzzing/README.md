@@ -78,13 +78,16 @@ Then there are five possibilities:
   corpus has the reasons.
 - **The generator is wrong**, because its shader has no single right result. The language leaves open what
   comes out if one expression changes a variable and uses it as well, for example.
-- **LLVM is wrong.** Mesa's software driver translates shaders with it. If both texts draw the same as soon as LLVM
-  does not optimize (`GALLIVM_PERF=nopt`), the run says so. It is still a finding, because something in our text
-  brings LLVM to its mistake. That is how the hidden ends of loops became the same for all pixels.
+- **A compiler behind the driver is wrong**, but only with our text. That is still a finding, because something in
+  our text brings it to its mistake, and the front end can write something else. Mesa's software driver translates
+  shaders with LLVM. If both texts draw the same as soon as LLVM does not optimize (`GALLIVM_PERF=nopt`), the run
+  says so. That is how the hidden ends of loops became the same for all pixels. And since Chromium read wrong
+  numbers from some arrays, they get their zeros from a loop from four elements on.
 
-LLVM can also crash. Then the run goes on in a new process, and says whether our text has done it, the page's, or
-both. Both do it equally often, so the file is called `driver-…` and is no finding. If it was only ours night
-after night, that would be worth a look.
+LLVM can also crash, mostly for loops in large shaders. Then the run goes on in a new process, and says whether our
+text has done it, the page's, or both. The file is called `driver-…` and is no finding. In the kind Unset it is
+mostly ours, because there every loop stays one, and Mesa repeats the short ones of the page's text instead. If it
+was only ours in the other kinds night after night, that would be worth a look.
 
 A crash cannot be shortened on the spot, but this does it, with a process for each attempt:
 

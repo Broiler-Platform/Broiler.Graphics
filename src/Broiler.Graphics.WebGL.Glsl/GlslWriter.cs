@@ -23,10 +23,11 @@ namespace Broiler.Graphics.WebGL.Glsl;
 internal sealed partial class GlslWriter
 {
     // Up to this many numbers, a variable gets its zeros where it is declared. More would make the shader
-    // long, so loops write them. Arrays with many elements get a loop in any case. Mesa needs thirty times as
-    // long for 64 arrays of 64 numbers if all their zeros stand in the shader.
+    // long, so loops write them. Arrays get a loop from four elements on, as browsers do it. Drivers know that,
+    // and the other way has traps: Mesa needs thirty times as long for 64 arrays of 64 numbers if all their zeros
+    // stand in the shader, and Chromium then reads wrong numbers from some short arrays.
     private const int LargestConstructor = 64;
-    private const int LongArray = 8;
+    private const int LongArray = 4;
 
     // Deeper blocks are not indented any further. A thousand lines two hundred levels deep would otherwise
     // be mostly spaces.

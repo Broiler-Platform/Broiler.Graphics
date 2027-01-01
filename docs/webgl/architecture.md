@@ -181,10 +181,10 @@ front end also keeps from it what would stall it or end the process:
   Chromium with its own driver.
 
 What it cannot prevent is a fault in the compiler behind a driver. Mesa's software driver uses LLVM,
-and version 20.1 crashes for a few large shaders, for the page's own text as often as for ours. Of
-about 150,000 random programs, 7 did that. They have between 3,700 and 13,000 characters. None of
-more than 8,000 shaders of the conformance suite and of five engines makes it crash. Only a process
-of its own protects from such faults (L-3 in the roadmap).
+and version 20.1 crashes for a few large shaders with loops, also for the page's own text. Of about
+150,000 random programs, 7 did that. They have between 3,700 and 13,000 characters. None of more
+than 8,000 shaders of the conformance suite and of five engines makes it crash. Only a process of
+its own protects from such faults (L-3 in the roadmap).
 
 For WebGL 1 the front end exists. The core has limits on memory, and the front end has them on the
 work for the driver. There is none yet on the time that a drawing takes (M11-2), and the nightly

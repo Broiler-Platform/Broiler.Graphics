@@ -359,7 +359,7 @@ not fit together.
   the first entries for the driver list of M11-3.
 - Mesa took half a minute for a shader with 60,000 structures that nothing used. They are left out now.
 - LLVM 20.1, the compiler of Mesa's software driver, crashed for 7 of about 150,000 random programs.
-  It does so with the page's own text as often as with ours, so the front end cannot prevent it.
+  It does so with the page's own text as well, so the front end cannot prevent it.
   `GALLIVM_PERF=nopt` in the environment does, and it is another entry for M11-3.
 - LLVM also gets `2 * a != 0` wrong after a loop that can take another number of rounds for each
   pixel. Pages can only write such loops with WebGL 2. But the front end made some itself, where it
@@ -370,7 +370,9 @@ not fit together.
   sure about such details, a script changes one word of each recorded piece in every way and asks
   both sides. That makes 3.6 million shaders, and the two agree about all of them, or the difference
   is on the list.
-- Chromium drew two shaders wrong, which Mesa draws right from both texts.
+- Chromium's own compiler reads wrong numbers from some short arrays of whole numbers if all their
+  zeros stand in the shader. Mesa does not. Now such arrays get their zeros from a loop, as browsers
+  do it. It also drew one program wrong from the page's own text.
 
 [differences]: ../../src/tests/Broiler.Graphics.WebGL.Glsl.Tests/Corpus/README.md#where-the-front-end-decides-differently
 [faults]: ../../src/tests/Broiler.Graphics.WebGL.Glsl.Tests/Fuzzing/README.md#mistakes-of-drivers
@@ -395,8 +397,8 @@ stricter here:
   variables and structures without use. Pages see from that which attributes and uniforms are active.
 - The end of a long loop gets a uniform added that is always zero. The driver does not know that, so
   it cannot repeat the body until the shader is too large. Pages are told one vector for uniforms
-  less than there is. Arrays with eight elements or more get their zeros from a loop, because
-  drivers need much longer for a list of them.
+  less than there is. Arrays with four elements or more get their zeros from a loop, as in browsers,
+  because drivers are slower with a list of them or make mistakes.
 - A division of whole numbers cannot overflow, and for Mesa's software driver the coordinates for a
   texture are clamped. Both would end the process otherwise.
 
