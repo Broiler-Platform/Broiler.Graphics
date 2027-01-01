@@ -6,7 +6,6 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Broiler.Graphics.WebGpu.Wgsl;
 using Broiler.Graphics.WebGpu.Wgsl.Functions;
-using Broiler.Graphics.WebGpu.Wgsl.Types;
 
 namespace Broiler.Graphics.WebGpu.Tests;
 

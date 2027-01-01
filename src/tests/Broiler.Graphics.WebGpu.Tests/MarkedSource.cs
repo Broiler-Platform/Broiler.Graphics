@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using Broiler.Graphics.WebGpu.Wgsl;
-using Broiler.Graphics.WebGpu.Wgsl.Syntax;
 
 namespace Broiler.Graphics.WebGpu.Tests;
 

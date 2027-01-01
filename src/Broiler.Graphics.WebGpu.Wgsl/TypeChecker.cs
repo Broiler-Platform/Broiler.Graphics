@@ -18,27 +18,44 @@ internal sealed partial class TypeChecker
     private readonly ProblemList _problems;
     private readonly Evaluator _evaluator;
 
+    // The values that a pipeline has for some overrides, by their names. This is null when the module is created.
+    private readonly IReadOnlyDictionary<string, ScalarConstant>? _constants;
+
     // Each function that the module has called so far.
     private readonly Dictionary<string, Signature[]> _signatures = [];
 
-    // What is not for all stages in the function that this is about now.
+    // What is not for all stages in the function that this is about now, and the calls in it that are kept.
     private readonly List<(SyntaxNode Place, ShaderStages Stages)> _limits = [];
+    private readonly List<CallExpression> _calls = [];
 
-    private TypeChecker(Extensions extensions, ProblemList problems)
+    private TypeChecker(Extensions extensions, ProblemList problems, IReadOnlyDictionary<string, ScalarConstant>? constants)
     {
         _extensions = extensions;
         _problems = problems;
-        _evaluator = new Evaluator(problems);
+        _constants = constants;
+        _evaluator = new Evaluator(problems, constants is null ? Phase.Module : Phase.Pipeline);
     }
 
+    /// <summary>Checks a whole module when it is created.</summary>
     /// <param name="order">Everything that the module declares outside of functions, behind all that it needs.</param>
     public static void Check(Module module, Declaration[] order, ProblemList problems)
     {
-        var checker = new TypeChecker(module.Extensions, problems);
+        var checker = new TypeChecker(module.Extensions, problems, null);
         foreach (Declaration declaration in order)
             checker.Visit(declaration);
         foreach (ConstAssertStatement assertion in module.Assertions)
             checker.Visit(assertion);
+    }
+
+    /// <summary>Checks a part of a module once more when a pipeline is created. Everything is as it was then, but now the overrides have values.</summary>
+    /// <param name="module">A module without errors, which nothing has checked for a pipeline before. This leaves the values of the pipeline in it.</param>
+    /// <param name="order">What the pipeline needs of it. Errors in the rest do not matter.</param>
+    /// <param name="constants">The values that the pipeline sets, by the names of the overrides. All others keep their own.</param>
+    public static void Check(Module module, Declaration[] order, IReadOnlyDictionary<string, ScalarConstant> constants, ProblemList problems)
+    {
+        var checker = new TypeChecker(module.Extensions, problems, constants);
+        foreach (Declaration declaration in order)
+            checker.Visit(declaration);
     }
 
     private void Visit(Declaration declaration)
@@ -86,15 +103,22 @@ internal sealed partial class TypeChecker
         }
 
         _limits.Clear();
+        _calls.Clear();
         Visit(function.Body, function);
         function.Limits = [.. _limits];
+        function.Calls = [.. _calls];
     }
 
     private void Visit(VariableDeclaration variable, bool isGlobal)
     {
         Visit(variable.Attributes);
         WgslType? type = variable.Type is null ? null : ReadType(variable.Type);
+
+        // If a pipeline sets the value, nobody needs the one that is here. Then it also cannot be wrong.
+        ScalarConstant? given = variable.Kind == VariableKind.Override ? _constants?.GetValueOrDefault(variable.Name.Text) : null;
+        _evaluator.IsSkipping = given is not null;
         WgslType? initial = variable.Initializer is null ? null : VisitValue(variable.Initializer);
+        _evaluator.IsSkipping = false;
         if (variable is { Type: null, Initializer: null })
             _problems.Add(variable.Name, $"{ProblemList.Quote(variable.Name.Text)} needs a type or a value.");
         if (variable.Type is null && initial is not null)
@@ -104,9 +128,12 @@ internal sealed partial class TypeChecker
         variable.ResolvedType = variable.Kind == VariableKind.Var ? MakeVariable(variable, type, isGlobal) : CheckConstant(variable, type);
         CheckBinding(variable);
         CheckNumber(variable);
+        variable.Value = given;
         if (variable.ResolvedType is null || variable.Initializer is null)
             return;
         Convert(variable.Initializer, type!);
+        if (variable.Kind == VariableKind.Const || (variable.Kind == VariableKind.Override && _constants is not null))
+            variable.Value ??= variable.Initializer.Value;
         CheckPhase(variable.Initializer, variable.Kind switch
         {
             VariableKind.Const => Phase.Module,

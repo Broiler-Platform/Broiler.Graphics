@@ -70,7 +70,7 @@ internal abstract record WgslType
     public abstract override string ToString();
 
     /// <summary>The first multiple of an alignment that is not before an offset.</summary>
-    protected static long RoundUp(long alignment, long offset) => (offset + alignment - 1) & -alignment;
+    public static long RoundUp(long alignment, long offset) => (offset + alignment - 1) & -alignment;
 
     protected static string GetName(Scalars scalar) => scalar switch
     {

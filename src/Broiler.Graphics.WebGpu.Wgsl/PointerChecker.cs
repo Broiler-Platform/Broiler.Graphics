@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.Linq;
 using Broiler.Graphics.WebGpu.Wgsl.Syntax;
@@ -22,8 +21,9 @@ internal sealed class PointerChecker
     // The functions so far, each one behind all that it calls.
     private readonly Dictionary<FunctionDeclaration, Function> _functions = [];
 
-    // What each variable and each pointer leads to. Constants that are a pointer lead to the same as what they are made of.
+    // The memory of each variable, and the one behind each pointer that a function gets.
     private readonly Dictionary<Declaration, Memory> _memories = [];
+    private readonly OriginFinder _origins = new();
 
     private Function _current = new();
 
@@ -40,7 +40,7 @@ internal sealed class PointerChecker
         }
 
         // 64 variables at a time fit into one number. So this stays fast, even if a module has very many functions and variables.
-        foreach (Memory[] variables in checker._memories.Values.Distinct().Where(memory => memory.Pointers.Count > 0).Chunk(64))
+        foreach (Memory[] variables in checker._memories.Values.Where(memory => memory.Pointers.Count > 0).Chunk(64))
             checker.CheckNames(variables);
     }
 
@@ -48,11 +48,6 @@ internal sealed class PointerChecker
     {
         switch (statement)
         {
-            case DeclarationStatement { Declaration: var variable }:
-                Visit(variable.Initializer);
-                if (variable is { Kind: VariableKind.Let, ResolvedType: PointerType, Initializer: { } pointer } && Find(pointer) is { } memory)
-                    _memories.Add(variable, memory);
-                break;
             case AssignmentStatement assignment:
                 Write(assignment.Target);
                 Visit(assignment.Value);
@@ -110,7 +105,7 @@ internal sealed class PointerChecker
 
             // Only a view of a buffer is a pointer. If nobody knows here how large the buffer is, the calls of this function can show whether the view fits into it.
             if (call.Type is PointerType { Store: var type })
-                Need(Find(first), TypeChecker.FindEnd(call, type));
+                Need(Find(first), (TypeChecker.FindEnd(call, type), call));
         }
         else if (call.Callee.Declaration is FunctionDeclaration function && function.Parameters.Length == call.Arguments.Length)
             VisitCall(call, function);
@@ -134,12 +129,12 @@ internal sealed class PointerChecker
             // If the pointer is a wrong one, there is a problem already.
             if (argument.TargetType is not PointerType type || type != parameter.ResolvedType || Find(argument) is not { } memory)
                 continue;
-            if (function.Needs.TryGetValue(FindMemory(parameter), out long bytes))
+            if (function.Needs.TryGetValue(FindMemory(parameter), out (long Bytes, CallExpression View) need))
             {
                 if (argument.Type is not PointerType { Store.ByteSize: { } size })
-                    Need(memory, bytes);
-                else if (size < bytes)
-                    _problems.Add(argument, $"{ProblemList.Quote(declaration.Name.Text)} needs {bytes} bytes for its views of this buffer, and it has {size}.");
+                    Need(memory, need);
+                else if (size < need.Bytes)
+                    _problems.Add(argument, $"{ProblemList.Quote(declaration.Name.Text)} needs {need.Bytes} bytes for its views of this buffer, and it has {size}.", about: [argument, need.View]);
             }
 
             // If the function does nothing with what is there, it does not matter.
@@ -170,40 +165,15 @@ internal sealed class PointerChecker
             _current.Uses[memory] = _current.Uses.GetValueOrDefault(memory) | access;
     }
 
-    /// <summary>Notes that the current function needs a buffer to be so large.</summary>
-    private void Need(Memory? memory, long bytes)
+    /// <summary>Notes how large the current function needs a buffer to be.</summary>
+    private void Need(Memory? memory, (long Bytes, CallExpression View) need)
     {
-        if (memory is not null)
-            _current.Needs[memory] = Math.Max(_current.Needs.GetValueOrDefault(memory), bytes);
+        if (memory is not null && need.Bytes > _current.Needs.GetValueOrDefault(memory).Bytes)
+            _current.Needs[memory] = need;
     }
 
     /// <summary>Finds what an expression leads to. This is a place in memory or a pointer.</summary>
-    private Memory? Find(Expression expression)
-    {
-        while (true)
-        {
-            switch (expression)
-            {
-                case NameExpression { Declaration: { } declaration }:
-                    return FindMemory(declaration);
-                case UnaryExpression unary:
-                    expression = unary.Operand;
-                    break;
-                case IndexExpression index:
-                    expression = index.Container;
-                    break;
-                case MemberExpression member:
-                    expression = member.Container;
-                    break;
-                case CallExpression { Arguments: [var buffer, ..] }:
-                    // Only a view of a buffer is a pointer.
-                    expression = buffer;
-                    break;
-                default:
-                    return null;
-            }
-        }
-    }
+    private Memory? Find(Expression expression) => _origins.Find(expression) is { } origin ? FindMemory(origin) : null;
 
     private Memory FindMemory(Declaration declaration)
     {
@@ -259,8 +229,8 @@ internal sealed class PointerChecker
         /// <summary>How it uses variables, and the memory behind the pointers that it gets. That also counts if it gives a pointer to another function for this.</summary>
         public Dictionary<Memory, Access> Uses { get; } = [];
 
-        /// <summary>How many bytes buffers have to have for its views of them.</summary>
-        public Dictionary<Memory, long> Needs { get; } = [];
+        /// <summary>How many bytes buffers have to have for its views of them, and the view that needs most.</summary>
+        public Dictionary<Memory, (long Bytes, CallExpression View)> Needs { get; } = [];
 
         public HashSet<Function> Calls { get; } = [];
 

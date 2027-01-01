@@ -133,7 +133,7 @@ internal sealed partial class TypeChecker
             return null;
         }
 
-        return CheckExtent(name.Name, new ArrayType(element, count));
+        return CheckExtent(name.Name, new ArrayType(element, count), [name]);
     }
 
     private BufferType? MakeBuffer(Expression[] arguments)
@@ -189,7 +189,8 @@ internal sealed partial class TypeChecker
     private static bool CanBePart(WgslType type) => type is { Footprint: Phase.Module } and not BufferType;
 
     /// <summary>Checks that a type is neither too deep nor too large.</summary>
-    private T? CheckExtent<T>(Name place, T type)
+    /// <param name="about">What decides how large it is, if this is more than a number.</param>
+    private T? CheckExtent<T>(Name place, T type, SyntaxNode[]? about = null)
         where T : WgslType
     {
         string? problem = type.Depth > MostDepth ? $"Too many types are in each other here. There can be {MostDepth}."
@@ -197,7 +198,7 @@ internal sealed partial class TypeChecker
             : null;
         if (problem is null)
             return type;
-        _problems.Add(place, problem);
+        _problems.Add(place, problem, about: about);
         return null;
     }
 
@@ -242,18 +243,16 @@ internal sealed partial class TypeChecker
 
         _evaluator.Convert(expression, Conversion.MakeConcrete(type));
         CheckPhase(expression, Phase.Pipeline);
-        switch (expression.Phase)
+        if (expression.Value is ScalarConstant value)
         {
-            case Phase.Module when expression.Value is ScalarConstant value:
-                if (value.Integer > 0)
-                    return new Count(value.Integer, null);
-                _problems.Add(expression, $"A size has to be at least 1, and not {value}.");
-                return null;
-            case Phase.Pipeline:
-                return new Count(0, expression is NameExpression { HasParentheses: false } name ? name.Declaration : expression);
-            default:
-                return null;
+            if (value.Integer > 0)
+                return new Count(value.Integer, null);
+            _problems.Add(expression, $"A size has to be at least 1, and not {value}.");
+            return null;
         }
+
+        // If a pipeline decides, it is not known yet.
+        return expression.Phase == Phase.Pipeline ? new Count(0, expression is NameExpression { HasParentheses: false } name ? name.Declaration : expression) : null;
     }
 
     private AddressSpace ReadAddressSpace(Expression expression) => ReadEnumerant(expression, PredeclaredKind.AddressSpace) switch

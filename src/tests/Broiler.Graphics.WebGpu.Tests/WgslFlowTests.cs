@@ -31,17 +31,8 @@ internal static class WgslFlowTests
     /// <summary>Looks for everything that is wrong with a module whose grammar and names are right.</summary>
     public static (Module Module, IReadOnlyList<Problem> Problems) FindProblems(string source)
     {
-        var list = new ProblemList();
-        Module? module = Parser.Read(source, (Extensions)~0, list);
-        Declaration[]? order = module is null ? null : NameResolver.Resolve(source, module, list);
-        Check.Equal("", string.Join(" ", list.Problems.Where(problem => problem.Severity == Severity.Error)), $"Errors before the types are looked at in \"{source}\"");
-        TypeChecker.Check(module!, order!, list);
-        FlowChecker.Check(module!, list);
-        PointerChecker.Check(order!, list);
-        InterfaceChecker.Check(module!, list);
-        StageChecker.Check(order!, list);
-        UniformityChecker.Check(module!, order!, source, list);
-        return (module!, list.Problems);
+        ShaderModule module = ShaderModule.Read(source, (Extensions)~0);
+        return (module.Syntax ?? throw new CheckFailedException($"This does not fit the grammar: {string.Join(" ", module.Problems)} in \"{source}\""), module.Problems);
     }
 
     /// <summary>Checks what is wrong with a module. In the source, the place of each problem is between « and ».</summary>

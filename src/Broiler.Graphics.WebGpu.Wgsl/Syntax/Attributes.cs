@@ -46,15 +46,6 @@ internal sealed class SyntaxAttribute(AttributeKind kind, Expression[] arguments
     public static SyntaxAttribute? Find(SyntaxAttribute[] attributes, AttributeKind kind) => Array.Find(attributes, attribute => attribute.Kind == kind);
 }
 
-/// <summary>How bad a finding is. The worst comes last.</summary>
-internal enum Severity
-{
-    Off,
-    Info,
-    Warning,
-    Error,
-}
-
 /// <summary>Changes how bad the findings of one rule are: <c>diagnostic(off, derivative_uniformity)</c>.</summary>
 internal sealed class DiagnosticFilter(Severity severity, string rule, int start, int end) : SyntaxNode(start, end)
 {

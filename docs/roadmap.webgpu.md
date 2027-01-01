@@ -14,15 +14,16 @@ and samplers ([WG-C07](roadmap.webgpu.slices.md#wg-c07)), layouts and bind group
 ([WG-C10](roadmap.webgpu.slices.md#wg-c10)), the queue ([WG-C12](roadmap.webgpu.slices.md#wg-c12)), the
 adapter without a GPU ([WG-C13](roadmap.webgpu.slices.md#wg-c13)), and the way by which results reach the
 host ([WG-C14](roadmap.webgpu.slices.md#wg-c14)). Of the shader compiler, which is
-[M2](#m2-wgsl-understood), there are the first eight steps: from the source of a module to its tokens
+[M2](#m2-wgsl-understood), there are the first nine steps: from the source of a module to its tokens
 ([WG-S01](roadmap.webgpu.slices.md#wg-s01)), on to its syntax tree
 ([WG-S02](roadmap.webgpu.slices.md#wg-s02)), to what the names in it stand for
 ([WG-S03](roadmap.webgpu.slices.md#wg-s03)), to the types of all values
 ([WG-S04](roadmap.webgpu.slices.md#wg-s04)), to the values of constants
 ([WG-S05](roadmap.webgpu.slices.md#wg-s05)), to the rules for statements and functions
 ([WG-S06](roadmap.webgpu.slices.md#wg-s06)), to memory layout and entry points
-([WG-S07](roadmap.webgpu.slices.md#wg-s07)), and to uniformity ([WG-S08](roadmap.webgpu.slices.md#wg-s08)).
-Two [decisions](#decisions-to-take) have been taken, on where the code lives and on the revision of the
+([WG-S07](roadmap.webgpu.slices.md#wg-s07)), to uniformity ([WG-S08](roadmap.webgpu.slices.md#wg-s08)), and
+to what a pipeline needs to know about a shader ([WG-S09](roadmap.webgpu.slices.md#wg-s09)). Two
+[decisions](#decisions-to-take) have been taken, on where the code lives and on the revision of the
 specification. The others are open, and no person has reviewed the plan. It was drafted with AI assistance,
 after reading the repositories it names and measuring what it relies on
 ([Appendix A](#appendix-a-measurements)).
@@ -309,17 +310,22 @@ not count: it normally never settles, and a page that asks for it would never be
 ### Compiling WGSL
 
 ```text
-WGSL text ─► tokens ─► syntax tree ─► names and types ─► rules ─► IR
+WGSL text ─► tokens ─► syntax tree ─► names and types ─► rules ─► checked module
                                                           │        │
                              messages for the page ◄──────┤        │ at pipeline creation:
                              reflection for the core ◄────┘        │ pipeline constants, one entry point
                                                                    ▼
+                                                                  IR
+                                                                   │
                                                         safety passes (bounds, zeroing)
                                                                    │
                                               ┌────────────────────┼────────────────────┐
                                               ▼                    ▼                    ▼
                                         SPIR-V words        DXIL container         CPU program
 ```
+
+When a pipeline sets constants, the checks that look at values run once more, now with these. So the IR has no
+open constants, and nothing behind it has to know that there were any.
 
 There is one front end and one IR. The IR is typed, structured (no jumps, as in WGSL itself) and has a
 verifier and a text form, so each writer can be tested without the others.
@@ -440,9 +446,9 @@ cards, WG-C09 and WG-C11, also need M1. In M6, WG-P01, WG-P02, WG-P03 and WG-P06
 repository. The imports in M8 need M1 and WA-6. In M9, WG-R01 needs WG-S11 and no graphics card.
 
 The longest chain of cards that have to follow one another runs through the shader compiler: WG-C01, WG-S01
-to WG-S05, WG-S07, WG-S10, WG-S11, WG-V04, WG-V09, WG-V10, WG-Q11, WG-P07 and WG-Q05. Up to M6 it takes 42
-to 81 of the 156 to 285 pull requests. More people can do the work beside that chain, but they cannot
-shorten it.
+to WG-S05, WG-S07, WG-S09, WG-S10, WG-S11, WG-V04, WG-V09, WG-V10, WG-Q11, WG-P07 and WG-Q05. Up to M6 it
+takes 44 to 85 of the 156 to 285 pull requests. More people can do the work beside that chain, but they
+cannot shorten it.
 
 ### M0 Ground rules
 
@@ -674,8 +680,11 @@ The first four help Broiler even if WebGPU is never finished.
 24. **[WG-S06](roadmap.webgpu.slices.md#wg-s06)**: the rules for statements and functions in WGSL. Done.
 25. **[WG-S07](roadmap.webgpu.slices.md#wg-s07)**: memory layout and entry points in WGSL. Done.
 26. **[WG-S08](roadmap.webgpu.slices.md#wg-s08)**: uniformity in WGSL. Done.
-27. **[WG-S09](roadmap.webgpu.slices.md#wg-s09)**: reflection and pipeline constants, and from there on the
-    other cards of the compiler in their order. The core waits for them.
+27. **[WG-S09](roadmap.webgpu.slices.md#wg-s09)**: reflection and pipeline constants in WGSL. Done.
+28. **[WG-C09](roadmap.webgpu.slices.md#wg-c09)**: pipelines in the core, checked against what the compiler
+    tells about their shaders.
+29. **[WG-S10](roadmap.webgpu.slices.md#wg-s10)**: the intermediate form, and from there on the other cards of
+    the compiler in their order. The backends wait for them.
 
 ## Work in other repositories
 

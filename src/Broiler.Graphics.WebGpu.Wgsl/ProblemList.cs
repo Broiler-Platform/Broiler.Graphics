@@ -4,12 +4,27 @@ using Broiler.Graphics.WebGpu.Wgsl.Syntax;
 
 namespace Broiler.Graphics.WebGpu.Wgsl;
 
-/// <summary>Something that is wrong with a module, and where. The place counts UTF-16 units, as the API does.</summary>
-/// <param name="Severity">How bad it is. Only an error makes the module invalid.</param>
-internal readonly record struct Problem(int Start, int Length, string Message, Severity Severity = Severity.Error);
+/// <summary>How bad a finding is. The worst comes last.</summary>
+public enum Severity
+{
+    /// <summary>It is not told.</summary>
+    Off,
+    Info,
+    Warning,
+
+    /// <summary>The module cannot be used, or the pipeline cannot be created.</summary>
+    Error,
+}
+
+/// <summary>Something that is wrong with a shader module, or with what a pipeline wants to do with it.</summary>
+/// <param name="Start">Where it is in the source of the module, in UTF-16 units. It is 0 if it is in no certain place.</param>
+/// <param name="Length">How long this place is. It is 0 if there is none.</param>
+/// <param name="Severity">How bad it is. Only an error makes the module or the pipeline invalid.</param>
+public readonly record struct Problem(int Start, int Length, string Message, Severity Severity = Severity.Error);
 
 /// <summary>What is wrong with a module, in the order in which it was found.</summary>
-internal sealed class ProblemList
+/// <param name="explain">Says more about some parts of the module in a sentence that is added to a message. This can be null, or return an empty text.</param>
+internal sealed class ProblemList(Func<SyntaxNode[], string>? explain = null)
 {
     /// <summary>
     /// How many errors are taken, and how many others. There is no use in more than that, and a file that is no WGSL at all could have millions. Both are counted
@@ -38,9 +53,17 @@ internal sealed class ProblemList
         _problems.Add(new Problem(start, length, message, severity));
     }
 
-    public void Add(SyntaxNode place, string message, Severity severity = Severity.Error) => Add(place.Start, place.End - place.Start, message, severity);
+    /// <param name="about">What the problem comes from, if that is more than what is in this place.</param>
+    public void Add(SyntaxNode place, string message, Severity severity = Severity.Error, SyntaxNode[]? about = null) => Add(place.Start, place.End, message, severity, about ?? [place]);
 
-    public void Add(Name place, string message, Severity severity = Severity.Error) => Add(place.Start, place.Text.Length, message, severity);
+    /// <param name="about">What the problem comes from, if that is more than this name.</param>
+    public void Add(Name place, string message, Severity severity = Severity.Error, SyntaxNode[]? about = null) => Add(place.Start, place.End, message, severity, about ?? []);
+
+    private void Add(int start, int end, string message, Severity severity, SyntaxNode[] about)
+    {
+        if (CanTake(severity))
+            Add(start, end - start, message + explain?.Invoke(about), severity);
+    }
 
     /// <summary>Shows a part of a module in a message, or the beginning of it if it is long.</summary>
     public static string Quote(ReadOnlySpan<char> text, int most = 40) => $"'{Shorten(text, most)}'";

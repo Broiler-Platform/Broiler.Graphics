@@ -5,7 +5,6 @@ using System.Linq;
 using System.Threading;
 using Broiler.Graphics.WebGpu.Wgsl;
 using Broiler.Graphics.WebGpu.Wgsl.Functions;
-using Broiler.Graphics.WebGpu.Wgsl.Types;
 
 namespace Broiler.Graphics.WebGpu.Tests;
 

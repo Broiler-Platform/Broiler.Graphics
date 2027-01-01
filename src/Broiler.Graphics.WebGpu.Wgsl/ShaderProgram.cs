@@ -1,0 +1,22 @@
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Broiler.Graphics.WebGpu.Wgsl;
+
+/// <summary>An entry point together with the values that a pipeline has for its constants. Nothing in it depends on these any more.</summary>
+public sealed class ShaderProgram
+{
+    internal ShaderProgram(IReadOnlyList<Problem> problems) => Problems = problems;
+
+    /// <summary>What is wrong with the constants, and what in the shader is wrong with them.</summary>
+    public IReadOnlyList<Problem> Problems { get; }
+
+    /// <summary>Whether a pipeline can use it. All else that is here matters only then.</summary>
+    public bool IsValid => Problems.All(problem => problem.Severity != Severity.Error);
+
+    /// <summary>How many invocations a workgroup has in each dimension. This is only for compute shaders.</summary>
+    public (uint X, uint Y, uint Z) WorkgroupSize { get; init; }
+
+    /// <summary>How many invocations a subgroup has to have. It is null if the device can choose.</summary>
+    public uint? SubgroupSize { get; init; }
+}

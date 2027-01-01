@@ -38,6 +38,8 @@ internal static class Program
         WgslInterfaceTests.Register(tests);
         WgslStageTests.Register(tests);
         WgslUniformityTests.Register(tests);
+        WgslReflectionTests.Register(tests);
+        WgslConstantTests.Register(tests);
 
         int failures = 0;
         string current = "";

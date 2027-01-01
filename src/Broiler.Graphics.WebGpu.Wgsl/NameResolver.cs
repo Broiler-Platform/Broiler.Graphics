@@ -69,6 +69,24 @@ internal sealed class NameResolver
         return resolver.Sort(globals);
     }
 
+    /// <summary>Finds everything that a declaration needs, and itself. Names must have been resolved before.</summary>
+    /// <remarks>For an entry point, this is what the specification calls statically accessed. It does not matter whether the shader ever gets there.</remarks>
+    public static HashSet<Declaration> FindNeeded(Declaration declaration)
+    {
+        var found = new HashSet<Declaration> { declaration };
+        var open = new Stack<Declaration>(found);
+        while (open.TryPop(out Declaration? next))
+        {
+            foreach ((Declaration needed, _) in next.Needs)
+            {
+                if (found.Add(needed))
+                    open.Push(needed);
+            }
+        }
+
+        return found;
+    }
+
     private void Visit(Declaration declaration)
     {
         switch (declaration)

@@ -19,16 +19,6 @@ internal enum AddressSpace
     Handle = 1 << 6,
 }
 
-/// <summary>What can be done with memory, or with the texels of a texture.</summary>
-[Flags]
-internal enum Access
-{
-    None = 0,
-    Read = 1 << 0,
-    Write = 1 << 1,
-    ReadWrite = Read | Write,
-}
-
 /// <summary>How many elements an array has, or how many bytes a buffer.</summary>
 /// <param name="Value">The number. It is 0 if it is known only with a pipeline.</param>
 /// <param name="Source">

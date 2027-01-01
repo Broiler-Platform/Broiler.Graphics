@@ -13,9 +13,11 @@ internal sealed record BuiltInValue(
     ShaderStages Uniform = ShaderStages.None, ShaderStages UniformInSubgroup = ShaderStages.None);
 
 /// <summary>How the value of a fragment is made of those of the vertices around it.</summary>
-internal enum Interpolation
+public enum Interpolation
 {
     Perspective,
+
+    /// <summary>Without regard to how far away the vertices are.</summary>
     Linear,
 
     /// <summary>It is the value of one vertex.</summary>
@@ -23,7 +25,7 @@ internal enum Interpolation
 }
 
 /// <summary>Where that value is taken from.</summary>
-internal enum Sampling
+public enum Sampling
 {
     /// <summary>The center of a pixel.</summary>
     Center,

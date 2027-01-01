@@ -502,6 +502,24 @@ takes a pointer to read-only memory for changed if only some invocations give it
 
 *M2 · M · Broiler.Graphics · needs WG-S06, WG-S07*
 
+**Status:** Done on 2027-01-01. A checked module has its entry points, and each of them tells what it needs
+from a pipeline: buffers with their smallest sizes, textures and samplers, which samplers read which
+textures, inputs and outputs, constants, and immediate data with the gaps in them. Functions can hand on
+buffers, textures and samplers, and the compiler follows them. These are the first public types of the
+package. When a pipeline sets constants, the entry point and all that it needs are checked once more, now
+with their values. So each check that had to wait is the same code as for the constants of a module, and its
+message names the constants that it comes from. The device decides how large workgroups and subgroups can
+be, and how much memory they share. The suite's validation tests have 90,260 pipelines for this, and each
+gets the verdict that it has to get. Chromium was the second judge again. From what 37,000 random entry
+points tell, 354,000 pipelines were made: with exactly that, which has to work, and with one thing in it
+changed, which nearly always has to fail. The verdict was the right one for each of them. For 96,000 random
+modules with random constants, its verdict was the same, except for 19 in which it makes a mistake itself.
+There are a few rules where the compiler follows the specification, and Chromium does not. If a pipeline
+replaces the value of a constant, nobody calculates the one in the module. A whole number loses what is
+behind its point before it has to fit. What is behind a `return` counts like all the rest. And if the left
+side of `&&` or `||` decides, nothing on the right side is calculated, even if a part of it is known only
+while the shader runs.
+
 - **Work:** Report what the core needs to know about an entry point: its resources with their kinds and
   smallest sizes, which samplers meet which textures, inputs and outputs, workgroup size, constants. Apply
   the constants a pipeline supplies, and make the checks that had to wait for them. Among these are the
@@ -514,12 +532,13 @@ takes a pointer to read-only memory for changed if only some invocations give it
 
 ### WG-S10: The intermediate form
 
-*M2 · M · Broiler.Graphics · needs WG-S06, WG-S07*
+*M2 · M · Broiler.Graphics · needs WG-S09*
 
 - **Work:** Design the IR: typed values, structured control flow, loads and stores that name their address
-  space, and none of WGSL's shorthand left. Write the lowering, a verifier and a text form. Give it to
-  backends: the plans of the two pipelines (WG-C03) have no shaders yet. An external texture is a 2D texture
-  there, as it is to backends (WG-C08).
+  space, and none of WGSL's shorthand left. Write the lowering, a verifier and a text form. The lowering
+  begins with an entry point whose constants have their values already. Give it to backends: the plans of
+  the two pipelines (WG-C03) have no shaders yet. An external texture is a 2D texture there, as it is to
+  backends (WG-C08).
 - **Accept:** The verifier accepts what the lowering makes of every valid test module, and refuses each of a
   set of modules broken by hand. A module survives the trip through text.
 

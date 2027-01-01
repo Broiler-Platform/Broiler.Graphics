@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Broiler.Graphics.WebGpu.Wgsl.Constants;
 using Broiler.Graphics.WebGpu.Wgsl.Types;
 
 namespace Broiler.Graphics.WebGpu.Wgsl.Syntax;
@@ -51,6 +52,12 @@ internal sealed class VariableDeclaration(
     public NameExpression? Type { get; } = type;
 
     public Expression? Initializer { get; } = initializer;
+
+    /// <summary>
+    /// The value of a constant as soon as it is known: that of a <c>const</c> when the module is created, and that of an <c>override</c> with a pipeline. The
+    /// <see cref="TypeChecker"/> finds it. It stays null if something is wrong with it, and for everything else.
+    /// </summary>
+    public Constant? Value { get; set; }
 }
 
 internal sealed class FunctionDeclaration(
@@ -81,6 +88,12 @@ internal sealed class FunctionDeclaration(
 
     /// <summary>What is not for all stages in its body, and for which ones it is. The <see cref="TypeChecker"/> finds it. Variables are not in this list.</summary>
     public (SyntaxNode Place, ShaderStages Stages)[] Limits { get; set; } = [];
+
+    /// <summary>
+    /// The calls in its body with which it can use something from outside: those of other functions, views of buffers, and functions that take a texture with a sampler.
+    /// The <see cref="TypeChecker"/> finds them.
+    /// </summary>
+    public CallExpression[] Calls { get; set; } = [];
 
     public static ShaderStages FindStage(SyntaxAttribute attribute) => attribute.Kind switch
     {

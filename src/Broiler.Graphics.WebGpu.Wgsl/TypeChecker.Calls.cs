@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using Broiler.Graphics.WebGpu.Wgsl.Functions;
 using Broiler.Graphics.WebGpu.Wgsl.Syntax;
@@ -24,6 +25,7 @@ internal sealed partial class TypeChecker
             case FunctionDeclaration function:
                 call.Phase = Phase.Run;
                 CallFunction(call, function);
+                _calls.Add(call);
                 if (needsResult && function.ReturnType is null)
                     AddMissingResult(call);
                 return function.ResolvedType;
@@ -131,6 +133,8 @@ internal sealed partial class TypeChecker
 
         if (signature.Stages != ShaderStages.All)
             _limits.Add((call.Callee, signature.Stages));
+        if (choice.Result is PointerType || Array.Exists(call.Arguments, argument => argument.TargetType is SamplerType))
+            _calls.Add(call);
         if ((signature.Attributes & FunctionAttributes.Const) == 0)
             call.Phase = Phase.Run;
         return choice;

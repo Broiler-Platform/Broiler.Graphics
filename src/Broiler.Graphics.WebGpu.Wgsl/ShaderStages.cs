@@ -1,10 +1,10 @@
 using System;
 
-namespace Broiler.Graphics.WebGpu.Wgsl.Types;
+namespace Broiler.Graphics.WebGpu.Wgsl;
 
 /// <summary>The parts of a pipeline that run a shader, and sets of them. The numbers are those of the API.</summary>
 [Flags]
-internal enum ShaderStages
+public enum ShaderStages
 {
     None = 0,
     Vertex = 1 << 0,

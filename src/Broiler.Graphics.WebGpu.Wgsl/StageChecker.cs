@@ -153,18 +153,7 @@ internal sealed class StageChecker
     private void Report(FunctionDeclaration entry, VariableDeclaration[] group)
     {
         // Somewhere behind this entry point, there are at least two of them.
-        var seen = new HashSet<Declaration> { entry };
-        var open = new Stack<Declaration>(seen);
-        while (open.TryPop(out Declaration? declaration))
-        {
-            foreach ((Declaration needed, _) in declaration.Needs)
-            {
-                if (seen.Add(needed))
-                    open.Push(needed);
-            }
-        }
-
-        VariableDeclaration[] both = [.. group.Where(seen.Contains).Take(2)];
+        VariableDeclaration[] both = [.. group.Where(NameResolver.FindNeeded(entry).Contains).Take(2)];
         string first = ProblemList.Quote(both[0].Name.Text), second = ProblemList.Quote(both[1].Name.Text);
         _problems.Add(both[1].Name, both[0].ResolvedType is ReferenceType { Space: AddressSpace.Immediate }
             ? $"An entry point can use only one variable in the address space 'immediate', and {Quote(entry)} uses {first} and {second}."

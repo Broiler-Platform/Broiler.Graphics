@@ -8,9 +8,10 @@ using static System.FormattableString;
 
 namespace Broiler.Graphics.WebGpu.Wgsl.Constants;
 
-/// <summary>Finds the values that are known when a module is created, and the mistakes that only a value shows. All types are known before.</summary>
+/// <summary>Finds the values that are known before a shader runs, and the mistakes that only a value shows. All types are known before.</summary>
 /// <remarks>What has no value because something is wrong with it has null. Whatever uses it then gets none either, so that one mistake makes one problem.</remarks>
-internal sealed partial class Evaluator(ProblemList problems)
+/// <param name="now">What is known by now. When a module is created, the overrides have no values yet. When a pipeline is created, they have.</param>
+internal sealed partial class Evaluator(ProblemList problems, Phase now)
 {
     private const int Bits = 32;
 
@@ -36,7 +37,7 @@ internal sealed partial class Evaluator(ProblemList problems)
         expression.Value = expression switch
         {
             LiteralExpression literal when !IsSkipping => Read(literal),
-            NameExpression { Declaration: VariableDeclaration { Kind: VariableKind.Const, Initializer.Value: var value } } when !IsSkipping => value,
+            NameExpression { Declaration: VariableDeclaration { Value: var value } } when !IsSkipping => value,
             CallExpression call => Call(call),
             UnaryExpression { Operand.Value: { } operand } unary => Apply(unary, operand),
             BinaryExpression binary => Apply(binary, binary.Sign, binary.Left, binary.Right, binary.Type!),
@@ -145,7 +146,7 @@ internal sealed partial class Evaluator(ProblemList problems)
     {
         if (index.Index.Value is not ScalarConstant { Integer: var number } position)
             return null;
-        WgslType container = index.Container.Type switch
+        WgslType container = index.Container.TargetType switch
         {
             ReferenceType reference => reference.Store,
             PointerType pointer => pointer.Store,
@@ -156,7 +157,7 @@ internal sealed partial class Evaluator(ProblemList problems)
             return index.Container.Value?.GetPart((int)number);
         problems.Add(index.Index, number < 0
             ? $"An index cannot be negative, and this one is {position}."
-            : $"{ProblemList.Quote(container.ToString(), 100)} has no part {position}. The last one is {container.PartCount - 1}.");
+            : $"{ProblemList.Quote(container.ToString(), 100)} has no part {position}. The last one is {container.PartCount - 1}.", about: [index]);
         return null;
     }
 
@@ -174,7 +175,7 @@ internal sealed partial class Evaluator(ProblemList problems)
         string name = call.Callee.Name.Text;
         if (call.Signature is { } signature && !CheckArguments(call, name, signature))
             return null;
-        if (call.Phase != Phase.Module || IsSkipping || call.Type is not { } type)
+        if (call.Phase > now || IsSkipping || call.Type is not { } type)
             return null;
         Constant[] arguments = [.. call.Arguments.Select(argument => argument.Value).OfType<Constant>()];
         if (arguments.Length < call.Arguments.Length)
