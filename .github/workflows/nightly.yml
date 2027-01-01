@@ -9,9 +9,13 @@ on:
   workflow_dispatch:
     inputs:
       count:
-        description: How many random sequences each job compares
+        description: How many random sequences of calls each job compares
         type: string
         default: '2400'
+      minutes:
+        description: How many minutes each job tries random shaders
+        type: string
+        default: '40'
 
 permissions:
   contents: read
@@ -96,4 +100,81 @@ jobs:
         with:
           name: webgl-differences-${{ matrix.engine }}-${{ matrix.kind }}
           path: ${{ runner.temp }}/differences
+          if-no-files-found: ignore
+
+  shaders:
+    name: Shaders / ${{ matrix.name }}
+    if: github.event_name != 'schedule' || github.repository == 'Broiler-Platform/Broiler.Graphics'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: OpenGL ES, context: es, part: 0 }
+          - { name: desktop OpenGL, context: desktop, part: 1 }
+          - { name: Chromium, context: '', part: 2 }
+    env:
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      MINUTES: ${{ inputs.minutes || '40' }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Set up Node.js
+        if: matrix.context == ''
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Set up Chromium
+        if: matrix.context == ''
+        run: |
+          npm install --no-save --no-package-lock "playwright@$PLAYWRIGHT_VERSION"
+          npx playwright install --with-deps chromium
+
+      - name: Set up a software OpenGL driver
+        run: sudo apt-get install --yes --no-install-recommends libegl1
+
+      - name: Build
+        run: dotnet build src/tests/Broiler.Graphics.WebGL.Glsl.Tests -c Release --nologo
+
+      # Three runs at the same time, each with shaders of its own, and new ones every night. The same number always
+      # stands for the same shader, so anybody can repeat what the job has found.
+      - name: Try random shaders
+        working-directory: src/tests/Broiler.Graphics.WebGL.Glsl.Tests/Fuzzing
+        run: |
+          first=$(( $(date -u +%s) / 86400 * 10000000 + PART * 1000000 ))
+          runs=()
+          for i in 0 1 2; do
+            from=$(( first + i * 300000 ))
+            if [ -n "$CONTEXT" ]; then
+              dotnet ../bin/Release/net10.0/Broiler.Graphics.WebGL.Glsl.Tests.dll fuzz --from "$from" --count 300000 --minutes "$MINUTES" --context "$CONTEXT" --out "$RUNNER_TEMP/findings/$i" &
+            else
+              node compare.mjs --from "$from" --count 300000 --minutes "$MINUTES" --out "$RUNNER_TEMP/findings/$i" &
+            fi
+            runs+=($!)
+          done
+          failed=0
+          for run in "${runs[@]}"; do wait "$run" || failed=1; done
+          exit $failed
+        env:
+          PART: ${{ matrix.part }}
+          CONTEXT: ${{ matrix.context }}
+
+      # There can be files without a failure, too: shaders that crash the compiler of the software driver.
+      - name: Keep the findings
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: shader-findings-${{ matrix.part }}
+          path: ${{ runner.temp }}/findings
           if-no-files-found: ignore

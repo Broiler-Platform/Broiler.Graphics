@@ -128,7 +128,7 @@ internal sealed partial class GlslChecker
 
     private GlslType DefineStructure(GlslTypeSyntax syntax)
     {
-        var structure = new GlslStructure(syntax.Name);
+        var structure = new GlslStructure(syntax.Name, isLocal: !_scopes.IsGlobal);
         if (syntax.Fields!.Count > _limits.Fields)
             Error(syntax, syntax.Name, $"structure has more than {_limits.Fields} fields");
         GlslTypeSyntax? last = null;

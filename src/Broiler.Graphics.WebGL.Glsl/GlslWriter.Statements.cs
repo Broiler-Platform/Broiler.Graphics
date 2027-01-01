@@ -29,7 +29,6 @@ internal sealed partial class GlslWriter
                 WriteLine(Written(expression) + ";");
                 break;
             case GlslDeclarationStatement { Declaration: GlslVariableDeclaration variables }:
-                WriteStructure(variables.Type);
                 foreach (GlslVariableSyntax variable in variables.Variables)
                     WriteLocalVariable(variable);
                 break;

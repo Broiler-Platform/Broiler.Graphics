@@ -175,12 +175,10 @@ internal sealed partial class GlslWriter
         {
             // Precisions stand at every variable, and what is invariant is known by now.
             case GlslVariableDeclaration variables:
-                WriteStructure(variables.Type);
                 foreach (GlslVariableSyntax variable in variables.Variables)
                     WriteGlobalVariable(variable);
                 break;
             case GlslFunctionDeclaration function:
-                WriteStructure(function.ReturnType);
                 WriteFunction(function);
                 break;
         }
@@ -241,32 +239,34 @@ internal sealed partial class GlslWriter
     }
 
     /// <summary>
-    /// Writes a structure that is defined here. Its new name is such that nothing can hide it, because
+    /// Writes a structure and answers its new name. That is such that nothing can hide it, because
     /// initial values need it in places where the page did not.
     /// </summary>
-    private void WriteStructure(GlslTypeSyntax syntax)
+    private string WriteStructure(GlslStructure structure)
     {
-        if (syntax.Keyword != GlslTokenKind.Struct)
-            return;
-        GlslStructure structure = syntax.Type.Structure!;
+        // If there are other structures in it, this writes those before.
         string[] fields = [.. structure.Fields.Select(field => Declare(field.Precision, field.Type, GlslNames.ForDriver(field.Name)) + ";")];
         string name = NameFor(structure, fields);
         _structures.Add(structure, name);
         if (!_structuresWritten.Add(name))
-            return;
+            return name;
 
+        (StringBuilder text, int indent) = (_text, _indent);
+        (_text, _indent) = (_shaderText, 0);
         WriteLine($"struct {name} {{");
         _indent++;
         foreach (string field in fields)
             WriteLine(field);
         _indent--;
         WriteLine("};");
+        (_text, _indent) = (text, indent);
+        return name;
     }
 
     private string NameFor(GlslStructure structure, string[] fields)
     {
         string name = structure.Name.Length > 0 ? GlslNames.ForDriver(structure.Name) : "";
-        if (_indent > 0)
+        if (structure.IsLocal)
             return $"struct{MakeUpNumber()}{name}";
         if (name.Length > 0)
             return "struct" + name;
@@ -334,8 +334,13 @@ internal sealed partial class GlslWriter
         _ => "",
     };
 
-    /// <summary>The name of a type, without the size of an array.</summary>
-    private string NameOf(GlslType type) => type.Structure is null ? type.ArrayOf(0).ToString() : _structures[type.Structure];
+    /// <summary>
+    /// The name of a type, without the size of an array. The first time that a structure is needed, this writes
+    /// it before whatever is being written. So the driver does not get to see those that nothing uses.
+    /// </summary>
+    private string NameOf(GlslType type) => type.Structure is null
+        ? type.ArrayOf(0).ToString()
+        : _structures.GetValueOrDefault(type.Structure) ?? WriteStructure(type.Structure);
 
     private static string SizeOf(GlslType type) => type.IsArray ? Invariant($"[{type.ArraySize}]") : "";
 

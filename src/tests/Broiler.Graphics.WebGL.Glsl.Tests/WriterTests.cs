@@ -389,10 +389,16 @@ internal static class WriterTests
 
     private static void StructuresAreWritten()
     {
-        // One structure hides another, but an initial value may still need the outer one.
-        AssertStatements(
-            "struct S { int z; }; S a = S(1); { struct S { S z; }; S c = S(a); i = c.z.z; }",
-            "struct struct1_S { mediump int _z; }; struct1_S _a = struct1_S(1); { struct struct2_S { struct1_S _z; }; struct2_S _c = struct2_S(_a); _i = _c._z._z; }");
+        // One structure hides another, but an initial value may still need the outer one. So they stand before the function.
+        const string hiding = "struct S { int z; }; S a = S(1); { struct S { S z; }; S c = S(a); i = c.z.z; }";
+        AssertStatements(hiding, "struct1_S _a = struct1_S(1); { struct2_S _c = struct2_S(_a); _i = _c._z._z; }");
+        AssertContains(WriteBody(hiding), "struct struct1_S {\n  mediump int _z;\n};\nstruct struct2_S {\n  struct1_S _z;\n};\nvoid _main() {\n");
+
+        // Drivers can take very long for many of them, so what nobody uses is left out.
+        AssertEx.IsFalse(WriteBody("struct T { int z; }; struct U { T t; } u; f = 1.0; { struct { float a; } v; }", "precision mediump float; struct Outer { float a; }; Outer never(Outer o) { return o; }\n").Contains("struct ", StringComparison.Ordinal));
+        AssertContains(
+            Write(GlslStage.Fragment, "precision mediump float; struct A { float a; }; struct B { A a; }; struct C { B b[2]; }; struct D { C c; }; uniform C c; void main() { gl_FragColor = vec4(c.b[1].a.a); }"),
+            "color0;\nstruct struct_A {\n  mediump float _a;\n};\nstruct struct_B {\n  struct_A _a;\n};\nstruct struct_C {\n  struct_B _b[2];\n};\nuniform struct_C _c;\nvoid _main() {\n");
 
         // Two shaders share a uniform only if its type has the same name in both. So without a name, the fields count.
         string first = StructureIn("uniform struct { float a; } x, y;");

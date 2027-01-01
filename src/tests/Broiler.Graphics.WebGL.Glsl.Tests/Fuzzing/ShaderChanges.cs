@@ -86,7 +86,7 @@ internal static class ShaderChanges
     }
 
     /// <summary>
-    /// Changes one to three words: a type into another type, a sign into another sign, a name into another
+    /// Changes a word, or two or three: a type into another type, a sign into another sign, a name into another
     /// one of this shader. Many of the results are still in order, and those that are not break one rule.
     /// </summary>
     public static string Change(string source, Random random)
@@ -101,7 +101,7 @@ internal static class ShaderChanges
         string[] words = [.. tokens.Select(token => token.Kind == GlslTokenKind.EndOfLine ? "\n" : token.Text)];
         string[] names = [.. tokens.Where(token => token.Kind == GlslTokenKind.Identifier).Select(token => token.Text).Distinct(), "a"];
         string Pick(string[] list) => list[random.Next(list.Length)];
-        for (int changes = random.Next(1, 4); changes > 0; changes--)
+        for (int changes = random.Next(3) == 0 ? random.Next(2, 4) : 1; changes > 0; changes--)
         {
             int at = random.Next(tokens.Count);
             GlslTokenKind before = at > 0 ? tokens[at - 1].Kind : GlslTokenKind.EndOfFile, after = at + 1 < tokens.Count ? tokens[at + 1].Kind : GlslTokenKind.EndOfFile;

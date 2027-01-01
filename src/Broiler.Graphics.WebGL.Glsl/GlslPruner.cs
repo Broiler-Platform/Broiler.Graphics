@@ -152,8 +152,7 @@ internal sealed class GlslPruner
             variables.Add(variable);
         }
 
-        // Something else may need the structure that is defined here.
-        if (variables.Count == 0 && declaration.Type.Keyword != GlslTokenKind.Struct)
+        if (variables.Count == 0)
             return;
         variables.Reverse();
         kept.Add(new GlslDeclarationStatement(new GlslVariableDeclaration(declaration.Position, false, declaration.Storage, declaration.Type, variables)));

@@ -19,6 +19,9 @@ internal enum FuzzKind
     /// <summary>A random program that is valid and draws one point.</summary>
     Drawing,
 
+    /// <summary>The same, but some variables are read before they have been set, and have to be zero.</summary>
+    Unset,
+
     /// <summary>The same, but short, and full of numbers that are infinite or no numbers at all.</summary>
     Wild,
 
@@ -52,11 +55,10 @@ internal sealed record FuzzCase(FuzzKind Kind, long Number, GlslStage Stage, Gls
 
     public static FuzzCase Make(FuzzKind kind, long number)
     {
-        // Numbers that follow each other shall have nothing to do with each other.
-        var random = new Random(HashCodeOf(number * 16 + (int)kind));
-        if (kind is FuzzKind.Drawing or FuzzKind.Wild or FuzzKind.Linking)
+        Random random = RandomFor(kind, number);
+        if (kind is FuzzKind.Drawing or FuzzKind.Unset or FuzzKind.Wild or FuzzKind.Linking)
         {
-            (string vertex, string fragment) = kind == FuzzKind.Linking ? RandomProgram.Make(random) : RandomShader.Make(random, isAllSet: true, isWild: kind == FuzzKind.Wild);
+            (string vertex, string fragment) = kind == FuzzKind.Linking ? RandomProgram.Make(random) : RandomShader.Make(random, isAllSet: kind != FuzzKind.Unset, isWild: kind == FuzzKind.Wild);
             return new FuzzCase(kind, number, GlslStage.Fragment, GlslExtensions.None, vertex + Between + fragment);
         }
 
@@ -77,6 +79,13 @@ internal sealed record FuzzCase(FuzzKind Kind, long Number, GlslStage Stage, Gls
         });
     }
 
+    /// <summary>For a program that leaves variables unset: the same one with the zeros that it relies on.</summary>
+    public FuzzCase WithZeros()
+    {
+        (string vertex, string fragment) = RandomShader.Make(RandomFor(Kind, Number), isAllSet: false, writesZeros: true);
+        return this with { Text = vertex + Between + fragment };
+    }
+
     /// <summary>The two shaders of a program. The second one is null if there is something wrong with the text.</summary>
     public static (string Vertex, string? Fragment) Split(string text)
     {
@@ -84,13 +93,14 @@ internal sealed record FuzzCase(FuzzKind Kind, long Number, GlslStage Stage, Gls
         return at < 0 ? (text, null) : (text[..at], text[(at + Between.Length)..]);
     }
 
-    private static int HashCodeOf(long number)
+    private static Random RandomFor(FuzzKind kind, long number)
     {
-        // The last steps of MurmurHash3, which carry every bit into every other one.
-        ulong bits = (ulong)number;
+        // Numbers that follow each other shall have nothing to do with each other. These are the last steps of
+        // MurmurHash3, which carry every bit into every other one.
+        ulong bits = ((ulong)number * 16) + (ulong)kind;
         bits = (bits ^ (bits >> 33)) * 0xFF51AFD7ED558CCD;
         bits = (bits ^ (bits >> 33)) * 0xC4CEB9FE1A85EC53;
-        return (int)(bits ^ (bits >> 33));
+        return new Random((int)(bits ^ (bits >> 33)));
     }
 
     private static (GlslStage, GlslExtensions, string)[][] FindRecorded()
@@ -100,7 +110,7 @@ internal sealed record FuzzCase(FuzzKind Kind, long Number, GlslStage Stage, Gls
         [
             [.. shaders.Where(shader => shader.Accepted && shader.Extensions == GlslExtensions.None).Select(shader => (shader.Stage, shader.Extensions!.Value, shader.Source))],
             [.. shaders.Where(shader => shader.Accepted && shader.Extensions != GlslExtensions.None).Select(shader => (shader.Stage, shader.Extensions!.Value, shader.Source))],
-            [.. ShaderCorpus.Snippets.SelectMany(group => group.Accepted.Concat(group.Refused).Select(snippet => (group.Stage, GlslExtensions.None, group.Before + snippet + group.After)))],
+            [.. ShaderCorpus.Snippets.SelectMany(group => group.Accepted.Select(snippet => (group.Stage, GlslExtensions.None, group.Before + snippet + group.After)))],
         ];
     }
 

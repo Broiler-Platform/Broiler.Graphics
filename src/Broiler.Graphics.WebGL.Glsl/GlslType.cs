@@ -139,13 +139,16 @@ internal sealed record GlslField(string Name, GlslType Type, GlslPrecision Preci
 
 /// <summary>A structure that the shader defines, or <c>gl_DepthRangeParameters</c>.</summary>
 /// <param name="name">Empty if it has none.</param>
-internal sealed class GlslStructure(string name) : GlslSymbol(name)
+/// <param name="isLocal">Defined inside of a function, so there can be others with the same name.</param>
+internal sealed class GlslStructure(string name, bool isLocal = false) : GlslSymbol(name)
 {
     /// <summary>More components than any shader can use, and few enough to calculate with.</summary>
     public const long LargestSize = 1L << 40;
 
     private readonly List<GlslField> _fields = [];
     private readonly Dictionary<string, GlslField> _byName = new(StringComparer.Ordinal);
+
+    public bool IsLocal { get; } = isLocal;
 
     public IReadOnlyList<GlslField> Fields => _fields;
 

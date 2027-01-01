@@ -64,8 +64,8 @@ internal sealed record GlslLimits
     /// <summary>
     /// How much work a shader may be for the driver (<see cref="GlslEstimator"/>). Among the same shaders, the
     /// largest comes to an eighth of this, and heavy demos that march rays through noise to about half. Mesa's
-    /// software driver can need a few minutes for the worst that is still allowed. Without a limit, a page of
-    /// a few lines would keep it busy for years.
+    /// software driver can need a few minutes for the worst that is still allowed. Without a limit, a shader
+    /// of twenty lines would use up all memory.
     /// </summary>
     public long DriverWork { get; init; } = 1 << 20;
 

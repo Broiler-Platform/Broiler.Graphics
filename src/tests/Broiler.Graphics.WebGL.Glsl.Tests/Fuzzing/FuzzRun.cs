@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 
@@ -21,9 +22,9 @@ namespace Broiler.Graphics.WebGL.Glsl.Tests;
 /// there is one that shows the same.
 /// <para>
 /// A driver can crash, and then the process is gone. So all the work is done in a second process, which is
-/// started again after that. If the page's own shader crashes the driver as well, the front end has nothing to
-/// do with it. Such a shader is kept, but it is no finding. These look at a file again, and shorten it with a
-/// process for each attempt:
+/// started again after that. Mesa's software driver translates shaders with LLVM, and a large one can crash that,
+/// about one in a thousand of the random ones. The front end cannot do anything about it, so such a shader is
+/// kept, but it is no finding. These look at a file again, and shorten it with a process for each attempt:
 /// </para>
 /// <code>
 /// dotnet run -c Release -- fuzz --file findings/Drawing-7.txt [--context es] [--page]
@@ -42,13 +43,13 @@ internal sealed partial class FuzzRun
     private const string Point = "void main() { gl_Position = vec4(0.0, 0.0, 0.0, 1.0); gl_PointSize = 1.0; }";
     private const string Black = "void main() { gl_FragColor = vec4(0.0); }";
 
-    /// <summary>The exit code after <see cref="Watch"/> has ended the process.</summary>
-    private const int Killed = 137;
+    /// <summary>The name of the file about a crash, up to what .NET adds to it.</summary>
+    private const string CrashReport = "crash";
 
     /// <summary>The order in which the kinds take turns. A drawing takes the longest.</summary>
     private static readonly FuzzKind[] Turns =
     [
-        FuzzKind.Words, FuzzKind.Characters, FuzzKind.Linking, FuzzKind.Wild, FuzzKind.Words, FuzzKind.Pieces, FuzzKind.Drawing, FuzzKind.Words, FuzzKind.Characters, FuzzKind.Linking, FuzzKind.Wild, FuzzKind.Grown,
+        FuzzKind.Words, FuzzKind.Characters, FuzzKind.Linking, FuzzKind.Wild, FuzzKind.Words, FuzzKind.Pieces, FuzzKind.Drawing, FuzzKind.Words, FuzzKind.Characters, FuzzKind.Unset, FuzzKind.Wild, FuzzKind.Grown,
     ];
 
     /// <summary>Some shaders have half of a pair of characters, which no file can hold.</summary>
@@ -57,6 +58,7 @@ internal sealed partial class FuzzRun
     /// <param name="What">What kind of problem it is, so that a shorter shader can be compared with it.</param>
     private sealed record Problem(string What, string Details);
 
+    private readonly string _context;
     private readonly OpenGlDriver? _driver;
     private readonly string _folder;
     private readonly Dictionary<(FuzzKind, bool IsAccepted), int> _counts = [];
@@ -66,9 +68,10 @@ internal sealed partial class FuzzRun
     /// <summary>When the current case began, for the thread that watches.</summary>
     private long _began;
 
-    private FuzzRun(OpenGlDriver? driver, string folder)
+    private FuzzRun(string context, string folder)
     {
-        _driver = driver;
+        _context = context;
+        _driver = context == "none" ? null : OpenGlDriver.Open(isDesktop: context == "desktop");
         _folder = Directory.CreateDirectory(folder).FullName;
         _currentFile = Path.Combine(_folder, "current.txt");
     }
@@ -85,13 +88,18 @@ internal sealed partial class FuzzRun
             return ShortenFile(dying, context);
         if (!args.Contains("--worker"))
         {
-            return Option("file", "").Length > 0
-                ? Start(say, [.. args, "--worker"])
-                : Supervise(from, count, minutes, context, folder, kind, say);
+            if (Option("file", "").Length == 0)
+                return Supervise(from, count, minutes, context, folder, kind, say);
+            int code = Start(say, [.. args, "--worker"], reports: folder);
+            if (code > 1)
+                say($"The process has ended, exit code {code}, in {ReadCrashReport(folder)}");
+            return code;
         }
 
-        var run = new FuzzRun(context == "none" ? null : OpenGlDriver.Open(isDesktop: context == "desktop"), folder);
+        var run = new FuzzRun(context, folder);
         new Thread(run.Watch) { IsBackground = true }.Start();
+        if (Option("reduce", "") is { Length: > 0 } finding)
+            return run.Reduce(finding);
         if (Option("file", "") is { Length: > 0 } file)
             return run.CheckFile(file, isPage: args.Contains("--page"));
 
@@ -116,51 +124,117 @@ internal sealed partial class FuzzRun
         File.Delete(current);
         int findings = 0, faults = 0;
         long number = from;
+
+        // A process that ends in a crash cannot say how much it has found before.
+        void Hear(string line)
+        {
+            if (line.StartsWith("FOUND ", StringComparison.Ordinal))
+                findings++;
+            say(line);
+        }
+
         for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalMinutes < minutes && number < from + count && findings < MostFindings;)
         {
             string left = (minutes - clock.Elapsed.TotalMinutes).ToString(CultureInfo.InvariantCulture);
-            int code = Start(say, "--worker", "--from", $"{number}", "--count", $"{from + count - number}", "--minutes", left, "--context", context, "--out", folder, "--kind", kind);
-            if (code <= MostFindings || !File.Exists(current))
+            int code = Start(Hear, ["--worker", "--from", $"{number}", "--count", $"{from + count - number}", "--minutes", left, "--context", context, "--out", folder, "--kind", kind], reports: folder);
+            if (code <= MostFindings)
+                break;
+            string place = ReadCrashReport(folder);
+            if (!File.Exists(current))
             {
-                findings += code;
+                say($"FOUND: the process has ended before the first shader, exit code {code}, in {place}");
+                findings++;
                 break;
             }
 
-            // Whether the page's own shader does the same tells whose fault it is. But one that takes too long has
-            // got past the limits of the front end, and wild ones are short. So these are always findings.
+            bool isDriversFault = place.StartsWith("libLLVM", StringComparison.Ordinal);
             FuzzCase made = Load(current).Case;
-            bool isDriversFault = code != Killed && made.Kind != FuzzKind.Wild && Start(null, "--worker", "--file", current, "--page", "--context", context, "--out", folder) == code;
             string kept = Path.Combine(folder, $"{(isDriversFault ? "driver-" : "")}{made.Kind}-{made.Number}.txt");
             File.Move(current, kept, overwrite: true);
-            say($"{(isDriversFault ? "The driver crashed, and does so with the page's own shader, too" : "FOUND: the process has ended")} (exit code {code}): {kept}");
+            say($"{(isDriversFault ? "The driver could not translate a shader and crashed" : "FOUND: the process has ended")}, exit code {code}, in {place}\n  {kept}");
             (findings, faults) = isDriversFault ? (findings, faults + 1) : (findings + 1, faults);
             number = made.Number + 1;
         }
 
-        say($"In all: {findings} findings, {faults} shaders that crash the driver by themselves");
+        // A few are normal. But if it were one shader after the other, this run would not have shown anything.
+        if (faults > Math.Max(MostFindings, (number - from) / 1000))
+        {
+            say("FOUND: LLVM crashes more often than for one in a thousand shaders");
+            findings++;
+        }
+
+        say($"In all: {findings} findings, {faults} shaders that crash LLVM");
         return findings;
     }
 
+    /// <summary>
+    /// Finds out where a process has crashed. .NET writes a report if it is asked to. Answers the exception, or the
+    /// library and the function. If it was no library either, it was a shader that was running.
+    /// </summary>
+    private static string ReadCrashReport(string folder)
+    {
+        string file = Path.Combine(folder, CrashReport + ".crashreport.json");
+        if (!File.Exists(file))
+            return "an unknown place";
+        using JsonDocument report = JsonDocument.Parse(File.ReadAllText(file));
+        File.Delete(file);
+        foreach (JsonElement thread in report.RootElement.GetProperty("payload").GetProperty("threads").EnumerateArray())
+        {
+            if (!thread.TryGetProperty("crashed", out JsonElement crashed) || crashed.ToString() is not ("true" or "True"))
+                continue;
+
+            static string? Text(JsonElement element, string name) => element.TryGetProperty(name, out JsonElement text) ? text.GetString() : null;
+            if (Text(thread, "managed_exception_type") is { } exception)
+                return $"managed code: {exception}";
+
+            // First come the frames of the runtime that has caught the signal.
+            foreach (JsonElement frame in thread.GetProperty("stack_frames").EnumerateArray())
+            {
+                if (Text(frame, "native_module") is { } library && library is not ("libc.so.6" or "libcoreclr.so"))
+                    return $"{library} {Text(frame, "unmanaged_name")}".TrimEnd();
+            }
+        }
+
+        return "a running shader";
+    }
+
     /// <summary>Runs this program again. Answers its exit code, which is 128 and more if it has not ended by itself.</summary>
-    private static int Start(Action<string>? read, params string[] arguments)
+    /// <param name="reports">The folder for a small report about the place, if it crashes.</param>
+    private static int Start(Action<string>? read, string[] arguments, string? reports = null, bool isReducing = false)
     {
         var start = new ProcessStartInfo(Environment.ProcessPath!) { RedirectStandardOutput = true, RedirectStandardError = true };
         if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet")
             start.ArgumentList.Add(typeof(FuzzRun).Assembly.Location);
         start.ArgumentList.Add("fuzz");
 
-        // The page's own shader is given to the driver, too. WebGL promises it variables that are zero at first.
-        // Others do not, but Mesa can.
-        start.Environment["glsl_zero_init"] = "true";
+        // A shader can lose what sets its variables while it gets shorter. The page's own text goes to the driver,
+        // too, and there they are zero only if Mesa is told so.
+        if (isReducing)
+            start.Environment["glsl_zero_init"] = "true";
+
+        if (reports is not null)
+        {
+            start.Environment["DOTNET_DbgEnableMiniDump"] = "1";
+            start.Environment["DOTNET_EnableCrashReport"] = "1";
+            start.Environment["DOTNET_EnableCrashReportOnly"] = "1";
+            start.Environment["DOTNET_DbgMiniDumpName"] = Path.Combine(Path.GetFullPath(reports), CrashReport);
+        }
+
         foreach (string argument in arguments)
             start.ArgumentList.Add(argument);
         using Process process = Process.Start(start)!;
-        process.OutputDataReceived += (_, line) =>
+        var gate = new Lock();
+        void Hear(object sender, DataReceivedEventArgs line)
         {
-            if (line.Data is not null)
-                read?.Invoke(line.Data);
-        };
-        process.ErrorDataReceived += (_, _) => { };
+            // The tool that writes the report tells a lot about itself.
+            if (read is null || line.Data is null || line.Data.StartsWith("[createdump]", StringComparison.Ordinal))
+                return;
+            lock (gate)
+                read(line.Data);
+        }
+
+        process.OutputDataReceived += Hear;
+        process.ErrorDataReceived += Hear;
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
         process.WaitForExit();
@@ -175,7 +249,7 @@ internal sealed partial class FuzzRun
         int Try(string text)
         {
             File.WriteAllText(attempt, $"{head}\n{text}", Lenient);
-            return Start(null, "--worker", "--file", attempt, "--context", context, "--out", Path.GetTempPath());
+            return Start(null, ["--worker", "--file", attempt, "--context", context, "--out", Path.GetTempPath()]);
         }
 
         int code = Try(saved.Text);
@@ -218,39 +292,58 @@ internal sealed partial class FuzzRun
         File.WriteAllText(_currentFile, Describe(made, made.Text), Lenient);
         Interlocked.Exchange(ref _began, Stopwatch.GetTimestamp());
         Problem? problem = Check(made, made.Text, out bool isAccepted);
+        Interlocked.Exchange(ref _began, 0);
         _counts[(kind, isAccepted)] = _counts.GetValueOrDefault((kind, isAccepted)) + 1;
         if (problem is not null)
             Report(made, problem);
-        Interlocked.Exchange(ref _began, 0);
     }
 
     private void Report(FuzzCase made, Problem problem)
     {
         _findings++;
-        string shortest = made.Text, details = problem.Details;
-        if (!problem.What.Contains("seconds", StringComparison.Ordinal))
-        {
-            shortest = ShaderChanges.Shorten(made.Text, text =>
-            {
-                Interlocked.Exchange(ref _began, Stopwatch.GetTimestamp());
-                return Check(made, text, out _)?.What == problem.What;
-            }, TimeSpan.FromMinutes(1));
-            problem = Check(made, shortest, out _) ?? problem;
-        }
+        string file = Path.Combine(_folder, $"{made.Kind}-{made.Number}.txt"), shorter = file + ".short";
+        File.WriteAllText(file, Describe(made, made.Text), Lenient);
 
-        string file = Path.Combine(_folder, $"{made.Kind}-{made.Number}.txt");
-        File.WriteAllText(file, $"{problem.What}\n{problem.Details}\n\n{Describe(made, shortest)}\n\n======== before it was shortened: {details}\n{made.Text}\n", Lenient);
+        // With another time, it would be another question. And a shader without zeros has a twin that does not get shorter.
+        bool canBeShorter = !problem.What.Contains("seconds", StringComparison.Ordinal) && made.Kind != FuzzKind.Unset
+            && Start(null, ["--worker", "--reduce", file, "--context", _context, "--out", _folder], isReducing: true) == 0;
+        string shortest = canBeShorter ? File.ReadAllText(shorter) : $"{problem.What}\n{problem.Details}\n\n{Describe(made, made.Text)}";
+        File.Delete(shorter);
+        File.WriteAllText(file, $"{shortest}\n\n{Separator}: {problem.Details}\n{made.Text}\n", Lenient);
         Console.WriteLine($"FOUND {made.Kind} {made.Number}: {problem.What}\n  {problem.Details.Split('\n')[0]}\n  {file}");
+    }
+
+    /// <summary>Shortens a shader that has a problem, and writes the result next to its file.</summary>
+    private int Reduce(string file)
+    {
+        FuzzCase made = Load(file).Case;
+        if (Check(made, made.Text, out _) is not { } problem)
+            return 1;
+        string shortest = ShaderChanges.Shorten(made.Text, text =>
+        {
+            Interlocked.Exchange(ref _began, Stopwatch.GetTimestamp());
+            return Check(made, text, out _)?.What == problem.What;
+        }, TimeSpan.FromMinutes(1));
+        problem = Check(made, shortest, out _) ?? problem;
+        File.WriteAllText(file + ".short", $"{problem.What}\n{problem.Details}\n\n{Describe(made, shortest)}", Lenient);
+        return 0;
     }
 
     // ---- files ---------------------------------------------------------------------------------------
 
-    private static string Describe(FuzzCase made, string text) => $"-------- {made.Kind} {made.Number} {made.Stage} {(int)made.Extensions}\n{text}";
+    private const string Header = "-------- ";
+    private const string Separator = "======== before it was shortened";
 
-    /// <summary>Reads what <see cref="Describe"/> has written. Answers the first line as well.</summary>
+    private static string Describe(FuzzCase made, string text) => $"{Header}{made.Kind} {made.Number} {made.Stage} {(int)made.Extensions}\n{text}";
+
+    /// <summary>
+    /// Reads a finding, or what the process was working on. If there is a shorter shader, it takes that. Answers
+    /// the line before the shader as well.
+    /// </summary>
     private static (FuzzCase Case, string Head) Load(string file)
     {
-        string text = File.ReadAllText(file);
+        string text = File.ReadAllText(file).Split($"\n\n{Separator}")[0];
+        text = text[text.IndexOf(Header, StringComparison.Ordinal)..];
         int end = text.IndexOf('\n', StringComparison.Ordinal);
         string[] head = text[..end].Split(' ');
         return (new FuzzCase(Enum.Parse<FuzzKind>(head[1]), long.Parse(head[2], CultureInfo.InvariantCulture), Enum.Parse<GlslStage>(head[3]), (GlslExtensions)int.Parse(head[4], CultureInfo.InvariantCulture), text[(end + 1)..]), text[..end]);
@@ -282,7 +375,7 @@ internal sealed partial class FuzzRun
         {
             return made.Kind switch
             {
-                FuzzKind.Drawing or FuzzKind.Wild => CheckDrawing(made, out isAccepted),
+                FuzzKind.Drawing or FuzzKind.Unset or FuzzKind.Wild => CheckDrawing(made, out isAccepted),
                 FuzzKind.Linking => CheckLinking(made, out isAccepted),
                 _ => CheckShader(made, out isAccepted),
             };
@@ -371,7 +464,7 @@ internal sealed partial class FuzzRun
 
         // An old shader draws into every buffer, and a new one only into the first. All random shaders draw
         // something between green and yellow. When a shorter one does not, it has lost what makes it valid.
-        theirs = DrawPage(made);
+        theirs = DrawPage(made.Kind == FuzzKind.Unset ? made.WithZeros() : made);
         static string First(string colors) => string.Join(' ', colors.Split(" | ").Select(color => color.Split(' ')[0]));
         (ours, theirs) = (First(ours), First(theirs));
         return ours == theirs || !Result().IsMatch(theirs) ? null : new Problem("The driver draws something else from our shader", $"{theirs} from the page's shader, {ours} from ours");

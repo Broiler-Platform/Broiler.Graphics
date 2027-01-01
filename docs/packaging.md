@@ -107,14 +107,20 @@ The CI workflow runs on pushes to `main` and on pull requests:
 
 ### Nightly runs (`nightly.yml`)
 
-Every night, and whenever somebody starts it by hand, this workflow compares the WebGL layer with Chromium:
+Every night, and whenever somebody starts it by hand, this workflow tests the WebGL layer with new random
+input:
 1. It asks Chromium again for the answers that the tests have on record.
-2. It makes thousands of new sequences of random calls on both sides, with both JavaScript engines and both
-   kinds of OpenGL context.
-3. If something differs that no rule explains, it fails and uploads the shortened sequences as the
-   `webgl-differences-*` workflow artifacts. The
+2. It makes thousands of new sequences of random calls here and in Chromium, with both JavaScript engines and
+   both kinds of OpenGL context. If something differs that no rule explains, it fails and uploads the shortened
+   sequences as the `webgl-differences-*` workflow artifacts. The
    [README of the scripts](../src/tests/Broiler.Graphics.WebGL.JSeal.Tests/Scripts/README.md) says how to
    repeat one of them.
+3. It gives hundreds of thousands of random shaders to the front end, to a software driver and to Chromium. It
+   fails if one of them crashes something, takes too long, or gives another result than it should, and uploads
+   the shortened shaders as the `shader-findings-*` workflow artifacts. Those named `driver-*` crash the compiler
+   that the software driver uses, and do not make it fail. The
+   [README of the random shaders](../src/tests/Broiler.Graphics.WebGL.Glsl.Tests/Fuzzing/README.md) has the
+   rest.
 
 ### Publishing (`publish.yml`)
 

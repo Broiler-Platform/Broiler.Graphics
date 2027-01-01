@@ -52,7 +52,7 @@ internal sealed class RandomShader
 
     private readonly record struct Code(string Text, int Strength = Postfix);
 
-    private sealed record Variable(string Name, string Type, int ArraySize = 0, bool IsReadOnly = false, bool IsCounter = false);
+    private sealed record Variable(string Name, string Type, int ArraySize = 0, bool IsReadOnly = false);
 
     /// <param name="IsAlone">It uses variables that others use too, or can change them.</param>
     private sealed record Function(string Name, string Result, (string Direction, string Type, string Name)[] Parameters, bool IsAlone);
@@ -64,9 +64,10 @@ internal sealed class RandomShader
     private readonly GlslStage _stage;
     private readonly bool _isAllSet;
     private readonly bool _isWild;
+    private readonly bool _writesZeros;
     private readonly List<List<Variable>> _scopes = [[]];
     private readonly List<Function> _functions = [];
-    private readonly List<(string Name, int Largest)> _counters = [];
+    private readonly List<(Variable Variable, int Largest)> _counters = [];
 
     /// <summary>The type that the function gives which is being written, or null in <c>main</c>.</summary>
     private string? _result;
@@ -84,24 +85,27 @@ internal sealed class RandomShader
     private int _madeUpNames;
     private bool _isConstant;
 
-    private RandomShader(Random random, GlslStage stage, bool isAllSet, bool isWild)
+    private RandomShader(Random random, GlslStage stage, bool isAllSet, bool isWild, bool writesZeros)
     {
         _random = random;
         _stage = stage;
         _isAllSet = isAllSet;
         _isWild = isWild;
+        _writesZeros = writesZeros;
     }
 
     /// <summary>Makes a program that draws one point.</summary>
     /// <param name="isAllSet">No variable is read before it has been set. Only WebGL promises that they are zero until then.</param>
-    public static (string Vertex, string Fragment) Make(Random random, bool isAllSet, bool isWild = false)
+    /// <param name="writesZeros">If not all are set, the others get a zero. With the same random numbers, this gives
+    /// the same shader apart from that, so both have to draw the same.</param>
+    public static (string Vertex, string Fragment) Make(Random random, bool isAllSet, bool isWild = false, bool writesZeros = false)
     {
         const string point = "gl_Position = vec4(0.0, 0.0, 0.0, 1.0); gl_PointSize = 1.0;";
         const string color = "gl_FragColor = vec4(floor(acc + 0.5) / 255.0, 1.0, 0.0, 1.0);";
         const string precision = "precision highp float; precision highp int;\n";
         if (random.Next(3) > 0)
-            return ($"void main() {{ {point} }}", precision + new RandomShader(random, GlslStage.Fragment, isAllSet, isWild).Write(color));
-        return ("varying float outcome;\n" + new RandomShader(random, GlslStage.Vertex, isAllSet, isWild).Write($"{point} outcome = acc;"), $"{precision}varying float outcome;\nvoid main() {{ float acc = outcome; {color} }}");
+            return ($"void main() {{ {point} }}", precision + new RandomShader(random, GlslStage.Fragment, isAllSet, isWild, writesZeros).Write(color));
+        return ("varying float outcome;\n" + new RandomShader(random, GlslStage.Vertex, isAllSet, isWild, writesZeros).Write($"{point} outcome = acc;"), $"{precision}varying float outcome;\nvoid main() {{ float acc = outcome; {color} }}");
     }
 
     private static (string Name, object Value)[] Set(float u, float[] w, int k, int on) =>
@@ -168,8 +172,8 @@ internal sealed class RandomShader
         _scopes.Add([.. parameters.Select(parameter => new Variable(parameter.Name, parameter.Type))]);
         (_result, _isAlone) = (result, false);
         var text = new StringBuilder($"{result} {name}({list}) {{\n");
-        foreach ((_, string type, string parameter) in parameters.Where(parameter => _isAllSet && parameter.Direction == "out "))
-            text.Append($"{parameter} = {Literal(type)};\n");
+        foreach ((_, string type, string parameter) in parameters.Where(parameter => parameter.Direction == "out "))
+            text.Append(_isAllSet ? $"{parameter} = {Literal(type)};\n" : _writesZeros ? $"{parameter} = {Zero(type)};\n" : "");
         text.Append(Statements(2));
         text.Append(result == "void" ? "}\n" : $"\nreturn {In(Small(result, Whole(result, 2)), Comma)}; }}\n");
         _scopes.RemoveAt(_scopes.Count - 1);
@@ -262,7 +266,8 @@ internal sealed class RandomShader
             // An array cannot have an initial value. Until it is set, it only hides others of its name.
             int size = 1 + _random.Next(Maybe(0.1) ? 12 : 4);
             _scopes[^1].Add(new Variable(name, "void"));
-            string values = string.Concat(Enumerable.Range(0, size).Where(_ => _isAllSet || Maybe(0.8)).Select(i => $" {name}[{i}] = {In(Whole(type, 1), Assigning)};"));
+            string values = string.Concat(Enumerable.Range(0, size).Select(i =>
+                _isAllSet || Maybe(0.7) ? $" {name}[{i}] = {In(Whole(type, 1), Assigning)};" : _writesZeros ? $" {name}[{i}] = {Zero(type)};" : ""));
             _scopes[^1][^1] = new Variable(name, type, size);
             return $"{type} {name}[{size}];{values}";
         }
@@ -274,7 +279,7 @@ internal sealed class RandomShader
             return constant;
         }
 
-        string Value() => _isAllSet || Maybe(0.9) ? $" = {In(Small(type, Whole(type, 3)), Assigning)}" : "";
+        string Value() => _isAllSet || Maybe(0.7) ? $" = {In(Small(type, Whole(type, 3)), Assigning)}" : _writesZeros ? $" = {Zero(type)}" : "";
         string text = $"{type} {name}{Value()}";
         _scopes[^1].Add(new Variable(name, type));
         if (Maybe(0.2))
@@ -306,9 +311,10 @@ internal sealed class RandomShader
         // Now and then, a loop takes so many rounds that the front end hides its end from the driver.
         string name = NewName(), type = Maybe(0.15) ? "float" : "int", point = type == "float" ? ".0" : "";
         int rounds = 1 + _random.Next(Maybe(0.1) ? 60 : 4);
-        _scopes.Add([new Variable(name, type, IsReadOnly: true, IsCounter: type == "int")]);
+        var counter = new Variable(name, type, IsReadOnly: true);
+        _scopes.Add([counter]);
         if (type == "int")
-            _counters.Add((name, rounds));
+            _counters.Add((counter, rounds));
         _loops++;
         string body = $"{{ {Statements(depth - 1)} }}";
         _loops--;
@@ -402,7 +408,8 @@ internal sealed class RandomShader
     /// <summary>A number below the given one: a constant, or a counter that does not get that far.</summary>
     private string Index(int size)
     {
-        string[] counters = [.. _counters.Where(counter => counter.Largest < size && FindVariable(counter.Name)!.IsCounter).Select(counter => counter.Name)];
+        // A variable of the same name may have hidden the counter.
+        string[] counters = [.. _counters.Where(counter => counter.Largest < size && ReferenceEquals(FindVariable(counter.Variable.Name), counter.Variable)).Select(counter => counter.Variable.Name)];
         return !_isConstant && counters.Length > 0 && Maybe(0.6) ? Pick(counters) : _random.Next(size).ToString();
     }
 
@@ -454,7 +461,7 @@ internal sealed class RandomShader
     private string Literal(string type) => type switch
     {
         "float" when _isWild && Maybe(0.4) => Pick("(0. / 0.)", "(1. / 0.)", "(-1. / 0.)", "1e38", "-1e38", "1e10", "-3e9", "2147483648.", "1e-38", "-0.", "16777217."),
-        "int" when _isWild && Maybe(0.4) => Pick("2147483647", "(-2147483647 - 1)", "-1000000", "65536", "int(0. / 0.)", "int(1e38)"),
+        "int" when _isWild && Maybe(0.4) => Pick("2147483647", "(-2147483647 - 1)", "(-2147483647 - 1)", "-1000000", "65536", "int(0. / 0.)", "int(1e38)"),
         "float" => Pick("0.", "1.", "2.", ".5", "3.", "1.5", "-1.", "-.25", "4e0", "2.50", "7.", "1e1", ".125E1"),
         "int" => Pick("0", "1", "2", "3", "-1", "7", "010", "0x1F", "5"),
         "bool" => Pick("true", "false"),
@@ -462,6 +469,16 @@ internal sealed class RandomShader
         "T" => $"T({Literal("S")}, {Literal("bvec2")})",
         _ when IsMatrix(type) => Maybe(0.5) ? $"{type}({Literal("float")})" : $"{type}({string.Join(", ", Enumerable.Range(0, SizeOf(type)).Select(_ => Literal($"vec{SizeOf(type)}")))})",
         _ => Maybe(0.4) ? $"{type}({Literal(BaseOf(type))})" : $"{type}({string.Join(", ", Enumerable.Range(0, SizeOf(type)).Select(_ => Literal(BaseOf(type))))})",
+    };
+
+    private static string Zero(string type) => type switch
+    {
+        "S" => $"S({Zero("float")}, {Zero("vec3")}, {Zero("int")}, {Zero("mat2")})",
+        "T" => $"T({Zero("S")}, {Zero("bvec2")})",
+        "float" => "0.0",
+        "int" => "0",
+        "bool" => "false",
+        _ => $"{type}({Zero(BaseOf(type))})",
     };
 
     private Code LiteralCode(string type)
@@ -603,7 +620,16 @@ internal sealed class RandomShader
         return Pick([.. ways])();
     }
 
-    private string Divisor(string type) => _isWild && Maybe(0.5) ? $"({Literal(type)})" : type switch { "float" => Pick("2.", "4.", ".5"), "int" => Pick("2", "3", "4"), _ => $"{type}({Divisor(BaseOf(type))})" };
+    /// <summary>Something that divides without a rest worth mentioning, or anything at all in a wild shader.</summary>
+    private string Divisor(string type) => type switch
+    {
+        "int" when _isWild && Maybe(0.7) => _isConstant ? Pick("-1", "0", $"({Literal(type)})") : Pick("-1", "0", "(k - k)", "(-k / k)", $"({Literal(type)})"),
+        _ when _isWild && Maybe(0.5) => $"({Literal(type)})",
+        "float" => Pick("2.", "4.", ".5"),
+        "int" when !_isConstant && Maybe(0.4) => "(k * 2 + 1)", // The uniform is never 0 or -1.
+        "int" => Pick("2", "3", "4"),
+        _ => $"{type}({Divisor(BaseOf(type))})",
+    };
 
     private Code Construct(string type, int depth)
     {

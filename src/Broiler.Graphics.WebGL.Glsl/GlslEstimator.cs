@@ -7,8 +7,8 @@ namespace Broiler.Graphics.WebGL.Glsl;
 /// <summary>
 /// Estimates how much work it is for a driver to translate a pruned shader. Drivers put the body of a
 /// function in the place of every call. So thirty short functions that each call the one before twice
-/// describe a billion copies, and the driver would not come back. It works inside the application, and
-/// nobody could stop it.
+/// describe a billion copies, and the driver would go on until all memory is used up. It works inside the
+/// application, and nobody could stop it.
 /// <para>
 /// Drivers also repeat the body of a loop if that does not become too long, and each one has rules of its own
 /// for that. This class does not rely on them. It counts every round of a short loop. For all other loops, it
