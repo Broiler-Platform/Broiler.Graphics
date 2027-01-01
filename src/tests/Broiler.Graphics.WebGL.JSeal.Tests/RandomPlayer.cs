@@ -16,7 +16,7 @@ internal static class RandomPlayer
 {
     /// <param name="engine">The JavaScript engine.</param>
     /// <param name="kind">The kind of context.</param>
-    public static int Run(string engine, WebGLNativeApi kind)
+    public static int Run(string engine, WebGLNativeApi kind, bool isWebGL2)
     {
         WebGLContext.AsksDriverAlways = true;
 
@@ -32,7 +32,7 @@ internal static class RandomPlayer
 
         using WebGLDevice owned = device;
         Console.WriteLine("ready");
-        while (PlaySome(engine, device))
+        while (PlaySome(engine, device, isWebGL2))
         {
         }
 
@@ -44,9 +44,9 @@ internal static class RandomPlayer
     /// and a hundred sequences are too much for it.
     /// </summary>
     /// <returns>Whether there may be more.</returns>
-    private static bool PlaySome(string engine, WebGLDevice device)
+    private static bool PlaySome(string engine, WebGLDevice device, bool isWebGL2)
     {
-        using var host = new ScriptHost(engine, device);
+        using var host = new ScriptHost(engine, device, isWebGL2);
         var reasons = new Dictionary<int, List<string>>();
         int step = 0;
         host.Define("stepBegins", (in call) =>
@@ -61,6 +61,8 @@ internal static class RandomPlayer
             list.Add(message);
         };
         host.Run("random.js");
+        if (isWebGL2)
+            host.Run("random.webgl2.js");
         host.Realm.EvaluateHostScript("function answer(request) { var it = JSON.parse(request); return JSON.stringify(play(it.seed, it.count, it.skipped)); }", "answer.js");
         for (int i = 0; i < 20; i++)
         {

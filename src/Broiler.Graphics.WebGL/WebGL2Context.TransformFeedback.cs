@@ -8,6 +8,11 @@ public sealed partial class WebGL2Context
 {
     private const string TwoRoles = "A buffer is bound for transform feedback and for something else (6.3).";
 
+    /// <summary>An object of the driver that is never active, or 0 if nobody has needed it yet.</summary>
+    private uint _idleCapture;
+
+    private protected override void ForgetOwnObjects() => _idleCapture = 0;
+
     /// <summary><c>createTransformFeedback</c></summary>
     public WebGLTransformFeedback CreateTransformFeedback()
     {
@@ -90,7 +95,7 @@ public sealed partial class WebGL2Context
                 room = Math.Min(room, range.Available / (linked.CapturedComponents[i] * sizeof(float)));
             }
 
-            capture.Begin(primitiveMode, program, room);
+            capture.Begin(primitiveMode, program, linked.CapturedComponents.Count, room);
             _gl.BeginTransformFeedback(primitiveMode);
         }
     }
@@ -106,10 +111,48 @@ public sealed partial class WebGL2Context
             return;
         }
 
-        if (_state.Capture.IsPaused)
-            _gl.ResumeTransformFeedback();
         _gl.EndTransformFeedback();
-        _state.Capture.End();
+        foreach (WebGLBuffer buffer in _state.Capture.End())
+            Delete(buffer);
+    }
+
+    private protected override void EndAbandoned(WebGLTransformFeedback transformFeedback)
+    {
+        if (!transformFeedback.Capture.IsActive)
+            return;
+
+        LeaveCapture();
+        _gl.BindTransformFeedback(GL_TRANSFORM_FEEDBACK, transformFeedback.Name);
+        _gl.EndTransformFeedback();
+        foreach (WebGLBuffer buffer in transformFeedback.Capture.End())
+            Delete(buffer);
+        ReturnToCapture();
+    }
+
+    private protected override bool LeaveCapture()
+    {
+        if (!_state.Capture.IsActive)
+            return false;
+
+        // All others can be active, too, also the one that has the number 0.
+        if (!_state.Capture.IsPaused)
+            _gl.PauseTransformFeedback();
+        if (_idleCapture == 0)
+        {
+            Span<uint> name = [0];
+            _gl.GenTransformFeedbacks(name);
+            _idleCapture = name[0];
+        }
+
+        _gl.BindTransformFeedback(GL_TRANSFORM_FEEDBACK, _idleCapture);
+        return true;
+    }
+
+    private protected override void ReturnToCapture()
+    {
+        _gl.BindTransformFeedback(GL_TRANSFORM_FEEDBACK, _state.Capture.Name);
+        if (_state.Capture is { IsActive: true, IsPaused: false })
+            _gl.ResumeTransformFeedback();
     }
 
     /// <summary><c>pauseTransformFeedback</c>. Until it goes on, everything can be drawn, and with any program.</summary>
@@ -137,6 +180,8 @@ public sealed partial class WebGL2Context
             Fail(GL_INVALID_OPERATION, Operation, "Transform feedback is not paused.");
         else if (_state.Program != _state.Capture.Program)
             Fail(GL_INVALID_OPERATION, Operation, "Another program is in use than at the beginning.");
+        else if (!HasAllBuffers(Operation))
+            return;
         else
         {
             _state.Capture.IsPaused = false;
@@ -146,14 +191,17 @@ public sealed partial class WebGL2Context
 
     /// <summary>
     /// A buffer that transform feedback can write into cannot be used by anything else, whether transform feedback runs or not
-    /// (6.3).
+    /// (6.3). As long as it does, nobody else can get at the buffer at all, also during a pause, and also if another object for
+    /// transform feedback is bound meanwhile.
     /// </summary>
-    private protected override bool CanUse(WebGLBuffer buffer, string operation)
+    private protected override bool CanUse(WebGLBuffer buffer, string operation, bool touches = true)
     {
-        if (!Has(_state.Capture.Buffers, buffer) || !IsBoundElsewhere(buffer))
+        if (buffer.Captures > 0 && touches)
+            Fail(GL_INVALID_OPERATION, operation, "Transform feedback fills the buffer, or is to go on with that after a pause.");
+        else if (Has(_state.Capture.Buffers, buffer) && IsBoundElsewhere(buffer))
+            Fail(GL_INVALID_OPERATION, operation, TwoRoles);
+        else
             return true;
-
-        Fail(GL_INVALID_OPERATION, operation, TwoRoles);
         return false;
     }
 
@@ -173,6 +221,21 @@ public sealed partial class WebGL2Context
                 Fail(GL_INVALID_OPERATION, operation, TwoRoles);
                 return false;
             }
+        }
+
+        return HasAllBuffers(operation);
+    }
+
+    /// <summary>Whether the page has not deleted a buffer since the beginning that the program fills.</summary>
+    private bool HasAllBuffers(string operation)
+    {
+        for (int i = 0; i < _state.Capture.Filled; i++)
+        {
+            if (_state.Capture.Buffers[i].Buffer is not null)
+                continue;
+
+            Fail(GL_INVALID_OPERATION, operation, "The page has deleted a buffer that transform feedback has to fill.");
+            return false;
         }
 
         return true;

@@ -75,9 +75,16 @@ public partial class WebGLContext
         if (!CanDelete(buffer, "deleteBuffer"))
             return;
 
-        // Array objects that are not in use keep it.
+        // Array objects that are not in use keep it. Mesa does not delete what transform feedback fills at the moment.
+        buffer.IsDeleted = true;
+        if (!_state.Capture.Keeps(buffer))
+            Delete(buffer);
         _state.Remove(buffer);
-        Delete(buffer);
+    }
+
+    /// <summary>Ends a pause that nobody else will end, because the page has forgotten the object. No driver deletes one that is active.</summary>
+    private protected virtual void EndAbandoned(WebGLTransformFeedback transformFeedback)
+    {
     }
 
     /// <summary><c>deleteFramebuffer</c>. If it is in use, the drawing buffer takes its place.</summary>
@@ -226,7 +233,8 @@ public partial class WebGLContext
             case WebGLSync sync:
                 _gl.DeleteSync(sync.Fence);
                 break;
-            case WebGLTransformFeedback:
+            case WebGLTransformFeedback transformFeedback:
+                EndAbandoned(transformFeedback);
                 _gl.DeleteTransformFeedbacks(name);
                 break;
         }

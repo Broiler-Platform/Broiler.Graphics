@@ -18,8 +18,8 @@ internal static class Program
         BImageCodecs.Use(new MediaCodecCatalog(ManagedImageCodecs.CreateCodecs()));
 
         // For Scripts/compare.mjs
-        if (args is ["--play", var engine, var kind])
-            return RandomPlayer.Run(engine, Enum.Parse<WebGLNativeApi>(kind));
+        if (args is ["--play", var engine, var kind, var version])
+            return RandomPlayer.Run(engine, Enum.Parse<WebGLNativeApi>(kind), isWebGL2: version == "2");
 
         var tests = new List<(string Name, Action Body)>();
         PackageTests.Register(tests);

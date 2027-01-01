@@ -21,6 +21,7 @@ internal static class CompilationTests
         WebGLDevices.Add(tests, "compilation: many programs at once do not get mixed up", ManyAtOnce);
         WebGLDevices.Add(tests, "compilation: a link keeps to what the page had at that time", KeepsToItsTime);
         WebGLDevices.Add(tests, "compilation: what nobody needs any more goes", NothingIsLeft);
+        WebGLDevices.Add(tests, "compilation: transform feedback that the page has forgotten ends", ForgottenCapture);
     }
 
     /// <summary>
@@ -144,6 +145,78 @@ internal static class CompilationTests
         gl.DrawArrays(GL_TRIANGLES, 0, 3);
         Check.Errors(gl, GL_INVALID_OPERATION);
         Check.Contains("The program has no fragment shader.", gl.GetProgramInfoLog(program)!);
+    }
+
+    /// <summary>
+    /// A page can forget an object for transform feedback during a pause. No driver deletes one that is active, so the layer has
+    /// to end it first, also if another one is at work at that moment.
+    /// </summary>
+    private static void ForgottenCapture(WebGLDevice device)
+    {
+        using WebGL2Context gl = device.CreateWebGL2Context();
+        AskDriverAlways(true, () =>
+        {
+            WebGLProgram first, second;
+            WebGLBuffer buffer;
+            using (WebGLTurn.Enter())
+            {
+                (first, second) = (Captures(gl), Captures(gl));
+                Forget(gl, first);
+                buffer = gl.CreateBuffer();
+                gl.BindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, buffer);
+                gl.BufferData(GL_TRANSFORM_FEEDBACK_BUFFER, 12, GL_STATIC_READ);
+                gl.UseProgram(second);
+                gl.BeginTransformFeedback(GL_POINTS);
+                gl.DrawArrays(GL_POINTS, 5, 1);
+                Check.Errors(gl);
+                gl.LinkProgram(first);
+                Check.Errors(gl, GL_INVALID_OPERATION);
+            }
+
+            bool isFree = false;
+            for (int tries = 0; tries < 20 && !isFree; tries++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                using WebGLTurn turn = WebGLTurn.Enter();
+                gl.Flush();
+                isFree = first.Captures == 0;
+            }
+
+            Check.That(isFree, "that nobody holds the program any more");
+            using WebGLTurn last = WebGLTurn.Enter();
+            gl.LinkProgram(first);
+            gl.DrawArrays(GL_POINTS, 6, 2);
+            gl.EndTransformFeedback();
+            var numbers = new byte[12];
+            gl.GetBufferSubData(GL_TRANSFORM_FEEDBACK_BUFFER, 0, new Memory(numbers));
+            Check.Equal("5 6 7", $"{BitConverter.ToSingle(numbers, 0)} {BitConverter.ToSingle(numbers, 4)} {BitConverter.ToSingle(numbers, 8)}", "what the other one has captured");
+            Check.Errors(gl);
+        });
+
+        static WebGLProgram Captures(WebGL2Context gl)
+        {
+            WebGLProgram program = gl.CreateProgram();
+            gl.AttachShader(program, Compile(gl, GL_VERTEX_SHADER, "#version 300 es\nout float number; void main() { number = float(gl_VertexID); gl_Position = vec4(0); gl_PointSize = 1.0; }"));
+            gl.AttachShader(program, Compile(gl, GL_FRAGMENT_SHADER, "#version 300 es\nprecision mediump float; out vec4 colour; void main() { colour = vec4(1); }"));
+            gl.TransformFeedbackVaryings(program, ["number"], GL_INTERLEAVED_ATTRIBS);
+            gl.LinkProgram(program);
+            return program;
+        }
+
+        // In a method of its own, so that nothing on the stack keeps the object.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static void Forget(WebGL2Context gl, WebGLProgram program)
+        {
+            gl.BindTransformFeedback(GL_TRANSFORM_FEEDBACK, gl.CreateTransformFeedback());
+            gl.BindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, gl.CreateBuffer());
+            gl.BufferData(GL_TRANSFORM_FEEDBACK_BUFFER, 16, GL_STATIC_READ);
+            gl.UseProgram(program);
+            gl.BeginTransformFeedback(GL_POINTS);
+            gl.PauseTransformFeedback();
+            gl.BindTransformFeedback(GL_TRANSFORM_FEEDBACK, null);
+            Check.Errors(gl);
+        }
     }
 
     /// <summary>A page can link again or delete a program before anybody has looked at the result.</summary>

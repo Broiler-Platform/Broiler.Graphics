@@ -1,7 +1,7 @@
 // Makes the same random calls in Chromium and through the binding, and compares every answer and every picture
 // (random.js, roadmap M3-14). A sequence that differs is shortened to the calls that it needs.
 //
-//   node compare.mjs [--from 1] [--count 200] [--steps 80] [--engine broiler-js] [--kind OpenGLES] [--out folder]
+//   node compare.mjs [--webgl 1] [--from 1] [--count 200] [--steps 80] [--engine broiler-js] [--kind OpenGLES] [--out folder]
 //
 // It needs a Node.js that finds Playwright, and the test project built in the Release configuration. The exit
 // code is 1 if there is a difference that nothing explains. What it finds goes to the folder, one file each.
@@ -17,11 +17,12 @@ import { openPage } from './chromium.mjs';
 const { values: options } = parseArgs({
   options: {
     from: { type: 'string', default: '1' }, count: { type: 'string', default: '200' }, steps: { type: 'string', default: '80' },
-    engine: { type: 'string', default: 'broiler-js' }, kind: { type: 'string', default: 'OpenGLES' }, out: { type: 'string' },
+    webgl: { type: 'string', default: '1' }, engine: { type: 'string', default: 'broiler-js' }, kind: { type: 'string', default: 'OpenGLES' }, out: { type: 'string' },
     most: { type: 'string', default: '10' }, app: { type: 'string', default: '../bin/Release/net10.0/Broiler.Graphics.WebGL.JSeal.Tests.dll' },
   },
 });
 const here = new URL('./', import.meta.url);
+const isWebGL2 = options.webgl === '2';
 
 // ---- what may differ ----------------------------------------------------------------------------------------
 
@@ -31,21 +32,27 @@ const PLACE_FOR_DEPTH_ASKED = /^gl\.getFramebufferAttachmentParameter\(36160, (3
 // If the pixels cannot be read, there is an error in place of the picture.
 const isError = picture => picture?.length === 1;
 
+// Whether the calls of a step have the same answers, apart from some that only the other side refuses.
+function isStricter(step) {
+  const theirs = step.chromium[1].split(';'), ours = step.ours[1].split(';');
+  return theirs.length === ours.length && theirs.every((it, i) => it === ours[i] || it === ours[i].replace(' INVALID_OPERATION', ''));
+}
+
 // WebGL leaves these open, or the other side does not keep to it. After such a step the two contexts are no
 // longer in the same state, so the rest of the sequence is not compared, unless "goesOn" says that nothing else
 // has changed.
 const ALLOWED = [
   {
     why: 'A draw needs vertices outside of their buffer. An implementation may refuse that or make something up (6.6).',
-    when: step => step.reasons.some(it => it.includes('A buffer does not have that many vertices')) && step.chromium[1] === step.ours[1].replace(' INVALID_OPERATION', ''),
+    when: step => step.reasons.some(it => it.includes('A buffer does not have that many vertices')) && isStricter(step),
   },
   {
     why: 'A fragment shader sets no colour. The pixels stay as they are (6.38), and Chromium refuses the draw.',
     when: step => /draw(Arrays|Elements)/.test(step.chromium[0]) && step.chromium[1] === ' INVALID_OPERATION' && step.usesDiscard,
   },
   {
-    why: 'Chromium lets pages draw into floating-point textures as soon as they can read from them. This comes with WEBGL_color_buffer_float (M8-11).',
-    when: step => step.usesFloats && /checkFramebufferStatus|clear|draw|copyTex|readPixels|getParameter|makeFramebuffer/.test(step.chromium[0]) &&
+    why: 'A page may be able to draw into textures with three floating-point numbers. In Chromium it is (WEBGL_color_buffer_float, EXT_color_buffer_half_float).',
+    when: step => step.hasThreeFloats && /checkFramebufferStatus|clear|draw|copyTex|readPixels|getParameter|makeFramebuffer/.test(step.chromium[0]) &&
       (step.ours[1].includes('36054') || step.ours[1].includes('INVALID_FRAMEBUFFER_OPERATION') || step.chromium[1].includes('36053') || (isError(step.chromium[2]) && !step.ours[2])),
   },
   {
@@ -112,8 +119,40 @@ const ALLOWED = [
     when: step => step.hasLaterLevel && (/INVALID_FRAMEBUFFER_OPERATION|36061/.test(step.ours[1]) || (step.chromium[2] && !step.ours[2])),
   },
   {
-    why: 'After an error, questions for a parameter are answered with null. Two of Chromium\'s answers are 0.',
-    when: step => /^gl\.get(Buffer|FramebufferAttachment)Parameter/.test(step.chromium[0]) && step.chromium[1].replace(/^0 /, 'null ') === step.ours[1],
+    why: 'After an error, questions for a parameter are answered with null. Some of Chromium\'s answers are 0 or -1.',
+    when: step => /^gl\.get(Buffer|FramebufferAttachment|Indexed)Parameter/.test(step.chromium[0]) && step.chromium[1].replace(/^(0|-1) /, 'null ') === step.ours[1],
+    goesOn: true,
+  },
+
+  // Only in WebGL 2
+  {
+    why: 'Questions about a program that is not linked are errors in WebGL 2 (6.20). Chromium answers three of them.',
+    when: step => /^gl\.(getUniformBlockIndex|getUniformIndices|getActiveUniforms)/.test(step.chromium[0]) && step.reasons.some(it => it.includes('is not linked')),
+    goesOn: true,
+  },
+  {
+    why: 'If the colours of a framebuffer have different formats, WebGL 2 has no answer for their bits (4.7.2). Chromium gives those of the first one.',
+    when: step => step.reasons.some(it => it.includes('have different formats')),
+    goesOn: true,
+  },
+  {
+    why: 'A framebuffer draws into its first colour only, until drawBuffers says something else. Chromium compares the type of the others as well.',
+    when: step => /^gl\.clearBuffer\w+\(6144, [1-9]/.test(step.chromium[0]) && step.chromium[1] === ' INVALID_OPERATION' && step.ours[1] === '',
+    goesOn: true,
+  },
+  {
+    why: 'A framebuffer draws into its first colour only, until drawBuffers says something else. Chromium refuses to clear it if another one has whole numbers.',
+    when: step => /^gl\.clear\(/.test(step.chromium[0]) && step.chromium[1] === ' INVALID_OPERATION' && step.ours[1] === '',
+  },
+  {
+    why: 'Several things are wrong, and WebGL does not say which one counts:',
+    when: step => isWebGL2 && /^ INVALID_\w+$/.test(step.chromium[1]) && /^ INVALID_\w+$/.test(step.ours[1]),
+    goesOn: true,
+    isListed: true,
+  },
+  {
+    why: 'The drawing buffer has one draw buffer. Chromium gives the same answer for the others.',
+    when: step => step.chromium[0] === 'gl.getParameter(34854)' && step.chromium[1] === '1029' && step.ours[1] === '0',
     goesOn: true,
   },
 ];
@@ -121,12 +160,12 @@ const ALLOWED = [
 // ---- the two sides ------------------------------------------------------------------------------------------
 
 const { chromium } = createRequire(import.meta.url)('playwright');
-const source = readFileSync(new URL('random.js', here), 'utf8');
+const sources = ['random.js', ...isWebGL2 ? ['random.webgl2.js'] : []].map(name => readFileSync(new URL(name, here), 'utf8'));
 
 async function openChromium() {
   const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
-  const page = await openPage(browser);
-  await page.addScriptTag({ content: source });
+  const page = await openPage(browser, isWebGL2);
+  for (const source of sources) await page.addScriptTag({ content: source });
   return {
     play: requests => page.evaluate(requests => requests.map(it => {
       try { return { trace: JSON.parse(JSON.stringify(play(it.seed, it.count, it.skipped))) }; } catch (error) { return { exception: String(error && error.stack) }; } finally { releaseContexts(); }
@@ -137,7 +176,7 @@ async function openChromium() {
 
 async function openBroiler() {
   const app = fileURLToPath(new URL(options.app, here));
-  const child = spawn('dotnet', [app, '--play', options.engine, options.kind], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const child = spawn('dotnet', [app, '--play', options.engine, options.kind, options.webgl], { stdio: ['pipe', 'pipe', 'inherit'] });
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const next = async () => { const line = await lines.next(); if (line.done) throw new Error('The player has ended.'); return line.value; };
   while (await next() !== 'ready');
@@ -191,16 +230,18 @@ function isClose(first, second) {
 }
 
 let moved = 0;
+const explained = new Map();
 
 // The first step whose answers differ, or null. "allowed" says that something on the list explains it.
 function findDifference(theirs, ours) {
   if (theirs.exception || ours.exception) return { index: -1, chromium: ['', theirs.exception ?? '', null], ours: ['', ours.exception ?? '', null], reasons: [], allowed: null };
-  let usesDiscard = false, usesFloats = false, hasRefusedPlace = false, hasRefusedStorage = false, hasRefusedPointer = false, hasLaterLevel = false, isMoved = false;
+  let usesDiscard = false, usesFloats = false, hasThreeFloats = false, hasRefusedPlace = false, hasRefusedStorage = false, hasRefusedPointer = false, hasLaterLevel = false, isMoved = false;
   for (let index = 0; index < theirs.trace.length; index++) {
     const a = theirs.trace[index], b = ours.trace[index];
     if (!a && !b) continue;
     usesDiscard ||= a[0].includes('discard');
     usesFloats ||= a[0].includes('OES_texture_float') || a[0].includes('OES_texture_half_float');
+    hasThreeFloats ||= /gl\.texImage2D\(\d+, -?\d+, 6407, .*6407, (5126|36193)/.test(a[0]);
     hasRefusedPlace ||= /^gl\.framebuffer/.test(a[0]) && b[1].includes('INVALID');
     hasRefusedStorage ||= /^gl\.renderbufferStorage/.test(a[0]) && b[1].includes('INVALID');
     hasRefusedPointer ||= a[0].includes('vertexAttribPointer') && b[1].includes('INVALID');
@@ -212,8 +253,12 @@ function findDifference(theirs, ours) {
       isMoved ||= hasMovedEdges(a[2], b[2]);
       if (isMoved) { moved++; continue; }
     }
-    const step = { index, chromium: a, ours: b, reasons: ours.reasons[index] ?? [], usesDiscard, usesFloats, hasRefusedPlace, hasRefusedStorage, hasRefusedPointer, hasLaterLevel };
+    const step = { index, chromium: a, ours: b, reasons: ours.reasons[index] ?? [], usesDiscard, usesFloats, hasThreeFloats, hasRefusedPlace, hasRefusedStorage, hasRefusedPointer, hasLaterLevel };
     const allowed = ALLOWED.find(it => it.when(step));
+    if (allowed?.isListed) {
+      const what = `${allowed.why} ${a[0].slice(0, a[0].indexOf('('))}, ${a[1].trim()} there and ${b[1].trim()} here`;
+      explained.set(what, (explained.get(what) ?? 0) + 1);
+    }
     if (!allowed?.goesOn) return { ...step, allowed: allowed?.why ?? null };
   }
   return null;
@@ -255,7 +300,6 @@ const pixels = list => {
 };
 
 let steps = 0, found = 0;
-const explained = new Map();
 const from = Number(options.from), count = Number(options.count), length = Number(options.steps);
 for (let first = from; first < from + count && found < Number(options.most); first += 20) {
   const requests = [];
@@ -273,18 +317,18 @@ for (let first = from; first < from + count && found < Number(options.most); fir
     const skipped = await shorten(seed, difference.index + 1 || length);
     const [{ theirs, difference: last }] = await ask([{ seed, count: difference.index + 1 || length, skipped }]);
     const calls = theirs.trace ? theirs.trace.filter(Boolean).map(it => `  ${it[0]}\n      -> ${it[1]}`).join('\n') : theirs.exception;
-    const report = `Seed ${seed}, ${options.engine}, ${options.kind}\n${calls}\n  Chromium: ${last.chromium[1]}\n  Broiler:  ${last.ours[1]}   ${last.reasons.join(' | ')}\n` +
+    const report = `Seed ${seed}, WebGL ${options.webgl}, ${options.engine}, ${options.kind}\n${calls}\n  Chromium: ${last.chromium[1]}\n  Broiler:  ${last.ours[1]}   ${last.reasons.join(' | ')}\n` +
       (isClose(last.chromium[2], last.ours[2]) ? '' : `  Pixels in Chromium ${pixels(last.chromium[2])}\n  Pixels here ${pixels(last.ours[2])}\n`);
     console.log(report);
     if (options.out) {
       mkdirSync(options.out, { recursive: true });
-      writeFileSync(`${options.out}/${options.engine}-${options.kind}-${seed}.txt`, report);
-      writeFileSync(`${options.out}/${options.engine}-${options.kind}-${seed}.json`, `${JSON.stringify({ seed, count: difference.index + 1 || length, skipped })}\n`);
+      writeFileSync(`${options.out}/webgl${options.webgl}-${options.engine}-${options.kind}-${seed}.txt`, report);
+      writeFileSync(`${options.out}/webgl${options.webgl}-${options.engine}-${options.kind}-${seed}.json`, `${JSON.stringify({ seed, count: difference.index + 1 || length, skipped })}\n`);
     }
   }
 }
 
-console.log(`${options.engine}, ${options.kind}: ${count} sequences from ${from}, ${steps} steps compared, ${found} unexplained differences, ${moved} pictures with an edge that lies a little further.`);
+console.log(`WebGL ${options.webgl}, ${options.engine}, ${options.kind}: ${count} sequences from ${from}, ${steps} steps compared, ${found} unexplained differences, ${moved} pictures with an edge that lies a little further.`);
 for (const [why, times] of explained) console.log(`  ${times} times: ${why}`);
 await browser.close();
 broiler.close();

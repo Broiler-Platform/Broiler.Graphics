@@ -208,12 +208,17 @@ public partial class WebGLContext
         program = _state.Program?.Linked;
         if (program is null)
             Fail(GL_INVALID_OPERATION, operation, "No linked program is in use.");
-        else if (!HasNoConflict(operation))
-            return false;
-        else if ((_state.VertexArray.Enabled & ~_state.VertexArray.Supplied) != 0)
-            Fail(GL_INVALID_OPERATION, operation, "A vertex attribute is enabled but has no buffer.");
         else
+            return HasNoConflict(operation) && HasBuffers(operation);
+        return false;
+    }
+
+    private bool HasBuffers(string operation)
+    {
+        if ((_state.VertexArray.Enabled & ~_state.VertexArray.Supplied) == 0)
             return true;
+
+        Fail(GL_INVALID_OPERATION, operation, "A vertex attribute is enabled but has no buffer.");
         return false;
     }
 
@@ -260,7 +265,8 @@ public partial class WebGLContext
     /// <summary>
     /// Whether an operation can read from a buffer or write into it. It cannot while transform feedback has the buffer, too.
     /// </summary>
-    private protected virtual bool CanUse(WebGLBuffer buffer, string operation) => true;
+    /// <param name="touches">Whether anything is read or written at all.</param>
+    private protected virtual bool CanUse(WebGLBuffer buffer, string operation, bool touches = true) => true;
 
     private bool HasStencil => (_state.Framebuffer is { } framebuffer ? framebuffer.Bits : _drawingBuffer.Bits).Stencil > 0;
 

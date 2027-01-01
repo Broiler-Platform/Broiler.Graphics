@@ -135,6 +135,12 @@
    true,
    "ok"
   ],
+  "bindBufferBase and bindBufferRange: refused calls do not count": [
+   "no size: VALUE false",
+   "an odd offset: VALUE false",
+   "no such place: VALUE false",
+   "no such place, all of it: VALUE false"
+  ],
   "deleteBuffer: takes it out of all places": [
    "ARRAY_BUFFER null",
    "COPY_READ_BUFFER null",

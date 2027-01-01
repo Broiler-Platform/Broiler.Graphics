@@ -413,11 +413,17 @@ public partial class WebGLContext
         _drawingBufferCharge = 0;
         _abandoned.Clear();
         _waitingLinks.Clear();
+        ForgetOwnObjects();
         _ownFramebuffer = 0;
         _blackTextures.Clear();
         _driverUnpack = new PixelStore();
         _wasPresented = false;
         _surface.Changed();
+    }
+
+    /// <summary>What a context for WebGL 2 has made for itself is gone with the driver's context.</summary>
+    private protected virtual void ForgetOwnObjects()
+    {
     }
 
     /// <summary>

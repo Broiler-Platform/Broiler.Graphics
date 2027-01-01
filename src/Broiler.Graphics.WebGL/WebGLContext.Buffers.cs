@@ -28,6 +28,7 @@ public partial class WebGLContext
         if (!IsBufferTarget(target, Operation) || !CanHold(buffer, target, Operation))
             return;
 
+        Claim(buffer, target);
         switch (target)
         {
             case GL_ARRAY_BUFFER:
@@ -63,7 +64,7 @@ public partial class WebGLContext
     public void BufferData(uint target, long size, uint usage)
     {
         const string Operation = "bufferData";
-        if (!Begin() || !TryGetBuffer(target, Operation, out WebGLBuffer? buffer) || !IsUsage(usage, Operation))
+        if (!Begin() || !TryGetBuffer(target, Operation, out WebGLBuffer? buffer) || !CanUse(buffer, Operation) || !IsUsage(usage, Operation))
             return;
         if (size < 0)
         {
@@ -83,7 +84,7 @@ public partial class WebGLContext
     public void BufferData(uint target, ReadOnlySpan<byte> data, uint usage)
     {
         const string Operation = "bufferData";
-        if (Begin() && TryGetBuffer(target, Operation, out WebGLBuffer? buffer) && IsUsage(usage, Operation))
+        if (Begin() && TryGetBuffer(target, Operation, out WebGLBuffer? buffer) && CanUse(buffer, Operation) && IsUsage(usage, Operation))
             Store(target, buffer, data, usage);
     }
 
@@ -99,7 +100,7 @@ public partial class WebGLContext
             return;
         }
 
-        if (!TryGetBuffer(target, Operation, out WebGLBuffer? buffer) || !IsUsage(usage, Operation))
+        if (!TryGetBuffer(target, Operation, out WebGLBuffer? buffer) || !CanUse(buffer, Operation) || !IsUsage(usage, Operation))
             return;
 
         long size = data.ByteLength;
@@ -180,20 +181,21 @@ public partial class WebGLContext
     /// </summary>
     private protected bool CanHold(WebGLBuffer? buffer, uint target, string operation)
     {
-        if (buffer is null)
+        if (buffer is not { WasBound: true } || buffer.HoldsIndices == (target == GL_ELEMENT_ARRAY_BUFFER) || target is GL_COPY_READ_BUFFER or GL_COPY_WRITE_BUFFER)
             return true;
 
-        bool isForIndices = target == GL_ELEMENT_ARRAY_BUFFER;
-        if (buffer.WasBound && buffer.HoldsIndices != isForIndices && target is not (GL_COPY_READ_BUFFER or GL_COPY_WRITE_BUFFER))
-        {
-            Fail(GL_INVALID_OPERATION, operation, "A buffer with indices cannot hold anything else, and the other way round.");
-            return false;
-        }
+        Fail(GL_INVALID_OPERATION, operation, "A buffer with indices cannot hold anything else, and the other way round.");
+        return false;
+    }
 
-        if (!buffer.WasBound)
-            buffer.HoldsIndices = isForIndices;
+    /// <summary>A buffer is bound now. If that is the first time, its kind is settled.</summary>
+    private protected static void Claim(WebGLBuffer? buffer, uint target)
+    {
+        if (buffer is not { WasBound: false })
+            return;
+
         buffer.WasBound = true;
-        return true;
+        buffer.HoldsIndices = target == GL_ELEMENT_ARRAY_BUFFER;
     }
 
     /// <summary>The buffer that is bound to a target. The caller has checked that there is such a target.</summary>
@@ -251,7 +253,7 @@ public partial class WebGLContext
     private bool CanWrite(uint target, long offset, long size, [NotNullWhen(true)] out WebGLBuffer? buffer)
     {
         const string Operation = "bufferSubData";
-        if (!TryGetBuffer(target, Operation, out buffer))
+        if (!TryGetBuffer(target, Operation, out buffer) || !CanUse(buffer, Operation, touches: size > 0))
             return false;
         if (offset < 0)
             Fail(GL_INVALID_VALUE, Operation, "The offset is negative.");
@@ -260,14 +262,14 @@ public partial class WebGLContext
         else if (offset > buffer.ByteLength - size)
             Fail(GL_INVALID_VALUE, Operation, "The data ends beyond the end of the buffer.");
         else
-            return CanUse(buffer, Operation);
+            return true;
         return false;
     }
 
     /// <summary>Gives a buffer new memory with this content.</summary>
     private void Store(uint target, WebGLBuffer buffer, ReadOnlySpan<byte> data, uint usage)
     {
-        if (!CanUse(buffer, "bufferData") || !TryCharge(buffer, data.Length, "bufferData"))
+        if (!TryCharge(buffer, data.Length, "bufferData"))
             return;
 
         uint driverTarget = Reach(target, buffer);
@@ -293,7 +295,7 @@ public partial class WebGLContext
             return false;
         }
 
-        if (!CanUse(buffer, Operation) || !TryCharge(buffer, size, Operation))
+        if (!TryCharge(buffer, size, Operation))
             return false;
 
         uint driverTarget = Reach(target, buffer);

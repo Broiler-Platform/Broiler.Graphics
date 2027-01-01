@@ -199,7 +199,7 @@ public partial class WebGLContext
                 return WebGLValue.From(program.Linked?.Captures.Count ?? 0);
             case CompletionStatus when Has(WebGLExtensions.ParallelShaderCompile):
                 BeginLinks();
-                return WebGLValue.From(program.Pending?.IsDone(_gl, _limits.Shaders, _device.LinksInParallel) ?? true);
+                return WebGLValue.From(program.Pending is not { } pending || IsDone(pending));
             default:
                 Fail(GL_INVALID_ENUM, "getProgramParameter", "Programs have no such parameter.");
                 return WebGLValue.Null;
@@ -287,9 +287,40 @@ public partial class WebGLContext
             return;
 
         program.Pending = null;
-        program.Linked = pending.Finish(_gl, _limits.Shaders, out string log);
+        BeginLink(pending);
+        string log = pending.Log;
+        program.Linked = pending.Linked is { } linked && linked.TryFinish(out log) ? linked : null;
         program.InfoLog = log;
         BeginLinks();
+    }
+
+    /// <summary>Whether nobody would have to wait for a link any more. A driver that cannot say so makes others wait for it.</summary>
+    private bool IsDone(PendingLink link)
+    {
+        if (!link.IsBegun && !link.IsReady)
+            return false;
+
+        BeginLink(link);
+        return link.Linked is not { } linked || !_device.LinksInParallel || linked.IsDone();
+    }
+
+    /// <summary>Gives a program to the driver. This waits for its shaders.</summary>
+    private void BeginLink(PendingLink link) => link.Begin(_limits.Shaders, program =>
+    {
+        // Mesa takes no names for transform feedback while that is active, whatever the program.
+        bool hasLeft = program.CapturedVaryings.Count > 0 && LeaveCapture();
+        LinkedProgram linked = LinkedProgram.Begin(_gl, program, link.CapturesSeparately);
+        if (hasLeft)
+            ReturnToCapture();
+        return linked;
+    });
+
+    /// <summary>Interrupts transform feedback, if it is active.</summary>
+    /// <returns>Whether <see cref="ReturnToCapture"/> has to follow.</returns>
+    private protected virtual bool LeaveCapture() => false;
+
+    private protected virtual void ReturnToCapture()
+    {
     }
 
     /// <summary>
@@ -298,8 +329,11 @@ public partial class WebGLContext
     /// </summary>
     private void BeginLinks()
     {
-        while (_device.LinksInParallel && _waitingLinks.TryPeek(out PendingLink? link) && link.TryBegin(_gl, _limits.Shaders))
+        while (_device.LinksInParallel && _waitingLinks.TryPeek(out PendingLink? link) && (link.IsBegun || link.IsReady))
+        {
             _waitingLinks.Dequeue();
+            BeginLink(link);
+        }
     }
 
     /// <summary>Starts a link, or says at once why it cannot work.</summary>
@@ -321,7 +355,7 @@ public partial class WebGLContext
         log = "";
         (IReadOnlyList<string> captures, bool isSeparate) = program.WantedCaptures;
         var request = new GlslLinkRequest { AttributeLocations = new Dictionary<string, uint>(program.WantedLocations, StringComparer.Ordinal), CapturedVaryings = captures, CapturesSeparately = isSeparate };
-        var link = new PendingLink(vertex.Compilation, fragment.Compilation, request, isSeparate);
+        var link = new PendingLink(vertex.Compilation, fragment.Compilation, request);
         if (_device.LinksInParallel)
             _waitingLinks.Enqueue(link);
         return link;

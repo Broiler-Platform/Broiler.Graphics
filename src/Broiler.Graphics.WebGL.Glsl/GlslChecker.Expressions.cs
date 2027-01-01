@@ -193,7 +193,8 @@ internal sealed partial class GlslChecker
     {
         if (!IsEs300)
         {
-            return (expression.Index.Sources & ~GlslSources.LoopIndex) != 0 && !IsFreelyIndexed(expression.Operand)
+            return _resources.IsWebGL2 && expression.Operand is GlslNameExpression { Name: "gl_FragData" } ? "WebGL 2 only allows a constant 0 here"
+                : (expression.Index.Sources & ~GlslSources.LoopIndex) != 0 && !IsFreelyIndexed(expression.Operand)
                 ? "WebGL 1 only allows an index made of constants and counters of loops here"
                 : null;
         }

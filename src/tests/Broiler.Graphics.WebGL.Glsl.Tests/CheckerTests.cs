@@ -247,6 +247,19 @@ internal static class CheckerTests
         RefuseShader(buffers, 1, "'GL_EXT_draw_buffers' : extension is not enabled", GlslExtensions.DrawBuffers);
         AcceptShader("#extension GL_EXT_draw_buffers : require\n" + buffers, GlslExtensions.DrawBuffers);
 
+        // WebGL 2 has no such extension. A shader in the old language has one output there, and only a constant 0 can name it (6.13).
+        foreach ((string index, string message) in new[]
+        {
+            ("0", ""), ("2 - 2", ""), ("1", "index 1 is outside of 'vec4[1]'"), ("gl_MaxDrawBuffers - 1", "index 7 is outside of 'vec4[1]'"), ("i", "WebGL 2 only allows a constant 0 here"),
+        })
+        {
+            string source = $"void main() {{ for (int i = 0; i < 1; i++) gl_FragData[{index}] = vec4(1.0); }}";
+            GlslDiagnostic? error = Reading.FirstError(Reading.Check(GlslStage.Fragment, source, GlslExtensions.None, isWebGL2: true).Diagnostics);
+            AssertEx.AreEqual(message, error?.Message ?? "", $"{Reading.Quote(source)} gave {error}");
+            if (index != "gl_MaxDrawBuffers - 1" && index != "1")
+                AcceptShader(source);
+        }
+
         // This one exists in both versions of the language, but only in vertex shaders, and nobody can change it.
         foreach ((string action, string statement, GlslExtensions enabled, string subject) in new[]
         {
@@ -358,6 +371,10 @@ internal static class CheckerTests
         AssertEx.AreEqual(11, ValueWith("gl_MaxVertexAttribs", GlslExtensions.None));
         AssertEx.AreEqual(1, ValueWith("gl_MaxDrawBuffers", GlslExtensions.None));
         AssertEx.AreEqual(4, ValueWith("gl_MaxDrawBuffers", GlslExtensions.DrawBuffers));
+
+        // In WebGL 2, this is what the context can do, although the shader in the old language cannot.
+        resources = resources with { IsWebGL2 = true };
+        AssertEx.AreEqual(4, ValueWith("gl_MaxDrawBuffers", GlslExtensions.None));
 
         int? ValueWith(string name, GlslExtensions extensions)
         {

@@ -140,7 +140,8 @@ Object.assign(cases, {
     return result;
   },
   "6.13: GLSL ES 1.00 Fragment Shader Output": function (gl) {
-    return ["gl_FragData[0] = vec4(1);", "gl_FragData[1] = vec4(1);", "gl_FragData[0] = vec4(1); if (false) gl_FragData[1] = vec4(1);"].map(function (body) { return compiles(gl, "FRAGMENT_SHADER", "precision mediump float; void main() { " + body + " }"); }).concat(error(gl));
+    return ["gl_FragData[0] = vec4(1);", "gl_FragData[1] = vec4(1);", "gl_FragData[0] = vec4(1); if (false) gl_FragData[1] = vec4(1);", "for (int i = 0; i < 1; i++) gl_FragData[i] = vec4(1);", "const int i = 0; gl_FragData[i] = vec4(1);", "gl_FragData[gl_MaxDrawBuffers - 1] = vec4(1);",
+      "float a[gl_MaxDrawBuffers]; a[" + (gl.getParameter(gl.MAX_DRAW_BUFFERS) - 1) + "] = 1.0; gl_FragColor = vec4(a[0]);"].map(function (body) { return compiles(gl, "FRAGMENT_SHADER", "precision mediump float; void main() { " + body + " }"); }).concat(error(gl));
   },
   "6.14: No MapBufferRange": function (gl) {
     var result = [absent(gl, ["mapBufferRange", "flushMappedBufferRange", "unmapBuffer", "BUFFER_ACCESS_FLAGS", "BUFFER_MAP_LENGTH", "BUFFER_MAP_OFFSET", "BUFFER_MAPPED", "MAP_READ_BIT", "MAP_WRITE_BIT", "MAP_INVALIDATE_RANGE_BIT", "MAP_INVALIDATE_BUFFER_BIT", "MAP_FLUSH_EXPLICIT_BIT", "MAP_UNSYNCHRONIZED_BIT"])];

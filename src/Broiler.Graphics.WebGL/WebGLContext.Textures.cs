@@ -152,8 +152,8 @@ public partial class WebGLContext
 
         if (!HasNoConflict(Operation) || !IsLevel(target, level, Operation) || !IsBox(width, height, Operation) || !HasNoBorder(border, Operation) ||
             !HasLevels(level, width, height, Operation) || !IsSource(x, y, width, height, Operation) || !HasCompleteReadFramebuffer(Operation) ||
-            !TryGetSource(Operation, out ImageFormat? source) || !IsSmallEnough(target, level, width, height, 1, Operation) || !IsSquare(target, width, height, Operation) ||
-            !IsNotFixed(texture, Operation) || !CanCopy(texture, side, level, 0, format, source, Operation) ||
+            !TryGetSource(Operation, out ImageFormat? source) || !IsNotFixed(texture, Operation) || !IsSmallEnough(target, level, width, height, 1, Operation) ||
+            !IsSquare(target, width, height, Operation) || !CanCopy(texture, side, level, 0, format, source, Operation) ||
             !TryDefine(texture, target, side, level, new TextureImage(format, width, height), Operation))
         {
             return;

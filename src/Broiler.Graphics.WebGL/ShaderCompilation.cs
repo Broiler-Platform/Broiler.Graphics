@@ -1,5 +1,4 @@
 using Broiler.Graphics.WebGL.Glsl;
-using Broiler.Native.OpenGLES;
 using System;
 using System.Threading;
 
@@ -74,54 +73,45 @@ internal sealed class ShaderCompilation
 
 /// <summary>
 /// A link whose result nobody has needed yet. When both shaders are through the front end, it is up to the driver, and that may
-/// take its time as well. All of this happens on the thread of the context.
+/// take its time as well.
 /// </summary>
-/// <param name="capturesSeparately">Whether transform feedback fills a buffer for each variable.</param>
-internal sealed class PendingLink(ShaderCompilation vertex, ShaderCompilation fragment, GlslLinkRequest request, bool capturesSeparately)
+/// <param name="request">What the page wanted when it called <c>linkProgram</c>.</param>
+internal sealed class PendingLink(ShaderCompilation vertex, ShaderCompilation fragment, GlslLinkRequest request)
 {
-    private LinkedProgram? _linked;
-    private string _log = "";
-    private bool _isBegun;
+    /// <summary>Whether transform feedback fills a buffer for each variable.</summary>
+    public bool CapturesSeparately => request.CapturesSeparately;
 
-    /// <summary>Whether the page has linked the program again in the meantime, or has deleted it.</summary>
-    public bool IsAbandoned { get; private set; }
+    /// <summary>Whether both shaders are through the front end.</summary>
+    public bool IsReady => vertex.IsDone && fragment.IsDone;
 
-    /// <summary>Gives the program to the driver if both shaders are through the front end.</summary>
-    /// <param name="waits">Whether to wait for that.</param>
-    /// <returns>Whether the driver has it, or there is nothing for the driver to do.</returns>
-    public bool TryBegin(GlesFunctions gl, GlslResources resources, bool waits = false)
+    /// <summary>Whether it has left the front end, one way or the other.</summary>
+    public bool IsBegun { get; private set; }
+
+    /// <summary>What the driver has of it, or null if the front end has found a mistake.</summary>
+    public LinkedProgram? Linked { get; private set; }
+
+    /// <summary>Why it has failed, if that was in the front end.</summary>
+    public string Log { get; private set; } = "";
+
+    /// <summary>Puts the shaders together. This waits for them.</summary>
+    /// <param name="giveToDriver">What to do if they fit.</param>
+    public void Begin(GlslResources resources, Func<GlslProgram, LinkedProgram> giveToDriver)
     {
-        if (_isBegun || IsAbandoned)
-            return true;
-        if (!waits && !(vertex.IsDone && fragment.IsDone))
-            return false;
+        if (IsBegun)
+            return;
 
-        _isBegun = true;
+        IsBegun = true;
         GlslProgram program = GlslFrontEnd.Link(vertex.Result, fragment.Result, resources, request);
         if (program.IsLinked)
-            _linked = LinkedProgram.Begin(gl, program, capturesSeparately);
+            Linked = giveToDriver(program);
         else
-            _log = program.InfoLog;
-        return true;
+            Log = program.InfoLog;
     }
 
-    /// <summary>Whether the result is there. A driver that cannot say so has it at once, or makes others wait for it.</summary>
-    /// <param name="driverKnows">Whether the driver answers this question.</param>
-    public bool IsDone(GlesFunctions gl, GlslResources resources, bool driverKnows) =>
-        TryBegin(gl, resources) && (_linked is null || !driverKnows || _linked.IsDone());
-
-    /// <summary>Waits for the result. It is null if the link has failed, and then the log says why.</summary>
-    public LinkedProgram? Finish(GlesFunctions gl, GlslResources resources, out string log)
-    {
-        TryBegin(gl, resources, waits: true);
-        log = _log;
-        return _linked is not null && _linked.TryFinish(out log) ? _linked : null;
-    }
-
-    /// <summary>Nobody will need the result any more.</summary>
+    /// <summary>The page has linked the program again or has deleted it, so nobody will need the result any more.</summary>
     public void Abandon()
     {
-        IsAbandoned = true;
-        _linked?.Delete();
+        IsBegun = true;
+        Linked?.Delete();
     }
 }

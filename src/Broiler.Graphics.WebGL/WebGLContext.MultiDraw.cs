@@ -51,9 +51,12 @@ public partial class WebGLContext
     {
         if (!Begin() || !HasAskedFor(WebGLExtensions.MultiDraw, operation))
             return false;
-        if (drawCount >= 0)
+        if (drawCount > 0)
             return true;
 
+        // For no draws at all, this only looks at the attributes, as Chromium does.
+        if (drawCount == 0)
+            return HasBuffers(operation);
         Fail(GL_INVALID_VALUE, operation, "The number of draws is negative.");
         return false;
     }

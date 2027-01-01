@@ -8,6 +8,8 @@
 //
 // The answer is a list with an entry for each step: [what was called, what came back and which errors, pixels].
 // Pixels are there after steps that draw. They need not be equal, only close to each other.
+//
+// With random.webgl2.js, the calls are for WebGL 2.
 
 var play = (function () {
   "use strict";
@@ -104,8 +106,16 @@ var play = (function () {
     this.gl = newContext(this.attributes);
     // Objects have fixed places, so that leaving out a step does not move the others.
     this.buffers = []; this.textures = []; this.framebuffers = []; this.renderbuffers = []; this.programs = []; this.shaders = []; this.locations = []; this.arrays = [];
+    this.samplers = []; this.feedbacks = []; this.queries = [];
     this.extensions = {};
     this.source = null;
+    var own = play.parts.forWebGL2;
+    this.scenes = own ? own.scenes : scenes;
+    this.steps = own ? own.steps : STEPS;
+    this.kinds = ["buffers", "textures", "framebuffers", "renderbuffers", "programs", "shaders", "locations", "arrays"].concat(own ? own.kinds : []);
+    this.vertex = own ? own.vertex : VERTEX;
+    this.fragment = own ? own.fragment : FRAGMENT;
+    this.total = this.steps.reduce(function (sum, step) { return sum + step[0]; }, 0);
     // Whether both sides have to come to the same pixels.
     this.isExact = true;
   }
@@ -117,11 +127,11 @@ var play = (function () {
     this.hasDrawn = false;
     this.read = null;
     var sum = 0, i;
-    if (index < 6 && !chance.once(5)) scenes[chance.below(scenes.length)].call(this, chance);
+    if (index < 6 && !chance.once(5)) this.scenes[chance.below(this.scenes.length)].call(this, chance);
     else {
-      var number = chance.below(TOTAL);
-      for (i = 0; sum + STEPS[i][0] <= number; i++) sum += STEPS[i][0];
-      STEPS[i][1].call(this, chance);
+      var number = chance.below(this.total);
+      for (i = 0; sum + this.steps[i][0] <= number; i++) sum += this.steps[i][0];
+      this.steps[i][1].call(this, chance);
     }
     return [this.calls.join("; "), this.answers.join("; "), !this.isExact ? null : this.read ? this.read : this.hasDrawn ? this.picture() : null];
   };
@@ -142,15 +152,14 @@ var play = (function () {
 
   // Objects by their place, numbers with a name by that, and lists with what is in them.
   Player.prototype.show = function (value, name, index) {
-    if (VERTEX.indexOf(value) >= 0) return "VERTEX[" + VERTEX.indexOf(value) + "]";
-    if (FRAGMENT.indexOf(value) >= 0) return "FRAGMENT[" + FRAGMENT.indexOf(value) + "]" + (value.indexOf("discard") >= 0 ? " that only discards" : "");
+    if (this.vertex.indexOf(value) >= 0) return "VERTEX[" + this.vertex.indexOf(value) + "]";
+    if (this.fragment.indexOf(value) >= 0) return "FRAGMENT[" + this.fragment.indexOf(value) + "]" + (value.indexOf("discard") >= 0 ? " that only discards" : "");
     if (this.source && value === this.source.it) return this.source.text;
     if (value === null || value === undefined || typeof value === "boolean" || typeof value === "string") return JSON.stringify(value === undefined ? "undefined" : value);
     if (typeof value === "number") return Object.is(value, -0) ? "0" : Math.abs(value) < 1e9 && value !== Math.floor(value) ? String(Math.round(value * 1e4) / 1e4) : String(value);
-    var kinds = ["buffers", "textures", "framebuffers", "renderbuffers", "programs", "shaders", "locations", "arrays"];
-    for (var k = 0; k < kinds.length; k++) {
-      var place = this[kinds[k]].indexOf(value);
-      if (place >= 0) return kinds[k] + "[" + place + "]";
+    for (var k = 0; k < this.kinds.length; k++) {
+      var place = this[this.kinds[k]].indexOf(value);
+      if (place >= 0) return this.kinds[k] + "[" + place + "]";
     }
     if (Array.isArray(value) || ArrayBuffer.isView(value)) {
       var parts = [];
@@ -502,9 +511,6 @@ var play = (function () {
     // Extensions
     [14, function (chance) { var name = chance.pick(EXTENSIONS); this.extensions[name] = this.gl_("getExtension", name); }], [1, function () { this.gl_("getContextAttributes"); }], [1, function () { this.gl_("isContextLost"); }], [1, function () { this.gl_("flush"); this.gl_("finish"); }]
   ];
-  var TOTAL = 0;
-  STEPS.forEach(function (step) { TOTAL += step[0]; });
-
   function play(seed, count, skipped, options) {
     var player = new Player(seed, options), trace = [], left = {};
     (skipped || []).forEach(function (index) { left[index] = true; });
@@ -514,5 +520,6 @@ var play = (function () {
     }
     return trace;
   }
+  play.parts = { Player: Player, SLOTS: SLOTS, STEPS: STEPS, ACROSS: ACROSS, UP: UP, draw: draw, mode: mode, setFilters: setFilters, makeVertices: makeVertices, makeIndices: makeIndices };
   return play;
 })();

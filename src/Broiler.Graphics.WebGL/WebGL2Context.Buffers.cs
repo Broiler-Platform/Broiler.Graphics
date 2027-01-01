@@ -32,7 +32,8 @@ public sealed partial class WebGL2Context
     {
         const string Operation = "copyBufferSubData";
         if (!Begin() || !IsByteCount(readOffset, "read offset", Operation) || !IsByteCount(writeOffset, "write offset", Operation) || !IsByteCount(size, "size", Operation) ||
-            !TryGetBuffer(readTarget, Operation, out WebGLBuffer? source) || !TryGetBuffer(writeTarget, Operation, out WebGLBuffer? target))
+            !TryGetBuffer(readTarget, Operation, out WebGLBuffer? source) || !TryGetBuffer(writeTarget, Operation, out WebGLBuffer? target) ||
+            !CanUse(source, Operation) || !CanUse(target, Operation))
         {
             return;
         }
@@ -43,7 +44,7 @@ public sealed partial class WebGL2Context
             Fail(GL_INVALID_OPERATION, Operation, "Only one of the two buffers holds indices (6.2).");
         else if (source == target && Math.Abs(readOffset - writeOffset) < size)
             Fail(GL_INVALID_VALUE, Operation, "The two parts of the buffer overlap.");
-        else if (CanUse(source, Operation) && CanUse(target, Operation) && size > 0)
+        else if (size > 0)
         {
             _gl.BindBuffer(GL_COPY_READ_BUFFER, source.Name);
             _gl.BindBuffer(GL_COPY_WRITE_BUFFER, target.Name);
@@ -59,14 +60,8 @@ public sealed partial class WebGL2Context
     {
         const string Operation = "getBufferSubData";
         ArgumentNullException.ThrowIfNull(data);
-        if (!Begin() || !IsByteCount(offset, "offset", Operation) || !TryGetBuffer(target, Operation, out WebGLBuffer? buffer))
+        if (!Begin() || !IsByteCount(offset, "offset", Operation) || !TryGetBuffer(target, Operation, out WebGLBuffer? buffer) || !CanUse(buffer, Operation))
             return;
-        if (_state.Capture.IsActive && Array.Exists(_state.Capture.Buffers, range => range.Buffer == buffer))
-        {
-            Fail(GL_INVALID_OPERATION, Operation, "Transform feedback is writing into the buffer.");
-            return;
-        }
-
         if (!TryGetPart(data, targetOffset, length, Operation, out IWebGLClientMemory? part))
             return;
         if (part.ByteLength == 0)
@@ -77,9 +72,6 @@ public sealed partial class WebGL2Context
             Fail(GL_INVALID_VALUE, Operation, "The buffer ends before that.");
             return;
         }
-
-        if (!CanUse(buffer, Operation))
-            return;
 
         byte[] block = ArrayPool<byte>.Shared.Rent((int)Math.Min(part.ByteLength, LongestCopy));
         try
@@ -167,6 +159,7 @@ public sealed partial class WebGL2Context
     /// <summary>A bound buffer can also be found at the target itself.</summary>
     private void Remember(uint target, WebGLBuffer? buffer)
     {
+        Claim(buffer, target);
         if (target == GL_UNIFORM_BUFFER)
             _state.UniformBuffer = buffer;
         else

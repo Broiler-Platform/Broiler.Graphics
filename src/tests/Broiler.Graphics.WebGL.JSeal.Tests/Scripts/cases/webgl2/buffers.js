@@ -147,6 +147,15 @@ Object.assign(cases, {
     ["TRANSFORM_FEEDBACK_BUFFER_BINDING", "TRANSFORM_FEEDBACK_BUFFER_START", "TRANSFORM_FEEDBACK_BUFFER_SIZE"].forEach(function (name) { [0, 1].forEach(function (i) { var found = gl.getIndexedParameter(gl[name], i); result.push(name + " " + i + " " + (found === it ? "it" : found)); }); });
     return result.concat(gl.getParameter(gl.TRANSFORM_FEEDBACK_BUFFER_BINDING) === it, error(gl));
   },
+  // Chromium remembers which kind of buffer it is, and even the place, although it has refused the call.
+  "bindBufferBase and bindBufferRange: refused calls do not count": function (gl) {
+    var calls = { "no size": ["bindBufferRange", 0, 0, 0], "an odd offset": ["bindBufferRange", 0, 3, 8], "no such place": ["bindBufferRange", 999, 0, 8], "no such place, all of it": ["bindBufferBase", 999] };
+    return Object.keys(calls).map(function (label) {
+      var it = gl.createBuffer(), call = calls[label];
+      gl[call[0]].apply(gl, [gl.UNIFORM_BUFFER, call[1], it].concat(call.slice(2)));
+      return label + ": " + error(gl) + " " + gl.isBuffer(it);
+    });
+  },
   "deleteBuffer: takes it out of all places": function (gl) {
     var it = filled(gl, "ARRAY_BUFFER", 1024), names = Object.keys(TARGETS).filter(function (name) { return name !== "ELEMENT_ARRAY_BUFFER"; }), result = [];
     names.forEach(function (name) { gl.bindBuffer(gl[name], it); });

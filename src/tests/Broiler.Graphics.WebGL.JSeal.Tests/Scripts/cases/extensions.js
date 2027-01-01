@@ -716,6 +716,23 @@ Object.assign(cases, {
     play("no program, and no draws", A, T, [0], 0, [3], 0, 0);
     return result.concat(thrown(function () { ext[A](T, null, 0, [3], 0, 1); }), thrown(function () { ext[A](T, new Uint32Array(1), 0, [3], 0, 1); }), thrown(function () { ext[A](T, [0], 0, [3], 0); }), gl.getError());
   },
+  "WEBGL_multi_draw: no draws at all": function (gl) {
+    var ext = gl.getExtension("WEBGL_multi_draw"), T = gl.TRIANGLES, result = [], show = function (label) {
+      ext.multiDrawArraysWEBGL(T, [0], 0, [3], 0, 0);
+      result.push(label + ": " + error(gl));
+      ext.multiDrawElementsWEBGL(T, [3], 0, gl.UNSIGNED_SHORT, [0], 0, 0);
+      result.push(label + ", indices: " + error(gl));
+    };
+    show("no program");
+    ready(gl);
+    show("everything is there");
+    framebuffer(gl);
+    show("the framebuffer is not complete");
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.enableVertexAttribArray(3);
+    show("an attribute without a buffer");
+    return result;
+  },
   "WEBGL_multi_draw: gl_DrawID in shaders": function (gl) {
     var V = gl.VERTEX_SHADER, F = gl.FRAGMENT_SHADER, head = "#extension GL_ANGLE_multi_draw : ", use = "void main() { gl_Position = vec4(gl_DrawID); }", good = function (type, source) { return gl.getShaderParameter(shader(gl, type, source), gl.COMPILE_STATUS); };
     var all = function () {

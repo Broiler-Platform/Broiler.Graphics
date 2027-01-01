@@ -312,5 +312,133 @@ Object.assign(cases, {
     gl.transformFeedbackVaryings(it, [], gl.INTERLEAVED_ATTRIBS);
     gl.linkProgram(it);
     return result.concat("none: " + gl.getTransformFeedbackVarying(it, 0), gl.getProgramParameter(it, gl.TRANSFORM_FEEDBACK_VARYINGS), error(gl));
+  },
+  // While it fills a buffer, nobody else gets at that, whatever the target, and whether its object is bound or not.
+  "a buffer that is being filled": function (gl) {
+    var F = gl.TRANSFORM_FEEDBACK, B = gl.TRANSFORM_FEEDBACK_BUFFER, W = gl.COPY_WRITE_BUFFER, R = gl.COPY_READ_BUFFER, P = gl.POINTS, T = gl.TEXTURE_2D, bytes = new Uint8Array(16);
+    var it = captures(gl, "in vec4 place; out float a; void main() { a = place.x; gl_Position = place; gl_PointSize = 1.0; }", ["a"], "INTERLEAVED_ATTRIBS", "uniform Block { vec4 tone; }; out vec4 colour; void main() { colour = tone; }");
+    gl.useProgram(it);
+    var make = function (size) { var own = gl.createBuffer(); gl.bindBuffer(W, own); gl.bufferData(W, size, gl.STATIC_DRAW); gl.bindBuffer(W, null); return own; }, big = make(4096), first = make(64);
+    gl.bindTexture(T, gl.createTexture());
+    gl.texImage2D(T, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, big);
+    gl.bindBuffer(gl.UNIFORM_BUFFER, null);
+    var place = function (index, buffer) { gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.vertexAttribPointer(index, 4, gl.FLOAT, false, 0, 0); gl.bindBuffer(gl.ARRAY_BUFFER, null); };
+    place(0, big);
+    gl.enableVertexAttribArray(0);
+    var states = {
+      "never used": function () { return function () {}; },
+      "of another object": function (own) { var t = gl.createTransformFeedback(); gl.bindTransformFeedback(F, t); gl.bindBufferBase(B, 0, own); gl.bindBuffer(B, null); gl.bindTransformFeedback(F, null); return function () {}; },
+      "of another object, during a pause": function (own) { var t = gl.createTransformFeedback(); gl.bindTransformFeedback(F, t); gl.bindBufferBase(B, 0, own); gl.bindBuffer(B, null); gl.beginTransformFeedback(P); gl.pauseTransformFeedback(); gl.bindTransformFeedback(F, null); return function () { gl.bindTransformFeedback(F, t); gl.endTransformFeedback(); gl.bindTransformFeedback(F, null); }; },
+      "at a place": function (own) { gl.bindBufferBase(B, 0, own); gl.bindBuffer(B, null); return function () { gl.bindBufferBase(B, 0, null); }; },
+      "during a pause": function (own) { gl.bindBufferBase(B, 0, own); gl.bindBuffer(B, null); gl.beginTransformFeedback(P); gl.pauseTransformFeedback(); return function () { gl.endTransformFeedback(); gl.bindBufferBase(B, 0, null); }; },
+      "at work": function (own) { gl.bindBufferBase(B, 0, own); gl.bindBuffer(B, null); gl.beginTransformFeedback(P); return function () { gl.endTransformFeedback(); gl.bindBufferBase(B, 0, null); }; },
+      "at work, and the program does not fill it": function (own) { gl.bindBufferBase(B, 0, first); gl.bindBufferBase(B, 1, own); gl.bindBuffer(B, null); gl.beginTransformFeedback(P); return function () { gl.endTransformFeedback(); gl.bindBufferBase(B, 0, null); gl.bindBufferBase(B, 1, null); }; }
+    };
+    var uses = {
+      bufferData: function (target, own) { gl.bindBuffer(target, own); gl.bufferData(target, 64, gl.STATIC_DRAW); },
+      bufferSubData: function (target, own) { gl.bindBuffer(target, own); gl.bufferSubData(target, 0, bytes); },
+      "bufferSubData of nothing": function (target, own) { gl.bindBuffer(target, own); gl.bufferSubData(target, 0, new Uint8Array(0)); },
+      getBufferSubData: function (target, own) { gl.bindBuffer(target, own); gl.getBufferSubData(target, 0, bytes); },
+      "a copy from it": function (target, own) { gl.bindBuffer(R, big); gl.bindBuffer(target, own); gl.bindBuffer(gl.ARRAY_BUFFER, big); gl.copyBufferSubData(target, gl.ARRAY_BUFFER, 0, 0, 16); },
+      "a copy into it": function (target, own) { gl.bindBuffer(target, own); gl.bindBuffer(gl.ARRAY_BUFFER, big); gl.copyBufferSubData(gl.ARRAY_BUFFER, target, 0, 0, 16); },
+      "a copy of nothing": function (target, own) { gl.bindBuffer(target, own); gl.bindBuffer(gl.ARRAY_BUFFER, big); gl.copyBufferSubData(gl.ARRAY_BUFFER, target, 0, 0, 0); },
+      "its size": function (target, own) { gl.bindBuffer(target, own); gl.getBufferParameter(target, gl.BUFFER_SIZE); }
+    };
+    var others = {
+      readPixels: function (own) { gl.bindBuffer(gl.PIXEL_PACK_BUFFER, own); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, 0); },
+      texSubImage2D: function (own) { gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, own); gl.texSubImage2D(T, 0, 0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, 0); },
+      "a draw": function () { gl.drawArrays(P, 0, 1); },
+      "a draw with its vertices": function (own) { place(0, own); gl.drawArrays(P, 0, 1); },
+      "a draw with an attribute that is off": function (own) { place(5, own); gl.drawArrays(P, 0, 1); },
+      "a draw with an attribute of no program": function (own) { place(5, own); gl.enableVertexAttribArray(5); gl.drawArrays(P, 0, 1); },
+      "a draw with its uniforms": function (own) { gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, own); gl.drawArrays(P, 0, 1); },
+      "a draw with uniforms of no program": function (own) { gl.bindBufferBase(gl.UNIFORM_BUFFER, 3, own); gl.drawArrays(P, 0, 1); },
+      "the same place": function (own) { gl.bindBufferRange(B, 0, own, 0, 16); },
+      "another object fills it": function (own) { if (gl.getParameter(gl.TRANSFORM_FEEDBACK_ACTIVE)) return; var t = gl.createTransformFeedback(); gl.bindTransformFeedback(F, t); gl.bindBufferBase(B, 0, own); gl.beginTransformFeedback(P); gl.drawArrays(P, 0, 1); gl.endTransformFeedback(); gl.bindTransformFeedback(F, null); }
+    };
+    var play = function (state, use) {
+      var own = make(64), undo = states[state](own), before = error(gl);
+      use(own);
+      var problem = error(gl);
+      [W, R, gl.ARRAY_BUFFER, gl.PIXEL_PACK_BUFFER, gl.PIXEL_UNPACK_BUFFER].forEach(function (target) { gl.bindBuffer(target, null); });
+      gl.disableVertexAttribArray(5);
+      place(0, big);
+      place(5, big);
+      gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, big);
+      gl.bindBufferBase(gl.UNIFORM_BUFFER, 3, null);
+      gl.bindBuffer(gl.UNIFORM_BUFFER, null);
+      undo();
+      var after = error(gl);
+      return (before === "ok" ? "" : before + " before ") + problem + (after === "ok" ? "" : " and " + after);
+    };
+    return Object.keys(states).map(function (state) {
+      return state + ": " + Object.keys(uses).map(function (name) { return name + " " + play(state, function (own) { uses[name](W, own); }) + " " + play(state, function (own) { uses[name](B, own); }); })
+        .concat(Object.keys(others).map(function (name) { return name + " " + play(state, others[name]); })).join(", ");
+    });
+  },
+  "endTransformFeedback: during a pause, with another program": function (gl) {
+    var make = function () { return captures(gl, POINTS, ["a"]); }, it = make(), other = make(), own = room(gl, 0, 16), P = gl.POINTS, result = [];
+    gl.useProgram(it);
+    gl.beginTransformFeedback(P);
+    gl.drawArrays(P, 0, 2);
+    gl.pauseTransformFeedback();
+    gl.useProgram(other);
+    gl.drawArrays(P, 2, 1);
+    result.push(error(gl), (gl.resumeTransformFeedback(), error(gl)), (gl.linkProgram(it), error(gl)), (gl.linkProgram(other), error(gl)), (gl.endTransformFeedback(), error(gl)), numbers(gl, own, Float32Array, 4), (gl.linkProgram(it), error(gl)));
+    // The program is gone in the meantime.
+    gl.useProgram(it);
+    gl.beginTransformFeedback(P);
+    gl.drawArrays(P, 3, 1);
+    gl.pauseTransformFeedback();
+    gl.useProgram(other);
+    gl.deleteProgram(it);
+    gl.drawArrays(P, 2, 1);
+    result.push(error(gl), (gl.resumeTransformFeedback(), error(gl)), gl.isProgram(it), (gl.endTransformFeedback(), error(gl)), numbers(gl, own, Float32Array, 4));
+    return result.concat(run(gl, "POINTS", 1, 1), numbers(gl, own, Float32Array, 4));
+  },
+  // The layer may have to interrupt the first one for that. Nothing is to get lost.
+  "linkProgram: another program that captures, in the middle of it": function (gl) {
+    var it = captures(gl, POINTS, ["a"]), own = room(gl, 0, 32), P = gl.POINTS, result = [];
+    gl.useProgram(it);
+    gl.beginTransformFeedback(P);
+    gl.drawArrays(P, 0, 2);
+    var other = captures(gl, POINTS, ["b", "a"]), third = captures(gl, POINTS, ["c", "a"], "SEPARATE_ATTRIBS");
+    result.push(gl.getProgramParameter(other, gl.LINK_STATUS), error(gl));
+    gl.drawArrays(P, 2, 1);
+    gl.pauseTransformFeedback();
+    result.push(gl.getProgramParameter(third, gl.LINK_STATUS), error(gl));
+    gl.resumeTransformFeedback();
+    gl.drawArrays(P, 3, 2);
+    gl.endTransformFeedback();
+    result.push(error(gl), numbers(gl, own, Float32Array, 8));
+    gl.useProgram(other);
+    result.push(run(gl, "POINTS", 1, 1), numbers(gl, own, Float32Array, 4));
+    gl.useProgram(third);
+    room(gl, 1, 32);
+    return result.concat(run(gl, "POINTS", 1, 2), numbers(gl, own, Int32Array, 4));
+  },
+  "deleteBuffer: while it is being filled": function (gl) {
+    var it = captures(gl, POINTS, ["a"]), F = gl.TRANSFORM_FEEDBACK, B = gl.TRANSFORM_FEEDBACK_BUFFER, P = gl.POINTS, result = [], own = room(gl, 0, 16);
+    gl.useProgram(it);
+    gl.beginTransformFeedback(P);
+    gl.drawArrays(P, 0, 1);
+    gl.deleteBuffer(own);
+    result.push(error(gl), gl.isBuffer(own), gl.getIndexedParameter(gl.TRANSFORM_FEEDBACK_BUFFER_BINDING, 0) === null, (gl.drawArrays(P, 1, 1), error(gl)));
+    gl.pauseTransformFeedback();
+    result.push((gl.drawArrays(P, 1, 1), error(gl)), (gl.resumeTransformFeedback(), error(gl)), (gl.endTransformFeedback(), error(gl)), (gl.drawArrays(P, 1, 1), error(gl)));
+    // One that another object has stays for it.
+    var t = gl.createTransformFeedback();
+    gl.bindTransformFeedback(F, t);
+    own = room(gl, 0, 16);
+    gl.beginTransformFeedback(P);
+    gl.drawArrays(P, 0, 1);
+    gl.pauseTransformFeedback();
+    gl.bindTransformFeedback(F, null);
+    gl.deleteBuffer(own);
+    result.push(error(gl), gl.isBuffer(own));
+    gl.bindTransformFeedback(F, t);
+    result.push((gl.resumeTransformFeedback(), error(gl)), (gl.drawArrays(P, 1, 1), error(gl)), (gl.endTransformFeedback(), error(gl)), (gl.beginTransformFeedback(P), error(gl)));
+    return result;
   }
 });

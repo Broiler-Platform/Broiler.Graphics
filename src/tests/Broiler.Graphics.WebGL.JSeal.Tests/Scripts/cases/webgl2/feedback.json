@@ -227,6 +227,59 @@
    "none: null",
    0,
    "VALUE"
+  ],
+  "a buffer that is being filled": [
+   "never used: bufferData ok ok, bufferSubData ok ok, bufferSubData of nothing ok ok, getBufferSubData ok ok, a copy from it ok ok, a copy into it ok ok, a copy of nothing ok ok, its size ok ok, readPixels ok, texSubImage2D ok, a draw ok, a draw with its vertices ok, a draw with an attribute that is off ok, a draw with an attribute of no program ok, a draw with its uniforms ok, a draw with uniforms of no program ok, the same place ok, another object fills it ok",
+   "of another object: bufferData ok ok, bufferSubData ok ok, bufferSubData of nothing ok ok, getBufferSubData ok ok, a copy from it ok ok, a copy into it ok ok, a copy of nothing ok ok, its size ok ok, readPixels ok, texSubImage2D ok, a draw ok, a draw with its vertices ok, a draw with an attribute that is off ok, a draw with an attribute of no program ok, a draw with its uniforms ok, a draw with uniforms of no program ok, the same place ok, another object fills it ok",
+   "of another object, during a pause: bufferData OPERATION OPERATION, bufferSubData OPERATION OPERATION, bufferSubData of nothing ok ok, getBufferSubData OPERATION OPERATION, a copy from it OPERATION OPERATION, a copy into it OPERATION OPERATION, a copy of nothing OPERATION OPERATION, its size ok ok, readPixels OPERATION, texSubImage2D OPERATION, a draw ok, a draw with its vertices OPERATION, a draw with an attribute that is off ok, a draw with an attribute of no program ok, a draw with its uniforms OPERATION, a draw with uniforms of no program ok, the same place ok, another object fills it ok",
+   "at a place: bufferData OPERATION ok, bufferSubData OPERATION ok, bufferSubData of nothing OPERATION ok, getBufferSubData OPERATION ok, a copy from it OPERATION ok, a copy into it OPERATION ok, a copy of nothing OPERATION ok, its size ok ok, readPixels OPERATION, texSubImage2D OPERATION, a draw ok, a draw with its vertices OPERATION, a draw with an attribute that is off ok, a draw with an attribute of no program ok, a draw with its uniforms OPERATION, a draw with uniforms of no program ok, the same place ok, another object fills it ok",
+   "during a pause: bufferData OPERATION OPERATION, bufferSubData OPERATION OPERATION, bufferSubData of nothing OPERATION ok, getBufferSubData OPERATION OPERATION, a copy from it OPERATION OPERATION, a copy into it OPERATION OPERATION, a copy of nothing OPERATION OPERATION, its size ok ok, readPixels OPERATION, texSubImage2D OPERATION, a draw ok, a draw with its vertices OPERATION, a draw with an attribute that is off OPERATION, a draw with an attribute of no program OPERATION, a draw with its uniforms OPERATION, a draw with uniforms of no program OPERATION, the same place OPERATION, another object fills it ok",
+   "at work: bufferData OPERATION OPERATION, bufferSubData OPERATION OPERATION, bufferSubData of nothing OPERATION ok, getBufferSubData OPERATION OPERATION, a copy from it OPERATION OPERATION, a copy into it OPERATION OPERATION, a copy of nothing OPERATION OPERATION, its size ok ok, readPixels OPERATION, texSubImage2D OPERATION, a draw ok, a draw with its vertices OPERATION, a draw with an attribute that is off OPERATION, a draw with an attribute of no program OPERATION, a draw with its uniforms OPERATION, a draw with uniforms of no program OPERATION, the same place OPERATION, another object fills it ok",
+   "at work, and the program does not fill it: bufferData OPERATION OPERATION, bufferSubData OPERATION OPERATION, bufferSubData of nothing OPERATION ok, getBufferSubData OPERATION OPERATION, a copy from it OPERATION OPERATION, a copy into it OPERATION OPERATION, a copy of nothing OPERATION OPERATION, its size ok ok, readPixels OPERATION, texSubImage2D OPERATION, a draw ok, a draw with its vertices OPERATION, a draw with an attribute that is off OPERATION, a draw with an attribute of no program OPERATION, a draw with its uniforms OPERATION, a draw with uniforms of no program OPERATION, the same place OPERATION, another object fills it ok"
+  ],
+  "endTransformFeedback: during a pause, with another program": [
+   "ok",
+   "OPERATION",
+   "OPERATION",
+   "ok",
+   "ok",
+   "0.5,1.5,77,77",
+   "ok",
+   "ok",
+   "OPERATION",
+   false,
+   "ok",
+   "3.5,1.5,77,77",
+   "ok ok ok",
+   "1.5,1.5,77,77"
+  ],
+  "linkProgram: another program that captures, in the middle of it": [
+   true,
+   "ok",
+   true,
+   "ok",
+   "ok",
+   "0.5,1.5,2.5,3.5,4.5,77,77,77",
+   "ok ok ok",
+   "1.5,-1.5,1.5,3.5",
+   "ok ok ok",
+   "1,0,2,0"
+  ],
+  "deleteBuffer: while it is being filled": [
+   "ok",
+   false,
+   true,
+   "OPERATION",
+   "OPERATION",
+   "OPERATION",
+   "ok",
+   "ok",
+   "ok",
+   false,
+   "ok",
+   "ok",
+   "ok",
+   "ok"
   ]
  }
 }

@@ -391,6 +391,62 @@ Object.assign(cases, {
     show("everything");
     return result;
   },
+  // Whoever asks for one of the two, gets a drawing buffer that counts as if it had both. Nobody knows what would be in the
+  // other one, so this only looks at the errors.
+  "blitFramebuffer: depths and stencil values of the drawing buffer": function () {
+    var kinds = [["DEPTH_COMPONENT16", "DEPTH_ATTACHMENT"], ["DEPTH_COMPONENT24", "DEPTH_ATTACHMENT"], ["DEPTH_COMPONENT32F", "DEPTH_ATTACHMENT"], ["STENCIL_INDEX8", "STENCIL_ATTACHMENT"], ["DEPTH24_STENCIL8", "DEPTH_STENCIL_ATTACHMENT"],
+      ["DEPTH24_STENCIL8", "DEPTH_ATTACHMENT"], ["DEPTH24_STENCIL8", "STENCIL_ATTACHMENT"], ["DEPTH32F_STENCIL8", "DEPTH_STENCIL_ATTACHMENT"]], result = [];
+    [[false, false], [true, false], [false, true], [true, true]].forEach(function (asked) {
+      var gl = newContext({ depth: asked[0], stencil: asked[1], antialias: false });
+      kinds.forEach(function (kind) {
+        var parts = {}, answers = [];
+        parts[kind[1]] = store(gl, kind[0]);
+        var own = frame(gl, parts);
+        [["depths", gl.DEPTH_BUFFER_BIT], ["stencil", gl.STENCIL_BUFFER_BIT], ["both", gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT]].forEach(function (what) {
+          [[null, own], [own, null]].forEach(function (way) {
+            gl.bindFramebuffer(gl.READ_FRAMEBUFFER, way[0]);
+            gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, way[1]);
+            gl.blitFramebuffer(0, 0, 8, 8, 0, 0, 8, 8, what[1], gl.NEAREST);
+            answers.push(what[0] + (way[0] ? " into it " : " from it ") + error(gl));
+          });
+        });
+        result.push("depth " + asked[0] + ", stencil " + asked[1] + ", " + kind.join(" at ") + ": " + answers.join(", "));
+      });
+    });
+    return result;
+  },
+  // The depths of a context that has asked for nothing but depths, which most of them do.
+  "blitFramebuffer: depths from the drawing buffer and back": function () {
+    var gl = newContext({ depth: true, stencil: false, antialias: false }), result = [], own = frame(gl, { 0: store(gl, "RGBA8"), DEPTH_ATTACHMENT: store(gl, "DEPTH24_STENCIL8") });
+    var show = function (label) { gl.depthMask(false); gl.enable(gl.DEPTH_TEST); gl.clearColor(1, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.disable(gl.DEPTH_TEST); gl.depthMask(true); result.push(label + ": " + error(gl) + " " + picture(gl, 8)); };
+    var copy = function (from, to) { gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to); gl.blitFramebuffer(0, 0, 8, 8, 0, 0, 8, 8, gl.DEPTH_BUFFER_BIT, gl.NEAREST); };
+    filling(gl, "out vec4 a;", "a = vec4(0, 1, 0, 1);");
+    gl.clearBufferfv(gl.DEPTH, 0, [0.25]);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(2, 0, 3, 8);
+    gl.clearDepth(0.125);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.disable(gl.SCISSOR_TEST);
+    show("drawing buffer");
+    gl.bindFramebuffer(gl.FRAMEBUFFER, own);
+    show("own framebuffer");
+    copy(null, own);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, own);
+    show("after the copy");
+    gl.clearBufferfv(gl.DEPTH, 0, [0.25]);
+    copy(own, null);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    show("and back");
+    // A stencil that nobody has asked for lets everything through.
+    gl.enable(gl.STENCIL_TEST);
+    gl.stencilFunc(gl.NEVER, 1, 255);
+    gl.clearColor(1, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    return result.concat("stencil: " + error(gl) + " " + picture(gl, 8), gl.getParameter(gl.DEPTH_BITS), gl.getParameter(gl.STENCIL_BITS));
+  },
   "blitFramebuffer: one format into another": function (gl) {
     var names = ["RGBA8", "RGB8", "RGB565", "RGBA4", "RGB5_A1", "RGB10_A2", "SRGB8_ALPHA8", "R8", "RG8", "RGBA8I", "RG16I", "RGBA8UI", "R32UI"], result = [];
     names.forEach(function (source) {

@@ -101,7 +101,9 @@ internal static partial class GlslBuiltIns
         yield return Constant("gl_MaxCombinedTextureImageUnits", resources.CombinedTextureImageUnits);
         yield return Constant("gl_MaxTextureImageUnits", resources.TextureImageUnits);
         yield return Constant("gl_MaxFragmentUniformVectors", resources.FragmentUniformVectors);
-        yield return Constant("gl_MaxDrawBuffers", drawBuffers);
+
+        // In WebGL 2, this is the number of the context, although a shader in the old language has only one output.
+        yield return Constant("gl_MaxDrawBuffers", resources.IsWebGL2 ? resources.DrawBuffers : drawBuffers);
     }
 
     private static IEnumerable<GlslVariable> VariablesOfEs300(GlslStage stage, GlslResources resources)

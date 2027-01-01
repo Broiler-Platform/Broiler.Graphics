@@ -576,6 +576,16 @@
    "TypeError",
    1282
   ],
+  "WEBGL_multi_draw: no draws at all": [
+   "no program: ok",
+   "no program, indices: ok",
+   "everything is there: ok",
+   "everything is there, indices: ok",
+   "the framebuffer is not complete: ok",
+   "the framebuffer is not complete, indices: ok",
+   "an attribute without a buffer: OPERATION",
+   "an attribute without a buffer, indices: OPERATION"
+  ],
   "WEBGL_multi_draw: gl_DrawID in shaders": [
    "false,false,false,false,false,false,false,false,false,false,false,true,true",
    "true,true,true,false,false,false,true,false,false,true,false,true,true",

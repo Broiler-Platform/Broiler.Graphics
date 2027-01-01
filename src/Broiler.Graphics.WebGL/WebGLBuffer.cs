@@ -21,6 +21,12 @@ public sealed class WebGLBuffer : WebGLObject
 
     internal long ByteLength { get; set; }
 
+    /// <summary>
+    /// How many objects for transform feedback fill it or are to go on with that. Until they end, it is of no use for anything
+    /// else, and the driver keeps it, even if the page deletes it.
+    /// </summary>
+    internal int Captures { get; set; }
+
     internal uint Usage { get; set; } = GL_STATIC_DRAW;
 
     /// <summary>

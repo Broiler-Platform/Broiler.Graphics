@@ -32,8 +32,14 @@ internal sealed class DrawingBuffer(GlesFunctions gl, WebGLContextAttributes att
     /// <summary>What the colours are. A page can choose something else than bytes.</summary>
     public ImageFormat Format { get; private set; } = ImageFormat.FindSized(attributes.Alpha ? GL_RGBA8 : GL_RGB8, WebGLExtensions.None)!;
 
-    /// <summary>What the driver has for depths and stencil values, if the page has asked for any.</summary>
-    public uint DepthStorage => attributes.Stencil ? GL_DEPTH24_STENCIL8 : GL_DEPTH_COMPONENT24;
+    /// <summary>
+    /// What the driver has if the page has asked for depths or stencil values. It always has both, as in Chromium, because
+    /// that decides which framebuffers a page can copy them from and to. What the page has not asked for is not attached.
+    /// </summary>
+    public static ImageFormat DepthFormat { get; } = ImageFormat.FindSized(GL_DEPTH24_STENCIL8, WebGLExtensions.None)!;
+
+    /// <summary>Whether there is such storage.</summary>
+    public bool HasDepthStorage => attributes.Depth || attributes.Stencil;
 
     /// <summary>What the page has asked for. A driver may have a depth buffer that comes with a stencil buffer.</summary>
     public PixelBits Bits => Format.Bits with { Depth = attributes.Depth ? 24 : 0, Stencil = attributes.Stencil ? 8 : 0 };
@@ -43,7 +49,7 @@ internal sealed class DrawingBuffer(GlesFunctions gl, WebGLContextAttributes att
     {
         // A driver has no colours of three bytes, whatever one calls them.
         int color = (format.Bits.Sum + 31) / 32 * 4;
-        int depth = attributes.Depth || attributes.Stencil ? 4 : 0;
+        int depth = HasDepthStorage ? 4 : 0;
         return (long)width * height * (((color + depth) * Math.Max(Samples, 1)) + (Samples > 0 ? color : 0));
     }
 
@@ -56,11 +62,10 @@ internal sealed class DrawingBuffer(GlesFunctions gl, WebGLContextAttributes att
         if (Framebuffer == 0)
             Create();
 
-        // OpenGL ES 3.0 and OpenGL 4.3 both have all of these formats. Drivers do not like a stencil buffer
-        // alone, so it comes with a depth buffer that is not attached.
+        // OpenGL ES 3.0 and OpenGL 4.3 both have all of these formats.
         SetStorage(_color, Samples, format.Storage, width, height);
         if (_depthStencil != 0)
-            SetStorage(_depthStencil, Samples, DepthStorage, width, height);
+            SetStorage(_depthStencil, Samples, DepthFormat.Storage, width, height);
         uint status = GL_FRAMEBUFFER_COMPLETE;
         if (Samples > 0)
         {
@@ -117,7 +122,7 @@ internal sealed class DrawingBuffer(GlesFunctions gl, WebGLContextAttributes att
         if (Samples > 0)
             (_resolvedFramebuffer, _resolvedColor) = CreateFramebuffer();
         (Framebuffer, _color) = CreateFramebuffer();
-        if (!attributes.Depth && !attributes.Stencil)
+        if (!HasDepthStorage)
             return;
 
         _depthStencil = CreateRenderbuffer();

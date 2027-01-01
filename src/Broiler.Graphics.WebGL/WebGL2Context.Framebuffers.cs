@@ -119,7 +119,7 @@ public sealed partial class WebGL2Context
         {
             return;
         }
-        else
+        else if ((mask = PartsOfBoth(mask, read, drawn)) != 0)
         {
             (int width, int height) = SourceSize;
             (int columns, int rows) = drawn?.Size ?? (_drawingBuffer.Width, _drawingBuffer.Height);
@@ -135,6 +135,21 @@ public sealed partial class WebGL2Context
         bool IsSameArea() => (sourceX0, sourceY0, sourceX1, sourceY1) == (targetX0, targetY0, targetX1, targetY1);
 
         static bool IsTooFar(int from, int to) => Math.Abs((long)to - from) > int.MaxValue;
+    }
+
+    /// <summary>
+    /// The bits of a mask that stand for something in both framebuffers. Nothing comes of the others, but a driver would still
+    /// look at the areas and refuse some of them.
+    /// </summary>
+    private uint PartsOfBoth(uint mask, WebGLFramebuffer? read, WebGLFramebuffer? drawn)
+    {
+        PixelBits from = read?.Bits ?? _drawingBuffer.Bits;
+        PixelBits to = drawn?.Bits ?? _drawingBuffer.Bits;
+        bool hasColors = false;
+        for (int i = 0; i < _limits.Shaders.DrawBuffers; i++)
+            hasColors |= FormatAt(i) is not null;
+        return mask & ((hasColors ? GL_COLOR_BUFFER_BIT : 0) | (from.Depth > 0 && to.Depth > 0 ? GL_DEPTH_BUFFER_BIT : 0) |
+            (from.Stencil > 0 && to.Stencil > 0 ? GL_STENCIL_BUFFER_BIT : 0));
     }
 
     /// <summary>
@@ -255,12 +270,10 @@ public sealed partial class WebGL2Context
             Fail(GL_INVALID_ENUM, operation, "The operation cannot clear such a buffer.");
         else if (drawBuffer < 0 || drawBuffer >= (buffer == GL_COLOR ? _limits.Shaders.DrawBuffers : 1))
             Fail(GL_INVALID_VALUE, operation, "There is no such draw buffer.");
-        else if (!HasCompleteFramebuffer(operation))
-            return false;
         else if (buffer == GL_COLOR && FormatAt(drawBuffer) is { } format && format.Kind != kind)
             Fail(GL_INVALID_OPERATION, operation, "The colours are another type of numbers (6.10).");
         else
-            return true;
+            return HasCompleteFramebuffer(operation);
         return false;
     }
 
@@ -295,16 +308,20 @@ public sealed partial class WebGL2Context
         return true;
     }
 
+    /// <summary>
+    /// Whether depths or stencil values can be copied. If the page has asked for only one of them when it made the context,
+    /// the drawing buffer counts as if it had both, as in Chromium. The driver skips what one of the two sides does not have.
+    /// </summary>
     /// <param name="place"><c>DEPTH_ATTACHMENT</c> or <c>STENCIL_ATTACHMENT</c></param>
     private bool CanBlitDepths(WebGLFramebuffer? read, WebGLFramebuffer? drawn, uint place, bool isSameArea, string operation)
     {
         // Where nothing is drawn into, nothing is wrong either.
-        (uint Storage, Attachment At)? target = Find(drawn);
+        (ImageFormat Format, Attachment At)? target = Find(drawn);
         if (target is not { } to)
             return true;
         if (Find(read) is not { } from)
             Fail(GL_INVALID_OPERATION, operation, "There are no such values to read.");
-        else if (from.Storage != to.Storage)
+        else if (from.Format.Storage != to.Format.Storage || from.Format.Bits != to.Format.Bits)
             Fail(GL_INVALID_OPERATION, operation, "The two framebuffers have different formats.");
         else if ((read?.Samples ?? _drawingBuffer.Samples) > 0 && !isSameArea)
             Fail(GL_INVALID_OPERATION, operation, "With several samples for each pixel, the area has to be the same.");
@@ -314,12 +331,12 @@ public sealed partial class WebGL2Context
             return true;
         return false;
 
-        (uint Storage, Attachment At)? Find(WebGLFramebuffer? framebuffer)
+        (ImageFormat Format, Attachment At)? Find(WebGLFramebuffer? framebuffer)
         {
             if (framebuffer is null)
-                return (place == GL_DEPTH_ATTACHMENT ? Attributes.Depth : Attributes.Stencil) ? (_drawingBuffer.DepthStorage, default) : null;
+                return _drawingBuffer.HasDepthStorage ? (DrawingBuffer.DepthFormat, default) : null;
             Attachment attachment = framebuffer.Get(place);
-            return attachment.Format is { } format ? (format.Storage, attachment) : null;
+            return attachment.Format is { } format ? (format, attachment) : null;
         }
     }
 
