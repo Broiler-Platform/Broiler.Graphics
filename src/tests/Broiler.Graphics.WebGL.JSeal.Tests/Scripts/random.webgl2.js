@@ -230,6 +230,65 @@
     this.gl_("checkFramebufferStatus", gl.DRAW_FRAMEBUFFER);
   }
 
+  // Gives a texture that a shader has already seen something else, as pages do with a picture that comes later. Drivers keep
+  // things from before, and must not show them.
+  function changeTexture(chance) {
+    var gl = this.gl, program = gl.getParameter(gl.CURRENT_PROGRAM), kinds = { image: "TEXTURE_2D", deep: "TEXTURE_3D", layers: "TEXTURE_2D_ARRAY", cube: "TEXTURE_CUBE_MAP" };
+    var names = Object.keys(kinds).filter(function (name) { return program && gl.getUniformLocation(program, name); });
+    gl.getError();
+    if (!names.length) return;
+    var name = chance.pick(names), target = gl[kinds[name]], isVolume = this.isVolume(target), isCube = name === "cube", self = this;
+    var fill = function (level, width, height, depth, it, isPart) {
+      for (var i = 0; i < (isCube ? 6 : 1); i++) {
+        var side = isCube ? gl.TEXTURE_CUBE_MAP_POSITIVE_X + i : target, texels = self.block(width, height, depth, it[1], it[2]);
+        if (isVolume && isPart) self.gl_("texSubImage3D", side, level, 0, 0, 0, width, height, depth, it[1], it[2], texels);
+        else if (isVolume) self.gl_("texImage3D", side, level, it[0], width, height, depth, 0, it[1], it[2], texels);
+        else if (isPart) self.gl_("texSubImage2D", side, level, 0, 0, width, height, it[1], it[2], texels);
+        else self.gl_("texImage2D", side, level, it[0], width, height, 0, it[1], it[2], texels);
+      }
+    };
+    var it = [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE], width = chance.pick([1, 2, 4, 4, 8]), height = isCube || chance.once(2) ? width : chance.pick([1, 1, 2, 4]), depth = isVolume ? this.depth() : 1, level = chance.pick([0, 0, 0, 1, 2]), slot = chance.below(SLOTS.textures);
+    this.gl_("activeTexture", gl.TEXTURE0 + gl.getUniform(program, gl.getUniformLocation(program, name)));
+    this.textures[slot] = this.gl_("createTexture");
+    this.gl_("bindTexture", target, this.textures[slot]);
+    setFilters(this, target, chance.once(3) ? gl.LINEAR : gl.NEAREST);
+    fill(0, 1, 1, 1, it);
+    draw(this, gl, "drawArrays", [gl.TRIANGLES, 0, 3]);
+    if (chance.once(2)) {
+      if (isVolume) this.gl_("texStorage3D", target, chance.pick([1, 2]), it[0], width, height, depth); else this.gl_("texStorage2D", target, chance.pick([1, 2]), it[0], width, height);
+      fill(level = 0, width, height, depth, it, true);
+    } else {
+      if (level) this.gl_("texParameteri", target, gl.TEXTURE_BASE_LEVEL, level);
+      fill(level, width, height, depth, it);
+    }
+    if (chance.once(2)) { this.gl_("generateMipmap", target); if (chance.once(2)) this.gl_("texParameteri", target, gl.TEXTURE_BASE_LEVEL, level + 1); }
+    draw(this, gl, "drawArrays", [gl.TRIANGLES, 0, 3]);
+  }
+
+  // To make room for other levels, a driver moves a texture. A framebuffer that has it must not notice.
+  function moveTexture(chance) {
+    var gl = this.gl, T = gl.TEXTURE_2D, F = gl.FRAMEBUFFER, slot = chance.below(SLOTS.textures), f = chance.below(SLOTS.framebuffers), side = chance.pick([4, 8]), role = this.name(["READ_FRAMEBUFFER", "READ_FRAMEBUFFER", "DRAW_FRAMEBUFFER", "FRAMEBUFFER"]), i;
+    this.textures[slot] = this.gl_("createTexture");
+    this.gl_("bindTexture", T, this.textures[slot]);
+    setFilters(this, T, gl.NEAREST);
+    this.gl_("texImage2D", T, 0, gl.RGBA8, side, side, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.block(side, side, 1, gl.RGBA, gl.UNSIGNED_BYTE));
+    this.framebuffers[f] = this.gl_("createFramebuffer");
+    this.gl_("bindFramebuffer", F, this.framebuffers[f]);
+    this.gl_("framebufferTexture2D", F, gl.COLOR_ATTACHMENT0, T, this.textures[slot], 0);
+    this.picture();
+    this.gl_("bindFramebuffer", F, null);
+    this.gl_("bindFramebuffer", role, this.framebuffers[f]);
+    if (chance.once(2)) this.gl_("generateMipmap", T);
+    else {
+      for (i = 1; side >> i; i++) this.gl_("texImage2D", T, i, gl.RGBA8, side >> i, side >> i, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.block(side >> i, side >> i, 1, gl.RGBA, gl.UNSIGNED_BYTE));
+      this.gl_("texParameteri", T, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_NEAREST);
+      if (role === gl.READ_FRAMEBUFFER) draw(this, gl, "drawArrays", [gl.TRIANGLES, 0, 3]);
+    }
+    this.gl_("texSubImage2D", T, 0, 0, 0, side, 2, gl.RGBA, gl.UNSIGNED_BYTE, this.block(side, 2, 1, gl.RGBA, gl.UNSIGNED_BYTE));
+    if (role === gl.DRAW_FRAMEBUFFER) this.gl_("bindFramebuffer", gl.READ_FRAMEBUFFER, this.framebuffers[f]);
+    this.hasDrawn = true;
+  }
+
   // Captures a few points, and looks at them.
   function capture(chance) {
     var gl = this.gl, B = gl.TRANSFORM_FEEDBACK_BUFFER, slot = chance.below(SLOTS.buffers), kind = this.name(MODES), list = new Float32Array(12), i;
@@ -254,7 +313,7 @@
   function withProgram(body) { return function (chance) { var it = this.object("programs"); if (it) body.call(this, chance, it); }; }
   // The first five of the others are scenes, and the last ones are about extensions.
   var STEPS = parts.STEPS.slice(5, -4).concat([
-    [16, makeProgram], [14, parts.makeVertices], [20, makeTexture], [16, makeFramebuffer], [6, parts.makeIndices], [8, capture],
+    [16, makeProgram], [14, parts.makeVertices], [20, makeTexture], [16, makeFramebuffer], [6, parts.makeIndices], [8, capture], [12, changeTexture], [8, moveTexture],
 
     // Drawing
     [20, function (chance) { draw(this, this.gl, "drawArraysInstanced", [mode(this, chance), 0, 3, chance.pick([0, 1, 1, 2, 3, -1])]); }], [10, function (chance) { draw(this, this.gl, "drawElementsInstanced", [mode(this, chance), 3, this.name(["UNSIGNED_BYTE", "UNSIGNED_SHORT"]), 0, chance.pick([0, 1, 1, 2, -1])]); }],
@@ -343,16 +402,7 @@
 
     // The rest
     [1, function () { this.gl_("getContextAttributes"); }], [1, function () { this.gl_("flush"); this.gl_("finish"); }],
-    [14, function (chance) {
-      var gl = this.gl, name = chance.pick(EXTENSIONS);
-      this.extensions[name] = this.gl_("getExtension", name);
-      // After this, Chromium reads from the framebuffer that is drawn into, and not from the one that it names. It only
-      // binds something if that is not bound already.
-      var own = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING), other = gl.createFramebuffer();
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, other);
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, own);
-      gl.deleteFramebuffer(other);
-    }]
+    [14, function (chance) { var name = chance.pick(EXTENSIONS); this.extensions[name] = this.gl_("getExtension", name); }]
   ]);
 
   parts.forWebGL2 = { scenes: scenes, steps: STEPS, vertex: VERTEX, fragment: FRAGMENT, kinds: ["samplers", "feedbacks", "queries"] };
