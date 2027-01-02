@@ -39,11 +39,7 @@ internal readonly struct InterfaceBuilder<T>(WebGLBinding binding, string name, 
 
     public void Operation(string operation, int required, Operation<T> body) => binding.DefineOperation(prototype, name, operation, required, body);
 
-    public void Command(string operation, int required, Command<T> body) => Operation(operation, required, (it, in a) =>
-    {
-        body(it, a);
-        return JsValue.Undefined;
-    });
+    public void Command(string operation, int required, Command<T> body) => Operation(operation, required, (it, in a) => a.Do(it, body));
 }
 
 /// <summary>
@@ -63,11 +59,7 @@ internal readonly struct ExtensionBuilder(WebGLBinding binding, string name, JsV
         binding.DefineOperation<WebGLExtension>(prototype, _name, operation, required, (it, in a) => IsOwn(it, own, a) && it.IsLost ? otherwise : body(it.Context, a));
     }
 
-    public void Command(string operation, int required, Command<WebGLContext> body) => Operation(operation, required, JsValue.Undefined, (gl, in a) =>
-    {
-        body(gl, a);
-        return JsValue.Undefined;
-    });
+    public void Command(string operation, int required, Command<WebGLContext> body) => Operation(operation, required, JsValue.Undefined, (gl, in a) => a.Do(gl, body));
 
     /// <summary>
     /// What always answers with an object, also after the context was lost: something that is of no use then, or an empty list.

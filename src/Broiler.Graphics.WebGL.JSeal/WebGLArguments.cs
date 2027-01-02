@@ -174,6 +174,24 @@ internal readonly ref struct WebGLArguments(WebGLBinding binding, JsCall call, s
 
     // ---- mistakes --------------------------------------------------------------------------------
 
+    /// <summary>
+    /// Does something that has no answer. A page can hand over more than the application has memory to copy. For that, WebGL has an
+    /// error, and no exception.
+    /// </summary>
+    public JsValue Do<T>(T it, Command<T> body)
+    {
+        try
+        {
+            body(it, this);
+        }
+        catch (OutOfMemoryException) when (it is WebGLContext gl)
+        {
+            gl.RecordOutOfMemory(operation);
+        }
+
+        return JsValue.Undefined;
+    }
+
     /// <summary>For an operation that has no form for this number of arguments.</summary>
     public Exception NoOverload() =>
         _call.Realm.Error(JsErrorKind.TypeError, $"Failed to execute '{operation}' on '{owner}': There is no form with {Count} arguments.");

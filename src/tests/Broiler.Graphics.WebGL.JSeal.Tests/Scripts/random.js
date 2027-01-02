@@ -470,8 +470,9 @@ var play = (function () {
       // If a framebuffer still has it, Chromium goes on drawing with it, although no unit has a texture any more.
       for (var i = 0; i < 4; i++) {
         gl.activeTexture(gl.TEXTURE0 + i);
-        if (gl.getParameter(gl.TEXTURE_BINDING_2D) === null) gl.bindTexture(gl.TEXTURE_2D, null);
-        if (gl.getParameter(gl.TEXTURE_BINDING_CUBE_MAP) === null) gl.bindTexture(gl.TEXTURE_CUBE_MAP, null);
+        (isWebGL2 ? ["2D", "CUBE_MAP", "3D", "2D_ARRAY"] : ["2D", "CUBE_MAP"]).forEach(function (kind) {
+          if (gl.getParameter(gl["TEXTURE_BINDING_" + kind]) === null) gl.bindTexture(gl["TEXTURE_" + kind], null);
+        });
       }
       gl.activeTexture(active);
     }],

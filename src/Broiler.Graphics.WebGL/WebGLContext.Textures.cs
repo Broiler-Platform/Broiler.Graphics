@@ -327,10 +327,32 @@ public partial class WebGLContext
             return;
         }
 
-        if (pixels.IsMissing)
-            FillWithZeros(target, level, box, found);
-        else
-            Upload(target, level, box, found.FindLayout(format, type)!, rows, pixels);
+        bool isFilled = false;
+        try
+        {
+            if (pixels.IsMissing)
+                FillWithZeros(target, level, box, found);
+            else
+                Upload(target, level, box, found.FindLayout(format, type)!, rows, pixels);
+            isFilled = true;
+        }
+        finally
+        {
+            if (!isFilled)
+                Forget(texture, target, side, level);
+        }
+    }
+
+    /// <summary>
+    /// Takes an image away again that could not be filled, because the memory of the script cannot be copied. What somebody else
+    /// has left in the memory of the image is none of the page's business.
+    /// </summary>
+    private void Forget(WebGLTexture texture, uint target, int side, int level)
+    {
+        TextureImage image = texture.GetImage(side, level);
+        Refund(texture, image.ByteLength);
+        texture.SetImage(side, level, default);
+        DefineInDriver(target, level, new TextureImage(image.Format, 0, 0, 0));
     }
 
     private protected void SetPart(string operation, uint target, int level, TexelBox box, uint format, uint type, ClientBytes pixels, bool isVolume = false)
@@ -404,15 +426,14 @@ public partial class WebGLContext
         }
 
         var image = new TextureImage(format, box.Width, box.Height, box.Depth);
-        if (!HasBlocks(data, image.ByteLength, operation) || !IsNotFixed(texture, operation) ||
-            !TryCharge(texture, texture.Charge - texture.GetImage(side, level).ByteLength + image.ByteLength, operation))
-        {
+        if (!HasBlocks(data, image.ByteLength, operation) || !IsNotFixed(texture, operation))
             return;
-        }
-
-        KeepDriverErrors();
         if (data.Buffer is { } buffer)
         {
+            if (!TryChargeFor(image))
+                return;
+
+            KeepDriverErrors();
             _gl.BindBuffer(GL_PIXEL_UNPACK_BUFFER, buffer.Name);
             if (isVolume)
                 _gl.CompressedTexImage3DFromBuffer(target, level, format.Storage, box.Width, box.Height, box.Depth, 0, (int)data.ByteLength, (nint)data.Offset);
@@ -426,8 +447,13 @@ public partial class WebGLContext
             byte[] block = ArrayPool<byte>.Shared.Rent((int)data.ByteLength);
             try
             {
+                // If this breaks off, nothing has changed yet.
                 Span<byte> all = block.AsSpan(0, (int)data.ByteLength);
                 data.CopyTo(0, all);
+                if (!TryChargeFor(image))
+                    return;
+
+                KeepDriverErrors();
                 if (isVolume)
                     _gl.CompressedTexImage3D(target, level, format.Storage, box.Width, box.Height, box.Depth, 0, all);
                 else
@@ -442,6 +468,8 @@ public partial class WebGLContext
 
         if (level == texture.FirstLevel)
             SetUp(texture);
+
+        bool TryChargeFor(TextureImage image) => TryCharge(texture, texture.Charge - texture.GetImage(side, level).ByteLength + image.ByteLength, operation);
     }
 
     private protected void SetCompressedPart(string operation, uint target, int level, TexelBox box, uint format, ClientBytes data, bool isVolume = false)

@@ -248,6 +248,8 @@
       }
     };
     var it = [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE], width = chance.pick([1, 2, 4, 4, 8]), height = isCube || chance.once(2) ? width : chance.pick([1, 1, 2, 4]), depth = isVolume ? this.depth() : 1, level = chance.pick([0, 0, 0, 1, 2]), slot = chance.below(SLOTS.textures);
+    // Mesa makes no smaller versions of a thin block whose first level is not 0, if there is something else on level 0.
+    if (name === "deep" && level) { width = Math.max(width, 2); height = Math.max(height, 2); depth = 2; }
     this.gl_("activeTexture", gl.TEXTURE0 + gl.getUniform(program, gl.getUniformLocation(program, name)));
     this.textures[slot] = this.gl_("createTexture");
     this.gl_("bindTexture", target, this.textures[slot]);

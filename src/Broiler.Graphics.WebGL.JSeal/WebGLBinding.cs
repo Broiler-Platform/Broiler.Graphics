@@ -69,7 +69,8 @@ public sealed partial class WebGLBinding : IDisposable
 
     internal IWebGLScriptHost? Host { get; }
 
-    internal IJsBufferViews Views { get; }
+    /// <summary>How to reach the memory of scripts. Tests put something else here.</summary>
+    internal IJsBufferViews Views { get; set; }
 
     internal JsNumberLists Lists { get; }
 

@@ -27,6 +27,7 @@ internal static class MemoryTests
         WebGLDevices.Add(tests, "memory: a large texture is empty everywhere", device => WithDirt(device, LargeTexture));
         WebGLDevices.Add(tests, "memory: and a large one in blocks", LargeCompressedTexture);
         WebGLDevices.Add(tests, "memory: a large depth texture starts with the greatest depth everywhere", device => WithDirt(device, LargeDepthTexture));
+        WebGLDevices.Add(tests, "memory: nothing is left of an image whose texels cannot be copied", device => WithDirt(device, BrokenUploads));
         WebGLDevices.Add(tests, "memory: a new renderbuffer is empty", device => WithDirt(device, NewRenderbuffer));
         WebGLDevices.Add(tests, "memory: what a copy leaves out is empty", device => WithDirt(device, CopyFromOutside));
         WebGLDevices.Add(tests, "memory: a new texture of WebGL 2 is empty, whatever its format and its kind", device => WithDirt(device, NewTexturesOfWebGL2));
@@ -177,6 +178,76 @@ internal static class MemoryTests
             Check.Equal("0,0,0,0", Pixel(gl, 4, 4), $"the last texel of {width}x{height} in blocks");
             Check.Errors(gl);
         }
+    }
+
+    /// <summary>
+    /// A copy of what a page hands over can break off: there may be no memory for it, or the host stops the script. The image has
+    /// its memory by then, and nobody may see what is in there.
+    /// </summary>
+    private static void BrokenUploads(WebGLDevice device)
+    {
+        foreach (bool isWebGL2 in new[] { false, true })
+        {
+            using WebGLContext gl = isWebGL2 ? device.CreateWebGL2Context() : device.CreateContext();
+            using WebGLTurn turn = WebGLTurn.Enter();
+            gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+
+            // In WebGL 2, the rows can lie so far from each other that they take two steps, and the second one breaks off.
+            foreach (int copies in isWebGL2 ? new[] { 0, 1 } : [0])
+            {
+                int height = copies == 0 ? 8 : 1100, rowLength = copies == 0 ? 8 : 16384;
+                if (isWebGL2)
+                    gl.PixelStorei(GL_UNPACK_ROW_LENGTH, rowLength);
+                WebGLTexture texture = gl.CreateTexture();
+                gl.BindTexture(GL_TEXTURE_2D, texture);
+                long before = gl.BytesInUse, length = 4L * rowLength * height;
+                Check.Throws<OutOfMemoryException>(() => gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, new BrokenMemory(length, copies)));
+                gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+                Check.Equal(GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT, gl.CheckFramebufferStatus(GL_FRAMEBUFFER), $"the framebuffer after {copies} copies");
+                Check.Equal(before, gl.BytesInUse, "bytes in use");
+                Check.Errors(gl);
+
+                // The texture is as good as new.
+                gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, new BrokenMemory(length, int.MaxValue));
+                Check.Equal("1,1,1,1", Pixel(gl, 7, height - 1), "a pixel when it works");
+                Check.Errors(gl);
+            }
+
+            // Blocks come before everything else. So the image from before stays, and the page pays for that one.
+            gl.GetExtension("WEBGL_compressed_texture_s3tc");
+            gl.BindTexture(GL_TEXTURE_2D, gl.CreateTexture());
+            gl.CompressedTexImage2D(GL_TEXTURE_2D, 0, 0x83F3, 64, 64, 0, new BrokenMemory(4096, 1));
+            long withBlocks = gl.BytesInUse;
+            Check.Throws<OutOfMemoryException>(() => gl.CompressedTexImage2D(GL_TEXTURE_2D, 0, 0x83F3, 4, 4, 0, new BrokenMemory(16, 0)));
+            Check.Throws<OutOfMemoryException>(() => gl.CompressedTexSubImage2D(GL_TEXTURE_2D, 0, 60, 60, 4, 4, 0x83F3, new BrokenMemory(16, 0)));
+            Check.Equal(withBlocks, gl.BytesInUse, "bytes in use with blocks");
+            Check.Errors(gl);
+
+            // A buffer gets its length at the end.
+            gl.BindBuffer(GL_ARRAY_BUFFER, gl.CreateBuffer());
+            Check.Throws<OutOfMemoryException>(() => gl.BufferData(GL_ARRAY_BUFFER, new BrokenMemory(100_000_000, 1), GL_STATIC_DRAW));
+            Check.Equal(0, gl.GetBufferParameter(GL_ARRAY_BUFFER, GL_BUFFER_SIZE).AsNumber, "the length of the buffer");
+            Check.Errors(gl);
+        }
+    }
+
+    /// <summary>Memory of a script, full of ones, that can only be copied a few times.</summary>
+    private sealed class BrokenMemory(long length, int copies) : IWebGLClientMemory
+    {
+        private int _left = copies;
+
+        public WebGLElementType ElementType => WebGLElementType.Uint8;
+
+        public long ByteLength => length;
+
+        public void CopyTo(long offset, Span<byte> destination)
+        {
+            if (_left-- <= 0)
+                throw new OutOfMemoryException();
+            destination.Fill(1);
+        }
+
+        public void CopyFrom(long offset, ReadOnlySpan<byte> source) => throw new OutOfMemoryException();
     }
 
     private static void LargeDepthTexture(WebGLDevice device)

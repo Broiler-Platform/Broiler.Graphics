@@ -14,7 +14,11 @@ public interface IWebGLClientMemory
     /// <summary>How many bytes there are.</summary>
     long ByteLength { get; }
 
-    /// <summary>Copies bytes out of the script's memory. The range lies within <see cref="ByteLength"/>.</summary>
+    /// <summary>
+    /// Copies bytes out of the script's memory. The range lies within <see cref="ByteLength"/>. If this throws, the operation ends
+    /// there, and the exception comes out of it. For one about too little memory, there is
+    /// <see cref="WebGLContext.RecordOutOfMemory"/>.
+    /// </summary>
     void CopyTo(long offset, Span<byte> destination);
 
     /// <summary>Copies bytes into the script's memory. The range lies within <see cref="ByteLength"/>.</summary>

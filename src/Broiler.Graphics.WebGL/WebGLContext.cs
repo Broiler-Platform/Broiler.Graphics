@@ -233,6 +233,18 @@ public partial class WebGLContext : IDisposable, IBCurrentContextOwner
         return first;
     }
 
+    /// <summary>
+    /// Adds <c>OUT_OF_MEMORY</c> for an operation that the host cannot do, because it has no memory for what the script hands over.
+    /// In WebGL, that is an error like others, and no exception.
+    /// </summary>
+    /// <param name="operation">What the script has called, for <see cref="ErrorRecorded"/>.</param>
+    public void RecordOutOfMemory(string operation)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        if (Begin())
+            Fail(GL_OUT_OF_MEMORY, operation, "The application has no memory for a copy of what the script hands over.");
+    }
+
     /// <summary>Destroys the context with everything in it. For scripts that still have it, it is lost.</summary>
     /// <exception cref="InvalidOperationException">A turn on another thread is using it.</exception>
     public void Dispose()

@@ -243,8 +243,8 @@ public sealed partial class WebGL2Context
             TextureImage image = first.SmallerVersion(level, target == GL_TEXTURE_3D);
             for (int i = 0; i < texture.Sides; i++)
             {
-                texture.SetImage(i, level, image);
                 FillWithZeros(side + (uint)i, level, new TexelBox(image.Width, image.Height, image.Depth), format);
+                texture.SetImage(i, level, image);
             }
         }
 

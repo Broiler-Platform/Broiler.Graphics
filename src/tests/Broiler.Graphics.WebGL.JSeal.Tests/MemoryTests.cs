@@ -1,3 +1,4 @@
+using Broiler.Graphics.Tests.Shared;
 using Broiler.Graphics.WebGL.Tests;
 using Broiler.JSeal;
 using System;
@@ -18,6 +19,7 @@ internal static class MemoryTests
         {
             tests.Add(($"memory: {engine} describes buffers and views", () => Describes(engine)));
             tests.Add(($"memory: {engine} copies parts in both directions", () => Copies(engine)));
+            WebGLDevices.Add(tests, $"memory: {engine} has no room for a copy", device => HasNoRoom(engine, device));
         }
     }
 
@@ -65,6 +67,62 @@ internal static class MemoryTests
         string Describe(string expression) => views.TryDescribe(realm.EvaluateHostScript($"({expression})", "describe.js"), out JsBufferRange range)
             ? $"{range.Element} {range.ByteLength}{(range.IsShared ? " shared" : "")}{(range.IsResizable ? " resizable" : "")}"
             : "nothing";
+    }
+
+    /// <summary>
+    /// A page can hand over more than the application has memory to copy. WebGL has an error for that, and no exception. An image
+    /// whose texels have not come is not there, or the page could see what was in its memory before.
+    /// </summary>
+    private static void HasNoRoom(string engine, WebGLDevice device)
+    {
+        using var host = new ScriptHost(engine, device, isWebGL2: true);
+        var views = new NarrowViews(host.Binding.Views);
+        host.Binding.Views = views;
+        host.Realm.EvaluateHostScript("""
+            var gl = newContext(), T = gl.TEXTURE_2D, B = gl.ARRAY_BUFFER, some = new Uint8Array(64).fill(7), draws = gl.getExtension("WEBGL_multi_draw");
+            gl.bindTexture(T, gl.createTexture());
+            gl.bindBuffer(B, gl.createBuffer());
+            gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, T, gl.getParameter(gl.TEXTURE_BINDING_2D), 0);
+            var calls = {
+              bufferData: function () { gl.bufferData(B, some, gl.STATIC_DRAW); },
+              bufferSubData: function () { gl.bufferSubData(B, 0, some); },
+              getBufferSubData: function () { gl.getBufferSubData(B, 0, new Uint8Array(4)); },
+              texSubImage2D: function () { gl.texSubImage2D(T, 0, 0, 0, 4, 4, gl.RGBA, gl.UNSIGNED_BYTE, some); },
+              readPixels: function () { gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); },
+              uniform4fv: function () { gl.uniform4fv(null, new Float32Array(4)); },
+              multiDrawArraysWEBGL: function () { draws.multiDrawArraysWEBGL(gl.POINTS, new Int32Array(1), 0, new Int32Array(1), 0, 0); },
+              texImage2D: function () { gl.texImage2D(T, 0, gl.RGBA, 4, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, some); }
+            };
+            function play() {
+              return Object.keys(calls).map(function (name) {
+                try { return name + " " + calls[name]() + " " + gl.getError(); } catch (error) { return name + " throws " + error; }
+              }).join("\n") + "\n" + (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE ? "complete" : "no image");
+            }
+            calls.bufferData();
+            calls.texImage2D();
+            """, "room.js");
+        string[] names = ["bufferData", "bufferSubData", "getBufferSubData", "texSubImage2D", "readPixels", "uniform4fv", "multiDrawArraysWEBGL", "texImage2D"];
+        Check.Equal(All("undefined 0", "complete"), host.Call("play"), "with enough memory");
+        views.HasRoom = false;
+        Check.Equal(All("undefined 1285", "no image"), host.Call("play"), "without");
+        views.HasRoom = true;
+        host.Realm.EvaluateHostScript("calls.bufferData(); calls.texImage2D();", "again.js");
+        Check.Equal(All("undefined 0", "complete"), host.Call("play"), "with enough memory again");
+
+        string All(string answer, string status) => string.Join('\n', [.. names.Select(name => $"{name} {answer}"), status]);
+    }
+
+    /// <summary>Views of an application that can run out of memory.</summary>
+    private sealed class NarrowViews(IJsBufferViews views) : IJsBufferViews
+    {
+        public bool HasRoom { get; set; } = true;
+
+        public bool TryDescribe(JsValue value, out JsBufferRange range) => views.TryDescribe(value, out range);
+
+        public JsBufferStatus CopyOut(JsValue value, long byteOffset, Span<byte> destination) => HasRoom ? views.CopyOut(value, byteOffset, destination) : throw new OutOfMemoryException();
+
+        public JsBufferStatus CopyIn(JsValue value, long byteOffset, ReadOnlySpan<byte> source) => HasRoom ? views.CopyIn(value, byteOffset, source) : throw new OutOfMemoryException();
     }
 
     private static void Copies(string engine)
