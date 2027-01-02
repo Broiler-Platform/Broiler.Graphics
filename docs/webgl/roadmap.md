@@ -581,7 +581,10 @@ night, and the others were done by hand on 2027-01-01 and 2027-01-02:
   does not have, such as a picture that was shown, two want names with two underscores to be refused
   (see [M7](#m7-webgl-1-conformance)), and one is a fault of Mesa (see below). 22 pages have not
   run, because they need up to 16 GB of memory. On desktop OpenGL, 2,399 of the pages have run, and
-  the same twelve do not pass.
+  the same twelve do not pass. After the last changes to the core, 2,736 pages ran again on OpenGL
+  ES, and 2,020 on desktop OpenGL. Two had stopped passing by then, each because of a correction
+  somewhere else, and pass again now. So the suite has to run after every change to the core, and
+  not once ([M7-1](#m7-webgl-1-conformance)).
 - Scenes by five engines look as in Chromium: three.js, Babylon.js, PlayCanvas, PixiJS and MapLibre
   GL. Among other things, they use shadows in array textures, depth peeling, calculations with
   textures, several render targets with smooth edges, and particles from transform feedback. Only
