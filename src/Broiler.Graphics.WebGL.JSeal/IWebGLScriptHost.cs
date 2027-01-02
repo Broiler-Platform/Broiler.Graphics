@@ -27,6 +27,12 @@ public interface IWebGLScriptHost
     bool TryCreateContext(JsValue canvas, WebGLContextAttributes attributes, bool isWebGL2, [NotNullWhen(true)] out WebGLContext? context, out string diagnostic);
 
     /// <summary>
+    /// Whether the canvas has a context that is none of WebGL, such as <c>2d</c>. Then it can never have one: a canvas has one kind
+    /// of context for life.
+    /// </summary>
+    bool HasOtherContext(JsValue canvas) => false;
+
+    /// <summary>
     /// The pixels of an object that a page wants to use as a texture: an image, a canvas or an <c>ImageData</c>. False
     /// means that the value is none of these, and then the page gets a <c>TypeError</c>. No code of the page may run.
     /// </summary>

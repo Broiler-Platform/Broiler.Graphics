@@ -283,6 +283,13 @@ public partial class WebGLContext : IDisposable, IBCurrentContextOwner
     }
 
     /// <summary>
+    /// Says that the picture is on the screen as it is now. Whoever copies it from the <see cref="Surface"/> says the same by
+    /// that, but a host shows its frames also if nobody does, because the canvas is out of sight for example. From then on, the
+    /// drawing buffer is empty for the page, unless it wants to keep it. To be called between two scripts.
+    /// </summary>
+    public void EndFrame() => _wasPresented = true;
+
+    /// <summary>
     /// Shows the picture to somebody who paints it, the top row first. That can be another thread than the one
     /// that runs the script.
     /// </summary>

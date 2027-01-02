@@ -88,6 +88,16 @@ internal static class TurnTests
             inner.Dispose();
             default(WebGLTurn).Dispose();
             Check.That(!WebGLTurn.IsOpen, "no open turn");
+
+            // A host that has one method for the beginning and another one for the end.
+            int first = WebGLTurn.Begin(), second = WebGLTurn.Begin();
+            gl.Clear(0);
+            WebGLTurn.End(second);
+            Check.That(WebGLTurn.IsOpen && driver.IsCurrent, "an open turn after the end of the second one");
+            WebGLTurn.End(first);
+            WebGLTurn.End(first);
+            WebGLTurn.End(0);
+            Check.That(!WebGLTurn.IsOpen && !driver.IsCurrent, "no open turn after the end of the first one");
         }
     }
 

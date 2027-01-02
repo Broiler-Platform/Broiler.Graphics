@@ -421,6 +421,8 @@ public sealed class WebGLBudget                    // what the contexts of one p
 public readonly ref struct WebGLTurn : IDisposable // for the thread, and for all contexts on it
 {
     public static WebGLTurn Enter();
+    public static int Begin();                     // for a host with one method for the beginning
+    public static void End(int turn);              // and another one for the end
 }
 
 public class WebGLContext : IDisposable
@@ -440,6 +442,7 @@ public class WebGLContext : IDisposable
     // For the host:
     public ILiveSurface Surface { get; }           // the picture, for whoever paints the page
     public void Resize(int width, int height);     // when the canvas changes
+    public void EndFrame();                        // the picture is on the screen, whether or not somebody copied it
     public BBitmap CopyDrawingBuffer();            // top row first, straight alpha, sRGB
 
     public event Action? Lost;                     // webglcontextlost
@@ -633,6 +636,9 @@ public interface IWebGLScriptHost
     // The context for a canvas, or the reason for a log why there is none. The page does not get to see it.
     bool TryCreateContext(JsValue canvas, WebGLContextAttributes attributes, bool isWebGL2,
         out WebGLContext? context, out string diagnostic);
+
+    // Whether the canvas has a context of another kind, such as 2d. Then it never gets one of these.
+    bool HasOtherContext(JsValue canvas);
 
     // The pixels of an image, a canvas or an ImageData, and whether they are origin-clean.
     bool TryGetImage(JsValue value, out WebGLImage? image);

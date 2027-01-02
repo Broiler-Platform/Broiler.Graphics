@@ -22,6 +22,7 @@ internal static class SurfaceTests
         WebGLDevices.Add(tests, "surface: whatever the page has bound and set", WhateverIsBound);
         WebGLDevices.Add(tests, "surface: emptied for a page that only reads from it", EmptyForReading);
         WebGLDevices.Add(tests, "surface: what is on the screen stays there while the page reads from the empty buffer", StaysOnTheScreen);
+        WebGLDevices.Add(tests, "surface: a frame that ends without a painter", FrameWithoutPainter);
         WebGLDevices.Add(tests, "surface: formats of WebGL 2", OtherFormats);
         WebGLDevices.Add(tests, "surface: smooth edges", SmoothEdges);
         WebGLDevices.Add(tests, "surface: on another thread", AnotherThread);
@@ -452,6 +453,30 @@ internal static class SurfaceTests
             gl.Resize(4, 4);
             var empty = new byte[64];
             Check.That(gl.Surface.TryCopyFrame(4, 4, empty, 16) && !empty.AsSpan().ContainsAnyExcept((byte)0), "an empty picture of another size");
+        }
+    }
+
+    private static void FrameWithoutPainter(WebGLDevice device)
+    {
+        foreach (bool isKept in new[] { false, true })
+        {
+            using WebGLContext gl = device.CreateContext(8, 8, new WebGLContextAttributes { Antialias = false, PreserveDrawingBuffer = isKept });
+            long version = gl.Surface.ContentVersion;
+            using (WebGLTurn.Enter())
+            {
+                gl.ClearColor(1, 0, 0, 1);
+                gl.Clear(GL_COLOR_BUFFER_BIT);
+            }
+
+            gl.EndFrame();
+            gl.EndFrame();
+            using (WebGLTurn.Enter())
+                Check.Equal(isKept ? "255,0,0,255" : "0,0,0,0", Pixel(gl, 1, 1), "pixel in the next frame");
+
+            // A painter that comes late still gets the picture.
+            var picture = new byte[256];
+            Check.That(gl.Surface.TryCopyFrame(8, 8, picture, 32) && picture is [255, 0, 0, 255, ..], "a red picture");
+            Check.Equal(version, gl.Surface.ContentVersion, "version, for nobody has seen another picture");
         }
     }
 

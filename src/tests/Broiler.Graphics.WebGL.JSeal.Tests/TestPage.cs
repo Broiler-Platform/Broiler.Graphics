@@ -51,6 +51,9 @@ internal sealed class TestPage : IWebGLScriptHost, IDisposable
     /// <summary>Whether the page gets no contexts, as on a computer without a graphics driver.</summary>
     public bool HasNoContexts { get; set; }
 
+    /// <summary>Whether all canvases have a context of another kind already.</summary>
+    public bool HasOtherContexts { get; set; }
+
     /// <summary>Whether the host does not say where a script begins and ends. Then each call has a turn of its own.</summary>
     public bool HasNoTurns { get; set; }
 
@@ -110,6 +113,8 @@ internal sealed class TestPage : IWebGLScriptHost, IDisposable
 
         int SizeOf(string name) => (int)Realm.GetProperty(canvas, name).AsNumber;
     }
+
+    public bool HasOtherContext(JsValue canvas) => HasOtherContexts;
 
     public bool TryGetImage(JsValue value, [NotNullWhen(true)] out WebGLImage? image)
     {

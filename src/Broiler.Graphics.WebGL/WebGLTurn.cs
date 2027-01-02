@@ -1,5 +1,6 @@
 using Broiler.Graphics.Rendering;
 using System;
+using System.Diagnostics;
 
 namespace Broiler.Graphics.WebGL;
 
@@ -39,6 +40,16 @@ public readonly ref struct WebGLTurn : IDisposable
     public static WebGLTurn Enter() => new(++s_depth, isTask: true);
 
     /// <summary>
+    /// Opens a turn for a host that hears of the beginning and the end of a script in two different methods. Where a
+    /// <c>using</c> is possible, <see cref="Enter"/> is the better way: this turn stays open if nobody ends it.
+    /// </summary>
+    /// <returns>What <see cref="End"/> needs to know, on the same thread.</returns>
+    public static int Begin() => ++s_depth;
+
+    /// <summary>Ends a turn that <see cref="Begin"/> has opened, and with it all that were opened inside it.</summary>
+    public static void End(int turn) => new WebGLTurn(turn, isTask: true).Dispose();
+
+    /// <summary>
     /// Opens a turn for a single call, for whoever does not know when the script begins and ends. In WebGL 2, some answers
     /// change only between two scripts. So somebody has to call <see cref="WebGL2Context.EndTask"/> when the script is done.
     /// </summary>
@@ -57,5 +68,6 @@ public readonly ref struct WebGLTurn : IDisposable
         if (BCurrentContext.Owner is WebGLContext context)
             context.Release(_isTask);
         WebGLContext.DisposeOfLeftOver();
+        Debug.Assert(BCurrentContext.Owner is not WebGLContext, "A context is current on this thread after the end of the turn.");
     }
 }

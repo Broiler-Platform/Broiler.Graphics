@@ -123,6 +123,7 @@ var scenarios = {
   "one version for a canvas": [
     function (it) {
       var first = newCanvas(4, 4), second = newCanvas(4, 4), third = newCanvas(4, 4), gl = first.getContext("webgl2"), old = second.getContext("webgl");
+      [first, second, third].forEach(function (canvas, i) { canvas.addEventListener("webglcontextcreationerror", function (event) { it.log.push("canvas " + i + " hears " + event.statusMessage); }); });
       it.log.push(gl instanceof WebGL2RenderingContext, gl instanceof WebGLRenderingContext, first.getContext("webgl2") === gl, first.getContext("webgl"), first.getContext("experimental-webgl"), gl.canvas === first);
       it.log.push(old instanceof WebGL2RenderingContext, second.getContext("webgl2"), second.getContext("webgl") === old);
       it.log.push(third.getContext("WebGL2"), third.getContext("experimental-webgl2"), third.getContext("webgl2", { alpha: false }).getContextAttributes().alpha);

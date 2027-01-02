@@ -24,12 +24,11 @@ public sealed partial class WebGLBinding
 
     /// <summary>
     /// What <c>canvas.getContext(type, options)</c> answers for the types <c>webgl</c>, <c>experimental-webgl</c> and
-    /// <c>webgl2</c>. All other types are for the host, and so is the rule that a canvas has one type for life. For them,
-    /// this answers <c>null</c>, and also if the canvas has a context for the other version of WebGL.
+    /// <c>webgl2</c>. All other types are for the host, and for them this answers <c>null</c>.
     /// </summary>
     /// <remarks>
-    /// The first call creates the context, and every other one gives back the same object. If there can be no context, the
-    /// canvas gets the event <c>webglcontextcreationerror</c>, and the answer is <c>null</c>.
+    /// The first call creates the context, and every other one gives back the same object. If there can be no context, or if the
+    /// canvas has one of another type, the canvas gets the event <c>webglcontextcreationerror</c>, and the answer is <c>null</c>.
     /// </remarks>
     /// <param name="canvas">The object of the page for the canvas. It has to be the same one every time.</param>
     /// <param name="options">The second argument of <c>getContext</c>, or <see cref="JsValue.Missing"/>.</param>
@@ -42,15 +41,15 @@ public sealed partial class WebGLBinding
         bool isWebGL2 = type == "webgl2";
         if (!isWebGL2 && type is not ("webgl" or "experimental-webgl") || _isDisposed)
             return JsValue.Null;
-        if (_canvases.TryGetValue(canvas.ObjectIdentity!, out CanvasContext? known))
-            return ObjectFor(known, isWebGL2);
+        if (TryFindContext(canvas, isWebGL2, out JsValue known))
+            return known;
 
         // HTML ignores options that are no object.
         WebGLContextAttributes attributes = options.IsObject ? ReadWebGLContextAttributes(options) : new WebGLContextAttributes();
 
         // Reading them has run code of the page, and that can have asked for a context as well.
-        if (_canvases.TryGetValue(canvas.ObjectIdentity!, out known))
-            return ObjectFor(known, isWebGL2);
+        if (TryFindContext(canvas, isWebGL2, out known))
+            return known;
 
         using WebGLTurn turn = WebGLTurn.EnterCall();
         if (!Host.TryCreateContext(canvas, attributes, isWebGL2, out WebGLContext? context, out _))
@@ -70,7 +69,26 @@ public sealed partial class WebGLBinding
         return created.Object;
     }
 
-    private static JsValue ObjectFor(CanvasContext canvas, bool isWebGL2) => canvas.Context is WebGL2Context == isWebGL2 ? canvas.Object : JsValue.Null;
+    /// <summary>What a page gets for a canvas that has a context already. If it is of another type, that is <c>null</c>.</summary>
+    private bool TryFindContext(JsValue canvas, bool isWebGL2, out JsValue found)
+    {
+        found = JsValue.Null;
+        if (_canvases.TryGetValue(canvas.ObjectIdentity!, out CanvasContext? known))
+        {
+            if (known.Context is WebGL2Context == isWebGL2)
+            {
+                found = known.Object;
+                return true;
+            }
+        }
+        else if (!Host!.HasOtherContext(canvas))
+        {
+            return false;
+        }
+
+        Host!.DispatchContextEvent(canvas, "webglcontextcreationerror", "Canvas has an existing context of a different type");
+        return true;
+    }
 
     /// <summary>
     /// Disposes of all contexts that <see cref="GetContext"/> has created. To be called when the page goes away, before or

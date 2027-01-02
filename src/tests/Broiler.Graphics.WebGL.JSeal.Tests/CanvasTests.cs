@@ -67,6 +67,12 @@ internal static class CanvasTests
             [String(gl)].concat(log).join()
             """), "what the page hears");
 
+        // A canvas of two dimensions never gets one. In Chromium, it hears this.
+        page.HasOtherContexts = true;
+        Check.Equal("null,webglcontextcreationerror,Canvas has an existing context of a different type,true,true", page.Run("log = []; [String(canvas.getContext('webgl'))].concat(log).join()"), "what a page with another context hears");
+        page.Run("log = [0, 0, 0, 0]");
+        page.HasOtherContexts = false;
+
         // Later there can be one after all.
         page.HasNoContexts = false;
         Check.Equal("true 5", page.Run("canvas.getContext('webgl') instanceof WebGLRenderingContext && log.length === 4 ? 'true 5' : log.join()"), "a context later");
