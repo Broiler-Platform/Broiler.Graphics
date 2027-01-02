@@ -38,7 +38,9 @@ var play = (function () {
     "UNSIGNED_SHORT_5_6_5", "VERTEX_SHADER", "CURRENT_PROGRAM", "VIEWPORT", "TEXTURE0", "TEXTURE3", "FUNC_ADD", "CONSTANT_COLOR", "STENCIL_REF"];
 
   // Texture coordinates are a little off, because in the middle of a pixel they would often lie exactly between two
-  // texels. Then rounding would decide which one it is.
+  // texels. Then rounding would decide which one it is. Nobody can say where (0, 0, 0, 0) is, and with an empty buffer, it
+  // would be there.
+  function withPlace(shader) { return shader.replace(/\}$/, " if (gl_Position == vec4(0.0)) gl_Position.w = 1.0; }"); }
   var VERTEX = [
     "attribute vec4 position; void main() { gl_Position = position; gl_PointSize = 5.0; }",
     "attribute vec4 position; attribute vec4 tint; varying vec4 v; uniform vec4 move; void main() { gl_Position = position + move; v = tint; gl_PointSize = 3.0; }",
@@ -46,7 +48,7 @@ var play = (function () {
     "attribute mat2 corner; attribute float depth; varying vec2 at; void main() { gl_Position = vec4(corner[0] + corner[1], depth, 1.0); at = corner[0] * 0.5 + 0.507; gl_PointSize = 2.0; }",
     "void main() { gl_Position = vec4(0.0, 0.0, 0.0, 1.0); gl_PointSize = 30.0; }",
     "attribute vec4 position; void main() { gl_Position = position }"
-  ];
+  ].map(withPlace);
   var FRAGMENT = [
     "precision mediump float; uniform vec4 colour; void main() { gl_FragColor = colour; }",
     "precision mediump float; varying vec4 v; void main() { gl_FragColor = v; }",
@@ -524,6 +526,6 @@ var play = (function () {
     }
     return trace;
   }
-  play.parts = { Player: Player, SLOTS: SLOTS, STEPS: STEPS, ACROSS: ACROSS, UP: UP, draw: draw, mode: mode, setFilters: setFilters, makeVertices: makeVertices, makeIndices: makeIndices };
+  play.parts = { Player: Player, SLOTS: SLOTS, STEPS: STEPS, ACROSS: ACROSS, UP: UP, draw: draw, mode: mode, setFilters: setFilters, makeVertices: makeVertices, makeIndices: makeIndices, withPlace: withPlace };
   return play;
 })();

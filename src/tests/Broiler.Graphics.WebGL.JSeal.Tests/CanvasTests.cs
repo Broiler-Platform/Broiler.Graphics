@@ -122,6 +122,12 @@ internal static class CanvasTests
         page.RunTasks();
         page.Run("ask()");
         Check.Equal(0, page.RunTasks(), "tasks when nobody waits");
+
+        // The next question needs a task of its own.
+        page.Run("sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.beginQuery(gl.ANY_SAMPLES_PASSED, query); gl.endQuery(gl.ANY_SAMPLES_PASSED);");
+        Check.Equal("false,false", page.Run("ask()"), "answers to the next question in the same script");
+        Check.Equal(1, page.RunTasks(), "tasks for the next question");
+        Check.Equal("true,true", page.Run("ask()"), "answers to it");
     }
 
     /// <summary>A graphics card that starts anew takes all contexts with it. The first attempts to get new ones can fail.</summary>

@@ -25,6 +25,7 @@ internal static class MemoryTests
         WebGLDevices.Add(tests, "memory: a new buffer is full of zeros", device => WithDirt(device, NewBuffer));
         WebGLDevices.Add(tests, "memory: a new texture is empty, whatever its format", device => WithDirt(device, NewTexture));
         WebGLDevices.Add(tests, "memory: a large texture is empty everywhere", device => WithDirt(device, LargeTexture));
+        WebGLDevices.Add(tests, "memory: and a large one in blocks", LargeCompressedTexture);
         WebGLDevices.Add(tests, "memory: a large depth texture starts with the greatest depth everywhere", device => WithDirt(device, LargeDepthTexture));
         WebGLDevices.Add(tests, "memory: a new renderbuffer is empty", device => WithDirt(device, NewRenderbuffer));
         WebGLDevices.Add(tests, "memory: what a copy leaves out is empty", device => WithDirt(device, CopyFromOutside));
@@ -147,6 +148,33 @@ internal static class MemoryTests
             pixels.AsSpan().Fill(1);
             gl.ReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
             Check.That(!pixels.AsSpan().ContainsAnyExcept((byte)0), $"{width}x{height} empty texels");
+            Check.Errors(gl);
+        }
+    }
+
+    /// <summary>The same for blocks. At the end, a part of them lies outside.</summary>
+    private static void LargeCompressedTexture(WebGLDevice device)
+    {
+        using WebGL2Context gl = device.CreateWebGL2Context();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        gl.GetExtension("WEBGL_compressed_texture_s3tc");
+        Prepare(gl, "#version 300 es\nlayout(location = 0) in vec4 position; void main() { gl_Position = position; }",
+            "#version 300 es\nprecision highp float; uniform sampler2D image; out vec4 o; void main() { o = texture(image, vec2(0.999)); }");
+        gl.ClearColor(1, 1, 1, 1);
+        foreach ((int width, int height) in new[] { (2048, 1028), (2048, 1026) })
+        {
+            gl.BindTexture(GL_TEXTURE_2D, gl.CreateTexture());
+            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, (int)GL_NEAREST);
+
+            // Blocks of S3TC have to be whole on the first level, so the second size is one for the second level.
+            bool isWhole = height % 4 == 0;
+            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, isWhole ? 0 : 1);
+            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, isWhole ? 0 : 1);
+            gl.TexStorage2D(GL_TEXTURE_2D, isWhole ? 1 : 2, 0x83F3, isWhole ? width : width * 2, isWhole ? height : height * 2);
+            Check.Errors(gl);
+            gl.Clear(GL_COLOR_BUFFER_BIT);
+            gl.DrawArrays(GL_TRIANGLES, 0, 3);
+            Check.Equal("0,0,0,0", Pixel(gl, 4, 4), $"the last texel of {width}x{height} in blocks");
             Check.Errors(gl);
         }
     }

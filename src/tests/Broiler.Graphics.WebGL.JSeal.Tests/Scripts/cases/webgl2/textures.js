@@ -236,6 +236,22 @@ Object.assign(cases, {
     [["RGBA", [10, 20, 30, 40]], ["LUMINANCE_ALPHA", [50, 60]], ["ALPHA", [70]], ["RGB", [80, 90, 100]]].forEach(function (it, level) { gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(T, level, gl[it[0]], 1, 1, 0, gl[it[0]], gl.UNSIGNED_BYTE, new Uint8Array(it[1])); });
     return result.concat([0, 1, 2, 3, 0, 2].map(function (level) { gl.texParameteri(T, gl.TEXTURE_BASE_LEVEL, level); return "level " + level + " in a format of its own: " + shown(gl); }));
   },
+  "texParameteri: another last level can make a texture complete": function (gl) {
+    var T = gl.TEXTURE_2D, result = [], beyond = Math.round(Math.log2(gl.getParameter(gl.MAX_TEXTURE_SIZE))) + 1, play = function (label) { result.push(label + ": " + shown(gl)); };
+    filling(gl, "uniform sampler2D image; out vec4 o;", "o = textureLod(image, vec2(0.5), 1.0);");
+    newTexture(gl, "TEXTURE_2D");
+    gl.texParameteri(T, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_NEAREST);
+    [8, 4].forEach(function (side, level) { gl.texImage2D(T, level, gl.RGBA, side, side, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(side * side * 4).fill(100 + level)); });
+    play("two levels of four");
+    gl.texParameteri(T, gl.TEXTURE_MAX_LEVEL, 1);
+    play("up to the second");
+    gl.texParameteri(T, gl.TEXTURE_MAX_LEVEL, 2);
+    play("up to the third");
+    gl.texParameteri(T, gl.TEXTURE_MAX_LEVEL, 0);
+    play("only the first");
+    [beyond, beyond + 1, 1].forEach(function (level, i) { gl.texParameteri(T, gl.TEXTURE_MAX_LEVEL, 1000); gl.texParameteri(T, gl.TEXTURE_BASE_LEVEL, level); play(["from one after the last possible level", "from the next one", "from the second"][i]); });
+    return result;
+  },
   // The levels are red, green and blue. In the end, there are three letters for the levels that can be drawn into.
   "texParameteri: every first and every last level": function (gl) {
     var T = gl.TEXTURE_2D, result = [], frame = gl.createFramebuffer(), colours = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]];

@@ -163,6 +163,13 @@ public sealed class WebGLExtension
     internal static WebGLExtensions PartOf(bool isWebGL2) => isWebGL2 ? InWebGL2 : WebGLExtensions.None;
 
     /// <summary>
+    /// The ones that content may have. With an exact clock, a page can find out what others do on the same graphics card, and how
+    /// its memory is laid out.
+    /// </summary>
+    internal static WebGLExtensions AllowedFor(WebGLShaderTrust trust, WebGLExtensions extensions) =>
+        trust == WebGLShaderTrust.HostAuthored ? extensions : extensions & ~WebGLExtensions.DisjointTimerQuery;
+
+    /// <summary>
     /// What a driver can do. OpenGL ES 3.0 and OpenGL 4.3 both have most of it. A context has to be current.
     /// </summary>
     internal static WebGLExtensions FindSupported(GlesFunctions gl, LaterCommands later, GlslResources shaders)

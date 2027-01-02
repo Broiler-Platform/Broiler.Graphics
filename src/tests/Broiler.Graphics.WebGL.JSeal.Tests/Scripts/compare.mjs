@@ -7,6 +7,7 @@
 // code is 1 if there is a difference that nothing explains. What it finds goes to the folder, one file each.
 
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
@@ -125,6 +126,10 @@ const ALLOWED = [
       (step.reasons.some(it => it.includes('A vertex attribute is enabled but has no buffer')) || step.chromium[1] === ' INVALID_OPERATION'),
   },
   {
+    why: 'After useProgram(null), Chromium still draws with a program that was deleted, if many draws come in one call.',
+    when: step => step.chromium[0].startsWith('ext.multiDraw') && step.reasons.some(it => it.includes('No linked program is in use')) && isStricter(step),
+  },
+  {
     why: 'Several arguments are wrong, and WebGL does not say which one counts. Chromium does not look at an internal format of 0.',
     when: step => /gl\.texImage2D\(\d+, -?\d+, 0,/.test(step.chromium[0]) &&
       step.ours[1].replace('INVALID_VALUE', '?') === step.chromium[1].replace(/INVALID_(ENUM|OPERATION)/, '?'),
@@ -204,7 +209,9 @@ async function openBroiler() {
   const child = spawn('dotnet', [app, '--play', options.engine, options.kind, options.webgl], { stdio: ['pipe', 'pipe', 'inherit'] });
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const next = async () => { const line = await lines.next(); if (line.done) throw new Error('The player has ended.'); return line.value; };
-  while (await next() !== 'ready');
+  let first;
+  do first = await next(); while (!first.startsWith('ready'));
+  if (first !== `ready ${createHash('sha256').update(sources.join('')).digest('hex')}`) throw new Error('The test project was built from other scripts than these. Build it again.');
   return {
     play: async requests => {
       for (const it of requests) child.stdin.write(`${JSON.stringify(it)}\n`);

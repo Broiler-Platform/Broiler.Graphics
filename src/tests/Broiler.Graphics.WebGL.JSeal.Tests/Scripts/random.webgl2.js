@@ -18,7 +18,7 @@
     HEAD + "out vec2 at; flat out ivec4 w; flat out uvec2 c; void main() { vec2 corner = vec2(gl_VertexID % 3 == 1 ? 2.9 : -1.1, gl_VertexID % 3 == 2 ? 2.7 : -1.2); gl_Position = vec4(corner, float(gl_InstanceID) * 0.25 - 0.5, 1.0); at = corner * 0.5 + 0.507; w = ivec4(gl_VertexID, gl_InstanceID, 1, 2); c = uvec2(3, gl_InstanceID); gl_PointSize = 1.0; }",
     HEAD + "layout(location = 0) in vec4 position; out float a; out vec2 b; flat out ivec2 whole; void main() { a = position.x; b = position.yx * 2.0; whole = ivec2(gl_VertexID, gl_InstanceID); gl_Position = position; gl_PointSize = 1.0; }",
     HEAD + "in vec4 position; void main() { gl_Position = position }"
-  ];
+  ].map(parts.withPlace);
   var START = HEAD + "precision mediump float; precision mediump int; ", FRAGMENT = [
     START + "uniform vec4 colour; out vec4 o; void main() { o = colour; }",
     START + "in vec4 v; out vec4 o; void main() { o = v; }",

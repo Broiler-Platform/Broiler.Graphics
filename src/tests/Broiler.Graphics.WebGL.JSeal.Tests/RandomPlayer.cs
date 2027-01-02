@@ -2,6 +2,8 @@ using Broiler.Graphics.Tests.Shared;
 using Broiler.JSeal;
 using System;
 using System.Collections.Generic;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Broiler.Graphics.WebGL.Tests;
@@ -30,8 +32,11 @@ internal static class RandomPlayer
             return 1;
         }
 
+        // The other side plays the files as they are now. If this program was built before somebody changed them, the two would
+        // not play the same.
         using WebGLDevice owned = device;
-        Console.WriteLine("ready");
+        string scripts = string.Concat(ScriptsFor(isWebGL2).ConvertAll(Engines.Read));
+        Console.WriteLine($"ready {Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(scripts)))}");
         string? again = null;
         while (PlaySome(engine, device, isWebGL2, ref again))
         {
@@ -39,6 +44,8 @@ internal static class RandomPlayer
 
         return 0;
     }
+
+    private static List<string> ScriptsFor(bool isWebGL2) => isWebGL2 ? ["random.js", "random.webgl2.js"] : ["random.js"];
 
     /// <summary>
     /// Plays some sequences in one realm. The VM has a limit for everything that a realm ever does (roadmap U-4),
@@ -62,9 +69,7 @@ internal static class RandomPlayer
                 reasons.Add(step, list = []);
             list.Add(message);
         };
-        host.Run("random.js");
-        if (isWebGL2)
-            host.Run("random.webgl2.js");
+        ScriptsFor(isWebGL2).ForEach(host.Run);
         host.Realm.EvaluateHostScript("function answer(request) { var it = JSON.parse(request); return JSON.stringify(play(it.seed, it.count, it.skipped)); }", "answer.js");
         for (int i = 0; i < 20; i++)
         {

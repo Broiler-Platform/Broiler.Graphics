@@ -39,6 +39,7 @@ internal static class ExtensionTests
         WebGLDevices.Add(tests, "extension: fractions with 16 bits in textures", LongFractions);
         WebGLDevices.Add(tests, "extension: fractions with 16 bits in framebuffers", LongColors);
         WebGLDevices.Add(tests, "extension: the clock of the graphics card", Clock);
+        WebGLDevices.Add(tests, "extension: no clock for content that nobody vouches for", NoClock);
         WebGLDevices.Add(tests, "extension: floating-point colours where Chromium differs", FloatColors);
         WebGLDevices.Add(tests, "extension: a driver that cannot mix colours with 32 bits", UnmixedColors);
         WebGLDevices.Add(tests, "extension: many draws where Chromium differs", ManyDraws);
@@ -150,6 +151,17 @@ internal static class ExtensionTests
         BindNewTexture(gl);
         gl.CopyTexImage2D(GL_TEXTURE_2D, 0, Rgba16, 0, 0, 4, 4, 0);
         Check.Errors(gl, GL_INVALID_OPERATION);
+    }
+
+    /// <summary>
+    /// With an exact clock, a page could find out what others do. There are no devices for such content yet, so this only looks at
+    /// the rule.
+    /// </summary>
+    private static void NoClock(WebGLDevice device)
+    {
+        WebGLExtensions all = device.LimitsOfWebGL2.Extensions, allowed = WebGLExtension.AllowedFor(WebGLShaderTrust.Untrusted, all);
+        Check.Equal("EXT_disjoint_timer_query_webgl2", string.Join(' ', WebGLExtension.NamesOf(all & ~allowed, isWebGL2: true)), "what such content does not get");
+        Check.Equal(all, WebGLExtension.AllowedFor(WebGLShaderTrust.HostAuthored, all), "what the content of the host gets");
     }
 
     /// <summary>
@@ -411,7 +423,7 @@ internal static class ExtensionTests
             (GL_COMPRESSED_RGB8_PUNCHTHROUGH_ALPHA1_ETC2, red, "255,2,2,255"), (GL_COMPRESSED_SRGB8_PUNCHTHROUGH_ALPHA1_ETC2, red, "255,0,0,255"),
             (GL_COMPRESSED_RGBA8_ETC2_EAC, [.. half, .. red], "255,2,2,128"), (GL_COMPRESSED_SRGB8_ALPHA8_ETC2_EAC, [.. half, .. red], "255,0,0,128"),
         ];
-        StandInDriver.Before(real, out WebGLDevice device, hides: ["GL_EXT_texture_compression_s3tc", "GL_EXT_texture_compression_dxt1", "GL_EXT_texture_compression_s3tc_srgb"]);
+        StandInDriver.Before(real, out WebGLDevice device, hides: ["GL_EXT_texture_compression_s3tc", "GL_EXT_texture_compression_dxt1", "GL_EXT_texture_compression_s3tc_srgb", "GL_KHR_texture_compression_astc_ldr"]);
         using (device)
         {
             foreach (bool isWebGL2 in new[] { false, true })
@@ -423,6 +435,7 @@ internal static class ExtensionTests
                 gl.CompressedTexImage2D(GL_TEXTURE_2D, 0, GL_COMPRESSED_RGB8_ETC2, 4, 4, 0, red);
                 Check.Errors(gl, GL_INVALID_ENUM);
                 Check.That(gl.GetExtension("WEBGL_compressed_texture_s3tc") is null && gl.GetExtension("WEBGL_compressed_texture_etc") is not null, "only the formats of phones");
+                Check.That(gl.GetExtension("WEBGL_compressed_texture_astc") is null, "nothing that the driver does not have");
                 foreach ((uint format, byte[] block, string color) in blocks)
                 {
                     BindNewTexture(gl);

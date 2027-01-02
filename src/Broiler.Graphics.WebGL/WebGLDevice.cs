@@ -36,10 +36,7 @@ public sealed class WebGLDevice : IDisposable
         Later = later;
         Limits = WebGLLimits.Read(functions, later);
         LimitsOfWebGL2 = Limits.ForWebGL2(functions, later);
-
-        // With an exact clock, a page can find out what others do on the same graphics card, and how its memory is laid out.
-        if (options.ShaderTrust != WebGLShaderTrust.HostAuthored)
-            LimitsOfWebGL2 = LimitsOfWebGL2 with { Extensions = LimitsOfWebGL2.Extensions & ~WebGLExtensions.DisjointTimerQuery };
+        LimitsOfWebGL2 = LimitsOfWebGL2 with { Extensions = WebGLExtension.AllowedFor(options.ShaderTrust, LimitsOfWebGL2.Extensions) };
         IsRobust = isRobust;
         LinksInParallel = functions.Extensions.Contains("GL_KHR_parallel_shader_compile") || functions.Extensions.Contains("GL_ARB_parallel_shader_compile");
         Description = $"{functions.GetString(GL_VERSION)} ({functions.GetString(GL_RENDERER)})";

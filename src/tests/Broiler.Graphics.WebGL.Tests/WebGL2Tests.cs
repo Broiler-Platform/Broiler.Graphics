@@ -64,6 +64,10 @@ internal static class WebGL2Tests
                 Check.Equal((double)fragment, gl.GetParameter(GL_MAX_FRAGMENT_UNIFORM_VECTORS).AsNumber, $"vectors of a fragment shader if the driver has {has}");
                 Check.Equal(fragment * 4.0, gl.GetParameter(GL_MAX_FRAGMENT_UNIFORM_COMPONENTS).AsNumber, "numbers of a fragment shader");
 
+                // What goes from one shader to the other is counted in numbers, and no driver has room for many more than 128.
+                foreach (uint name in new[] { GL_MAX_VERTEX_OUTPUT_COMPONENTS, GL_MAX_FRAGMENT_INPUT_COMPONENTS, GL_MAX_VARYING_COMPONENTS })
+                    Check.That(gl.GetParameter(name).AsNumber is >= 60 and <= 256, $"{gl.GetParameter(name).AsNumber} numbers for 0x{name:X}");
+
                 // With those of all the blocks that it can have
                 double block = gl.GetParameter(GL_MAX_UNIFORM_BLOCK_SIZE).AsNumber / sizeof(float);
                 Check.Equal((vertex * 4) + (gl.GetParameter(GL_MAX_VERTEX_UNIFORM_BLOCKS).AsNumber * block), gl.GetParameter(GL_MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS).AsNumber, "numbers of a vertex shader with blocks");

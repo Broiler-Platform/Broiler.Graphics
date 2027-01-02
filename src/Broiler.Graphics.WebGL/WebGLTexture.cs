@@ -132,18 +132,6 @@ public sealed class WebGLTexture : WebGLObject
         Changed();
     }
 
-    /// <summary>How many bytes all images take.</summary>
-    internal long ByteLength
-    {
-        get
-        {
-            long length = 0;
-            foreach (TextureImage image in _images)
-                length += image.ByteLength;
-            return length;
-        }
-    }
-
     /// <summary>Forgets all images, before others take their place.</summary>
     internal void ClearImages()
     {

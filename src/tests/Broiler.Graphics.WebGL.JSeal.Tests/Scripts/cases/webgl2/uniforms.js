@@ -140,6 +140,11 @@ Object.assign(cases, {
     play("a short range");
     gl.bindBufferRange(gl.UNIFORM_BUFFER, 0, own, 0, 1000);
     play("a long range");
+    block(gl, 0, 256 + 48);
+    gl.bindBufferRange(gl.UNIFORM_BUFFER, 0, gl.getParameter(gl.UNIFORM_BUFFER_BINDING), 256, 64);
+    play("a range that begins too late");
+    gl.bufferData(gl.UNIFORM_BUFFER, 256 + 64, gl.STATIC_DRAW);
+    play("a range that just fits");
     gl.bindBuffer(gl.UNIFORM_BUFFER, own);
     gl.bufferData(gl.UNIFORM_BUFFER, 60, gl.STATIC_DRAW);
     play("a buffer that got shorter");
