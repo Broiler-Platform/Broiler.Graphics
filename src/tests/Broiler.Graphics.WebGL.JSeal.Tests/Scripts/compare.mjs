@@ -38,6 +38,7 @@ function isSameBut(step, isHarmless) {
   return theirs.length === ours.length && theirs.every((it, i) => it === ours[i] || isHarmless(it, ours[i]));
 }
 const isStricter = step => isSameBut(step, (theirs, ours) => theirs === ours.replace(' INVALID_OPERATION', ''));
+const hasCapturedLess = step => /captured/.test(step.chromium[0]) && isSameBut(step, (theirs, ours) => theirs === ours.replace(' INVALID_OPERATION', '') || (/Array\[/.test(theirs) && /Array\[/.test(ours)));
 const hasOtherErrors = step => isSameBut(step, (theirs, ours) => /^ +INVALID_\w+$/.test(theirs) && /^ +INVALID_\w+$/.test(ours));
 
 // WebGL leaves these open, or the other side does not keep to it. After such a step the two contexts are no
@@ -46,7 +47,7 @@ const hasOtherErrors = step => isSameBut(step, (theirs, ours) => /^ +INVALID_\w+
 const ALLOWED = [
   {
     why: 'A draw needs vertices outside of their buffer. An implementation may refuse that or make something up (6.6).',
-    when: step => step.reasons.some(it => it.includes('A buffer does not have that many vertices')) && isStricter(step),
+    when: step => step.reasons.some(it => it.includes('A buffer does not have that many vertices')) && (isStricter(step) || hasCapturedLess(step)),
   },
   {
     why: 'A page may be able to draw into textures with three floating-point numbers. In Chromium it is (WEBGL_color_buffer_float, EXT_color_buffer_half_float).',
@@ -120,7 +121,7 @@ const ALLOWED = [
   },
   {
     why: 'Chromium remembers a vertexAttribPointer that it has refused, and takes it for one when it draws.',
-    when: step => step.hasRefusedPointer && /draw(Arrays|Elements)/.test(step.chromium[0]) &&
+    when: step => step.hasRefusedPointer && /draw(Arrays|Elements|RangeElements)/i.test(step.chromium[0]) &&
       (step.reasons.some(it => it.includes('A vertex attribute is enabled but has no buffer')) || step.chromium[1] === ' INVALID_OPERATION'),
   },
   {
