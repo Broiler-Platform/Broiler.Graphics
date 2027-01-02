@@ -158,6 +158,37 @@ Object.assign(cases, {
     gl.resumeTransformFeedback(); say("resume without a beginning");
     return result;
   },
+  // The middle of each of these points lies outside of the view, and a part of them inside. Desktop OpenGL needs two steps for
+  // that, and what is captured must not show it.
+  "drawing points at the edge while they are captured": function (gl) {
+    var vertex = "out float a; void main() { a = float(gl_VertexID) + 10.0 * float(gl_InstanceID); gl_Position = vec4(gl_VertexID == 1 ? 1.1 : gl_VertexID == 2 ? -1.1 : 0.1, gl_VertexID == 0 ? 1.1 : 0.1 - 0.5 * float(gl_InstanceID), 0.5, 1.0); gl_PointSize = 4.0; }";
+    var many = gl.getExtension("WEBGL_multi_draw"), result = [];
+    function picture() {
+      var all = new Uint8Array(256), rows = [], y;
+      gl.readPixels(0, 0, 8, 8, gl.RGBA, gl.UNSIGNED_BYTE, all);
+      for (y = 0; y < 8; y++) rows.push(Array.prototype.filter.call(all.subarray(y * 32, y * 32 + 32), function (_, i) { return i % 4 === 0; }).map(function (red) { return red ? "x" : "."; }).join(""));
+      return rows.join(" ");
+    }
+    function play(label, names, draw) {
+      var it = captures(gl, vertex, names), own = room(gl, 0, 160);
+      gl.useProgram(it);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.beginTransformFeedback(gl.POINTS);
+      draw();
+      gl.endTransformFeedback();
+      result.push(label + ": " + error(gl), picture(), numbers(gl, own, Float32Array, 30).split(",").map(function (number) { return Number(Number(number).toPrecision(4)); }).join(" "));
+      gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
+    }
+    var three = function () { gl.drawArrays(gl.POINTS, 0, 3); };
+    play("with their positions", ["gl_Position", "a"], three);
+    play("without", ["a"], three);
+    play("with two instances", ["gl_Position", "gl_PointSize"], function () { gl.drawArraysInstanced(gl.POINTS, 0, 3, 2); });
+    play("many draws", ["a", "gl_Position"], function () { many.multiDrawArraysWEBGL(gl.POINTS, [2, 0], 0, [1, 2], 0, 2); });
+    play("in a part of the view", ["gl_Position", "a"], function () { gl.viewport(2, 2, 4, 4); three(); gl.viewport(0, 0, 8, 8); });
+    play("with a pause", ["gl_Position", "a"], function () { gl.pauseTransformFeedback(); three(); gl.resumeTransformFeedback(); gl.drawArrays(gl.POINTS, 1, 1); });
+    play("without any pixels", ["gl_Position", "a"], function () { gl.enable(gl.RASTERIZER_DISCARD); three(); gl.disable(gl.RASTERIZER_DISCARD); });
+    return result;
+  },
   "bindTransformFeedback: what belongs to one": function (gl) {
     var it = captures(gl, POINTS, ["a"]), first = gl.createTransformFeedback(), second = gl.createTransformFeedback(), T = gl.TRANSFORM_FEEDBACK, result = [gl.isTransformFeedback(first), gl.getParameter(gl.TRANSFORM_FEEDBACK_BINDING)], say = function (label) { result.push(label + ": " + error(gl)); };
     gl.useProgram(it);

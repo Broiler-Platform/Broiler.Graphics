@@ -74,9 +74,13 @@ public partial class WebGLContext
         if (!Begin() || !HasProgram(operation, out LinkedProgram? program) || CheckArrays(program, mode, first, count, instances, operation, ref isReady) != DrawCheck.Good)
             return;
 
-        Prepare(program, mode, isBefore: true);
-        PutArrays(mode, first, count, instances);
-        Prepare(program, mode, isBefore: false);
+        for (DrawStep? step = FirstStep(program, mode); step is { } now; step = NextStep(now))
+        {
+            Prepare(program, mode, now, isBefore: true);
+            PutArrays(mode, first, count, instances);
+            Prepare(program, mode, now, isBefore: false);
+        }
+
         PictureChanged();
     }
 
@@ -121,9 +125,9 @@ public partial class WebGLContext
             return;
 
         // A driver that keeps to its buffers makes something up for a vertex that is not there.
-        Prepare(program!, mode, isBefore: true);
+        Prepare(program!, mode, DrawStep.Everything, isBefore: true);
         PutElements(mode, count, type, offset, instances);
-        Prepare(program!, mode, isBefore: false);
+        Prepare(program!, mode, DrawStep.Everything, isBefore: false);
         PictureChanged();
     }
 
@@ -203,6 +207,29 @@ public partial class WebGLContext
 
         Good,
     }
+
+    /// <summary>What a step of a draw is for. Nearly all draws have only one.</summary>
+    private enum DrawStep
+    {
+        Everything,
+
+        /// <summary>Only what transform feedback takes, and no pixels.</summary>
+        Capture,
+
+        /// <summary>Only the pixels, and nothing for transform feedback.</summary>
+        Pixels,
+    }
+
+    /// <summary>
+    /// What transform feedback takes has to be as the page calculates it, and a point at the edge needs another position
+    /// (see <see cref="WidenView"/>). So this takes two steps. Draws with indices never do, because nobody can capture them.
+    /// </summary>
+    private DrawStep FirstStep(LinkedProgram program, uint mode) =>
+        NeedsWideView(program, mode) && _state.Capture is { IsActive: true, IsPaused: false } ? DrawStep.Capture : DrawStep.Everything;
+
+    private static DrawStep? NextStep(DrawStep step) => step == DrawStep.Capture ? DrawStep.Pixels : null;
+
+    private bool NeedsWideView(LinkedProgram program, uint mode) => mode == GL_POINTS && program.ShrinksPoints && !_state.Has(Capability.RasterizerDiscard);
 
     /// <summary>Whether there is a program, and a buffer for each attribute that is enabled.</summary>
     private bool HasProgram(string operation, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out LinkedProgram? program)
@@ -391,10 +418,25 @@ public partial class WebGLContext
     }
 
     /// <summary>Changes for the time of a draw what the driver would do differently, and changes it back.</summary>
-    private void Prepare(LinkedProgram program, uint mode, bool isBefore)
+    private void Prepare(LinkedProgram program, uint mode, DrawStep step, bool isBefore)
     {
-        // What transform feedback takes has to be as the page calculates it.
-        if (mode == GL_POINTS && program.ShrinksPoints && _state.Capture is not { IsActive: true, IsPaused: false })
+        switch (step, isBefore)
+        {
+            case (DrawStep.Capture, true):
+                _gl.Enable(GL_RASTERIZER_DISCARD);
+                break;
+            case (DrawStep.Capture, false):
+                _gl.Disable(GL_RASTERIZER_DISCARD);
+                break;
+            case (DrawStep.Pixels, true):
+                _gl.PauseTransformFeedback();
+                break;
+            case (DrawStep.Pixels, false):
+                _gl.ResumeTransformFeedback();
+                break;
+        }
+
+        if (step != DrawStep.Capture && NeedsWideView(program, mode))
             WidenView(program, isBefore);
 
         // A texture that is not complete is black, and so is none. Drivers have other ideas of that.

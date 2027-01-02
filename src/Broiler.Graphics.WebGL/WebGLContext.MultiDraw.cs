@@ -99,18 +99,22 @@ public partial class WebGLContext
         if (!draws)
             return;
 
-        Prepare(program, mode, isBefore: true);
-        for (int i = 0; i < counts.Length; i++)
+        for (DrawStep? step = FirstStep(program, mode); step is { } now; step = NextStep(now))
         {
-            if (counts[i] == 0 || (!instances.IsEmpty && instances[i] == 0))
-                continue;
+            Prepare(program, mode, now, isBefore: true);
+            for (int i = 0; i < counts.Length; i++)
+            {
+                if (counts[i] == 0 || (!instances.IsEmpty && instances[i] == 0))
+                    continue;
 
-            program.SetDrawNumber(i);
-            PutArrays(mode, firsts[i], counts[i], instances.IsEmpty ? null : instances[i]);
+                program.SetDrawNumber(i);
+                PutArrays(mode, firsts[i], counts[i], instances.IsEmpty ? null : instances[i]);
+            }
+
+            program.SetDrawNumber(0);
+            Prepare(program, mode, now, isBefore: false);
         }
 
-        program.SetDrawNumber(0);
-        Prepare(program, mode, isBefore: false);
         PictureChanged();
     }
 
@@ -130,7 +134,7 @@ public partial class WebGLContext
         if (!draws)
             return;
 
-        Prepare(program!, mode, isBefore: true);
+        Prepare(program!, mode, DrawStep.Everything, isBefore: true);
         for (int i = 0; i < counts.Length; i++)
         {
             if (counts[i] == 0 || (!instances.IsEmpty && instances[i] == 0))
@@ -141,7 +145,7 @@ public partial class WebGLContext
         }
 
         program!.SetDrawNumber(0);
-        Prepare(program, mode, isBefore: false);
+        Prepare(program, mode, DrawStep.Everything, isBefore: false);
         PictureChanged();
     }
 }

@@ -94,7 +94,7 @@ suite the last one:
 | Luminance and alpha textures do not exist | `INVALID_VALUE` | Red or red-green textures with a swizzle |
 | A float texture with an unsized format loses its range | 64, not 159 | Always ask for a sized format |
 | A few queries fail, such as `GL_RED_BITS` | `INVALID_ENUM` | The core knows the answer itself |
-| A point vanishes as soon as its centre leaves the view | Nothing, not half a point | For points, the view becomes larger by half of the largest one, and the vertex shader makes the positions smaller by the same factor |
+| A point vanishes as soon as its centre leaves the view | Nothing, not half a point | For points, the view becomes larger by half of the largest one, and the vertex shader makes the positions smaller by the same factor. If transform feedback captures them, they are drawn twice: once for that, without pixels, and once for the pixels |
 
 The core has all of these remedies. Luminance and alpha work the same way on OpenGL ES, so there is
 only one path. Mesa offers both kinds of context, and every

@@ -21,6 +21,7 @@ internal static class DrawingTests
         WebGLDevices.Add(tests, "draw: indices that are too great for the driver", GreatIndices);
         WebGLDevices.Add(tests, "draw: what changes with the instance has to be there", InstancesNeedValues);
         WebGLDevices.Add(tests, "draw: with robust access, the driver keeps to its buffers", LeavesIndicesToDriver);
+        WebGLDevices.Add(tests, "draw: points at the edge count once, although they can take two steps", CapturedPoints);
         WebGLDevices.Add(tests, "draw: instances outside of their buffer", Instances);
         WebGLDevices.Add(tests, "draw: a framebuffer that only the driver finds fault with", DriverRefusesFramebuffer);
         WebGLDevices.Add(tests, "draw: the stencil test goes on when the framebuffer is deleted", StencilAfterDeleting);
@@ -135,6 +136,60 @@ internal static class DrawingTests
                     }
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// On desktop OpenGL, points whose middle lies outside take two steps if transform feedback captures them: one without
+    /// pixels, and one without transform feedback. Queries have to count everything once.
+    /// </summary>
+    private static void CapturedPoints(WebGLDevice device)
+    {
+        using WebGL2Context gl = device.CreateWebGL2Context(8, 8);
+        WebGLQuery written, seen;
+        using (WebGLTurn.Enter())
+        {
+            WebGLProgram program = gl.CreateProgram();
+            foreach ((uint type, string text) in new[]
+            {
+                (GL_VERTEX_SHADER, "#version 300 es\nout float number; void main() { number = float(gl_VertexID); gl_Position = vec4(1.1, 0.1, 0.0, 1.0); gl_PointSize = 4.0; }"),
+                (GL_FRAGMENT_SHADER, "#version 300 es\nprecision mediump float; out vec4 o; void main() { o = vec4(1); }"),
+            })
+            {
+                WebGLShader shader = gl.CreateShader(type)!;
+                gl.ShaderSource(shader, text);
+                gl.CompileShader(shader);
+                gl.AttachShader(program, shader);
+            }
+
+            gl.TransformFeedbackVaryings(program, ["number"], GL_INTERLEAVED_ATTRIBS);
+            gl.LinkProgram(program);
+            gl.UseProgram(program);
+            gl.BindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, gl.CreateBuffer());
+
+            // There is exactly enough room, so a second time would be too much.
+            gl.BufferData(GL_TRANSFORM_FEEDBACK_BUFFER, 12, GL_DYNAMIC_READ);
+            (written, seen) = (gl.CreateQuery(), gl.CreateQuery());
+            gl.BeginQuery(GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN, written);
+            gl.BeginQuery(GL_ANY_SAMPLES_PASSED, seen);
+            gl.BeginTransformFeedback(GL_POINTS);
+            gl.DrawArrays(GL_POINTS, 0, 3);
+            gl.EndTransformFeedback();
+            gl.EndQuery(GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN);
+            gl.EndQuery(GL_ANY_SAMPLES_PASSED);
+            Check.Equal("255,255,255,255", Pixel(gl, 7, 4), "a pixel of a point at the edge");
+            var captured = new byte[12];
+            gl.GetBufferSubData(GL_TRANSFORM_FEEDBACK_BUFFER, 0, new Memory(captured));
+            Check.Equal("0 1 2", string.Join(' ', MemoryMarshal.Cast<byte, float>(captured).ToArray()), "what was captured");
+            gl.Finish();
+            Check.Errors(gl);
+        }
+
+        using (WebGLTurn.Enter())
+        {
+            Check.Equal(3, gl.GetQueryParameter(written, GL_QUERY_RESULT).AsNumber, "points that were captured");
+            Check.Equal(1, gl.GetQueryParameter(seen, GL_QUERY_RESULT).AsNumber, "whether there were pixels");
+            Check.Errors(gl);
         }
     }
 
