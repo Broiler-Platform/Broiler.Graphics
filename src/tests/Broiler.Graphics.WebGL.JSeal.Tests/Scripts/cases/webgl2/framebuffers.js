@@ -489,6 +489,27 @@ Object.assign(cases, {
     });
     return result;
   },
+  "blitFramebuffer: between bytes and floats": function (gl) {
+    var result = [], names = ["RGBA8", "RGB10_A2", "RGBA16F", "R11F_G11F_B10F", "RGBA32F", "RGBA8I"];
+    ["EXT_color_buffer_half_float", "EXT_color_buffer_float"].forEach(function (extension) {
+      gl.getExtension(extension);
+      names.forEach(function (source) {
+        result.push(extension + ", " + source + ": " + names.map(function (target) {
+          // Chromium has no error for this.
+          if (/half/.test(extension) && source === "RGBA16F" && target === "RGBA8I") return "-";
+          var from = frame(gl, { 0: store(gl, source) }), to = frame(gl, { 0: store(gl, target) });
+          error(gl);
+          gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from);
+          gl.blitFramebuffer(0, 0, 8, 8, 0, 0, 8, 8, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+          return target + " " + error(gl);
+        }).join(", "));
+      });
+      // The drawing buffer has bytes.
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      names.forEach(function (target) { frame(gl, { 0: store(gl, target) }, "DRAW_FRAMEBUFFER"); error(gl); gl.blitFramebuffer(0, 0, 8, 8, 0, 0, 8, 8, gl.COLOR_BUFFER_BIT, gl.NEAREST); result.push("the drawing buffer into " + target + ": " + error(gl)); });
+    });
+    return result;
+  },
 
   // ---- two framebuffers at once -------------------------------------------------------------------
   "bindFramebuffer: one for reading and one for drawing": function (gl) {
@@ -575,6 +596,8 @@ Object.assign(cases, {
     ["DEPTH24_STENCIL8", "DEPTH32F_STENCIL8"].forEach(function (format) { frame(gl, { DEPTH_STENCIL_ATTACHMENT: store(gl, format) }); ["DEPTH_ATTACHMENT", "STENCIL_ATTACHMENT", "DEPTH_STENCIL_ATTACHMENT"].forEach(function (place) { say(format + " " + place, place); }); });
     frame(gl, { STENCIL_ATTACHMENT: store(gl, "STENCIL_INDEX8") });
     say("STENCIL_INDEX8", "STENCIL_ATTACHMENT");
+    ["COLOR_ATTACHMENT0", "DEPTH_ATTACHMENT"].forEach(function (place) { var wrong = {}; wrong[place] = store(gl, "STENCIL_INDEX8"); frame(gl, wrong); say("STENCIL_INDEX8 as " + place, place); });
+    ["DEPTH_COMPONENT32F", "RGBA8I"].forEach(function (format) { frame(gl, { STENCIL_ATTACHMENT: store(gl, format) }); say(format + " as a stencil", "STENCIL_ATTACHMENT"); });
     say("nothing", "COLOR_ATTACHMENT0");
     F = gl.READ_FRAMEBUFFER;
     gl.bindFramebuffer(F, null);

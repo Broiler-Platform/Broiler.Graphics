@@ -127,7 +127,7 @@ internal sealed record ImageFormat(uint Name, uint Storage, PixelBits Bits, para
         Depths(GL_DEPTH24_STENCIL8, GL_DEPTH24_STENCIL8, new PixelBits(0, 0, 0, 0, 24, 8), GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8),
         Depths(GL_DEPTH32F_STENCIL8, GL_DEPTH32F_STENCIL8, new PixelBits(0, 0, 0, 0, 32, 8), GL_DEPTH_STENCIL, GL_FLOAT_32_UNSIGNED_INT_24_8_REV) with { ComponentType = GL_FLOAT },
 
-        .. s_ofWebGL1.Where(it => it.Needs == WebGLExtensions.None),
+        .. s_ofWebGL1.Where(it => it.Needs == WebGLExtensions.None).Select(TakingBytes),
     ];
 
     /// <summary>Blocks of texels. Both versions of WebGL have the same ones.</summary>
@@ -411,6 +411,17 @@ internal sealed record ImageFormat(uint Name, uint Storage, PixelBits Bits, para
         int count = TexelLayout.NumbersOf(format);
         return Sized(name, new PixelBits(bits, count > 1 ? bits : 0, count > 2 ? bits : 0, count > 3 ? bits : 0), format, types);
     }
+
+    /// <summary>
+    /// The same format for WebGL 2, where a page can replace a part of an image by bytes even if all its colours share two
+    /// bytes. For a whole new image, bytes still mean eight bits for each colour, because that format comes first.
+    /// </summary>
+    private static ImageFormat TakingBytes(ImageFormat format) => format.Storage switch
+    {
+        GL_RGB565 => format with { Layouts = [.. format.Layouts, new TexelLayout(GL_RGB, GL_UNSIGNED_BYTE, 3, GL_RGB)] },
+        GL_RGBA4 or GL_RGB5_A1 => format with { Layouts = [.. format.Layouts, new TexelLayout(GL_RGBA, GL_UNSIGNED_BYTE, 4, GL_RGBA)] },
+        _ => format,
+    };
 
     /// <summary>Whole numbers, with a sign and without. Three of them cannot be drawn into.</summary>
     private static ImageFormat[] Integers(uint signed, uint unsigned, uint format, int bits, uint signedType, uint unsignedType) =>

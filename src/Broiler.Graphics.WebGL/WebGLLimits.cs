@@ -27,6 +27,14 @@ internal sealed record WebGLLimits
     /// </summary>
     private const int MostUniformVectors = 1024;
 
+    /// <summary>
+    /// What a page with WebGL 2 can count on, for a vertex shader and for a fragment shader (OpenGL ES 3.0, tables 6.31 and
+    /// 6.32). Some phones have exactly that.
+    /// </summary>
+    private const int LeastVertexUniformVectors = 256;
+
+    private const int LeastFragmentUniformVectors = 224;
+
     /// <summary>More than this many samples cost a lot and show little. Browsers use four, too.</summary>
     private const int MostSamples = 4;
 
@@ -146,13 +154,13 @@ internal sealed record WebGLLimits
         {
             VertexAttribs = vertexAttributes,
 
-            // Three vectors are for the front end.
-            VertexUniformVectors = Math.Min(Ask(gl, GL_MAX_VERTEX_UNIFORM_VECTORS) - 3, MostUniformVectors),
+            // Three vectors are for the front end, and one of a fragment shader.
+            VertexUniformVectors = VectorsFor(Ask(gl, GL_MAX_VERTEX_UNIFORM_VECTORS), 3, LeastVertexUniformVectors),
             VaryingVectors = Ask(gl, GL_MAX_VARYING_VECTORS),
             VertexTextureImageUnits = Ask(gl, GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS),
             CombinedTextureImageUnits = Ask(gl, GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS),
             TextureImageUnits = Ask(gl, GL_MAX_TEXTURE_IMAGE_UNITS),
-            FragmentUniformVectors = Math.Min(Ask(gl, GL_MAX_FRAGMENT_UNIFORM_VECTORS) - 1, MostUniformVectors),
+            FragmentUniformVectors = VectorsFor(Ask(gl, GL_MAX_FRAGMENT_UNIFORM_VECTORS), 1, LeastFragmentUniformVectors),
             DrawBuffers = Math.Min(Ask(gl, GL_MAX_DRAW_BUFFERS), Ask(gl, GL_MAX_COLOR_ATTACHMENTS)),
 
             // Mesa's software driver has this name, also when another driver uses it.
@@ -193,6 +201,14 @@ internal sealed record WebGLLimits
             LodBias = lodBias[0],
         };
     }
+
+    /// <summary>
+    /// How many vectors of uniforms a page can have. Some are for what the front end adds to a shader, as long as that leaves
+    /// the page what it can count on. Otherwise it gets all of them. Then the driver refuses a program that uses every single
+    /// one and something of the front end as well, and the page learns that it does not link.
+    /// </summary>
+    private static int VectorsFor(int driver, int own, int least) =>
+        Math.Min(Math.Max(driver - own, Math.Min(driver, least)), MostUniformVectors);
 
     private static int Ask(GlesFunctions gl, uint name)
     {

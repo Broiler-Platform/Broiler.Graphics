@@ -345,6 +345,9 @@
    "depth 0.99 with w = 1: 67/123456",
    "depth 1.01 with w = 1: none/none",
    "depth -1.01 with w = 1: none/none",
+   "with a box in 0,0,8,8: 3/23",
+   "with a box in 2,1,4,5: 34/234",
+   "the box: 34/234567 Int32Array(3,2,2,9)",
    "123/2345",
    "Int32Array(1,2,3,4)",
    "ok"

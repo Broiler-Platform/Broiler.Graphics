@@ -369,6 +369,26 @@ Object.assign(cases, {
   },
 
   // ---- buffers ------------------------------------------------------------------------------------
+  "texSubImage2D: bytes for an image whose colours share two bytes": function (gl) {
+    var T = gl.TEXTURE_2D, types = { RGB: ["UNSIGNED_BYTE", "UNSIGNED_SHORT_5_6_5"], RGBA: ["UNSIGNED_BYTE", "UNSIGNED_SHORT_4_4_4_4", "UNSIGNED_SHORT_5_5_5_1"] }, result = [];
+    var texels = { UNSIGNED_BYTE: new Uint8Array([255, 0, 255, 255]), UNSIGNED_SHORT_5_6_5: new Uint16Array([0xF81F]), UNSIGNED_SHORT_4_4_4_4: new Uint16Array([0xF0FF]), UNSIGNED_SHORT_5_5_5_1: new Uint16Array([0xF83F]), UNSIGNED_INT_2_10_10_10_REV: new Uint32Array([0xFFF003FF]) };
+    var picture = imageData(1, 1, [0, 255, 0, 255]);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+    Object.keys(types).forEach(function (format) {
+      types[format].forEach(function (made) {
+        result.push(format + " as " + made + ": " + Object.keys(texels).map(function (type) {
+          var texture = newTexture(gl, "TEXTURE_2D"), line = type;
+          gl.texImage2D(T, 0, gl[format], 3, 3, 0, gl[format], gl[made], null);
+          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, T, texture, 0);
+          gl.texSubImage2D(T, 0, 1, 1, 1, 1, gl[format], gl[type], texels[type]);
+          line += " " + error(gl) + " " + pixel(gl, 1, 1).join() + " " + pixel(gl, 2, 1).join();
+          gl.texSubImage2D(T, 0, 2, 2, gl[format], gl[type], picture);
+          return line + ", an image " + error(gl) + " " + pixel(gl, 2, 2).join();
+        }).join("; "));
+      });
+    });
+    return result;
+  },
   "texSubImage2D: from a buffer": function (gl) {
     var result = [], T = gl.TEXTURE_2D, P = gl.PIXEL_UNPACK_BUFFER;
     gl.bindBuffer(P, gl.createBuffer());

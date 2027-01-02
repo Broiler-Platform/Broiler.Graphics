@@ -37,10 +37,32 @@ internal static class WebGL2Tests
         WebGLDevices.Add(tests, "webgl 2: arguments count without a buffer, too", AttributeArguments);
         WebGLDevices.Add(tests, "webgl 2: a drawing buffer in sRGB", EncodedDrawingBuffer);
         WebGLDevices.Add(tests, "webgl 2: numbers have all their bits, whatever a shader calls them", Precision);
+        WebGLDevices.Add(tests, "webgl 2: a page gets as many uniforms as it can count on", FewUniforms);
         WebGLDevices.Add(tests, "webgl 2: nothing comes of a lost context", Lost);
         WebGLDevices.Add(tests, "webgl 2: rows and images that are longer than anybody can count", EndlessRows);
         tests.Add(("webgl 2: which pixels of a blit come from the source", BlitRanges));
         tests.Add(("webgl 2: where the rows of an image are, whatever the page says", RowsOfImages));
+    }
+
+    /// <summary>
+    /// The front end keeps some for itself. But 256 and 224 vectors are promised to every page, and some phones have no more.
+    /// </summary>
+    private static void FewUniforms(WebGLDevice real)
+    {
+        foreach ((int has, int vertex, int fragment) in new[] { (4096, 1024, 1024), (1024, 1021, 1023), (259, 256, 258), (258, 256, 257), (256, 256, 255), (225, 225, 224), (224, 224, 224) })
+        {
+            var driver = new StandInDriver(real.Driver) { UniformVectors = has };
+            Check.That(WebGLDevice.TryCreate(new WebGLDeviceOptions { ShaderTrust = WebGLShaderTrust.HostAuthored }, driver.Open, out WebGLDevice? device, out string diagnostic), diagnostic);
+            using (device)
+            using (WebGL2Context gl = device!.CreateWebGL2Context())
+            using (WebGLTurn.Enter())
+            {
+                Check.Equal((double)vertex, gl.GetParameter(GL_MAX_VERTEX_UNIFORM_VECTORS).AsNumber, $"vectors of a vertex shader if the driver has {has}");
+                Check.Equal(vertex * 4.0, gl.GetParameter(GL_MAX_VERTEX_UNIFORM_COMPONENTS).AsNumber, "numbers of a vertex shader");
+                Check.Equal((double)fragment, gl.GetParameter(GL_MAX_FRAGMENT_UNIFORM_VECTORS).AsNumber, $"vectors of a fragment shader if the driver has {has}");
+                Check.Equal(fragment * 4.0, gl.GetParameter(GL_MAX_FRAGMENT_UNIFORM_COMPONENTS).AsNumber, "numbers of a fragment shader");
+            }
+        }
     }
 
     /// <summary>Chromium remembers the buffer, its place and its kind, and only asks the driver afterwards.</summary>
@@ -219,6 +241,8 @@ internal static class WebGL2Tests
             gl.BindTexture(target, texture);
             gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, target, texture, 0);
             Check.Errors(gl, error);
+            gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, 0, texture, 0);
+            Check.Errors(gl, GL_INVALID_OPERATION);
             Check.Equal(0.0, gl.GetFramebufferAttachmentParameter(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE).AsNumber, "what is attached");
         }
 
@@ -229,6 +253,18 @@ internal static class WebGL2Tests
 
         Check.Equal(WebGLValue.Null, gl.GetInternalformatParameter(GL_RENDERBUFFER, GL_RGBA8, GL_RENDERBUFFER_SAMPLES), "a question that nobody knows");
         Check.Errors(gl, GL_INVALID_ENUM);
+
+        // Halves cannot become whole numbers. With only this extension, Chromium has no error for that.
+        gl.GetExtension("EXT_color_buffer_half_float");
+        gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+        Attach(gl, GL_COLOR_ATTACHMENT0, GL_RGBA16F);
+        gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, gl.CreateFramebuffer());
+        foreach ((uint format, uint error) in new[] { (GL_RGBA16F, 0u), (GL_RGBA8I, GL_INVALID_OPERATION), (GL_RGBA8UI, GL_INVALID_OPERATION) })
+        {
+            Attach(gl, GL_COLOR_ATTACHMENT0, format);
+            gl.BlitFramebuffer(0, 0, 1, 1, 0, 0, 1, 1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+            Check.Equal(error, gl.GetError(), $"error for a blit into 0x{format:X}");
+        }
     }
 
     /// <summary>

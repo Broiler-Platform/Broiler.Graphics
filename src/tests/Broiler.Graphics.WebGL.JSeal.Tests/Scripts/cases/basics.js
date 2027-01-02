@@ -338,6 +338,15 @@ Object.assign(cases, {
     });
     Object.keys(ways).forEach(function (name) { put([0, 0, 8, 8], -1, 9, 7); ways[name](); result.push(name + " " + covered() + " " + error(gl)); });
     [[0.5, 4], [-1, 0.25], [0.99, 1], [1.01, 1], [-1.01, 1]].forEach(function (depth) { put([0, 0, 8, 8], 9, 4, 6, depth[0], depth[1]); gl.drawArrays(gl.POINTS, 0, 1); result.push("depth " + depth.join(" with w = ") + ": " + covered()); });
+    // The page's own box counts as well, and it is still there afterwards.
+    gl.scissor(3, 2, 2, 9);
+    [[0, 0, 8, 8], [2, 1, 4, 5]].forEach(function (view) { put(view, 1, 1, 7); gl.enable(gl.SCISSOR_TEST); gl.drawArrays(gl.POINTS, 0, 1); gl.disable(gl.SCISSOR_TEST); result.push("with a box in " + view.join() + ": " + covered()); });
+    gl.enable(gl.SCISSOR_TEST);
+    gl.clearColor(0, 1, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.clearColor(0, 0, 0, 0);
+    gl.disable(gl.SCISSOR_TEST);
+    result.push("the box: " + covered() + " " + show(gl.getParameter(gl.SCISSOR_BOX)));
     // Afterwards, everything is as it was, for other draws and for what a page asks.
     put([1, 2, 3, 4], 0, 0, 3);
     gl.drawArrays(gl.POINTS, 0, 1);

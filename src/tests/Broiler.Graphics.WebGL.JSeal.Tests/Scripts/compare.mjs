@@ -93,7 +93,15 @@ const ALLOWED = [
   },
   {
     why: 'While a buffer is bound for texels, null in place of an array is an error (WebGL 2.0, 3.7.6). Chromium reads from the buffer.',
-    when: step => step.reasons.some(it => it.includes('texImage3D: A buffer is bound to PIXEL_UNPACK_BUFFER')) && isStricter(step),
+    when: step => step.reasons.some(it => /^INVALID_OPERATION: tex(Sub)?Image3D: A buffer is bound to PIXEL_UNPACK_BUFFER/.test(it)) && isStricter(step),
+  },
+  {
+    why: 'framebufferTexture2D takes flat textures and sides of a cube map (OpenGL ES 3.0, 4.4.2.4). With TEXTURE_3D, TEXTURE_2D_ARRAY or 0, Chromium attaches others, too.',
+    when: step => /^gl\.framebufferTexture2D\(\d+, \d+, (0|32879|35866), textures/.test(step.chromium[0]) && isStricter(step),
+  },
+  {
+    why: 'Halves cannot become whole numbers in a blit. With only EXT_color_buffer_half_float, Chromium has no error for that.',
+    when: step => step.reasons.some(it => it.startsWith('INVALID_OPERATION: blitFramebuffer: The two framebuffers have different types of numbers')) && isStricter(step),
   },
   {
     why: 'Stencil values are whole numbers without a sign (OpenGL ES 3.0, 6.1.13). Chromium says what the depths next to them are.',

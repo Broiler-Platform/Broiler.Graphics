@@ -266,13 +266,16 @@ public sealed partial class WebGL2Context
         Attachment from = read?.ReadAttachment ?? default;
         ImageFormat? source = read is null ? (_state.ReadBuffer == GL_NONE ? null : _drawingBuffer.Format) : from.Format;
         int samples = read?.Samples ?? _drawingBuffer.Samples;
+
+        // The extension for halves does not lift this rule (4.3.3). The one for floats does.
+        bool canMixFloats = Has(WebGLExtensions.ColorBufferFloat);
         for (int i = 0; i < _limits.Shaders.DrawBuffers; i++)
         {
             if (FormatAt(i) is not { } target)
                 continue;
             if (source is null)
                 Fail(GL_INVALID_OPERATION, operation, "There are no colours to read.");
-            else if (source.Kind != target.Kind)
+            else if (source.Kind != target.Kind || (!canMixFloats && (source.ComponentType == GL_FLOAT) != (target.ComponentType == GL_FLOAT)))
                 Fail(GL_INVALID_OPERATION, operation, "The two framebuffers have different types of numbers.");
             else if (samples > 0 && (!source.IsLike(target) || !isSameArea))
                 Fail(GL_INVALID_OPERATION, operation, "With several samples for each pixel, both the format and the area have to be the same.");

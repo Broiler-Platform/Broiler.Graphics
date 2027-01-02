@@ -5,8 +5,9 @@ namespace Broiler.Graphics.WebGL.Glsl;
 /// <c>gl_MaxVertexAttribs</c> and so on, and pages as <c>MAX_VERTEX_ATTRIBS</c>. The defaults are what every
 /// implementation has at least: one of OpenGL ES 2.0 for what WebGL 1 knows, and one of OpenGL ES 3.0 for the rest.
 /// <para>
-/// What the front end writes can have a uniform of its own. So the numbers of vectors for uniforms have to be one
-/// less than the driver has.
+/// What the front end writes can have uniforms of its own: three in a vertex shader and one in a fragment shader. So
+/// the numbers of vectors for uniforms should be smaller than the driver's by as many. Otherwise a program that uses
+/// them all may not link.
 /// </para>
 /// </summary>
 public sealed record GlslResources

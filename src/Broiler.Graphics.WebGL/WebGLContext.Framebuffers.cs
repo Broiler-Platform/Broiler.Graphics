@@ -182,7 +182,11 @@ public partial class WebGLContext
     private static bool TryGetFormatParameter(ImageFormat? format, uint attachment, uint name, out uint value)
     {
         PixelBits bits = format?.Bits ?? default;
-        uint type = attachment == GL_STENCIL_ATTACHMENT ? GL_UNSIGNED_INT : format?.ComponentType ?? GL_NONE;
+
+        // A stencil buffer holds whole numbers. In an image that has depths as well, the place says which of them is meant.
+        // For the drawing buffer, browsers give the same answer about all its parts.
+        bool isStencil = bits.Stencil > 0 && (attachment == GL_STENCIL_ATTACHMENT || (bits.Depth == 0 && attachment != GL_STENCIL));
+        uint type = isStencil ? GL_UNSIGNED_INT : format?.ComponentType ?? GL_NONE;
         int? found = name switch
         {
             GL_FRAMEBUFFER_ATTACHMENT_RED_SIZE => bits.Red,

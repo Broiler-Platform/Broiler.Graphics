@@ -146,7 +146,11 @@ var play = (function () {
     this.answers.push((answer === undefined ? "" : this.show(answer, name, -1)) + (errors.length ? " " + errors.join("+") : ""));
     return answer;
   };
-  Player.prototype.gl_ = function (name) { return this.call(this.gl, name, Array.prototype.slice.call(arguments, 1)); };
+  // With the hint FASTEST, Chromium makes smaller versions of an image without mixing any texels, so they look different.
+  Player.prototype.gl_ = function (name) {
+    if (name === "generateMipmap") this.gl.hint(this.gl.GENERATE_MIPMAP_HINT, this.gl.DONT_CARE);
+    return this.call(this.gl, name, Array.prototype.slice.call(arguments, 1));
+  };
 
   var ERRORS = { 0x500: "INVALID_ENUM", 0x501: "INVALID_VALUE", 0x502: "INVALID_OPERATION", 0x505: "OUT_OF_MEMORY", 0x506: "INVALID_FRAMEBUFFER_OPERATION", 0x9242: "CONTEXT_LOST_WEBGL" };
 

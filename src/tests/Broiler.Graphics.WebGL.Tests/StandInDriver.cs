@@ -145,6 +145,9 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
     /// <summary>The highest viewport that it admits to, or 0 for the real one.</summary>
     public int ViewportHeight { get; init; }
 
+    /// <summary>The vectors for uniforms that it admits to, in both shaders, or 0 for the real ones.</summary>
+    public int UniformVectors { get; init; }
+
     /// <summary>The greatest index that it admits to, or 0 for the real one.</summary>
     public long GreatestIndex { get; init; }
 
@@ -353,6 +356,8 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
                 command(query, values);
                 if (query == MaxViewportDims && ViewportHeight != 0)
                     Marshal.WriteInt32(values, sizeof(int), ViewportHeight);
+                if (query is GL_MAX_VERTEX_UNIFORM_VECTORS or GL_MAX_FRAGMENT_UNIFORM_VECTORS && UniformVectors != 0)
+                    Marshal.WriteInt32(values, UniformVectors);
             }),
             "glPixelStorei" => Replace<PixelStorei>(address, command => (name, value) =>
             {
