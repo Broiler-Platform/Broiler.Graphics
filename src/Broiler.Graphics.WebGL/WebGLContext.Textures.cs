@@ -229,8 +229,13 @@ public partial class WebGLContext
             return;
 
         KeepDriverErrors();
+        TextureImage? whole = FindWhole(texture, first);
+        if (whole is { } image)
+            DefineInDriver(target, 0, image);
         _gl.GenerateMipmap(target);
         uint error = _gl.GetError();
+        if (whole is not null)
+            DefineInDriver(target, 0, new TextureImage(first.Format, 0, 0, 0));
         if (error != GL_NO_ERROR)
         {
             // OpenGL ES 3.0 leaves it open whether a driver can do this with floating-point numbers.
@@ -240,7 +245,7 @@ public partial class WebGLContext
 
         // Mesa moves the texture to memory with room for all levels. If the page is drawing into it, the driver goes on
         // with the old memory until a framebuffer is bound, and everything up to then would be lost.
-        if (_state.Framebuffer?.Uses(texture) == true || _state.ReadFramebuffer?.Uses(texture) == true)
+        if (_state.Framebuffer?.Uses(texture) == true)
         {
             _gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
             BindCurrentFramebuffer();
@@ -253,6 +258,26 @@ public partial class WebGLContext
         }
 
         TextureImage ImageAt(int level) => first.SmallerVersion(level - start, texture.Target == GL_TEXTURE_3D);
+    }
+
+    /// <summary>
+    /// What level 0 would be like if a texture begins with a later one, or null if nobody needs to know. Mesa has to guess the
+    /// size of the whole texture then. It cannot if a side is only one texel long, and makes no smaller versions at all. If the
+    /// page has an image on level 0 that does not belong to the others, it stays there.
+    /// </summary>
+    private static TextureImage? FindWhole(WebGLTexture texture, TextureImage first)
+    {
+        int start = texture.FirstLevel;
+        bool isVolume = texture.Target == GL_TEXTURE_3D;
+        if (start == 0 || texture.FixedLevels > 0 || texture.Target == GL_TEXTURE_CUBE_MAP || texture.GetImage(0, 0).Format is not null ||
+            (first.Width > 1 && first.Height > 1 && (!isVolume || first.Depth > 1)))
+        {
+            return null;
+        }
+
+        return new TextureImage(first.Format, Grow(first.Width), Grow(first.Height), isVolume ? Grow(first.Depth) : first.Depth);
+
+        int Grow(int length) => length == 1 ? 1 : length << start;
     }
 
     /// <param name="box">The size of the image. Its position is 0.</param>
@@ -570,18 +595,23 @@ public partial class WebGLContext
         if (!TryCharge(texture, texture.Charge - before.ByteLength + image.ByteLength, operation))
             return false;
 
-        ImageFormat format = image.Format!;
-        TexelLayout layout = format.Layouts[0];
         KeepDriverErrors();
-        if (texture.Target is GL_TEXTURE_3D or GL_TEXTURE_2D_ARRAY)
-            _gl.TexImage3D(target, level, (int)format.Storage, image.Width, image.Height, image.Depth, 0, layout.DriverFormat, layout.DriverType, []);
-        else
-            _gl.TexImage2D(target, level, (int)format.Storage, image.Width, image.Height, 0, layout.DriverFormat, layout.DriverType, []);
+        DefineInDriver(target, level, image);
         if (!Defined(texture, side, level, image, operation))
             return false;
         if (level == texture.FirstLevel)
             SetUp(texture);
         return true;
+    }
+
+    private protected void DefineInDriver(uint target, int level, TextureImage image)
+    {
+        ImageFormat format = image.Format!;
+        TexelLayout layout = format.Layouts[0];
+        if (IsVolume(target))
+            _gl.TexImage3D(target, level, (int)format.Storage, image.Width, image.Height, image.Depth, 0, layout.DriverFormat, layout.DriverType, []);
+        else
+            _gl.TexImage2D(target, level, (int)format.Storage, image.Width, image.Height, 0, layout.DriverFormat, layout.DriverType, []);
     }
 
     /// <summary>The first level says how a shader sees the texels.</summary>

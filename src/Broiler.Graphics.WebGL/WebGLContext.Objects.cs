@@ -75,11 +75,12 @@ public partial class WebGLContext
         if (!CanDelete(buffer, "deleteBuffer"))
             return;
 
-        // Array objects that are not in use keep it. Mesa does not delete what transform feedback fills at the moment.
+        // Array objects that are not in use keep it, and with it its memory. Mesa does not delete what transform feedback
+        // fills at the moment.
         buffer.IsDeleted = true;
+        buffer.Holders -= _state.Remove(buffer);
         if (!_state.Capture.Keeps(buffer))
             Delete(buffer);
-        _state.Remove(buffer);
     }
 
     /// <summary>Ends a pause that nobody else will end, because the page has forgotten the object. No driver deletes one that is active.</summary>
@@ -207,6 +208,8 @@ public partial class WebGLContext
                 _gl.DeleteFramebuffers(name);
                 foreach (Attachment attachment in framebuffer.All)
                     LetGoOf(attachment.Object);
+                LetGoOf(framebuffer.InDriver.Depth.Object);
+                LetGoOf(framebuffer.InDriver.Stencil.Object);
                 break;
             case WebGLProgram program:
                 if (program.VertexShader is { } vertex)
@@ -221,8 +224,11 @@ public partial class WebGLContext
             case WebGLTexture:
                 _gl.DeleteTextures(name);
                 break;
-            case WebGLVertexArray:
+            case WebGLVertexArray { State: var array }:
                 _gl.DeleteVertexArrays(name);
+                LetGoOf(array.Indices);
+                foreach (VertexAttribute attribute in array.Attributes)
+                    LetGoOf(attribute.Buffer);
                 break;
             case WebGLSampler:
                 _gl.DeleteSamplers(name);
@@ -236,18 +242,33 @@ public partial class WebGLContext
             case WebGLTransformFeedback transformFeedback:
                 EndAbandoned(transformFeedback);
                 _gl.DeleteTransformFeedbacks(name);
+                foreach (BufferRange range in transformFeedback.Capture.Buffers)
+                    LetGoOf(range.Buffer);
                 break;
         }
 
-        // What a framebuffer still has keeps its memory.
+        // What is still part of something else keeps its memory.
         if (value.Holders == 0)
             Refund(value);
     }
 
-    /// <summary>A framebuffer no longer has something. If it was deleted before, its memory is free now.</summary>
+    /// <summary>
+    /// To be called when a place in a framebuffer, a vertex array or an object for transform feedback gets something else. What
+    /// is in such a place stays alive in the driver, even if the page deletes it.
+    /// </summary>
+    private protected void Exchange(WebGLObject? before, WebGLObject? after)
+    {
+        if (before == after)
+            return;
+        if (after is not null)
+            after.Holders++;
+        LetGoOf(before);
+    }
+
+    /// <summary>Something is no longer part of something else. If it was deleted before, its memory is free now.</summary>
     private void LetGoOf(WebGLObject? value)
     {
-        if (value is not null && --value.Holders == 0 && value.IsDeleted)
+        if (value is not null && --value.Holders == 0 && value is { IsDeleted: true } and not WebGLBuffer { Captures: > 0 })
             Refund(value);
     }
 

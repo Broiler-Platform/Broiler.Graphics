@@ -541,6 +541,56 @@ Object.assign(cases, {
   },
 
   // ---- two framebuffers at once -------------------------------------------------------------------
+  // To make room for all levels, Mesa moves a texture. Whoever reads from a framebuffer with it has to look at the new place.
+  "framebuffers: the memory of a texture moves": function (gl) {
+    var T = gl.TEXTURE_2D, F = gl.FRAMEBUFFER, result = [], lod = gl.getUniformLocation(filling(gl, "uniform sampler2D image; uniform float lod; out vec4 o;", "o = textureLod(image, vec2(0.5), lod);"), "lod");
+    var image = function (level, size, value) { gl.texImage2D(T, level, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(size * size * 4).fill(value)); }, other = frame(gl, { 0: store(gl, "RGBA8") });
+    var moves = {
+      generateMipmap: function () { gl.generateMipmap(T); },
+      "a draw with other levels": function () {
+        var drawn = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
+        image(1, 2, 50);
+        image(2, 1, 50);
+        gl.texParameteri(T, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_NEAREST);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, other);
+        gl.uniform1f(lod, 1);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, drawn);
+      }
+    };
+    Object.keys(moves).forEach(function (how) {
+      ["READ_FRAMEBUFFER", "DRAW_FRAMEBUFFER", "FRAMEBUFFER", "nothing"].forEach(function (role) {
+        ["readPixels", "blitFramebuffer", "copyTexImage2D"].forEach(function (way) {
+          var it = gl.createTexture(), own = gl.createFramebuffer();
+          gl.bindTexture(T, it);
+          gl.texParameteri(T, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+          image(0, 4, 100);
+          gl.bindFramebuffer(F, own);
+          gl.framebufferTexture2D(F, gl.COLOR_ATTACHMENT0, T, it, 0);
+          pixel(gl, 0, 0);
+          gl.bindFramebuffer(F, null);
+          if (role !== "nothing") gl.bindFramebuffer(gl[role], own);
+          moves[how]();
+          gl.texSubImage2D(T, 0, 0, 0, 4, 4, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(64).fill(200));
+          if (role !== "READ_FRAMEBUFFER") gl.bindFramebuffer(gl.READ_FRAMEBUFFER, own);
+          if (way === "blitFramebuffer") {
+            gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, other);
+            gl.blitFramebuffer(0, 0, 4, 4, 0, 0, 4, 4, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+            gl.bindFramebuffer(gl.READ_FRAMEBUFFER, other);
+          } else if (way === "copyTexImage2D") {
+            var copy = gl.createTexture();
+            gl.bindTexture(T, copy);
+            gl.copyTexImage2D(T, 0, gl.RGBA, 0, 0, 4, 4, 0);
+            frame(gl, {});
+            gl.framebufferTexture2D(F, gl.COLOR_ATTACHMENT0, T, copy, 0);
+          }
+          result.push(how + ", bound as " + role + ", " + way + ": " + error(gl) + " " + pixel(gl, 1, 1).join());
+          gl.bindFramebuffer(F, null);
+        });
+      });
+    });
+    return result;
+  },
   "deleteFramebuffer: one that is only drawn into, or only read from": function (gl) {
     var F = gl.FRAMEBUFFER;
     return ["DRAW_FRAMEBUFFER", "READ_FRAMEBUFFER", "FRAMEBUFFER"].map(function (role) {

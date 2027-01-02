@@ -129,6 +129,7 @@ public sealed partial class WebGL2Context
             // if they mix colours.
             if (!isInside)
                 KeepWithin(PixelRange.OfBlit(sourceX0, sourceX1, width, targetX0, targetX1, columns), PixelRange.OfBlit(sourceY0, sourceY1, height, targetY0, targetY1, rows));
+            FollowReadFramebuffer();
             _gl.BlitFramebuffer(sourceX0, sourceY0, sourceX1, sourceY1, targetX0, targetY0, targetX1, targetY1, mask, filter);
             if (!isInside)
                 RestoreScissor();

@@ -246,7 +246,8 @@ internal sealed class WebGLState
     /// <summary>
     /// Forgets a buffer that was deleted, wherever it is bound. Objects that are not in use keep it.
     /// </summary>
-    public void Remove(WebGLBuffer buffer)
+    /// <returns>In how many places of the objects it was that are in use.</returns>
+    public int Remove(WebGLBuffer buffer)
     {
         ArrayBuffer = Without(ArrayBuffer);
         CopyReadBuffer = Without(CopyReadBuffer);
@@ -255,9 +256,8 @@ internal sealed class WebGLState
         PixelUnpackBuffer = Without(PixelUnpackBuffer);
         UniformBuffer = Without(UniformBuffer);
         TransformFeedbackBuffer = Without(TransformFeedbackBuffer);
-        VertexArray.Remove(buffer);
         BufferRange.Remove(buffer, UniformRanges);
-        BufferRange.Remove(buffer, Capture.Buffers);
+        return VertexArray.Remove(buffer) + BufferRange.Remove(buffer, Capture.Buffers);
 
         WebGLBuffer? Without(WebGLBuffer? bound) => bound == buffer ? null : bound;
     }
@@ -289,13 +289,20 @@ internal readonly record struct BufferRange(WebGLBuffer? Buffer, long Offset = 0
     public long Available => Buffer is null ? 0 : Size == 0 ? Buffer.ByteLength : Math.Clamp(Buffer.ByteLength - Offset, 0, Size);
 
     /// <summary>Takes a buffer out of a list.</summary>
-    public static void Remove(WebGLBuffer buffer, BufferRange[] ranges)
+    /// <returns>In how many places it was.</returns>
+    public static int Remove(WebGLBuffer buffer, BufferRange[] ranges)
     {
+        int count = 0;
         foreach (ref BufferRange range in ranges.AsSpan())
         {
-            if (range.Buffer == buffer)
-                range = default;
+            if (range.Buffer != buffer)
+                continue;
+
+            range = default;
+            count++;
         }
+
+        return count;
     }
 }
 

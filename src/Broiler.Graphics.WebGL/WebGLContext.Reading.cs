@@ -253,6 +253,7 @@ public partial class WebGLContext
     /// </summary>
     private protected bool BindForReading()
     {
+        FollowReadFramebuffer();
         if (_state.ReadFramebuffer is not null || _drawingBuffer.Samples == 0)
             return false;
 

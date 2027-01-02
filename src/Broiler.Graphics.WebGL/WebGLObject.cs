@@ -51,8 +51,8 @@ public abstract class WebGLObject
     internal bool WasBound { get; set; }
 
     /// <summary>
-    /// In how many places of framebuffers it is, or how many programs have the shader. It lives on for them after
-    /// it was deleted.
+    /// In how many places of framebuffers, vertex arrays and objects for transform feedback it is, or how many programs have
+    /// the shader. It lives on for them after it was deleted.
     /// </summary>
     internal int Holders { get; set; }
 

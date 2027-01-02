@@ -365,14 +365,21 @@ public partial class WebGLContext
     {
         uint drawn = _state.Framebuffer?.Name ?? _drawingBuffer.Framebuffer;
         uint read = _state.ReadFramebuffer?.Name ?? _drawingBuffer.Framebuffer;
-        if (drawn == read)
-        {
-            _gl.BindFramebuffer(GL_FRAMEBUFFER, drawn);
-            return;
-        }
 
-        _gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, drawn);
-        _gl.BindFramebuffer(GL_READ_FRAMEBUFFER, read);
+        // Mesa can move a texture to other memory. It looks where that is when a framebuffer with the texture is bound for
+        // drawing, and not when it is bound for reading only. Then it would read what was there before.
+        _gl.BindFramebuffer(GL_FRAMEBUFFER, read);
+        if (drawn != read)
+            _gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, drawn);
+    }
+
+    /// <summary>
+    /// To be called before the framebuffer is read. Since it was bound, a draw can have moved a texture that is attached to it.
+    /// </summary>
+    private protected void FollowReadFramebuffer()
+    {
+        if (_state.ReadFramebuffer is { } framebuffer && framebuffer != _state.Framebuffer)
+            BindCurrentFramebuffer();
     }
 
     private protected void Attach(WebGLFramebuffer framebuffer, uint place, Attachment attachment)
@@ -384,9 +391,7 @@ public partial class WebGLContext
             return;
         }
 
-        if (attachment.Object is { } added)
-            added.Holders++;
-        LetGoOf(framebuffer.Get(place).Object);
+        Exchange(framebuffer.Get(place).Object, attachment.Object);
         framebuffer.Attach(place, attachment);
         uint target = framebuffer == _state.Framebuffer ? GL_DRAW_FRAMEBUFFER : GL_READ_FRAMEBUFFER;
         if (place is not (GL_DEPTH_ATTACHMENT or GL_STENCIL_ATTACHMENT or GL_DEPTH_STENCIL_ATTACHMENT))
@@ -402,6 +407,8 @@ public partial class WebGLContext
 
         (Attachment depth, Attachment stencil) = framebuffer.InDriver;
         framebuffer.InDriver = framebuffer.DepthStencil.IsEmpty ? (framebuffer.Depth, framebuffer.Stencil) : (framebuffer.DepthStencil, framebuffer.DepthStencil);
+        Exchange(depth.Object, framebuffer.InDriver.Depth.Object);
+        Exchange(stencil.Object, framebuffer.InDriver.Stencil.Object);
         if (framebuffer.InDriver.Depth != depth)
             AttachInDriver(target, GL_DEPTH_ATTACHMENT, framebuffer.InDriver.Depth);
         if (framebuffer.InDriver.Stencil != stencil)

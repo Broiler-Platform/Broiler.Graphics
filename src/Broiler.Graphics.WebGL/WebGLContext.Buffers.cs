@@ -35,6 +35,7 @@ public partial class WebGLContext
                 _state.ArrayBuffer = buffer;
                 break;
             case GL_ELEMENT_ARRAY_BUFFER:
+                Exchange(_state.VertexArray.Indices, buffer);
                 _state.VertexArray.Indices = buffer;
                 break;
             case GL_COPY_READ_BUFFER:

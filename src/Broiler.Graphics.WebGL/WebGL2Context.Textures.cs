@@ -217,10 +217,15 @@ public sealed partial class WebGL2Context
         long size = 0;
         for (int level = 0; level < levels; level++)
             size += first.SmallerVersion(level, target == GL_TEXTURE_3D).ByteLength * texture.Sides;
+        bool hadImages = texture.Charge > 0;
         if (!TryCharge(texture, size, operation))
             return;
 
         KeepDriverErrors();
+
+        // If a shader has seen the texture before, Mesa goes on showing it what was there then, until an image is replaced.
+        if (hadImages)
+            DefineInDriver(side, 0, new TextureImage(ImageFormat.FindSized(GL_RGBA8, _extensions), 0, 0, 0));
         if (isVolume)
             _gl.TexStorage3D(target, levels, format.Storage, box.Width, box.Height, box.Depth);
         else

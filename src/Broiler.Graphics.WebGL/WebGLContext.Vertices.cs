@@ -70,8 +70,12 @@ public partial class WebGLContext
     }
 
     /// <summary>Remembers where an attribute finds its values: in the buffer that is bound now.</summary>
-    private protected void Point(uint index, VertexAttribute attribute) =>
-        _state.VertexArray.Set(index, attribute with { Buffer = _state.ArrayBuffer, Divisor = _state.VertexArray.Attributes[index].Divisor });
+    private protected void Point(uint index, VertexAttribute attribute)
+    {
+        ref readonly VertexAttribute before = ref _state.VertexArray.Attributes[index];
+        Exchange(before.Buffer, _state.ArrayBuffer);
+        _state.VertexArray.Set(index, attribute with { Buffer = _state.ArrayBuffer, Divisor = before.Divisor });
+    }
 
     /// <summary><c>vertexAttrib1f</c></summary>
     public void VertexAttrib1f(uint index, float x) => SetAttribute(index, "vertexAttrib1f", x);

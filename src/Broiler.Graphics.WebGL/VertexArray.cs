@@ -37,15 +37,26 @@ internal sealed class VertexArray(uint name, int attributes)
     }
 
     /// <summary>Forgets a buffer that was deleted.</summary>
-    public void Remove(WebGLBuffer buffer)
+    /// <returns>In how many places it was.</returns>
+    public int Remove(WebGLBuffer buffer)
     {
+        int count = 0;
         if (Indices == buffer)
+        {
             Indices = null;
+            count++;
+        }
+
         for (uint i = 0; i < Attributes.Length; i++)
         {
-            if (Attributes[i].Buffer == buffer)
-                Set(i, Attributes[i] with { Buffer = null });
+            if (Attributes[i].Buffer != buffer)
+                continue;
+
+            Set(i, Attributes[i] with { Buffer = null });
+            count++;
         }
+
+        return count;
     }
 
     private static VertexAttribute[] CreateAttributes(int count)

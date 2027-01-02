@@ -25,6 +25,8 @@ internal static class BudgetTests
         WebGLDevices.Add(tests, "budget: too much is an error, and nothing changes", TooMuch);
         WebGLDevices.Add(tests, "budget: what is refused takes nothing", Refused);
         WebGLDevices.Add(tests, "budget: a framebuffer keeps the memory of what is deleted", Held);
+        WebGLDevices.Add(tests, "budget: so do vertex arrays and transform feedback", HeldBuffers);
+        WebGLDevices.Add(tests, "budget: and the driver's framebuffer, while the page's one is wrong", HeldByDriver);
         WebGLDevices.Add(tests, "budget: what is forgotten makes room", MakesRoom);
         WebGLDevices.Add(tests, "budget: and so does a whole context", ContextMakesRoom);
         WebGLDevices.Add(tests, "budget: an operation goes on in its own context after that", GoesOnInOwnContext);
@@ -83,6 +85,10 @@ internal static class BudgetTests
         gl.BindTexture(GL_TEXTURE_2D, gl.CreateTexture());
         gl.CompressedTexImage2D(GL_TEXTURE_2D, 0, 0x83F3, 8, 4, 0, new byte[32]);
         Expect((6 * (4 + 1) * 2) + 32, "a compressed texture");
+        for (int i = 0; i < 2; i++)
+            gl.CompressedTexImage2D(GL_TEXTURE_2D, 0, 0x83F3, 4, 4, 0, new byte[16]);
+        Expect((6 * (4 + 1) * 2) + 16, "a smaller one in its place");
+        gl.CompressedTexImage2D(GL_TEXTURE_2D, 0, 0x83F3, 8, 4, 0, new byte[32]);
 
         WebGLRenderbuffer renderbuffer = gl.CreateRenderbuffer();
         gl.BindRenderbuffer(GL_RENDERBUFFER, renderbuffer);
@@ -373,6 +379,145 @@ internal static class BudgetTests
         gl.Finish();
         Check.Equal(before, gl.BytesInUse, "memory in the end");
         Check.Errors(gl);
+    }
+
+    /// <summary>
+    /// If a buffer is deleted, only the objects that are in use lose it. The driver keeps it for all others. Without this, a
+    /// page could hold any amount of memory in vertex arrays, and the budget would be empty.
+    /// </summary>
+    private static void HeldBuffers(WebGLDevice device)
+    {
+        const int Size = 10_000;
+        using WebGL2Context gl = device.CreateWebGL2Context();
+        long before;
+        using (WebGLTurn.Enter())
+        {
+            gl.Finish();
+            before = gl.BytesInUse;
+            WebGLVertexArray first = gl.CreateVertexArray(), second = gl.CreateVertexArray();
+            WebGLBuffer values = Create(GL_ARRAY_BUFFER), indices = Create(GL_ELEMENT_ARRAY_BUFFER);
+            foreach (WebGLVertexArray array in new[] { first, second })
+            {
+                gl.BindVertexArray(array);
+                gl.VertexAttribPointer(0, 4, GL_FLOAT, false, 0, 0);
+                gl.VertexAttribPointer(1, 4, GL_FLOAT, false, 0, 0);
+                gl.VertexAttribPointer(1, 4, GL_FLOAT, false, 16, 0);
+                gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices);
+            }
+
+            gl.BindVertexArray(null);
+            gl.DeleteBuffer(values);
+            gl.DeleteBuffer(indices);
+            Expect(2, "while two vertex arrays have them");
+            gl.DeleteVertexArray(first);
+            Expect(2, "while one has them");
+            gl.BindVertexArray(second);
+            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, null);
+            Expect(1, "without the indices");
+            gl.VertexAttribPointer(0, 4, GL_FLOAT, false, 0, 0);
+            Expect(1, "while the second attribute has the values");
+            gl.VertexAttribPointer(1, 4, GL_FLOAT, false, 0, 0);
+            Expect(0, "when none has them");
+
+            // What is in use gives it away.
+            values = Create(GL_ARRAY_BUFFER);
+            gl.VertexAttribPointer(0, 4, GL_FLOAT, false, 0, 0);
+            gl.VertexAttribPointer(1, 4, GL_FLOAT, false, 0, 0);
+            gl.DeleteBuffer(values);
+            Expect(0, "when the vertex array in use had it");
+            gl.BindVertexArray(null);
+
+            WebGLTransformFeedback feedback = gl.CreateTransformFeedback(), other = gl.CreateTransformFeedback();
+            WebGLBuffer captured = Create(GL_TRANSFORM_FEEDBACK_BUFFER);
+            gl.BindTransformFeedback(GL_TRANSFORM_FEEDBACK, feedback);
+            gl.BindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, captured);
+            gl.BindBufferRange(GL_TRANSFORM_FEEDBACK_BUFFER, 1, captured, 0, 100);
+            gl.BindTransformFeedback(GL_TRANSFORM_FEEDBACK, other);
+            gl.BindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 2, captured);
+            gl.DeleteBuffer(captured);
+            Expect(1, "while another object for transform feedback has it");
+            gl.BindTransformFeedback(GL_TRANSFORM_FEEDBACK, feedback);
+            gl.BindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, null);
+            Expect(1, "while it has it in one place");
+            gl.BindTransformFeedback(GL_TRANSFORM_FEEDBACK, null);
+            gl.DeleteTransformFeedback(feedback);
+            Expect(0, "when none has it");
+
+            // While transform feedback runs, the driver has to keep it in any case.
+            WebGLProgram program = Link(gl, "#version 300 es\nout vec4 v; void main() { v = vec4(1); gl_Position = vec4(0); }", "#version 300 es\nvoid main() { }");
+            gl.TransformFeedbackVaryings(program, ["v"], GL_INTERLEAVED_ATTRIBS);
+            gl.LinkProgram(program);
+            gl.UseProgram(program);
+            captured = Create(GL_TRANSFORM_FEEDBACK_BUFFER);
+            gl.BindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, captured);
+            gl.BeginTransformFeedback(GL_POINTS);
+            gl.DeleteBuffer(captured);
+            Expect(1, "while it is filled");
+            gl.EndTransformFeedback();
+            Expect(0, "when that is over");
+            Check.Errors(gl);
+            ForgetVertexArray(gl);
+            Expect(1, "while only a forgotten vertex array has it");
+
+            WebGLBuffer Create(uint target)
+            {
+                WebGLBuffer buffer = gl.CreateBuffer();
+                gl.BindBuffer(target, buffer);
+                gl.BufferData(target, Size, GL_STATIC_DRAW);
+                return buffer;
+            }
+
+            void Expect(int buffers, string when) => Check.Equal(before + (buffers * Size), gl.BytesInUse, $"memory {when}");
+        }
+
+        ObjectTests.CollectGarbage();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        gl.Finish();
+        Check.Equal(before, gl.BytesInUse, "memory in the end");
+        Check.Errors(gl);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ForgetVertexArray(WebGL2Context gl)
+    {
+        WebGLBuffer buffer = gl.CreateBuffer();
+        gl.BindVertexArray(gl.CreateVertexArray());
+        gl.BindBuffer(GL_ARRAY_BUFFER, buffer);
+        gl.BufferData(GL_ARRAY_BUFFER, 10_000, GL_STATIC_DRAW);
+        gl.VertexAttribPointer(0, 4, GL_FLOAT, false, 0, 0);
+        gl.BindVertexArray(null);
+        gl.DeleteBuffer(buffer);
+    }
+
+    /// <summary>In WebGL 1, depth and stencil have three places, and the driver has two. While too many of them have something, it keeps what it had.</summary>
+    private static void HeldByDriver(WebGLDevice device)
+    {
+        using WebGLContext gl = device.CreateContext();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        gl.Finish();
+        long before = gl.BytesInUse;
+        gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+        WebGLRenderbuffer first = Attach(GL_DEPTH_STENCIL_ATTACHMENT, GL_DEPTH_STENCIL), depth = Attach(GL_DEPTH_ATTACHMENT, GL_DEPTH_COMPONENT16);
+        long both = gl.BytesInUse - before;
+        WebGLRenderbuffer second = Attach(GL_DEPTH_STENCIL_ATTACHMENT, GL_DEPTH_STENCIL);
+        long one = gl.BytesInUse - before - both;
+        gl.BindFramebuffer(GL_FRAMEBUFFER, null);
+        gl.DeleteRenderbuffer(first);
+        Check.Equal(before + both + one, gl.BytesInUse, "memory while the driver still has the first one");
+        gl.BindFramebuffer(GL_FRAMEBUFFER, null);
+        gl.DeleteRenderbuffer(second);
+        gl.DeleteRenderbuffer(depth);
+        Check.Equal(before + both + one, gl.BytesInUse, "memory while the framebuffer is not in use");
+        Check.Errors(gl);
+
+        WebGLRenderbuffer Attach(uint place, uint format)
+        {
+            WebGLRenderbuffer renderbuffer = gl.CreateRenderbuffer();
+            gl.BindRenderbuffer(GL_RENDERBUFFER, renderbuffer);
+            gl.RenderbufferStorage(GL_RENDERBUFFER, format, 32, 32);
+            gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, place, GL_RENDERBUFFER, renderbuffer);
+            return renderbuffer;
+        }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

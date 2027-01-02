@@ -97,7 +97,7 @@ public sealed partial class WebGL2Context
         if (!Begin() || !CanBind(buffer, Operation) || !TryGetPlaces(target, Operation, out BufferRange[]? places) || !CanHold(buffer, target, Operation) || !IsPlace(index, places, Operation))
             return;
 
-        places[index] = new BufferRange(buffer);
+        Put(new BufferRange(buffer), index, places, target);
         Remember(target, buffer);
         _gl.BindBufferBase(target, index, buffer?.Name ?? 0);
     }
@@ -122,7 +122,7 @@ public sealed partial class WebGL2Context
             Fail(GL_INVALID_VALUE, Operation, $"The size is no multiple of {alignment}.");
         else
         {
-            places[index] = buffer is null ? default : new BufferRange(buffer, offset, size);
+            Put(buffer is null ? default : new BufferRange(buffer, offset, size), index, places, target);
             Remember(target, buffer);
             if (buffer is null)
                 _gl.BindBufferBase(target, index, 0);
@@ -154,6 +154,14 @@ public sealed partial class WebGL2Context
             GL_UNIFORM_BUFFER_START or GL_TRANSFORM_FEEDBACK_BUFFER_START => WebGLValue.From(places[index].Offset),
             _ => WebGLValue.From(places[index].Size),
         };
+    }
+
+    /// <summary>The places for transform feedback belong to an object that can keep a buffer alive. The others do not.</summary>
+    private void Put(BufferRange range, uint index, BufferRange[] places, uint target)
+    {
+        if (target == GL_TRANSFORM_FEEDBACK_BUFFER)
+            Exchange(places[index].Buffer, range.Buffer);
+        places[index] = range;
     }
 
     /// <summary>A bound buffer can also be found at the target itself.</summary>

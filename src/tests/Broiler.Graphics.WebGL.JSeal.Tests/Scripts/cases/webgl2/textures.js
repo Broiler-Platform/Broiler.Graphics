@@ -162,6 +162,27 @@ Object.assign(cases, {
     gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
     return result.concat([0, 1].map(function (level) { gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, T, it, level); return "level " + level + ": " + status(gl) + " " + error(gl); }));
   },
+  // Many pages draw with one texel until the real picture is there. Mesa would go on showing that.
+  "texStorage2D: in the place of an image that was drawn": function (gl) {
+    var result = [], kinds = { TEXTURE_2D: ["sampler2D", "vec2(0.5)"], TEXTURE_CUBE_MAP: ["samplerCube", "vec3(1, 0, 0)"], TEXTURE_3D: ["sampler3D", "vec3(0.5)"], TEXTURE_2D_ARRAY: ["sampler2DArray", "vec3(0.5)"] };
+    var all = function (number, value) { return new Uint8Array(number * 4).fill(value); };
+    Object.keys(kinds).forEach(function (target) {
+      var T = gl[target], isVolume = /3D|ARRAY/.test(target), sides = target === "TEXTURE_CUBE_MAP" ? [0, 1, 2, 3, 4, 5].map(function (i) { return gl.TEXTURE_CUBE_MAP_POSITIVE_X + i; }) : [T];
+      filling(gl, "uniform highp " + kinds[target][0] + " image; out vec4 o;", "o = texture(image, " + kinds[target][1] + "); o.a = float(textureSize(image, 0).x) / 255.0;");
+      ["LINEAR", "LINEAR_MIPMAP_LINEAR"].forEach(function (filter) {
+        newTexture(gl, target);
+        gl.texParameteri(T, gl.TEXTURE_MIN_FILTER, gl[filter]);
+        sides.forEach(function (side) { if (isVolume) gl.texImage3D(side, 0, gl.RGBA, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, all(1, 9)); else gl.texImage2D(side, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, all(1, 9)); });
+        var line = target + " " + filter + ": " + shown(gl);
+        if (isVolume) gl.texStorage3D(T, 3, gl.RGBA8, 4, 4, 4); else gl.texStorage2D(T, 3, gl.RGBA8, 4, 4);
+        line += ", empty " + shown(gl);
+        sides.forEach(function (side) { if (isVolume) gl.texSubImage3D(side, 0, 0, 0, 0, 4, 4, 4, gl.RGBA, gl.UNSIGNED_BYTE, all(64, 200)); else gl.texSubImage2D(side, 0, 0, 0, 4, 4, gl.RGBA, gl.UNSIGNED_BYTE, all(16, 200)); });
+        gl.generateMipmap(T);
+        result.push(line + ", then " + shown(gl));
+      });
+    });
+    return result;
+  },
   "texStorage2D: what stays": function (gl) {
     var T = gl.TEXTURE_2D, result = [], say = function (label) { result.push(label + ": " + error(gl)); }, names = ["TEXTURE_IMMUTABLE_FORMAT", "TEXTURE_IMMUTABLE_LEVELS", "TEXTURE_BASE_LEVEL", "TEXTURE_MAX_LEVEL"], ask = function () { return names.map(function (name) { return gl.getTexParameter(T, gl[name]); }).join(); };
     newTexture(gl, "TEXTURE_2D");
@@ -207,6 +228,7 @@ Object.assign(cases, {
       play("from 7, where there is nothing", { TEXTURE_BASE_LEVEL: 7 });
       play("at least 1.6", { TEXTURE_BASE_LEVEL: 0, TEXTURE_MIN_LOD: 1.6 });
       play("at most 0.4", { TEXTURE_MIN_LOD: -1000, TEXTURE_MAX_LOD: 0.4 });
+      play("at most 1.6", { TEXTURE_MAX_LOD: 1.6 });
     });
     // Each level can have a format of its own, and the first one counts.
     newTexture(gl, "TEXTURE_2D");
@@ -613,6 +635,33 @@ Object.assign(cases, {
 
   // ---- smaller versions ---------------------------------------------------------------------------
   "generateMipmap: every format": function (gl) { var seen = {}; return everyFormat(function (internal, format, type) { newTexture(gl, "TEXTURE_2D"); gl.texImage2D(gl.TEXTURE_2D, 0, gl[internal], 4, 2, 0, gl[format], gl[type], null); gl.generateMipmap(gl.TEXTURE_2D); return error(gl); }); },
+  // Mesa has to guess what level 0 would be like. If a side is one texel long, it cannot, and would make nothing at all.
+  "generateMipmap: from a later level": function (gl) {
+    var result = [], kinds = { TEXTURE_2D: ["sampler2D", "vec2(0.1)", "ivec3(textureSize(image, lod), 1)"], TEXTURE_3D: ["sampler3D", "vec3(0.1)", "textureSize(image, lod)"], TEXTURE_2D_ARRAY: ["sampler2DArray", "vec3(0.1, 0.1, 0.0)", "textureSize(image, lod)"] };
+    [["TEXTURE_2D", 4, 1, 1], ["TEXTURE_2D", 1, 4, 1], ["TEXTURE_2D", 4, 2, 1], ["TEXTURE_2D", 2, 2, 1], ["TEXTURE_2D", 1, 1, 1], ["TEXTURE_3D", 4, 4, 1], ["TEXTURE_3D", 1, 1, 4], ["TEXTURE_3D", 2, 4, 2], ["TEXTURE_2D_ARRAY", 4, 1, 2], ["TEXTURE_2D_ARRAY", 1, 2, 3]].forEach(function (it) {
+      var target = it[0], T = gl[target], w = it[1], h = it[2], d = it[3], texels = new Uint8Array(w * h * d * 4).map(function (_, i) { return [0, 80, 160, 240][(i >> 2) % 4]; });
+      var at = gl.getUniformLocation(filling(gl, "uniform highp " + kinds[target][0] + " image; uniform int lod; out vec4 o;", "o = vec4(textureLod(image, " + kinds[target][1] + ", float(lod)).r, vec3(" + kinds[target][2] + ") / 255.0);"), "lod");
+      [1, 3].forEach(function (level) {
+        // With three dimensions and something else on level 0, nothing helps.
+        (target === "TEXTURE_3D" && Math.min(w, h, d) === 1 ? [false] : [false, true]).forEach(function (hasWhole) {
+          newTexture(gl, target);
+          gl.texParameteri(T, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_NEAREST);
+          gl.texParameteri(T, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+          gl.texParameteri(T, gl.TEXTURE_BASE_LEVEL, level);
+          var define = function (level, w, h, d, texels) { if (target === "TEXTURE_2D") gl.texImage2D(T, level, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, texels); else gl.texImage3D(T, level, gl.RGBA8, w, h, d, 0, gl.RGBA, gl.UNSIGNED_BYTE, texels); };
+          if (hasWhole) define(0, 3, 3, 3, new Uint8Array(108).fill(7));
+          define(level, w, h, d, texels);
+          gl.generateMipmap(T);
+          var line = it.join(" ") + " on level " + level + (hasWhole ? " and another one before" : "") + ": " + error(gl) + " " + [0, 1, 2].filter(function (lod) { return Math.max(w, h, target === "TEXTURE_3D" ? d : 1) >> lod; }).map(function (lod) { gl.uniform1i(at, lod); return shown(gl); }).join(" | ");
+          gl.texParameteri(T, gl.TEXTURE_BASE_LEVEL, 0);
+          gl.texParameteri(T, gl.TEXTURE_MAX_LEVEL, 0);
+          gl.uniform1i(at, 0);
+          result.push(line + ", level 0 " + shown(gl));
+        });
+      });
+    });
+    return result;
+  },
   "generateMipmap: sizes, layers and levels": function (gl) {
     var result = [], it = filling(gl, "uniform sampler2DArray image; uniform vec3 at; out vec4 o;", "o = textureLod(image, vec3(0.5, 0.5, at.x), at.y);"), at = gl.getUniformLocation(it, "at"), T = gl.TEXTURE_2D_ARRAY;
     newTexture(gl, "TEXTURE_2D_ARRAY");
