@@ -173,12 +173,14 @@
    "ENUM"
   ],
   "OES_draw_buffers_indexed: drawing": [
-   "one is replaced, one is a sum, one is the greatest: ok 51,102,153,255 102,153,204,255 51,102,153,255",
-   "masks count for clear: ok 51,102,153,255 255,153,204,255 255,255,255,255",
-   "and for clearBuffer: ok 51,102,153,255 0,153,204,0 255,255,255,255",
-   "after a new renderbuffer: ok 51,102,153,255 0,153,204,0 0,0,0,0",
+   "one is replaced, one is a sum, one is the greatest: ok 51,102,153,255 179,230,255,255 128,128,153,255",
+   "masks count for clear: ok 51,102,153,255 255,230,255,255 255,255,255,255",
+   "and for clearBuffer: ok 51,102,153,255 0,230,255,0 255,255,255,255",
+   "after a new renderbuffer: ok 51,102,153,255 0,230,255,0 0,0,0,0",
    "all masks at once: ok 0,0,0,0 0,0,0,0 0,0,0,0",
-   "no blending at all: ok 51,102,153,255 51,102,153,255 51,102,153,255"
+   "no blending at all: ok 51,102,153,255 51,102,153,255 51,102,153,255",
+   "one is taken away, one is the least with the sum of both alphas, one is multiplied with the old alpha: ok 77,26,0,0 51,102,128,255 26,51,77,128",
+   "one is replaced again, one is as before, one stays: ok 51,102,153,255 51,102,128,255 128,128,128,128"
   ],
   "OES_draw_buffers_indexed: constants, and outputs that are missing": [
    "both: OPERATION",

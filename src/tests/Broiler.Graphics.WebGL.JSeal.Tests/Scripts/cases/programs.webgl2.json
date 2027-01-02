@@ -350,6 +350,13 @@
    "ok 0,0,0,0",
    "Float32Array(0,0,0,0)"
   ],
+  "drawing: numbers have 32 bits, whatever a shader asks for": [
+   "lowp ok 64,64,64,255",
+   "mediump ok 64,64,64,255",
+   "highp ok 64,64,64,255",
+   true,
+   "ok"
+  ],
   "drawing: coordinates that are no number": [
    "10,20,30,255",
    "10,20,30,255",

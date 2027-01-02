@@ -91,9 +91,11 @@ Object.assign(cases, {
   },
   "6.7: Active Uniform Block Backing": function (gl) {
     filling(gl, "layout(std140) uniform Block { vec4 a[2]; }; out vec4 o;", "o = a[1];");
-    var result = [draw(gl)], own = gl.createBuffer();
+    gl.clearColor(1, 1, 1, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    var result = [draw(gl), pixel(gl, 1, 1).join()], own = gl.createBuffer();
     gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, own);
-    [16, 31, 32].forEach(function (size) { gl.bufferData(gl.UNIFORM_BUFFER, size, gl.STATIC_DRAW); result.push(draw(gl)); });
+    [16, 31, 32].forEach(function (size) { gl.bufferData(gl.UNIFORM_BUFFER, size, gl.STATIC_DRAW); result.push(draw(gl), pixel(gl, 1, 1).join()); });
     return result;
   },
   "6.8: Default Framebuffer": function (gl) { return [absent(gl, ["FRAMEBUFFER_UNDEFINED"]), status(gl), error(gl)]; },
@@ -104,7 +106,8 @@ Object.assign(cases, {
   },
   "6.10: Invalid Clears": function (gl) {
     framebuffer(gl, renderbuffer(gl, gl.RGBA8I));
-    return ["clearBufferfv", "clearBufferiv", "clearBufferuiv"].map(function (name) { gl[name](gl.COLOR, 0, [0, 0, 0, 0]); return name + " " + error(gl); }).concat((gl.clear(gl.COLOR_BUFFER_BIT), "clear " + error(gl)));
+    return ["clearBufferfv", "clearBufferiv", "clearBufferuiv"].map(function (name) { gl[name](gl.COLOR, 0, [0, 0, 0, 0]); return name + " " + error(gl); }).concat(
+      (gl.clear(gl.COLOR_BUFFER_BIT), "clear " + error(gl)), (gl.clear(gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT), "clear without colours " + error(gl)), (gl.clear(0), "clear nothing " + error(gl)));
   },
   "6.11: Invalid Texture Offsets": function (gl) {
     var least = gl.getParameter(gl.MIN_PROGRAM_TEXEL_OFFSET), most = gl.getParameter(gl.MAX_PROGRAM_TEXEL_OFFSET), play = function (offset) { return compiles(gl, "FRAGMENT_SHADER", HEAD + "uniform sampler2D s; out vec4 o; void main() { o = textureOffset(s, vec2(0), ivec2(0, " + offset + ")) + texelFetchOffset(s, ivec2(0), 0, ivec2(" + offset + ", 0)); }"); };

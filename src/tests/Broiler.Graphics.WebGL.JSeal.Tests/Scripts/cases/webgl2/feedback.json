@@ -66,6 +66,28 @@
    "0.5,1.5,5.5,6.5,7.5,7.5",
    "ok"
   ],
+  "captures: just enough room": [
+   "mat2x3 without 0: ok ok ok",
+   "mat2x3 without 1: ok OPERATION ok",
+   "mat2x3 without 4: ok OPERATION ok",
+   "mat3 without 0: ok ok ok",
+   "mat3 without 1: ok OPERATION ok",
+   "mat3 without 4: ok OPERATION ok",
+   "mat4 without 0: ok ok ok",
+   "mat4 without 1: ok OPERATION ok",
+   "mat4 without 4: ok OPERATION ok",
+   "vec3 without 0: ok ok ok",
+   "vec3 without 1: ok OPERATION ok",
+   "vec3 without 4: ok OPERATION ok",
+   "TRIANGLES 5 1 3: ok ok ok",
+   "TRIANGLES 6 1 3: ok OPERATION ok",
+   "TRIANGLES 6 1 6: ok ok ok",
+   "LINES 3 1 2: ok ok ok",
+   "LINES 4 1 2: ok OPERATION ok",
+   "LINES 3 2 4: ok ok ok",
+   "LINES 3 2 3: ok OPERATION ok",
+   "POINTS 3 1 2: ok OPERATION ok"
+  ],
   "drawing while vertices are captured": [
    "drawArrays POINTS: OPERATION",
    "drawArrays LINES: OPERATION",

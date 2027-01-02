@@ -15,7 +15,7 @@ internal static partial class WriterTests
 
     private static string WriteEs300(GlslStage stage, string source)
     {
-        GlslTranslation translation = GlslFrontEnd.Translate(stage, source, GlslExtensions.None, Reading.ChromiumResourcesOfWebGL2);
+        GlslTranslation translation = GlslFrontEnd.Translate(stage, source, GlslExtensions.None, Reading.ResourcesFor(isWebGL2: true, keepsPrecision: true));
         AssertEx.IsTrue(translation.DriverSource is not null, $"Expected no error in {Reading.Quote(source)}, but got {translation.InfoLog}");
         return translation.DriverSource!;
     }

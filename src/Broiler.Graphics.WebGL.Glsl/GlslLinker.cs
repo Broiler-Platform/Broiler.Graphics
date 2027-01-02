@@ -57,7 +57,7 @@ internal sealed class GlslLinker
         if (linker._messages.Count > 0)
             return GlslProgram.Failed(linker._messages);
 
-        if (linker._hasSamplerOfTwoPrecisions)
+        if (linker._hasSamplerOfTwoPrecisions && resources.KeepsPrecision)
         {
             (vertex, fragment) = (vertex.WithHighSamplers(), fragment.WithHighSamplers());
 

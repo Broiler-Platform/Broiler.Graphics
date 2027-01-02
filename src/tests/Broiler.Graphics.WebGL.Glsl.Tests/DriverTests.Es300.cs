@@ -119,6 +119,10 @@ internal static partial class DriverTests
             ("", "float before = gl_FragDepth; gl_FragDepth = 0.5 * one;", "before == 0.0 && gl_FragDepth == 0.5"),
             ("", "", "gl_FragDepth == 0.0"),
 
+            // All numbers have 32 bits, and the page may not know that it has asked for fewer. Mesa can take 16.
+            ("", "mediump float a = one * 4096.0 + 0.25; lowp int b = k * 35000; mediump uint c = uint(k) << 20; lowp vec2 d = vec2(one * 100.0, 0.001);", "fract(a) == 0.25 && b / k == 35000 && c >> 20 == 2u && d.x > 99.0 && d.x + d.y > d.x"),
+            ("struct S { mediump float a; }; lowp int f(mediump int x) { return x * 9; }", "S s = S(one * 4096.25); mediump float a[2] = float[2](s.a, 1.0);", "fract(a[0]) == 0.25 && f(k * 35000) == 630000"),
+
             // Structures without arrays can be chosen from.
             ("struct S { float a; ivec2 b; }; S f(float x) { return S(x, ivec2(k)); }", "S s = one > 2.0 ? f(1.0) : f(5.0), t = k == 2 ? s : f(7.0);", "s.a == 5.0 && t == s && (k > 9 ? s : f(3.0)).a == 3.0"),
 

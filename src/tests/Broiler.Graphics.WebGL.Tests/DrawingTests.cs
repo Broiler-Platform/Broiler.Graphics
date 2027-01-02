@@ -18,6 +18,7 @@ internal static class DrawingTests
     public static void Register(List<(string Name, Action Body)> tests)
     {
         WebGLDevices.Add(tests, "draw: without robust access, the core looks at every index", LooksAtIndices);
+        WebGLDevices.Add(tests, "draw: indices that are too great for the driver", GreatIndices);
         WebGLDevices.Add(tests, "draw: with robust access, the driver keeps to its buffers", LeavesIndicesToDriver);
         WebGLDevices.Add(tests, "draw: instances outside of their buffer", Instances);
         WebGLDevices.Add(tests, "draw: a framebuffer that only the driver finds fault with", DriverRefusesFramebuffer);
@@ -51,6 +52,31 @@ internal static class DrawingTests
         gl.DrawArrays(GL_TRIANGLES, 0, 3);
         Check.Equal("0,0,0,0", Pixel(gl, 1, 1), "pixel of the drawing buffer");
         Check.Errors(gl);
+    }
+
+    /// <summary>A driver may say how great an index can be (WebGL 2.0, 6.6). Those that start a new line or strip do not count.</summary>
+    private static void GreatIndices(WebGLDevice real)
+    {
+        var driver = new StandInDriver(real.Driver) { GreatestIndex = 1000 };
+        Check.That(WebGLDevice.TryCreate(s_options, driver.Open, out WebGLDevice? device, out string diagnostic), diagnostic);
+        using (device)
+        using (WebGL2Context gl = device!.CreateWebGL2Context())
+        using (WebGLTurn.Enter())
+        {
+            Check.Equal(1000d, gl.GetParameter(GL_MAX_ELEMENT_INDEX).AsNumber, "the greatest index");
+
+            // The shader needs no buffer, so every other index would be fine.
+            gl.UseProgram(Link(gl, "#version 300 es\nvoid main() { gl_Position = vec4(0); gl_PointSize = 1.0; }", "#version 300 es\nprecision mediump float; out vec4 o; void main() { o = vec4(1); }"));
+            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, gl.CreateBuffer());
+            gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, MemoryMarshal.AsBytes<ushort>([1000, 999, 1001, 65535, 65535, 65535, 0]), GL_STATIC_DRAW);
+            foreach ((int first, int count, bool isFine) in new[] { (0, 2, true), (0, 3, false), (2, 1, false), (3, 3, true), (3, 4, true), (1, 1, true) })
+            {
+                gl.DrawElements(GL_POINTS, count, GL_UNSIGNED_SHORT, first * 2);
+                Check.Equal(isFine ? 0u : GL_INVALID_OPERATION, gl.GetError(), $"error for {count} indices from number {first} on");
+                gl.DrawElementsInstanced(GL_POINTS, count, GL_UNSIGNED_SHORT, first * 2, 2);
+                Check.Equal(isFine ? 0u : GL_INVALID_OPERATION, gl.GetError(), $"error for two instances of {count} indices from number {first} on");
+            }
+        }
     }
 
     private static void LooksAtIndices(WebGLDevice real)

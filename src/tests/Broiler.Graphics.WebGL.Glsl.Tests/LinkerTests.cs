@@ -39,10 +39,12 @@ internal static class LinkerTests
     }
 
     /// <summary>Links a recorded program. Null if one of its shaders needs an extension that does not exist here.</summary>
-    public static GlslProgram? Link(RecordedProgram program) =>
+    public static GlslProgram? Link(RecordedProgram program, bool keepsPrecision = false) =>
         program.Vertex.Extensions is null || program.Fragment.Extensions is null
             ? null
-            : GlslFrontEnd.Link(ShaderCorpus.Translate(program.Vertex), ShaderCorpus.Translate(program.Fragment), Reading.ResourcesFor(program.Vertex.IsWebGL2), program.Request);
+            : GlslFrontEnd.Link(
+                ShaderCorpus.Translate(program.Vertex, keepsPrecision), ShaderCorpus.Translate(program.Fragment, keepsPrecision),
+                Reading.ResourcesFor(program.Vertex.IsWebGL2, keepsPrecision), program.Request);
 
     /// <summary>Links two shaders that have no errors of their own.</summary>
     public static GlslProgram Link(string vertex, string fragment, GlslExtensions extensions = GlslExtensions.None) => Link(vertex, fragment, Reading.ChromiumResources, extensions);
@@ -274,17 +276,26 @@ internal static class LinkerTests
     private static void SamplersOfTwoPrecisionsFit()
     {
         const string body = "void main() { gl_Position = texture2D(s.a, vec2(0.0)) + texture2D(b, vec2(0.0)); }";
-        GlslTranslation vertex = Translate(GlslStage.Vertex, "struct S { sampler2D a; }; uniform S s; uniform sampler2D b; " + body);
-        GlslTranslation alike = Translate(GlslStage.Fragment, "struct S { sampler2D a; }; uniform S s; uniform sampler2D b; " + body.Replace("gl_Position", "gl_FragColor"));
-        GlslProgram usual = GlslFrontEnd.Link(vertex, alike, Reading.ChromiumResources);
-        AssertEx.IsTrue(ReferenceEquals(usual.VertexSource, vertex.DriverSource) && ReferenceEquals(usual.FragmentSource, alike.DriverSource), "Usually the driver has these shaders already.");
-
-        foreach (string other in new[] { "struct S { mediump sampler2D a; }; uniform S s; uniform sampler2D b; ", "struct S { sampler2D a; }; uniform S s; uniform highp sampler2D b; " })
+        foreach (bool keepsPrecision in new[] { true, false })
         {
-            GlslProgram program = GlslFrontEnd.Link(vertex, Translate(GlslStage.Fragment, other + body.Replace("gl_Position", "gl_FragColor")), Reading.ChromiumResources);
-            AssertEx.IsTrue(program.IsLinked, program.InfoLog);
-            foreach (string source in new[] { program.VertexSource, program.FragmentSource })
-                AssertEx.IsTrue(source.Contains("  highp sampler2D _a;", StringComparison.Ordinal) && source.Contains("uniform highp sampler2D _b;", StringComparison.Ordinal), source);
+            GlslResources resources = Reading.ResourcesFor(isWebGL2: false, keepsPrecision);
+            GlslTranslation TranslateBody(GlslStage stage, string head) =>
+                Translate(stage, head + (stage == GlslStage.Vertex ? body : body.Replace("gl_Position", "gl_FragColor")), resources: resources);
+            bool HasBoth(GlslProgram program, GlslTranslation vertex, GlslTranslation fragment) =>
+                ReferenceEquals(program.VertexSource, vertex.DriverSource) && ReferenceEquals(program.FragmentSource, fragment.DriverSource);
+            GlslTranslation vertex = TranslateBody(GlslStage.Vertex, "struct S { sampler2D a; }; uniform S s; uniform sampler2D b; ");
+            GlslTranslation alike = TranslateBody(GlslStage.Fragment, "struct S { sampler2D a; }; uniform S s; uniform sampler2D b; ");
+            AssertEx.IsTrue(HasBoth(GlslFrontEnd.Link(vertex, alike, resources), vertex, alike), "Usually the driver has these shaders already.");
+
+            foreach (string other in new[] { "struct S { mediump sampler2D a; }; uniform S s; uniform sampler2D b; ", "struct S { sampler2D a; }; uniform S s; uniform highp sampler2D b; " })
+            {
+                GlslTranslation fragment = TranslateBody(GlslStage.Fragment, other);
+                GlslProgram program = GlslFrontEnd.Link(vertex, fragment, resources);
+                AssertEx.IsTrue(program.IsLinked, program.InfoLog);
+                AssertEx.AreEqual(!keepsPrecision, HasBoth(program, vertex, fragment), "Only a driver that sees the precisions needs other shaders.");
+                foreach (string source in new[] { program.VertexSource, program.FragmentSource })
+                    AssertEx.IsTrue(source.Contains("  highp sampler2D _a;", StringComparison.Ordinal) && source.Contains("uniform highp sampler2D _b;", StringComparison.Ordinal), source);
+            }
         }
     }
 

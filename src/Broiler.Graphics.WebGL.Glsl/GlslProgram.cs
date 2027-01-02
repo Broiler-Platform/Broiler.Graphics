@@ -36,7 +36,8 @@ public sealed class GlslProgram
     /// <summary>
     /// The vertex shader to give to the driver for this program. Nearly always that is the very string that
     /// <see cref="GlslTranslation.DriverSource"/> has. It is another one if the page gives one sampler two
-    /// precisions, because browsers accept this and drivers do not.
+    /// precisions and the driver sees them (<see cref="GlslResources.KeepsPrecision"/>), because browsers accept
+    /// this and drivers do not.
     /// </summary>
     public string VertexSource { get; private init; } = "";
 

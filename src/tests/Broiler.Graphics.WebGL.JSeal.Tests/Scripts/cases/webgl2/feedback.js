@@ -100,6 +100,21 @@ Object.assign(cases, {
     gl.endTransformFeedback();
     return result.concat([gl.getParameter(gl.TRANSFORM_FEEDBACK_ACTIVE), gl.getParameter(gl.TRANSFORM_FEEDBACK_PAUSED)].join(), numbers(gl, own, Float32Array, 6), error(gl));
   },
+  // What is left at the end and makes no whole line or triangle needs no room.
+  "captures: just enough room": function (gl) {
+    var result = [];
+    [["mat2x3", 24], ["mat3", 36], ["mat4", 64], ["vec3", 12]].forEach(function (type) {
+      var it = captures(gl, "out highp " + type[0] + " a; void main() { a = " + type[0] + "(float(gl_VertexID)); gl_Position = vec4(0); gl_PointSize = 1.0; }", ["a"]);
+      gl.useProgram(it);
+      [0, 1, 4].forEach(function (less) { room(gl, 0, 2 * type[1]); gl.bindBufferRange(gl.TRANSFORM_FEEDBACK_BUFFER, 0, gl.getParameter(gl.TRANSFORM_FEEDBACK_BUFFER_BINDING), 0, 2 * type[1] - less * 4); result.push(type[0] + " without " + less + ": " + run(gl, "POINTS", 0, 2)); });
+    });
+    gl.useProgram(captures(gl, POINTS, ["a"]));
+    [["TRIANGLES", 5, 1, 3], ["TRIANGLES", 6, 1, 3], ["TRIANGLES", 6, 1, 6], ["LINES", 3, 1, 2], ["LINES", 4, 1, 2], ["LINES", 3, 2, 4], ["LINES", 3, 2, 3], ["POINTS", 3, 1, 2]].forEach(function (it) {
+      room(gl, 0, 4 * it[3]);
+      result.push(it.join(" ") + ": " + run(gl, it[0], 0, it[1], it[2] > 1 ? it[2] : 0));
+    });
+    return result;
+  },
   "drawing while vertices are captured": function (gl) {
     var it = captures(gl, POINTS, ["a"]), plain = program(gl, "#version 300 es\n" + POINTS, "#version 300 es\nprecision highp float; out vec4 colour; void main() { colour = vec4(1); }"), own = room(gl, 0, 400), result = [], say = function (label) { result.push(label + ": " + error(gl)); };
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());

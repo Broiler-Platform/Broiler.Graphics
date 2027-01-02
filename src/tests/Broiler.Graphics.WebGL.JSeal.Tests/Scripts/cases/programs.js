@@ -275,6 +275,35 @@ Object.assign(cases, {
     gl.useProgram(second);
     return result.concat(drawn(gl), show(gl.getUniform(second, gl.getUniformLocation(second, "colour"))));
   },
+  // Nobody promises more than 16 bits for mediump and lowp, and Mesa takes no more. But on PCs, browsers always calculate
+  // with 32, and pages count on that: for noise, and for large numbers in textures, because samplers are lowp if nothing else
+  // is said.
+  "drawing: numbers have 32 bits, whatever a shader asks for": function (gl) {
+    gl.getExtension("OES_texture_float");
+    texture(gl, 1, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, isWebGL2 ? gl.RGBA32F : gl.RGBA, 1, 1, 0, gl.RGBA, gl.FLOAT, new Float32Array([4096.25, 0, 0, 1]));
+    sharp(gl);
+    var result = ["lowp", "mediump", "highp"].map(function (precision) {
+      var it = program(gl, "attribute vec4 position; attribute float large; varying " + precision + " float far; void main() { far = large; gl_Position = position; }",
+        "precision " + precision + " float; precision " + precision + " int; uniform float many; uniform int whole; uniform sampler2D image; varying float far;" +
+        "void main() { float more = many * 2.0; int twice = whole * 2; gl_FragColor = vec4(fract(more), fract(far), fract(texture2D(image, vec2(0.5)).r), twice / 1000 == 140 ? 1.0 : 0.0); }");
+      gl.useProgram(it);
+      triangle(gl, gl.getAttribLocation(it, "position"));
+      var large = gl.getAttribLocation(it, "large");
+      gl.disableVertexAttribArray(large);
+      gl.vertexAttrib1f(large, 8192.25);
+      gl.uniform1f(gl.getUniformLocation(it, "many"), 4096.125);
+      gl.uniform1i(gl.getUniformLocation(it, "whole"), 70000);
+      return precision + " " + drawn(gl);
+    });
+
+    // Every pixel gets another number. How many there are depends on the graphics card only a little.
+    gl.useProgram(program(gl, null, "precision mediump float; float noise(vec2 at) { return fract(sin(dot(at, vec2(12.9898, 78.233))) * 43758.5453); } void main() { gl_FragColor = vec4(noise(gl_FragCoord.xy)); }"));
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    var seen = {};
+    for (var i = 0; i < 64; i++) seen[pixel(gl, i % 8, i >> 3)[0]] = true;
+    return result.concat(Object.keys(seen).length > 30, error(gl));
+  },
   // Mesa reads from an accidental address for the first of these, and divides with the processor, which stops the
   // process for the second one. Neither may reach it (M4-11).
   "drawing: coordinates that are no number": function (gl) {

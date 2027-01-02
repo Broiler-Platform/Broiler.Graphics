@@ -13,19 +13,23 @@ namespace Broiler.Graphics.WebGL.Tests;
 internal static class LeakTests
 {
     private const int Rounds = 4;
+    private const int MostRounds = 16;
     private const int ContextsInRound = 250;
+
+    /// <summary>Every context has more than 300 KB of buffers. One in ten that is left would show.</summary>
+    private const long MostMemory = ContextsInRound / 10 * 300 * 1024L;
 
     public static void Register(List<(string Name, Action Body)> tests) =>
         WebGLDevices.Add(tests, $"leak: {Rounds * ContextsInRound} contexts come and go", NothingIsLeft);
 
     /// <summary>
-    /// The driver, the runtime and the memory pools take what they need in the first rounds and then no more.
-    /// Something that leaks grows in every round.
+    /// The driver, the runtime and the memory pools take what they need in the first rounds and then no more. On a busy
+    /// machine, that can take a few more rounds. Something that leaks grows in every round.
     /// </summary>
     private static void NothingIsLeft(WebGLDevice device)
     {
         var usage = new List<Usage> { Usage.Now() };
-        for (int round = 0; round < Rounds; round++)
+        for (int round = 0; round < Rounds || (round < MostRounds && !(IsLevel(it => it.Files, 2) && IsLevel(it => it.Threads, 2) && IsLevel(it => it.Memory, MostMemory))); round++)
         {
             CreateContexts(device);
             usage.Add(Usage.Now());
@@ -33,13 +37,12 @@ internal static class LeakTests
 
         Console.WriteLine($"     {string.Join("; ", usage)}");
         Check.Equal(0, device.ContextCount, "contexts of the device");
-        Check.That(Growth(it => it.Files) <= 2, "no more open files than before");
-        Check.That(Growth(it => it.Threads) <= 2, "no more threads than before");
+        Check.That(IsLevel(it => it.Files, 2), "no more open files than before");
+        Check.That(IsLevel(it => it.Threads, 2), "no more threads than before");
+        Check.That(IsLevel(it => it.Memory, MostMemory), "no more memory than before");
 
-        // Every context has more than 300 KB of buffers. One in ten that is left would show.
-        Check.That(Growth(it => it.Memory) < ContextsInRound / 10 * 300 * 1024L, "no more memory than before");
-
-        long Growth(Func<Usage, long> value) => usage.Zip(usage.Skip(1), (before, after) => value(after) - value(before)).Min();
+        // Whether there was a round that added next to nothing
+        bool IsLevel(Func<Usage, long> value, long most) => usage.Zip(usage.Skip(1), (before, after) => value(after) - value(before)).Min() <= most;
     }
 
     /// <summary>

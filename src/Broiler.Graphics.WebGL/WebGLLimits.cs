@@ -157,6 +157,7 @@ internal sealed record WebGLLimits
 
             // Mesa's software driver has this name, also when another driver uses it.
             ClampsCoordinates = gl.GetString(GL_RENDERER)?.Contains("llvmpipe", StringComparison.OrdinalIgnoreCase) ?? false,
+            KeepsPrecision = OperatingSystem.IsAndroid(),
         };
         WebGLExtensions extensions = WebGLExtension.FindSupported(gl, later, shaders);
         var anisotropy = new float[] { 1 };

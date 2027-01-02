@@ -335,8 +335,9 @@ internal static class LossTests
         using (WebGLTurn.Enter())
             (state, first) = (StateOf(gl), PlayWebGL2(gl));
 
-        // Three vertices twice, both colours beside each other, two triangles, and samples that have passed
-        Check.That(first.StartsWith("0 1 2 1 2 3 | 100 001 000 000 011 110 000 000 /", StringComparison.Ordinal) && first.EndsWith($" | 2 1 {GL_SIGNALED}", StringComparison.Ordinal), $"another scene than {first}");
+        // Three vertices twice, both colours beside each other, a texture without an image, two triangles, and samples that
+        // have passed
+        Check.That(first.StartsWith("0 1 2 1 2 3 | 100 001 000 000 011 110 000 000 /", StringComparison.Ordinal) && first.EndsWith($" | 0,255,0,255 | 2 1 {GL_SIGNALED}", StringComparison.Ordinal), $"another scene than {first}");
         for (int i = 0; i < 2; i++)
         {
             using (WebGLTurn.Enter())

@@ -82,6 +82,16 @@ public sealed record GlslResources
     /// </summary>
     public bool ClampsCoordinates { get; init; }
 
+    /// <summary>
+    /// Whether the driver sees <c>lowp</c> and <c>mediump</c> where the page wrote them. Otherwise everything becomes
+    /// <c>highp</c>, as in browsers on PCs. Graphics hardware there calculates with 32 bits, and pages count on
+    /// that, often without knowing it. But a driver may take 16 bits if it is allowed to, and Mesa does. Then there
+    /// is nothing left of a noise like <c>fract(sin(x) * 43758.5453)</c>, and what comes from a texture with 32 bits has only
+    /// 16, because <c>lowp</c> is the default for samplers. On phones, fewer bits make shaders faster, and browsers
+    /// pass the words on.
+    /// </summary>
+    public bool KeepsPrecision { get; init; }
+
     /// <summary>The newest version of the language that the context knows.</summary>
     internal GlslVersion Newest => IsWebGL2 ? GlslVersion.Es300 : GlslVersion.Es100;
 }

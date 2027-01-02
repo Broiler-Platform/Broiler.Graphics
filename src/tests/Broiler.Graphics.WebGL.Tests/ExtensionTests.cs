@@ -40,6 +40,7 @@ internal static class ExtensionTests
         WebGLDevices.Add(tests, "extension: fractions with 16 bits in framebuffers", LongColors);
         WebGLDevices.Add(tests, "extension: the clock of the graphics card", Clock);
         WebGLDevices.Add(tests, "extension: floating-point colours where Chromium differs", FloatColors);
+        WebGLDevices.Add(tests, "extension: a driver that cannot mix colours with 32 bits", UnmixedColors);
         WebGLDevices.Add(tests, "extension: many draws where Chromium differs", ManyDraws);
         WebGLDevices.Add(tests, "extension: nothing happens after the context was lost", Lost);
         if (!OperatingSystem.IsWindows())
@@ -189,15 +190,19 @@ internal static class ExtensionTests
             gl.EndQuery(GL_ANY_SAMPLES_PASSED);
             Check.Errors(gl);
             gl.BeginQuery(TimeElapsed, second);
+            Check.Errors(gl, GL_INVALID_OPERATION);
             gl.BeginQuery(Timestamp, second);
+            Check.Errors(gl, GL_INVALID_ENUM);
             gl.QueryCounter(duration, Timestamp);
+            Check.Errors(gl, GL_INVALID_OPERATION);
             gl.QueryCounter(second, TimeElapsed);
-            Check.Errors(gl, GL_INVALID_OPERATION, GL_INVALID_ENUM);
+            Check.Errors(gl, GL_INVALID_ENUM);
             gl.EndQuery(TimeElapsed);
             gl.QueryCounter(second, Timestamp);
             gl.Finish();
             Check.That(gl.AwaitsAnswer && !IsReady(duration) && !IsReady(second), "no answer in the same turn");
             gl.BeginQuery(TimeElapsed, second);
+            Check.Errors(gl, GL_INVALID_OPERATION);
             gl.QueryCounter(duration, Timestamp);
             Check.Errors(gl, GL_INVALID_OPERATION);
         }
@@ -280,6 +285,53 @@ internal static class ExtensionTests
             other.DrawingBufferStorage(GL_RGBA16F, 4, 4);
             Check.Equal((double)GL_FLOAT, other.GetFramebufferAttachmentParameter(GL_FRAMEBUFFER, GL_BACK, GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE).AsNumber, "the kind of halves");
             Check.Errors(other);
+        }
+    }
+
+    /// <summary>
+    /// Some phones have no <c>EXT_float_blend</c>. Then a draw is an error if it would mix a colour that has 32 bits for each
+    /// number. Every desktop OpenGL can do it, so there is nothing to hide.
+    /// </summary>
+    private static void UnmixedColors(WebGLDevice real)
+    {
+        StandInDriver.Before(real, out WebGLDevice device, hides: ["GL_EXT_float_blend"]);
+        using (device)
+        using (WebGL2Context gl = device.CreateWebGL2Context())
+        using (WebGLTurn.Enter())
+        {
+            bool canMix = device.IsDesktop;
+            Check.Equal(canMix, gl.GetExtension("EXT_float_blend") is not null, "whether there is the extension");
+            gl.GetExtension("EXT_color_buffer_float");
+            gl.GetExtension("OES_draw_buffers_indexed");
+            Prepare(gl, "#version 300 es\nlayout(location = 0) in vec4 position; void main() { gl_Position = position; }",
+                "#version 300 es\nprecision highp float; layout(location = 0) out vec4 a; layout(location = 1) out vec4 b; void main() { a = b = vec4(1); }");
+            gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+            foreach ((uint place, uint format) in new[] { (GL_COLOR_ATTACHMENT0, GL_RGBA16F), (GL_COLOR_ATTACHMENT1, GL_R32F) })
+            {
+                WebGLRenderbuffer renderbuffer = gl.CreateRenderbuffer();
+                gl.BindRenderbuffer(GL_RENDERBUFFER, renderbuffer);
+                gl.RenderbufferStorage(GL_RENDERBUFFER, format, 4, 4);
+                gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, place, GL_RENDERBUFFER, renderbuffer);
+            }
+
+            gl.DrawBuffers([GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1]);
+            Draws(true, "no blending");
+            gl.Enable(GL_BLEND);
+            Draws(canMix, "blending");
+            gl.DrawBuffers([GL_COLOR_ATTACHMENT0]);
+            Draws(true, "blending of halves alone");
+            gl.DrawBuffers([GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1]);
+            gl.Disablei(GL_BLEND, 1);
+            Draws(true, "blending for the halves");
+            gl.Disablei(GL_BLEND, 0);
+            gl.Enablei(GL_BLEND, 1);
+            Draws(canMix, "blending for the 32 bits");
+
+            void Draws(bool isFine, string what)
+            {
+                gl.DrawArrays(GL_TRIANGLES, 0, 3);
+                Check.Equal(isFine ? 0u : GL_INVALID_OPERATION, gl.GetError(), $"error with {what}");
+            }
         }
     }
 

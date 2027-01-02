@@ -76,7 +76,8 @@ internal sealed partial class GlslWriter
     /// Writes a shader that has no error. Answers null, with a message, if it would become too long.
     /// </summary>
     /// <param name="samplersAreHigh">Every sampler becomes <c>highp</c>, whatever the page wrote. Drivers do
-    /// not link two shaders that give one sampler different precisions, but browsers do.</param>
+    /// not link two shaders that give one sampler different precisions, but browsers do. This only makes a
+    /// difference with <see cref="GlslResources.KeepsPrecision"/>.</param>
     public static string? Write(GlslShader shader, GlslResources resources, GlslLimits limits, GlslDiagnostics diagnostics, bool samplersAreHigh = false)
     {
         var writer = new GlslWriter(shader, resources, limits, diagnostics, samplersAreHigh);
@@ -380,7 +381,8 @@ internal sealed partial class GlslWriter
 
     private string PrecisionOf(GlslPrecision precision, GlslType type)
     {
-        string word = GlslWords.TextOf(type.IsSampler && _samplersAreHigh ? GlslPrecision.High : precision);
+        bool isHigh = precision != GlslPrecision.None && (!_resources.KeepsPrecision || type.IsSampler && _samplersAreHigh);
+        string word = GlslWords.TextOf(isHigh ? GlslPrecision.High : precision);
         return word.Length > 0 ? word + " " : "";
     }
 

@@ -262,7 +262,7 @@ Object.assign(cases, {
     gl.drawBuffers([C, C + 1, C + 2]);
     filling(gl, "layout(location = 0) out vec4 a; layout(location = 1) out vec4 b; layout(location = 2) out vec4 c;", "a = b = c = vec4(0.2, 0.4, 0.6, 1);");
     var see = function (label) { var problem = error(gl); result.push(label + ": " + problem + " " + [0, 1, 2].map(function (i) { gl.readBuffer(C + i); return pixel(gl, 1, 1).join(); }).join(" ")); };
-    gl.clearColor(0.2, 0.2, 0.2, 1);
+    gl.clearColor(0.5, 0.5, 0.5, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     ext.enableiOES(gl.BLEND, 1);
     ext.blendFunciOES(1, gl.ONE, gl.ONE);
@@ -289,6 +289,21 @@ Object.assign(cases, {
     gl.disable(gl.BLEND);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     see("no blending at all");
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    ext.blendEquationiOES(0, gl.FUNC_REVERSE_SUBTRACT);
+    ext.blendEquationSeparateiOES(1, gl.MIN, gl.FUNC_ADD);
+    ext.blendEquationiOES(2, gl.FUNC_ADD);
+    ext.blendFuncSeparateiOES(2, gl.DST_ALPHA, gl.ZERO, gl.ZERO, gl.ONE);
+    gl.clearColor(0.5, 0.5, 0.5, 0.5);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    see("one is taken away, one is the least with the sum of both alphas, one is multiplied with the old alpha");
+    ext.blendFunciOES(2, gl.ZERO, gl.ONE);
+    ext.disableiOES(gl.BLEND, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    see("one is replaced again, one is as before, one stays");
     return result;
   },
   // The constant colour for one and the constant alpha for another

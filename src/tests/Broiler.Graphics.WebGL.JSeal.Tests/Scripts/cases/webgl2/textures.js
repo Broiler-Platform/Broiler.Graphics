@@ -49,6 +49,11 @@ var FORMATS = "R8 RED UNSIGNED_BYTE, R8_SNORM RED BYTE, R16F RED HALF_FLOAT, R16
   "RGBA4 RGBA UNSIGNED_BYTE, RGBA4 RGBA UNSIGNED_SHORT_4_4_4_4, RGB10_A2 RGBA UNSIGNED_INT_2_10_10_10_REV, RGBA16F RGBA HALF_FLOAT, RGBA16F RGBA FLOAT, RGBA32F RGBA FLOAT, RGBA8UI RGBA_INTEGER UNSIGNED_BYTE, RGBA8I RGBA_INTEGER BYTE, RGB10_A2UI RGBA_INTEGER UNSIGNED_INT_2_10_10_10_REV, RGBA16UI RGBA_INTEGER UNSIGNED_SHORT, RGBA16I RGBA_INTEGER SHORT, RGBA32I RGBA_INTEGER INT, RGBA32UI RGBA_INTEGER UNSIGNED_INT, " +
   "DEPTH_COMPONENT16 DEPTH_COMPONENT UNSIGNED_SHORT, DEPTH_COMPONENT16 DEPTH_COMPONENT UNSIGNED_INT, DEPTH_COMPONENT24 DEPTH_COMPONENT UNSIGNED_INT, DEPTH_COMPONENT32F DEPTH_COMPONENT FLOAT, DEPTH24_STENCIL8 DEPTH_STENCIL UNSIGNED_INT_24_8, " +
   "RGBA RGBA UNSIGNED_BYTE, RGBA RGBA UNSIGNED_SHORT_4_4_4_4, RGBA RGBA UNSIGNED_SHORT_5_5_5_1, RGB RGB UNSIGNED_BYTE, RGB RGB UNSIGNED_SHORT_5_6_5, LUMINANCE_ALPHA LUMINANCE_ALPHA UNSIGNED_BYTE, LUMINANCE LUMINANCE UNSIGNED_BYTE, ALPHA ALPHA UNSIGNED_BYTE";
+// Every line of the table of formats that an image can become (3.7.6)
+var PICTURES = "RGB RGB UNSIGNED_BYTE, RGB RGB UNSIGNED_SHORT_5_6_5, RGBA RGBA UNSIGNED_BYTE, RGBA RGBA UNSIGNED_SHORT_4_4_4_4, RGBA RGBA UNSIGNED_SHORT_5_5_5_1, LUMINANCE_ALPHA LUMINANCE_ALPHA UNSIGNED_BYTE, LUMINANCE LUMINANCE UNSIGNED_BYTE, ALPHA ALPHA UNSIGNED_BYTE, " +
+  "R8 RED UNSIGNED_BYTE, R16F RED HALF_FLOAT, R16F RED FLOAT, R32F RED FLOAT, R8UI RED_INTEGER UNSIGNED_BYTE, RG8 RG UNSIGNED_BYTE, RG16F RG HALF_FLOAT, RG16F RG FLOAT, RG32F RG FLOAT, RG8UI RG_INTEGER UNSIGNED_BYTE, " +
+  "RGB8 RGB UNSIGNED_BYTE, SRGB8 RGB UNSIGNED_BYTE, RGB565 RGB UNSIGNED_BYTE, RGB565 RGB UNSIGNED_SHORT_5_6_5, R11F_G11F_B10F RGB UNSIGNED_INT_10F_11F_11F_REV, R11F_G11F_B10F RGB HALF_FLOAT, R11F_G11F_B10F RGB FLOAT, RGB9_E5 RGB HALF_FLOAT, RGB9_E5 RGB FLOAT, RGB16F RGB HALF_FLOAT, RGB16F RGB FLOAT, RGB32F RGB FLOAT, RGB8UI RGB_INTEGER UNSIGNED_BYTE, " +
+  "RGBA8 RGBA UNSIGNED_BYTE, SRGB8_ALPHA8 RGBA UNSIGNED_BYTE, RGB5_A1 RGBA UNSIGNED_BYTE, RGB5_A1 RGBA UNSIGNED_SHORT_5_5_5_1, RGB10_A2 RGBA UNSIGNED_INT_2_10_10_10_REV, RGBA4 RGBA UNSIGNED_BYTE, RGBA4 RGBA UNSIGNED_SHORT_4_4_4_4, RGBA16F RGBA HALF_FLOAT, RGBA16F RGBA FLOAT, RGBA32F RGBA FLOAT, RGBA8UI RGBA_INTEGER UNSIGNED_BYTE";
 function kindOf(name) { return /UI$/.test(name) ? "u" : /\dI$/.test(name) ? "i" : ""; }
 function everyFormat(action) { return FORMATS.split(", ").map(function (line) { var it = line.split(" "); return line + ": " + action(it[0], it[1], it[2]); }); }
 
@@ -56,6 +61,55 @@ Object.assign(cases, {
   "texImage2D: every format": function (gl) {
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     return everyFormat(function (internal, format, type) { newTexture(gl, "TEXTURE_2D"); gl.texImage2D(gl.TEXTURE_2D, 0, gl[internal], 2, 1, 0, gl[format], gl[type], new ARRAYS[type](NUMBERS[type])); return error(gl) + " " + texels(gl, kindOf(internal), 2, 1) + " " + error(gl); });
+  },
+  // Drivers make five or four bits of eight in two ways, and these numbers are the same for both, also times their alpha.
+  "texImage2D: an image in every format": function (gl) {
+    var colours = imageData(2, 2, [50, 101, 121, 205, 255, 130, 65, 128, 18, 20, 33, 0, 198, 100, 50, 255]);
+    return PICTURES.split(", ").map(function (line) {
+      var it = line.split(" ");
+      return line + ": " + [[0, 0], [1, 0], [0, 1]].map(function (flags) {
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flags[0]);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, flags[1]);
+        newTexture(gl, "TEXTURE_2D");
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl[it[0]], gl[it[1]], gl[it[2]], colours);
+        return error(gl) + " " + texels(gl, kindOf(it[0]), 2, 2);
+      }).join(" | ");
+    });
+  },
+  // Chromium ends its process for whole numbers with a sign, and for those of 32 bits. C# has a test for them.
+  "texImage2D: arrays whose colours are multiplied with alpha": function (gl) {
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    return ("RGBA8 RGBA UNSIGNED_BYTE, RGB10_A2 RGBA UNSIGNED_INT_2_10_10_10_REV, RGBA4 RGBA UNSIGNED_SHORT_4_4_4_4, RGB5_A1 RGBA UNSIGNED_SHORT_5_5_5_1, RGBA16F RGBA HALF_FLOAT, RGBA16F RGBA FLOAT, RGBA32F RGBA FLOAT, RGBA8UI RGBA_INTEGER UNSIGNED_BYTE, " +
+      "RGBA16UI RGBA_INTEGER UNSIGNED_SHORT, RGB10_A2UI RGBA_INTEGER UNSIGNED_INT_2_10_10_10_REV, LUMINANCE_ALPHA LUMINANCE_ALPHA UNSIGNED_BYTE, RG8 RG UNSIGNED_BYTE, RGB8 RGB UNSIGNED_BYTE").split(", ").map(function (line) {
+      var it = line.split(" "), some = it[2] === "UNSIGNED_INT_2_10_10_10_REV" ? [0x80000000 + 1023 + (512 << 10) + (30 << 20), 0x40000000 + 301 + (1023 << 10) + (91 << 20)] : NUMBERS[it[2]];
+      newTexture(gl, "TEXTURE_2D");
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl[it[0]], 2, 1, 0, gl[it[1]], gl[it[2]], new ARRAYS[it[2]](some));
+      return line + ": " + error(gl) + " " + texels(gl, kindOf(it[0]), 2, 1);
+    });
+  },
+  "texImage2D: texels that begin later in an array": function (gl) {
+    var T = gl.TEXTURE_2D, L = gl.TEXTURE_2D_ARRAY;
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    newTexture(gl, "TEXTURE_2D_ARRAY");
+    return ["RGBA8 RGBA UNSIGNED_BYTE 4", "RGB565 RGB UNSIGNED_SHORT_5_6_5 1", "RGBA16I RGBA_INTEGER SHORT 4", "RGB10_A2 RGBA UNSIGNED_INT_2_10_10_10_REV 1", "RGBA32F RGBA FLOAT 4"].map(function (line) {
+      var it = line.split(" "), internal = gl[it[0]], format = gl[it[1]], type = gl[it[2]], one = Number(it[3]), result = [];
+      var later = new ARRAYS[it[2]]([1, 1, 1].concat(NUMBERS[it[2]].slice(0, 2 * one))), play = function (name, args) { gl[name].apply(gl, args); result.push(name + " " + error(gl)); };
+      newTexture(gl, "TEXTURE_2D");
+      play("texImage2D", [T, 0, internal, 2, 1, 0, format, type, later, 3]);
+      result.push(texels(gl, kindOf(it[0]), 2, 1));
+      play("texImage2D", [T, 0, internal, 2, 1, 0, format, type, later, 4]);
+      play("texImage2D", [T, 0, internal, 2, 1, 0, format, type, later, 3 + 2 * one]);
+      play("texImage2D", [T, 0, internal, 2, 1, 0, format, type, later, 4294967296]);
+      play("texSubImage2D", [T, 0, 1, 0, 1, 1, format, type, later, 3]);
+      result.push(texels(gl, kindOf(it[0]), 2, 1));
+      play("texSubImage2D", [T, 0, 0, 0, 1, 1, format, type, later, 4 + one]);
+      play("texImage3D", [L, 0, internal, 1, 1, 2, 0, format, type, later, 3]);
+      play("texImage3D", [L, 0, internal, 1, 1, 2, 0, format, type, later, 4]);
+      play("texSubImage3D", [L, 0, 0, 0, 1, 1, 1, 1, format, type, later, 3 + one]);
+      play("texSubImage3D", [L, 0, 0, 0, 1, 1, 1, 1, format, type, later, 4 + one]);
+      return line + ": " + result.join(", ");
+    });
   },
   // New texels are zero, and depths are 1, also if the storage stays.
   "texStorage2D: every format, and new texels": function (gl) {
@@ -115,7 +169,11 @@ Object.assign(cases, {
       play("at least 1.6", { TEXTURE_BASE_LEVEL: 0, TEXTURE_MIN_LOD: 1.6 });
       play("at most 0.4", { TEXTURE_MIN_LOD: -1000, TEXTURE_MAX_LOD: 0.4 });
     });
-    return result;
+    // Each level can have a format of its own, and the first one counts.
+    newTexture(gl, "TEXTURE_2D");
+    nearest(gl, "TEXTURE_2D");
+    [["RGBA", [10, 20, 30, 40]], ["LUMINANCE_ALPHA", [50, 60]], ["ALPHA", [70]], ["RGB", [80, 90, 100]]].forEach(function (it, level) { gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(T, level, gl[it[0]], 1, 1, 0, gl[it[0]], gl.UNSIGNED_BYTE, new Uint8Array(it[1])); });
+    return result.concat([0, 1, 2, 3, 0, 2].map(function (level) { gl.texParameteri(T, gl.TEXTURE_BASE_LEVEL, level); return "level " + level + " in a format of its own: " + shown(gl); }));
   },
   "texParameteri: what getTexParameter says": function (gl) {
     var T = gl.TEXTURE_2D, result = [], names = ["TEXTURE_WRAP_R", "TEXTURE_COMPARE_MODE", "TEXTURE_COMPARE_FUNC", "TEXTURE_BASE_LEVEL", "TEXTURE_MAX_LEVEL", "TEXTURE_MIN_LOD", "TEXTURE_MAX_LOD"];
@@ -297,6 +355,34 @@ Object.assign(cases, {
     result.push(gl.getParameter(gl.SAMPLER_BINDING) === own);
     gl.deleteSampler(own);
     return result.concat(gl.getParameter(gl.SAMPLER_BINDING), gl.isSampler(own), error(gl));
+  },
+  // The greatest numbers that an area can have without an end beyond all numbers
+  "copyTexImage2D: from far outside": function (gl) {
+    var T = gl.TEXTURE_2D, most = 2147483647;
+    newTexture(gl, "TEXTURE_2D");
+    return [[most - 4, 0], [most - 3, 0], [0, most - 4], [0, most - 3], [-most, -most], [-most - 1, 0]].map(function (at) {
+      gl.copyTexImage2D(T, 0, gl.RGBA, at[0], at[1], 4, 4, 0);
+      var first = error(gl);
+      gl.texStorage2D(T, 1, gl.RGBA8, 4, 4);
+      error(gl);
+      gl.copyTexSubImage2D(T, 0, 0, 0, at[0], at[1], 4, 4);
+      var second = error(gl);
+      newTexture(gl, "TEXTURE_2D");
+      return at.join() + ": " + first + " " + second;
+    });
+  },
+  "samplers: how much detail there is at least, and at most": function (gl) {
+    var T = gl.TEXTURE_2D, result = [], far = gl.getUniformLocation(filling(gl, "uniform sampler2D image; uniform float far; out vec4 o;", "o = textureLod(image, vec2(0.5), far);"), "far"), own = gl.createSampler();
+    newTexture(gl, "TEXTURE_2D");
+    [[0, 0, 0, 255], [200, 0, 0, 255], [0, 200, 0, 255]].forEach(function (colour, level) { gl.texImage2D(T, level, gl.RGBA, 4 >> level, 4 >> level, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(repeat(colour.join() + ",", 16 >> 2 * level).split(",").slice(0, -1).map(Number))); });
+    gl.bindSampler(0, own);
+    gl.samplerParameteri(own, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_LINEAR);
+    gl.samplerParameteri(own, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    [["a new sampler"], ["at least 1", "MIN", 1], ["at least a half", "MIN", 0.5], ["at least less than nothing", "MIN", -1000], ["at most 1", "MAX", 1], ["at most one and a half", "MAX", 1.5], ["at most nothing", "MAX", 0]].forEach(function (it) {
+      if (it[1]) gl.samplerParameterf(own, gl["TEXTURE_" + it[1] + "_LOD"], it[2]);
+      result.push(it[0] + ": " + [0, 1, 2].map(function (level) { gl.uniform1f(far, level); return shown(gl); }).join(" "));
+    });
+    return result;
   },
   "samplerParameteri: what getSamplerParameter says": function (gl) {
     var own = gl.createSampler(), result = [], names = ["TEXTURE_MIN_FILTER", "TEXTURE_MAG_FILTER", "TEXTURE_WRAP_S", "TEXTURE_WRAP_T", "TEXTURE_WRAP_R", "TEXTURE_MIN_LOD", "TEXTURE_MAX_LOD", "TEXTURE_COMPARE_MODE", "TEXTURE_COMPARE_FUNC"];

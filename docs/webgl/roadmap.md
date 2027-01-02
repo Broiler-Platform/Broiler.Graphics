@@ -401,8 +401,10 @@ stricter here:
   such as `pow(0.0, 0.0)`, the driver could otherwise calculate another size than the check did.
 - Whether a function without a value can stand between commas is up to the driver (5.9). A new function
   makes the call and gives a value.
-- Browsers link two shaders that give one sampler different precisions, and drivers do not. Such a
-  program gets new versions of both, with `highp` samplers.
+- Everything is `highp`, except on phones, because pages count on the 32 bits that browsers on PCs
+  calculate with (see [D-4](architecture.md#d-4-shaders-pass-a-front-end)). That came with M8.
+- Browsers link two shaders that give one sampler different precisions, and drivers do not. On phones,
+  such a program gets new versions of both, with `highp` samplers.
 - What can never happen is left out: functions nobody calls, branches that a constant decides, and
   variables and structures without use. Pages see from that which attributes and uniforms are active.
 - The end of a long loop gets a uniform added that is always zero. The driver does not know that, so

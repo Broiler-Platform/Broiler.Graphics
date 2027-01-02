@@ -30,6 +30,9 @@ internal static class WebGL2Tests
         WebGLDevices.Add(tests, "webgl 2: questions about framebuffers", FramebufferQuestions);
         WebGLDevices.Add(tests, "webgl 2: textures that are not complete", IncompleteTextures);
         WebGLDevices.Add(tests, "webgl 2: pictures in formats of their own", Pictures);
+        WebGLDevices.Add(tests, "webgl 2: whole numbers that are multiplied with alpha", MultipliedIntegers);
+        WebGLDevices.Add(tests, "webgl 2: pixels for a buffer, in several steps", LargeReads);
+        WebGLDevices.Add(tests, "webgl 2: whether a page waits for an answer", Answers);
         WebGLDevices.Add(tests, "webgl 2: arguments count without a buffer, too", AttributeArguments);
         WebGLDevices.Add(tests, "webgl 2: a drawing buffer in sRGB", EncodedDrawingBuffer);
         WebGLDevices.Add(tests, "webgl 2: nothing comes of a lost context", Lost);
@@ -302,6 +305,139 @@ internal static class WebGL2Tests
         Check.Errors(gl, GL_INVALID_VALUE);
         gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0L);
         Check.Errors(gl);
+    }
+
+    /// <summary>
+    /// For some of these types, Chromium ends its process. Nobody says what it means to multiply whole numbers with alpha.
+    /// Here the greatest number of the type counts as 1, as it does for bytes, and nothing goes beyond the ends.
+    /// </summary>
+    private static void MultipliedIntegers(WebGLDevice device)
+    {
+        using WebGL2Context gl = device.CreateWebGL2Context();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        gl.PixelStorei(0x9241, 1);
+        gl.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        Play<sbyte>(GL_RGBA8I, GL_BYTE, WebGLElementType.Int8, [127, -128, 100, 127, 127, -127, 50, 63, 1, -128, 3, -1], "127 -128 100 127 63 -63 24 63 0 1 0 -1");
+        Play<short>(GL_RGBA16I, GL_SHORT, WebGLElementType.Int16, [32767, -32768, 1000, 16384, 5, -5, 0, 32767, 3, 3, 3, 0], "16384 -16384 500 16384 5 -5 0 32767 0 0 0 0");
+        Play<int>(GL_RGBA32I, GL_INT, WebGLElementType.Int32, [int.MaxValue, int.MinValue, 1_000_000_000, 1 << 30, 7, -7, 9, int.MaxValue, 1, 1, 1, int.MinValue],
+            "1073741824 -1073741824 500000000 1073741824 7 -7 9 2147483647 -1 -1 -1 -2147483648");
+        Play<ushort>(GL_RGBA16UI, GL_UNSIGNED_SHORT, WebGLElementType.Uint16, [65535, 1000, 1, 32768, 9, 10, 11, 65535, 9, 10, 11, 0], "32768 500 0 32768 9 10 11 65535 0 0 0 0");
+        Play<uint>(GL_RGBA32UI, GL_UNSIGNED_INT, WebGLElementType.Uint32, [uint.MaxValue, 3_000_000_000, 1, 1u << 31, 7, 8, 9, uint.MaxValue, 7, 8, 9, 0], "2147483648 1500000000 0 2147483648 7 8 9 4294967295 0 0 0 0");
+
+        void Play<T>(uint format, uint type, WebGLElementType elements, T[] texels, string expected) where T : unmanaged
+        {
+            WebGLTexture texture = gl.CreateTexture();
+            gl.BindTexture(GL_TEXTURE_2D, texture);
+            gl.TexImage2D(GL_TEXTURE_2D, 0, format, 3, 1, 0, GL_RGBA_INTEGER, type, new Memory(MemoryMarshal.AsBytes(texels.AsSpan()).ToArray(), elements));
+            gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+            gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+            bool isSigned = type is GL_BYTE or GL_SHORT or GL_INT;
+            var pixels = new byte[3 * 16];
+            gl.ReadPixels(0, 0, 3, 1, GL_RGBA_INTEGER, isSigned ? GL_INT : GL_UNSIGNED_INT, new Memory(pixels, isSigned ? WebGLElementType.Int32 : WebGLElementType.Uint32));
+            Check.Errors(gl);
+            Check.Equal(expected, isSigned ? string.Join(' ', MemoryMarshal.Cast<byte, int>(pixels).ToArray()) : string.Join(' ', MemoryMarshal.Cast<byte, uint>(pixels).ToArray()), $"texels of type 0x{type:X}");
+        }
+    }
+
+    /// <summary>
+    /// 4,200 x 4,100 pixels take 69 MB, which is more than the layer copies at once. Packed pixels go through memory on their
+    /// way into a buffer, because not every driver has them, and <c>getBufferSubData</c> takes several steps as well.
+    /// </summary>
+    private static void LargeReads(WebGLDevice device)
+    {
+        const int Width = 4200;
+        const int Height = 4100;
+        int[] marked = [0, 1, 1999, 3994, 3995, 3996, 4099];
+        using WebGL2Context gl = device.CreateWebGL2Context();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        WebGLRenderbuffer renderbuffer = gl.CreateRenderbuffer();
+        gl.BindRenderbuffer(GL_RENDERBUFFER, renderbuffer);
+        gl.RenderbufferStorage(GL_RENDERBUFFER, GL_RGB10_A2, Width, Height);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, renderbuffer);
+        gl.Enable(GL_SCISSOR_TEST);
+        for (int i = 0; i < marked.Length; i++)
+        {
+            gl.Scissor(0, marked[i], Width, 1);
+            gl.ClearColor((i + 1) / 1023f, 0, 0, 1);
+            gl.Clear(GL_COLOR_BUFFER_BIT);
+        }
+
+        foreach (int gap in new[] { 0, 4 })
+        {
+            long stride = (Width + gap) * 4L;
+            gl.PixelStorei(GL_PACK_ROW_LENGTH, gap == 0 ? 0 : Width + gap);
+            gl.BindBuffer(GL_PIXEL_PACK_BUFFER, gl.CreateBuffer());
+            gl.BufferData(GL_PIXEL_PACK_BUFFER, 8 + (stride * Height), GL_STREAM_READ);
+            gl.ReadPixels(0, 0, Width, Height, GL_RGBA, GL_UNSIGNED_INT_2_10_10_10_REV, 8L);
+            Check.Errors(gl);
+            var bytes = new byte[stride * Height];
+            gl.GetBufferSubData(GL_PIXEL_PACK_BUFFER, 8, new Memory(bytes));
+            Check.Errors(gl);
+            ReadOnlySpan<uint> pixels = MemoryMarshal.Cast<byte, uint>(bytes);
+            for (int row = 0; row < Height; row++)
+            {
+                int start = (int)(row * stride / 4);
+                uint expected = Array.IndexOf(marked, row) is >= 0 and int i ? 0xC0000000 | (uint)(i + 1) : 0;
+                Check.Equal((expected, expected), (pixels[start], pixels[start + Width - 1]), $"first and last pixel of row {row} with a gap of {gap}");
+                if (gap > 0 && row < Height - 1)
+                    Check.Equal(0u, pixels[start + Width], $"the gap behind row {row}");
+            }
+        }
+    }
+
+    /// <summary>The host gives the script another turn as long as it waits for something.</summary>
+    private static void Answers(WebGLDevice device)
+    {
+        using WebGL2Context gl = device.CreateWebGL2Context();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        Waits(false, "a new context");
+        WebGLQuery query = gl.CreateQuery(), other = gl.CreateQuery();
+        WebGLSync first = gl.FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0)!, second = gl.FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0)!;
+        Waits(true, "two fences");
+        gl.DeleteSync(first);
+        gl.DeleteSync(first);
+        Waits(true, "one fence");
+        EndTask();
+        Check.Equal(GL_CONDITION_SATISFIED, gl.ClientWaitSync(second, 0, 0), "the fence in a later script");
+        Waits(false, "a fence that is signaled");
+        Check.Equal(GL_ALREADY_SIGNALED, gl.ClientWaitSync(second, 0, 0), "the same fence again");
+        gl.DeleteSync(second);
+        Waits(false, "no fence any more");
+
+        gl.BeginQuery(GL_ANY_SAMPLES_PASSED, query);
+        gl.EndQuery(GL_ANY_SAMPLES_PASSED);
+        gl.BeginQuery(GL_ANY_SAMPLES_PASSED, other);
+        gl.EndQuery(GL_ANY_SAMPLES_PASSED);
+        Waits(true, "two queries");
+        EndTask();
+        Check.Equal(0d, gl.GetQueryParameter(query, GL_QUERY_RESULT).AsNumber, "no samples");
+        Waits(true, "the second query");
+
+        // The first one starts again, and the second one goes before there is an answer.
+        gl.BeginQuery(GL_ANY_SAMPLES_PASSED, query);
+        gl.EndQuery(GL_ANY_SAMPLES_PASSED);
+        gl.DeleteQuery(other);
+        Waits(true, "the first query again");
+        EndTask();
+        Check.That(gl.GetQueryParameter(query, GL_QUERY_RESULT_AVAILABLE).AsBoolean, "an answer");
+        Waits(false, "no query");
+
+        // Nobody gets an answer from a lost context.
+        gl.GetExtension("WEBGL_lose_context");
+        gl.FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        Waits(true, "a last fence");
+        gl.LoseContext();
+        Waits(false, "a lost context");
+        Check.Errors(gl, ContextLost);
+
+        void Waits(bool expected, string what) => Check.Equal(expected, gl.AwaitsAnswer, $"whether the page waits with {what}");
+
+        void EndTask()
+        {
+            gl.Finish();
+            gl.EndTask();
+        }
     }
 
     private static void AttributeArguments(WebGLDevice device)

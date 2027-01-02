@@ -518,8 +518,8 @@
    "WEBGL_compressed_texture_astc: ok 0/0/4/4 ok, 0/0/13/13 ok, 1/0/4/4 OPERATION, 0/1/4/4 OPERATION, 4/4/4/4 ok, 0/0/3/4 OPERATION, 0/0/1/1 OPERATION, 8/8/5/5 ok, 12/0/1/4 ok, 0/0/0/0 ok, 1/1/0/0 OPERATION, 0/0/17/4 VALUE, 4/0/8/4 ok, too much VALUE, generateMipmap OPERATION, copyTexSubImage2D OPERATION"
   ],
   "compressed formats: what a shader gets": [
-   "WEBGL_compressed_texture_s3tc: RGB_S3TC_DXT1 ok ok 123,125,123,255, RGBA_S3TC_DXT1 ok ok 255,0,0,255, RGBA_S3TC_DXT3 ok ok 255,0,0,119, RGBA_S3TC_DXT5 ok ok 255,0,0,255",
-   "WEBGL_compressed_texture_s3tc_srgb: SRGB_S3TC_DXT1 ok ok 51,52,51,255, SRGB_ALPHA_S3TC_DXT1 ok ok 51,52,51,255, SRGB_ALPHA_S3TC_DXT3 ok ok 51,52,51,119, SRGB_ALPHA_S3TC_DXT5 ok ok 51,52,51,255",
+   "WEBGL_compressed_texture_s3tc: RGB_S3TC_DXT1 ok ok 156,162,156,255, RGBA_S3TC_DXT1 ok ok 255,0,0,255, RGBA_S3TC_DXT3 ok ok 255,0,0,119, RGBA_S3TC_DXT5 ok ok 255,0,0,255",
+   "WEBGL_compressed_texture_s3tc_srgb: SRGB_S3TC_DXT1 ok ok 85,92,85,255, SRGB_ALPHA_S3TC_DXT1 ok ok 85,92,85,255, SRGB_ALPHA_S3TC_DXT3 ok ok 85,92,85,119, SRGB_ALPHA_S3TC_DXT5 ok ok 85,92,85,255",
    "EXT_texture_compression_rgtc: RED_RGTC1 ok ok 128,0,0,255, SIGNED_RED_RGTC1 ok ok 64,0,0,255, RED_GREEN_RGTC2 ok ok 128,255,0,255, SIGNED_RED_GREEN_RGTC2 ok ok 64,255,0,255",
    "EXT_texture_compression_bptc: RGBA_BPTC_UNORM ok ok 255,129,0,128, SRGB_ALPHA_BPTC_UNORM ok ok 255,56,0,128, RGB_BPTC_UNSIGNED_FLOAT ok ok 255,197,0,255",
    "WEBGL_compressed_texture_astc: RGBA_ASTC_4x4 ok ok 255,128,0,255, RGBA_ASTC_12x10 ok ok 255,128,0,255, SRGB8_ALPHA8_ASTC_5x4 ok ok 255,55,0,255"
@@ -533,6 +533,7 @@
   "WEBGL_multi_draw: everything or nothing": [
    true,
    "two: ok 51,255,0,255",
+   "one draw alone after that: ok 0,255,0,255",
    "four: ok 153,255,0,255",
    "offsets: ok 51,255,0,255",
    "no lists: OPERATION 0,0,0,0",

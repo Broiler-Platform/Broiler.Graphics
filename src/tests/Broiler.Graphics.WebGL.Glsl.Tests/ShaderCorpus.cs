@@ -52,7 +52,10 @@ internal static class ShaderCorpus
     private static readonly Lazy<IReadOnlyList<RecordedProgram>> LoadedPrograms = new(() => LoadPrograms("programs", Suite));
     private static readonly Lazy<IReadOnlyList<RecordedProgram>> LoadedProgramsOfWebGL2 = new(() => LoadPrograms("programs-webgl2", SuiteOfWebGL2));
     private static readonly Lazy<IReadOnlyList<RecordedProgram>> LoadedPairs = new(LoadPairs);
-    private static readonly Dictionary<RecordedShader, GlslTranslation> Translations = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>One list for each answer to <see cref="GlslResources.KeepsPrecision"/>.</summary>
+    private static readonly Dictionary<bool, Dictionary<RecordedShader, GlslTranslation>> Translations =
+        new() { [false] = new(ReferenceEqualityComparer.Instance), [true] = new(ReferenceEqualityComparer.Instance) };
 
     /// <summary>What the pages of the Khronos conformance suite compile for WebGL 1.</summary>
     public static IReadOnlyList<RecordedShader> Suite => LoadedSuite.Value;
@@ -81,12 +84,12 @@ internal static class ShaderCorpus
     public static IReadOnlyList<RecordedProgram> Pairs => LoadedPairs.Value;
 
     /// <summary>What the front end makes of a recorded shader. Several tests need that, so it is kept.</summary>
-    public static GlslTranslation Translate(RecordedShader shader)
+    public static GlslTranslation Translate(RecordedShader shader, bool keepsPrecision = false)
     {
-        if (!Translations.TryGetValue(shader, out GlslTranslation? translation))
+        if (!Translations[keepsPrecision].TryGetValue(shader, out GlslTranslation? translation))
         {
-            translation = GlslFrontEnd.Translate(shader.Stage, shader.Source, shader.Extensions!.Value, Reading.ResourcesFor(shader.IsWebGL2));
-            Translations.Add(shader, translation);
+            translation = GlslFrontEnd.Translate(shader.Stage, shader.Source, shader.Extensions!.Value, Reading.ResourcesFor(shader.IsWebGL2, keepsPrecision));
+            Translations[keepsPrecision].Add(shader, translation);
         }
 
         return translation;

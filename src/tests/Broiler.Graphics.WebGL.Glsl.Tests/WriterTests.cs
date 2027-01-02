@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace Broiler.Graphics.WebGL.Glsl.Tests;
@@ -23,6 +24,7 @@ internal static partial class WriterTests
     {
         tests.Add(("writer: a fragment shader", FragmentShaderIsWritten));
         tests.Add(("writer: a vertex shader", VertexShaderIsWritten));
+        tests.Add(("writer: every number has all its bits", PrecisionIsFull));
         tests.Add(("writer: operators, and the parentheses that they need", OperatorsAreWritten));
         tests.Add(("writer: constants as numbers", ConstantsAreWritten));
         tests.Add(("writer: an index that is not constant stays inside", IndexesAreClamped));
@@ -81,6 +83,33 @@ internal static partial class WriterTests
                 vec4 pick(float alpha) { return texture2D(image, place) * vec4(1., 1., 1., alpha); }
                 void main(void) { gl_FragColor = pick(HALF) * tint; }
                 """));
+    }
+
+    /// <summary>
+    /// Pages on PCs count on 32 bits, whatever they ask for. Apart from that, nothing is different. All the other tests
+    /// here show the shaders as phones get them, because these say more.
+    /// </summary>
+    private static void PrecisionIsFull()
+    {
+        int count = 0;
+        var fewerBits = new Regex(@"\b(lowp|mediump)\b");
+
+        // Structures without a name get one that is made from their text.
+        var nameFromText = new Regex("structOf[0-9A-F]{64}");
+        foreach (RecordedShader shader in ShaderCorpus.Suite.Concat(ShaderCorpus.SuiteOfWebGL2).Concat(ShaderCorpus.CornerCases).Where(shader => shader.Extensions is not null))
+        {
+            string? full = ShaderCorpus.Translate(shader).DriverSource, kept = ShaderCorpus.Translate(shader, keepsPrecision: true).DriverSource;
+            if (full is null || !fewerBits.IsMatch(kept!))
+                continue;
+            count++;
+            AssertEx.IsFalse(fewerBits.IsMatch(full), full);
+            string[] lines = nameFromText.Replace(full, "structure").Split('\n'), others = nameFromText.Replace(fewerBits.Replace(kept!, "highp"), "structure").Split('\n');
+            AssertEx.AreEqual(lines.Length, others.Length, shader.Name);
+            foreach ((string one, string other) in lines.Zip(others))
+                AssertEx.IsTrue(one == other, $"{shader.Name}: '{one}' and '{other}' are not alike.");
+        }
+
+        AssertEx.IsTrue(count > 1_000, $"Only {count} shaders ask for fewer bits.");
     }
 
     private static void VertexShaderIsWritten()
@@ -583,10 +612,10 @@ internal static partial class WriterTests
 
     // ---- helpers -----------------------------------------------------------------------------------
 
-    /// <summary>Writes a shader that has no error. Every line ends as in C.</summary>
+    /// <summary>Writes a shader that has no error, with the precisions of the page. Every line ends as in C.</summary>
     private static string Write(GlslStage stage, string source, GlslExtensions extensions = GlslExtensions.None)
     {
-        GlslTranslation translation = GlslFrontEnd.Translate(stage, source, extensions, Reading.ChromiumResources);
+        GlslTranslation translation = GlslFrontEnd.Translate(stage, source, extensions, Reading.ResourcesFor(isWebGL2: false, keepsPrecision: true));
         AssertEx.IsTrue(translation.DriverSource is not null, $"Expected no error in {Reading.Quote(source)}, but got {translation.InfoLog}");
         return translation.DriverSource!;
     }

@@ -16,6 +16,7 @@ internal static class SurfaceTests
     {
         WebGLDevices.Add(tests, "surface: a picture, the top row first", TopRowFirst);
         WebGLDevices.Add(tests, "surface: a new version for each picture", Versions);
+        WebGLDevices.Add(tests, "surface: a new version for whatever draws in WebGL 2", VersionsOfWebGL2);
         WebGLDevices.Add(tests, "surface: the drawing buffer is empty after the picture was shown", EmptyAfterwards);
         WebGLDevices.Add(tests, "surface: or not, if the page wants to keep it", KeptAfterwards);
         WebGLDevices.Add(tests, "surface: whatever the page has bound and set", WhateverIsBound);
@@ -169,6 +170,59 @@ internal static class SurfaceTests
         gl.Dispose();
         Check.Equal((version + 3, 0, 0), (surface.ContentVersion, surface.PixelWidth, surface.PixelHeight), "version and size without a context");
         Check.That(!surface.TryCopyFrame(8, 8, picture, 32), "no picture without a context");
+    }
+
+    private static void VersionsOfWebGL2(WebGLDevice device)
+    {
+        using WebGL2Context gl = device.CreateWebGL2Context(8, 8, new WebGLContextAttributes { Antialias = false, Stencil = true });
+        WebGLFramebuffer own;
+        using (WebGLTurn.Enter())
+        {
+            gl.GetExtension("WEBGL_multi_draw");
+            Prepare(gl);
+            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, gl.CreateBuffer());
+            gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, [0, 1, 2], GL_STATIC_DRAW);
+            own = gl.CreateFramebuffer();
+            gl.BindFramebuffer(GL_FRAMEBUFFER, own);
+            gl.BindRenderbuffer(GL_RENDERBUFFER, gl.CreateRenderbuffer());
+            gl.RenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, 8, 8);
+            gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, (WebGLRenderbuffer)gl.GetParameter(GL_RENDERBUFFER_BINDING).AsObject);
+            gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, null);
+        }
+
+        var picture = new byte[256];
+        foreach ((string name, Action draw) in new (string, Action)[]
+        {
+            ("drawArrays", () => gl.DrawArrays(GL_TRIANGLES, 0, 3)), ("drawRangeElements", () => gl.DrawRangeElements(GL_TRIANGLES, 0, 2, 3, GL_UNSIGNED_BYTE, 0)),
+            ("drawArraysInstanced", () => gl.DrawArraysInstanced(GL_TRIANGLES, 0, 3, 2)), ("drawElementsInstanced", () => gl.DrawElementsInstanced(GL_TRIANGLES, 3, GL_UNSIGNED_BYTE, 0, 2)),
+            ("multiDrawArrays", () => gl.MultiDrawArrays(GL_TRIANGLES, [0], 0, [3], 0, 1)), ("multiDrawElements", () => gl.MultiDrawElements(GL_TRIANGLES, [3], 0, GL_UNSIGNED_BYTE, [0], 0, 1)),
+            ("multiDrawArraysInstanced", () => gl.MultiDrawArraysInstanced(GL_TRIANGLES, [0], 0, [3], 0, [1], 0, 1)),
+            ("multiDrawElementsInstanced", () => gl.MultiDrawElementsInstanced(GL_TRIANGLES, [3], 0, GL_UNSIGNED_BYTE, [0], 0, [1], 0, 1)),
+            ("clearBufferfv", () => gl.ClearBufferfv(GL_COLOR, 0, [0, 1, 0, 1])), ("blitFramebuffer", () => gl.BlitFramebuffer(0, 0, 8, 8, 0, 0, 8, 8, GL_COLOR_BUFFER_BIT, GL_NEAREST)),
+        })
+        {
+            foreach (bool isSeen in new[] { true, false })
+            {
+                gl.Surface.TryCopyFrame(8, 8, picture, 32);
+                long version = gl.Surface.ContentVersion;
+                using (WebGLTurn.Enter())
+                {
+                    // What goes into a framebuffer of the page is not to be seen yet.
+                    if (!isSeen)
+                    {
+                        gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, own);
+                        gl.BindFramebuffer(GL_READ_FRAMEBUFFER, null);
+                    }
+
+                    draw();
+                    Check.Errors(gl);
+                    gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, null);
+                    gl.BindFramebuffer(GL_READ_FRAMEBUFFER, own);
+                }
+
+                Check.Equal(version + (isSeen ? 1 : 0), gl.Surface.ContentVersion, $"version after {name} into {(isSeen ? "the drawing buffer" : "a framebuffer of the page")}");
+            }
+        }
     }
 
     private static void EmptyAfterwards(WebGLDevice device)

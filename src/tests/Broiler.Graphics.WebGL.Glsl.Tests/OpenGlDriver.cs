@@ -69,6 +69,9 @@ internal sealed class OpenGlDriver
     private readonly DrawProc _drawArrays;
     private readonly ClearProc _clear;
 
+    /// <summary>It is one for desktop OpenGL, and not for OpenGL ES.</summary>
+    public bool IsDesktop => _api != EsApi;
+
     private OpenGlDriver(IntPtr display, IntPtr context, int api)
     {
         _display = display;

@@ -588,11 +588,15 @@ Object.assign(cases, {
     var result = [], P = gl.PIXEL_PACK_BUFFER, play = function (label, settings, area, format, type, offset) {
       gl.bindBuffer(P, gl.createBuffer());
       gl.bufferData(P, new Uint8Array(48).fill(9), gl.STREAM_READ);
+      // The last buffer that was written is another one, and it stays as it is.
+      gl.bindBuffer(gl.COPY_WRITE_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.COPY_WRITE_BUFFER, new Uint8Array(48).fill(7), gl.STREAM_READ);
       for (var name in settings) gl.pixelStorei(gl["PACK_" + name], settings[name]);
       gl.readPixels(area[0], area[1], area[2], area[3], gl[format], gl[type], offset);
-      var all = new Uint8Array(48);
+      var all = new Uint8Array(48), others = new Uint8Array(48);
       gl.getBufferSubData(P, 0, all);
-      result.push(label + ": " + error(gl) + " " + Array.prototype.join.call(all));
+      gl.getBufferSubData(gl.COPY_WRITE_BUFFER, 0, others);
+      result.push(label + ": " + error(gl) + " " + Array.prototype.join.call(all) + (others.every(function (it) { return it === 7; }) ? "" : ", and something in the other buffer"));
       for (name in settings) gl.pixelStorei(gl["PACK_" + name], name === "ALIGNMENT" ? 4 : 0);
     };
     squares(gl, 8);

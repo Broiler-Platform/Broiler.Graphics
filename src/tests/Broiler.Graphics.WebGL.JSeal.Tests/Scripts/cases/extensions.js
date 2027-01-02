@@ -627,7 +627,7 @@ Object.assign(cases, {
   },
   // Blocks that have one colour everywhere
   "compressed formats: what a shader gets": function (gl) {
-    var red = [0x00, 0xF8, 0x00, 0xF8, 0, 0, 0, 0], grey = [0xEF, 0x7B, 0xEF, 0x7B, 0, 0, 0, 0], half = [0xFF, 0x80, 0, 0, 0, 0, 0, 0], astc = [0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
+    var red = [0x00, 0xF8, 0x00, 0xF8, 0, 0, 0, 0], grey = [0x13, 0x9D, 0x13, 0x9D, 0, 0, 0, 0], half = [0xFF, 0x80, 0, 0, 0, 0, 0, 0], astc = [0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
     var draws = {
       WEBGL_compressed_texture_s3tc: [["COMPRESSED_RGB_S3TC_DXT1_EXT", grey], ["COMPRESSED_RGBA_S3TC_DXT1_EXT", red], ["COMPRESSED_RGBA_S3TC_DXT3_EXT", [0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77].concat(red)], ["COMPRESSED_RGBA_S3TC_DXT5_EXT", half.concat(red)]],
       WEBGL_compressed_texture_s3tc_srgb: [["COMPRESSED_SRGB_S3TC_DXT1_EXT", grey], ["COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT", grey], ["COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT", [0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77].concat(grey)], ["COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT", half.concat(grey)]],
@@ -675,6 +675,8 @@ Object.assign(cases, {
     var A = "multiDrawArraysWEBGL", E = "multiDrawElementsWEBGL", AI = "multiDrawArraysInstancedWEBGL", EI = "multiDrawElementsInstancedWEBGL";
     var play = function (label, name) { gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); ext[name].apply(ext, Array.prototype.slice.call(arguments, 2)); result.push(label + ": " + error(gl) + " " + pixel(gl, 1, 1)); };
     play("two", A, T, [0, 3], 0, [3, 3], 0, 2);
+    gl.drawArrays(T, 0, 3);
+    result.push("one draw alone after that: " + error(gl) + " " + pixel(gl, 1, 1));
     play("four", A, T, new Int32Array([0, 3, 6, 9]), 0, new Int32Array([3, 3, 3, 3]), 0, 4);
     play("offsets", A, T, [9, 0, 3], 1, [9, 9, 3, 3], 2, 2);
     play("no lists", A, T, [], 0, [], 0, 0);

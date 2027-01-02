@@ -49,9 +49,13 @@
   ],
   "6.7: Active Uniform Block Backing": [
    "OPERATION",
+   "255,255,255,255",
    "OPERATION",
+   "255,255,255,255",
    "OPERATION",
-   "ok"
+   "255,255,255,255",
+   "ok",
+   "0,0,0,0"
   ],
   "6.8: Default Framebuffer": [
    "none of them",
@@ -73,7 +77,9 @@
    "clearBufferfv OPERATION",
    "clearBufferiv ok",
    "clearBufferuiv OPERATION",
-   "clear OPERATION"
+   "clear OPERATION",
+   "clear without colours ok",
+   "clear nothing ok"
   ],
   "6.11: Invalid Texture Offsets": [
    true,

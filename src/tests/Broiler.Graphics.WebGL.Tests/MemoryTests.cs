@@ -36,6 +36,7 @@ internal static class MemoryTests
         WebGLDevices.Add(tests, "memory: part of a buffer, in several steps", PartInSteps);
         WebGLDevices.Add(tests, "memory: indices of a large buffer, in several steps", IndicesInSteps);
         WebGLDevices.Add(tests, "memory: shaders do not stay in the driver", NoShadersLeft);
+        WebGLDevices.Add(tests, "memory: fences do not stay in the driver", NoFencesLeft);
     }
 
     private static void WithDirt(WebGLDevice real, Action<WebGLDevice> test)
@@ -416,9 +417,16 @@ internal static class MemoryTests
                 // What the page has set is for its own draws, and not for this.
                 gl.ColorMask(false, false, false, false);
                 gl.Enable(GL_SCISSOR_TEST);
+                gl.Enable(GL_RASTERIZER_DISCARD);
                 gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
                 Attach(format.Name, samples);
                 gl.Disable(GL_SCISSOR_TEST);
+
+                // Nothing comes of this, because everything is still discarded.
+                gl.ColorMask(true, true, true, true);
+                if (format.Kind == NumberKind.Float)
+                    gl.Clear(GL_COLOR_BUFFER_BIT);
+                gl.Disable(GL_RASTERIZER_DISCARD);
                 Check.Equal(GL_FRAMEBUFFER_COMPLETE, gl.CheckFramebufferStatus(GL_FRAMEBUFFER), $"status with format 0x{format.Name:X}");
                 if (samples > 0)
                 {
@@ -463,7 +471,9 @@ internal static class MemoryTests
                 Attach(GL_RGBA8, samples);
                 gl.DepthMask(false);
                 gl.StencilMask(0);
+                gl.Enable(GL_RASTERIZER_DISCARD);
                 Attach(format, samples, place);
+                gl.Disable(GL_RASTERIZER_DISCARD);
                 gl.DepthMask(true);
                 gl.StencilMask(uint.MaxValue);
                 gl.Enable(GL_DEPTH_TEST);
@@ -600,6 +610,27 @@ internal static class MemoryTests
     /// The driver needs shaders only for as long as it links. Nobody would see it if they stayed, until there is no
     /// memory left.
     /// </summary>
+    private static void NoFencesLeft(WebGLDevice real)
+    {
+        StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device);
+        using (device)
+        using (WebGL2Context gl = device.CreateWebGL2Context())
+        using (WebGLTurn.Enter())
+        {
+            WebGLSync first = gl.FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0)!, second = gl.FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0)!;
+            Check.Equal(2, driver.Fences, "fences in the driver");
+            gl.DeleteSync(first);
+            gl.DeleteSync(first);
+            Check.Equal(1, driver.Fences, "fences after one was deleted");
+            gl.Finish();
+            gl.EndTask();
+            gl.ClientWaitSync(second, 0, 0);
+            gl.DeleteSync(second);
+            Check.Equal(0, driver.Fences, "fences after both were deleted");
+            Check.Errors(gl);
+        }
+    }
+
     private static void NoShadersLeft(WebGLDevice real)
     {
         StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device);

@@ -169,6 +169,13 @@ reason. On Mesa's ES 3 context the driver extension `GL_EXT_shader_texture_lod` 
 same function is part of GLSL ES 3.00. With 1.00 output, WebGL's `EXT_shader_texture_lod` could not be
 offered there.
 
+**Every number has all its bits**, except on phones. A page can ask for less precision with
+`mediump` and `lowp`, and `lowp` is the default for samplers. On PCs, browsers still calculate with
+32 bits, and pages count on that without knowing it. Mesa takes 16 bits where it may. Then noise
+made from `fract(sin(x) * 43758.5)` is gone, and a texture with large numbers loses them. So the
+driver gets to see `highp` everywhere. On Android it gets the words of the page, as it does from
+browsers there, because fewer bits make shaders faster.
+
 The driver works inside the application and not in a process of its own, as it does in browsers. So the
 front end also keeps from it what would stall it or end the process:
 
@@ -756,9 +763,9 @@ Four rules follow:
 
 1. **Whoever runs the script ends the turn**, after its promise jobs. HtmlBridge does it where its
    event loop already runs the checkpoint after each task. For the VM, JSeal has to report the end of a
-   turn. Until it does, the binding opens a turn of its own for every call, which is slower but correct,
-   and asks the host for a task to find out when the script is done. In C#, a call without a turn is an
-   exception.
+   turn. Until it does, the binding opens a turn of its own for every call, which is slower but
+   correct, and asks the host for a task to find out when the script is done. In C#, a call without a
+   turn is an exception.
 2. **One tracker per thread knows what is current.** The presenters for Linux and Android share it
    (`BCurrentContext`), or they would unbind a WebGL context without either side noticing. A test lets
    both draw in turns. Without the tracker, WebGL loses its picture at once.

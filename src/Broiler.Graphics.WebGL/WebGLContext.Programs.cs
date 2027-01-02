@@ -91,6 +91,9 @@ public partial class WebGLContext
             return null;
         }
 
+        // What a page calls less precise is calculated in the same way as the rest, then.
+        if (!_limits.Shaders.KeepsPrecision)
+            precisionType = precisionType <= GL_HIGH_FLOAT ? GL_HIGH_FLOAT : GL_HIGH_INT;
         Span<int> range = [0, 0];
         _gl.GetShaderPrecisionFormat(shaderType, precisionType, range, out int precision);
         return new WebGLShaderPrecisionFormat(range[0], range[1], precision);

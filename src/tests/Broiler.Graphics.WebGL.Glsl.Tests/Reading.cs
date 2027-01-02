@@ -46,7 +46,9 @@ internal static class Reading
         SeparatelyCapturedComponents = 4,
     };
 
-    public static GlslResources ResourcesFor(bool isWebGL2) => isWebGL2 ? ChromiumResourcesOfWebGL2 : ChromiumResources;
+    /// <param name="keepsPrecision">As on phones, the driver sees <c>lowp</c> and <c>mediump</c>.</param>
+    public static GlslResources ResourcesFor(bool isWebGL2, bool keepsPrecision = false) =>
+        (isWebGL2 ? ChromiumResourcesOfWebGL2 : ChromiumResources) with { KeepsPrecision = keepsPrecision };
 
     /// <summary>Checks everything about a shader.</summary>
     public static (GlslShader Shader, GlslDiagnostics Diagnostics) Check(

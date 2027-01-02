@@ -172,6 +172,18 @@ internal static class Drawing
         var pixels = new byte[8 * 8 * 4];
         gl.GetBufferSubData(GL_PIXEL_PACK_BUFFER, 0, new Memory(pixels));
         result.Add(string.Join('/', pixels.Chunk(32).Select(row => string.Concat(row.Chunk(4).Select(pixel => $"{pixel[0] >> 7}{pixel[1] >> 7}{pixel[2] >> 7} ")))));
+
+        // A texture without an image is black.
+        WebGLProgram painter = Link(gl, "#version 300 es\nvoid main() { gl_Position = vec4(gl_VertexID == 1 ? 3 : -1, gl_VertexID == 2 ? 3 : -1, 0, 1); }",
+            "#version 300 es\nprecision mediump float; uniform sampler2D none; out vec4 o; void main() { o = texture(none, vec2(0.5)) + vec4(0, 1, 0, 0); }");
+        gl.UseProgram(painter);
+        gl.Uniform1i(gl.GetUniformLocation(painter, "none"), 7);
+        gl.BindVertexArray(null);
+        gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, null);
+        gl.DrawArrays(GL_TRIANGLES, 0, 3);
+        gl.BindBuffer(GL_PIXEL_PACK_BUFFER, null);
+        result.Add(Pixel(gl, 1, 1));
+        gl.UseProgram(program);
         gl.Finish();
         gl.EndTask();
         result.Add($"{gl.GetQueryParameter(written, GL_QUERY_RESULT)} {gl.GetQueryParameter(passed, GL_QUERY_RESULT)} {gl.GetSyncParameter(fence, GL_SYNC_STATUS)}");

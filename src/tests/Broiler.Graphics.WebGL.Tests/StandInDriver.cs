@@ -16,6 +16,7 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
 {
     private const uint OutOfMemory = 0x0505;
     private const uint MaxViewportDims = 0x0D3A;
+    private const uint MaxElementIndex = 0x8D6B;
 
     private readonly HashSet<NativeContext> _contexts = [];
 
@@ -76,6 +77,9 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
     private delegate void GetIntegerv(uint name, nint values);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void GetInteger64v(uint name, nint values);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate nint GetStringi(uint name, uint index);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
@@ -83,6 +87,12 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void EndQuery(uint target);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate nint FenceSync(uint condition, uint flags);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void DeleteSync(nint fence);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void ReadPixels(int x, int y, int width, int height, uint format, uint type, nint pixels);
@@ -132,6 +142,9 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
     /// <summary>The highest viewport that it admits to, or 0 for the real one.</summary>
     public int ViewportHeight { get; init; }
 
+    /// <summary>The greatest index that it admits to, or 0 for the real one.</summary>
+    public long GreatestIndex { get; init; }
+
     /// <summary>The extensions that it does not admit to.</summary>
     public IReadOnlyList<string> Hides { get; init; } = [];
 
@@ -143,6 +156,9 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
 
     /// <summary>The kinds of contexts that it was asked for.</summary>
     public List<string> Asked { get; } = [];
+
+    /// <summary>How many fences there are.</summary>
+    public int Fences { get; private set; }
 
     /// <summary>How many contexts there are.</summary>
     public int Contexts => _contexts.Count;
@@ -332,6 +348,12 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
                 if (query == MaxViewportDims && ViewportHeight != 0)
                     Marshal.WriteInt32(values, sizeof(int), ViewportHeight);
             }),
+            "glGetInteger64v" when GreatestIndex != 0 => Replace<GetInteger64v>(address, command => (query, values) =>
+            {
+                command(query, values);
+                if (query == MaxElementIndex)
+                    Marshal.WriteInt64(values, GreatestIndex);
+            }),
             "glGetStringi" when Hides.Count > 0 => Replace<GetStringi>(address, command => (name, index) =>
             {
                 // A name that appears twice does no harm.
@@ -339,6 +361,16 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
                 while (index > 0 && Hides.Contains(Marshal.PtrToStringUTF8(text)))
                     text = command(name, --index);
                 return text;
+            }),
+            "glFenceSync" => Replace<FenceSync>(address, command => (condition, flags) =>
+            {
+                Fences++;
+                return command(condition, flags);
+            }),
+            "glDeleteSync" => Replace<DeleteSync>(address, command => fence =>
+            {
+                Fences--;
+                command(fence);
             }),
             "glBeginQuery" => Replace<BeginQuery>(address, command => (target, query) =>
             {

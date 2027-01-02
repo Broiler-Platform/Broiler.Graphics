@@ -57,14 +57,20 @@ internal static partial class DriverTests
         body(driver);
     }
 
+    /// <summary>
+    /// Here, the driver for OpenGL ES stands for phones, too, where shaders keep their <c>lowp</c> and <c>mediump</c>.
+    /// </summary>
+    private static bool KeepsPrecision(OpenGlDriver driver) => !driver.IsDesktop;
+
     private static void EverythingCompiles(OpenGlDriver driver)
     {
+        bool keepsPrecision = KeepsPrecision(driver);
         IEnumerable<(string Name, GlslTranslation Translation)> recorded = ShaderCorpus.Suite.Concat(ShaderCorpus.SuiteOfWebGL2).Concat(ShaderCorpus.CornerCases)
-            .Where(shader => shader.Extensions is not null).Select(shader => (shader.Name, ShaderCorpus.Translate(shader)));
+            .Where(shader => shader.Extensions is not null).Select(shader => (shader.Name, ShaderCorpus.Translate(shader, keepsPrecision)));
         IEnumerable<(string Name, GlslTranslation Translation)> snippets =
             from frame in ShaderCorpus.Snippets
             from snippet in frame.Accepted.Concat(frame.Refused)
-            select (snippet, GlslFrontEnd.Translate(frame.Stage, frame.Before + snippet + frame.After, GlslExtensions.None, Reading.ResourcesFor(frame.IsWebGL2)));
+            select (snippet, GlslFrontEnd.Translate(frame.Stage, frame.Before + snippet + frame.After, GlslExtensions.None, Reading.ResourcesFor(frame.IsWebGL2, keepsPrecision)));
 
         int count = 0;
         var wrong = new List<string>();
@@ -87,7 +93,7 @@ internal static partial class DriverTests
         var wrong = new List<string>();
         foreach (RecordedProgram program in ShaderCorpus.Programs.Concat(ShaderCorpus.ProgramsOfWebGL2).Concat(ShaderCorpus.Pairs))
         {
-            if (LinkerTests.Link(program) is not { IsLinked: true } linked)
+            if (LinkerTests.Link(program, KeepsPrecision(driver)) is not { IsLinked: true } linked)
                 continue;
             count++;
             if (driver.Link(linked) is { } problem)
@@ -115,7 +121,7 @@ internal static partial class DriverTests
         {
             (GlslStage stage, string source) = sources[random.Next(sources.Length)];
             string damaged = ShaderChanges.Damage(source, texts, random, isWebGL2);
-            string? written = GlslFrontEnd.Translate(stage, damaged, extensions, Reading.ResourcesFor(isWebGL2)).DriverSource;
+            string? written = GlslFrontEnd.Translate(stage, damaged, extensions, Reading.ResourcesFor(isWebGL2, KeepsPrecision(driver))).DriverSource;
             if (written is not null && seen.Add(written) && driver.Compile(stage, written) is { } problem)
                 throw new AssertException($"round {round}: {problem}\n{damaged}\n{written}");
         }
@@ -170,6 +176,9 @@ internal static partial class DriverTests
             // What is constant has been worked out by the front end.
             ("const float tiny = 1e-7; const float huge = 1.0 / 0.0; const vec3 v = vec3(1.0, 2.0, 3.0) * 2.0;", "highp int least = -2147483647 - 1; int o = 010 + 0x1F;", "tiny > 0.0 && huge > 1e30 && v == vec3(2.0, 4.0, 6.0) && least < 0 && least + 1 < 0 && o == 39"),
 
+            // All numbers have 32 bits, and the page may not know that it has asked for fewer. Mesa can take 16.
+            ("", "float a = one * 4096.0 + 0.25; int b = int(one) * 70000; lowp vec2 c = vec2(one * 100.0, 0.001);", "fract(a) == 0.25 && b / 2 == 35000 && c.x > 99.0 && c.x + c.y > c.x"),
+
             // Everything can be indexed by a counter, samplers included.
             ("", "vec4 v = vec4(1.0, 2.0, 3.0, 4.0); mat3 m = mat3(2.0); float s; for (int i = 0; i < 4; i++) s += v[i]; for (int i = 0; i < 3; i++) s += m[i][i];", "s == 16.0"),
             ("uniform sampler2D images[3];", "vec3 s; for (int i = 0; i < 3; i++) s += texture2D(images[i], vec2(0.5)).rgb * float(i + 1);", "s == vec3(1.0, 2.0, 3.0)"),
@@ -220,12 +229,14 @@ internal static partial class DriverTests
             ("float n; for (highp int i = 1; i != -2147483647; i--) { n += 1.0; if (n > 3.0) break; }", "n == 4.0"),
         })
         {
+            // Both reach the driver if it sees what the page asks for, as on phones.
+            GlslResources resources = FuzzCase.Resources with { KeepsPrecision = true };
             foreach (string precision in new[] { "highp", "mediump" })
             {
                 string fragment = $"precision {precision} float; uniform highp float one; uniform sampler2D image; uniform samplerCube sky; void main() {{ {statements} gl_FragColor = {isRight} ? vec4(0.0, 1.0, 0.0, 1.0) : vec4(1.0, 0.0, 0.0, 1.0); }}";
                 GlslProgram program = GlslFrontEnd.Link(
-                    GlslFrontEnd.Translate(GlslStage.Vertex, Point, GlslExtensions.None, FuzzCase.Resources),
-                    GlslFrontEnd.Translate(GlslStage.Fragment, fragment, GlslExtensions.None, FuzzCase.Resources), FuzzCase.Resources);
+                    GlslFrontEnd.Translate(GlslStage.Vertex, Point, GlslExtensions.None, resources),
+                    GlslFrontEnd.Translate(GlslStage.Fragment, fragment, GlslExtensions.None, resources), resources);
                 AssertEx.IsTrue(program.IsLinked, program.InfoLog);
                 string picture = driver.Draw(program, ("_one", 1f), ("_sky", 3));
                 AssertEx.AreEqual(Green, picture.Split(' ')[0], $"Expected {isRight} after {statements} in {precision}, but drew {picture}.\n{program.FragmentSource}");
