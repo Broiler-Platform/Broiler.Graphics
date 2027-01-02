@@ -196,9 +196,9 @@ internal sealed partial class Lowering
     {
         IrType type = place.Type;
         IrValue size = Convert(CallBuiltIn(new IrVectorType(2, ShaderScalar.U32), BuiltInFunction.TextureDimensions, texture), type);
-        IrValue half = Apply(type, TokenKind.ForwardSlash, MakeNumber(ShaderScalar.F32, 0.5), size), end = Apply(type, TokenKind.Minus, MakeNumber(ShaderScalar.F32, 1), half);
+        IrValue half = Apply(type, TokenKind.ForwardSlash, IrScalarConstant.From(ShaderScalar.F32, 0.5), size), end = Apply(type, TokenKind.Minus, IrScalarConstant.From(ShaderScalar.F32, 1), half);
         IrValue inside = CallBuiltIn(type, BuiltInFunction.Clamp, place, half, end);
-        return CallBuiltIn(new IrVectorType(4, ShaderScalar.F32), BuiltInFunction.TextureSampleLevel, texture, sampler, inside, MakeNumber(ShaderScalar.F32, 0));
+        return CallBuiltIn(new IrVectorType(4, ShaderScalar.F32), BuiltInFunction.TextureSampleLevel, texture, sampler, inside, IrScalarConstant.From(ShaderScalar.F32, 0));
     }
 
     /// <summary>Reads memory of a workgroup so that all of its invocations get the same value: none of them can write between two barriers.</summary>
@@ -241,7 +241,7 @@ internal sealed partial class Lowering
         if (to == ShaderScalar.Bool)
             return Add(new IrBinary(type, IrOperator.NotEqual, value, IrConstant.MakeZero(value.Type)));
         if (from == ShaderScalar.Bool)
-            return CallBuiltIn(type, BuiltInFunction.Select, IrConstant.MakeZero(type), Spread(MakeNumber(to, 1), type), value);
+            return CallBuiltIn(type, BuiltInFunction.Select, IrConstant.MakeZero(type), Spread(IrScalarConstant.From(to, 1), type), value);
 
         // Between whole numbers, only what the highest bit means is another thing.
         bool isWhole = from is ShaderScalar.I32 or ShaderScalar.U32 && to is ShaderScalar.I32 or ShaderScalar.U32;

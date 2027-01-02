@@ -18,6 +18,8 @@ internal sealed class IrReader
 
     private static readonly Dictionary<string, BuiltInFunction> Functions = Enum.GetValues<BuiltInFunction>().ToDictionary(IrWriter.GetName);
 
+    private static readonly Dictionary<string, IrRisks> Risks = IrWriter.AllRisks.ToDictionary(IrWriter.GetName);
+
     private readonly string _text;
     private int _position;
     private int _depth;
@@ -61,12 +63,16 @@ internal sealed class IrReader
         }
 
         uint? subgroup = TakeWord("subgroup") ? ReadNumber() : null;
+        IrRisks risks = IrRisks.All;
         List<ShaderValue> inputs = [], outputs = [];
         List<IrVariable> variables = [];
         for (SkipLines(); _position < _text.Length; SkipLines())
         {
             switch (ReadWord())
             {
+                case "safe":
+                    risks = ReadRisks();
+                    break;
                 case "input":
                     inputs.Add(ReadLink());
                     break;
@@ -92,7 +98,22 @@ internal sealed class IrReader
 
         if (_functions.Count == 0 || _functions.Last().Key != entry)
             throw Fail($"The last function has to be {entry}.");
-        return new IrModule(stage, inputs, outputs, variables, [.. _functions.Values]) { WorkgroupSize = workgroup, SubgroupSize = subgroup };
+        return new IrModule(stage, inputs, outputs, variables, [.. _functions.Values]) { WorkgroupSize = workgroup, SubgroupSize = subgroup, Risks = risks };
+    }
+
+    /// <summary>Reads what can still go wrong in the module.</summary>
+    private IrRisks ReadRisks()
+    {
+        if (!TakeWord("except"))
+            return IrRisks.None;
+        ExpectWord("for");
+        return ReadList(() =>
+        {
+            string name = ReadWord();
+            for (SkipBlanks(); _position < _text.Length && char.IsAsciiLetter(_text[_position]); SkipBlanks())
+                name += $" {ReadWord()}";
+            return Risks.TryGetValue(name, out IrRisks risk) ? risk : throw Fail($"Nothing that can go wrong is called '{name}'.");
+        }).Aggregate((all, risk) => all | risk);
     }
 
     private ShaderValue ReadLink()

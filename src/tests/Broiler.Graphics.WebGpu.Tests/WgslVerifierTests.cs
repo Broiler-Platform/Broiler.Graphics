@@ -365,6 +365,7 @@ internal static class WgslVerifierTests
                      ("There can be only one variable for immediate data.", "var @v : ptr<immediate, f32, read>\nvar @w : ptr<‹immediate, f32, read>→private, f32, read> = 1f›"),
                  })
             CheckHead(message, variables);
+        CheckRule("The variable 'v' belongs to a workgroup, and there are none in this stage.", "‹fragment→compute› @main‹→ workgroup 1, 1, 1›\n\nvar @v : ptr<workgroup, f32, read_write>\n\nfn @main() {\n  return\n}\n");
 
         // Functions.
         foreach ((string message, string function) in new[]

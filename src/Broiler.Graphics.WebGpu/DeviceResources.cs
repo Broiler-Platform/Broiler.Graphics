@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Broiler.Graphics.WebGpu.Backends;
+using Broiler.Graphics.WebGpu.Wgsl.Ir;
 
 namespace Broiler.Graphics.WebGpu;
 
@@ -50,6 +51,9 @@ internal sealed class DeviceResources(IGpuBackendDevice backend, ResultQueue res
 
     /// <summary>The number of the last submission. 0 if there is none.</summary>
     public ulong LastSubmission { get; private set; }
+
+    /// <summary>What can go wrong in a shader without any harm, because the backend sees to that.</summary>
+    public IrRisks HandledRisks => backend.HandledRisks;
 
     /// <summary>Whether a thread waits for the GPU.</summary>
     public bool IsWaiting => _waiter.IsRunning;

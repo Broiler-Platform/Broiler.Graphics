@@ -121,11 +121,11 @@ public readonly record struct BoundResource
 public sealed record PipelineLayoutPlan(IReadOnlyList<IGpuBackendBindGroupLayout?> Groups, uint ImmediateSize);
 
 /// <summary>A compute pipeline to create.</summary>
-/// <param name="Shader">What it does. The values of the constants that the pipeline sets are in it already.</param>
+/// <param name="Shader">What it does. The values of the constants that the pipeline sets are in it already, and so are the guards that the backend needs.</param>
 public sealed record ComputePipelinePlan(IGpuBackendPipelineLayout Layout, IrModule Shader);
 
 /// <summary>A render pipeline to create.</summary>
-/// <param name="VertexShader">What it does for each vertex. The values of the constants that the pipeline sets are in it already.</param>
+/// <param name="VertexShader">What it does for each vertex. The values of the constants that the pipeline sets are in it already, and so are the guards that the backend needs.</param>
 /// <param name="FragmentShader">The same for each fragment. Null if the pipeline has no such shader.</param>
 /// <param name="VertexBuffers">By their slot. Null where a slot is empty.</param>
 /// <param name="DepthStencil">Null if the pipeline is for passes without such an attachment.</param>

@@ -78,7 +78,7 @@ public abstract class GpuPipeline : GpuResource
             if (shader is null)
                 continue;
             if (PipelineStage.Find(device, stage, shader, out string? problem) is not { } found)
-                return new PipelineDraft<TPlan>(device.ShaderLimits, [], null, CreationFailure.Mistake(problem!), null);
+                return new PipelineDraft<TPlan>(device.ShaderLimits, default, [], null, CreationFailure.Mistake(problem!), null);
             stages.Add(found);
         }
 
@@ -88,7 +88,7 @@ public abstract class GpuPipeline : GpuResource
             layout = DefaultLayout.Create(device, stages, out failure);
         else if (layout.FindProblem(device) is { } problem)
             failure = CreationFailure.Mistake(problem);
-        return new PipelineDraft<TPlan>(device.ShaderLimits, [.. stages], layout, failure, null);
+        return new PipelineDraft<TPlan>(device.ShaderLimits, device.Resources?.HandledRisks ?? default, [.. stages], layout, failure, null);
     }
 }
 
@@ -103,11 +103,12 @@ public sealed class GpuPipelineException(GpuPipelineErrorReason reason, string m
 
 /// <summary>All that the core knows about a pipeline before the backend hears of it. None of it changes any more, so that another thread can go on with it.</summary>
 /// <param name="Limits">What the device allows to compute shaders.</param>
+/// <param name="HandledRisks">What the backend sees to, so that the shaders need no guards against it.</param>
 /// <param name="Stages">Its shaders.</param>
 /// <param name="Layout">Its layout. This is null only if there is a failure.</param>
 /// <param name="Failure">Why it cannot be created. Null if nothing is wrong so far.</param>
 /// <param name="MakePlan">Makes what the backend gets, out of the code of each shader. This is null as long as it is not certain that there is no failure.</param>
-internal sealed record PipelineDraft<TPlan>(ShaderLimits Limits, PipelineStage[] Stages, GpuPipelineLayout? Layout, CreationFailure? Failure, Func<IrModule[], TPlan>? MakePlan)
+internal sealed record PipelineDraft<TPlan>(ShaderLimits Limits, IrRisks HandledRisks, PipelineStage[] Stages, GpuPipelineLayout? Layout, CreationFailure? Failure, Func<IrModule[], TPlan>? MakePlan)
     where TPlan : class
 {
     /// <summary>Finishes the plan: it gives the constants of the pipeline to the shaders, and writes these as backends get them. This is the part that takes its time.</summary>
@@ -117,7 +118,7 @@ internal sealed record PipelineDraft<TPlan>(ShaderLimits Limits, PipelineStage[]
         var shaders = new IrModule[Stages.Length];
         for (int i = 0; i < shaders.Length; i++)
         {
-            if (Stages[i].Build(Limits, out problem) is not { } code)
+            if (Stages[i].Build(Limits, HandledRisks, out problem) is not { } code)
                 return null;
             shaders[i] = code;
         }

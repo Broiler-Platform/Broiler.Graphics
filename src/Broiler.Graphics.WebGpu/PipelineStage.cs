@@ -96,8 +96,9 @@ internal sealed record PipelineStage(GpuShaderStage Stage, GpuShaderModule Modul
     }
 
     /// <summary>Gives the constants their values, and writes the shader as backends get it. It can take as long as reading the module did, and any thread may do it.</summary>
+    /// <param name="handled">What the backend sees to, so that the shader needs no guards against it.</param>
     /// <param name="problem">The first thing that is wrong, if there is something.</param>
-    public IrModule? Build(ShaderLimits limits, out string? problem)
+    public IrModule? Build(ShaderLimits limits, IrRisks handled, out string? problem)
     {
         ShaderProgram program = EntryPoint.Build(Constants, limits);
         problem = program.Problems switch
@@ -108,7 +109,7 @@ internal sealed record PipelineStage(GpuShaderStage Stage, GpuShaderModule Modul
             [{ Length: 0, Message: var message }, ..] => message,
             [var first, ..] => $"{first.Message} This is in {Module.DescribePlace(first.Start)}.",
         };
-        return program.Code;
+        return program.WriteSafeCode(handled);
     }
 
     /// <summary>Says what a layout needs to have for something that the shader uses.</summary>

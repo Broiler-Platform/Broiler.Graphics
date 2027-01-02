@@ -15,6 +15,9 @@ internal sealed class IrWriter
     // Those between two values. What is done with only one value has a word, because a minus in front of a number belongs to that.
     private static readonly string[] Signs = ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "==", "!=", "<", "<=", ">", ">="];
 
+    /// <summary>Each risk by itself.</summary>
+    public static readonly IrRisks[] AllRisks = [.. Enum.GetValues<IrRisks>().Where(risk => risk is not (IrRisks.None or IrRisks.All))];
+
     private readonly StringBuilder _text = new();
 
     // What everything is called in the text. Names that are there already get a number, and this is the last one for each of them.
@@ -71,6 +74,9 @@ internal sealed class IrWriter
         string name = $"{function}";
         return char.ToLowerInvariant(name[0]) + name[1..];
     }
+
+    /// <summary>What a risk is called in the text: the words that its name is made of.</summary>
+    public static string GetName(IrRisks risk) => string.Concat($"{risk}".Select((letter, i) => char.IsAsciiLetterUpper(letter) ? $"{(i > 0 ? " " : "")}{char.ToLowerInvariant(letter)}" : $"{letter}"));
 
     /// <summary>What a function is called in the text.</summary>
     public string GetName(IrFunction function) => _names.GetValueOrDefault(function, "@?");
@@ -149,6 +155,8 @@ internal sealed class IrWriter
         if (module.SubgroupSize is { } size)
             _text.Append(CultureInfo.InvariantCulture, $" subgroup {size}");
         _text.Append('\n');
+        if (module.Risks != IrRisks.All)
+            _text.Append("safe").Append(module.Risks == IrRisks.None ? "" : $" except for {string.Join(", ", AllRisks.Where(risk => (module.Risks & risk) != 0).Select(GetName))}").Append('\n');
         foreach (ShaderValue input in module.Inputs)
             _text.Append("input ").Append(Describe(input)).Append('\n');
         foreach (ShaderValue output in module.Outputs)

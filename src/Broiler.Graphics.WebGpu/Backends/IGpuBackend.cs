@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Broiler.Graphics.WebGpu.Wgsl.Ir;
 
 namespace Broiler.Graphics.WebGpu.Backends;
 
@@ -47,12 +48,14 @@ public interface IGpuBackendAdapter
 /// views, and a buffer before the bind groups that it is in. What is left then is not used any more. It is only disposed as well.</item>
 /// <item>What was never written reads as zero. The core puts a command into the stream that clears it first. If the buffer has
 /// <see cref="GpuBufferUsage.MapWrite"/>, it writes the zeros itself. So a backend does not keep count of that.</item>
+/// <item>A shader does no harm, whatever it gets to work with. It has guards against everything that <see cref="IrRisks"/> lists, except for
+/// <see cref="HandledRisks"/>.</item>
 /// </list>
 /// <para>What is left to the backend:</para>
 /// <list type="bullet">
 /// <item>Barriers. The stream says before each pass, dispatch and copy what is used and how, see <see cref="ICommandTarget"/>.</item>
 /// <item>Numbers that only the GPU sees, in index buffers and in indirect buffers. They must not lead outside of the buffers that are
-/// set. For what shaders compute, there will be passes in the core that a backend can use (WG-S11).</item>
+/// set.</item>
 /// </list>
 /// <para>A backend throws nothing. What cannot be created is answered with a <see cref="CreationFailure"/>.</para>
 /// <para>The core makes its calls from one thread. There are two exceptions. Another thread waits for the GPU: it uses
@@ -75,6 +78,10 @@ public interface IGpuBackendDevice : IDisposable
     /// is answered.</para>
     /// </remarks>
     string? Loss { get; }
+
+    /// <summary>What can go wrong in a shader without any harm, because the backend or the GPU sees to that. The shaders in its plans have no guards against this.</summary>
+    /// <remarks>This never changes.</remarks>
+    IrRisks HandledRisks => IrRisks.None;
 
     /// <summary>Waits until the GPU has finished a submission.</summary>
     /// <returns>Whether it has. If not, the time was up.</returns>

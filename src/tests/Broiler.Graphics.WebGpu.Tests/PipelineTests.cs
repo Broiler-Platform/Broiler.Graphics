@@ -653,7 +653,7 @@ internal static class PipelineTests
             string[] texts = [.. backend.Asked.Select(static asked => asked.Plan).OfType<ComputePipelinePlan>().Select(static plan => plan.Shader.ToString())];
             Check.Equal(2, texts.Length, "Pipelines that the backend was asked for");
             foreach (string text in texts)
-                Check.EqualText("compute @main workgroup 7, 1, 1\n\nvar @b : ptr<storage, i32, read_write> at 0, 0\n\nfn @main() {\n  store storage @b, 7i\n  return\n}\n", text, "The shader of a compute pipeline");
+                Check.EqualText("compute @main workgroup 7, 1, 1\nsafe\n\nvar @b : ptr<storage, i32, read_write> at 0, 0\n\nfn @main() {\n  store storage @b, 7i\n  return\n}\n", text, "The shader of a compute pipeline");
 
             GpuShaderModule module = Module(device, code);
             var render = new GpuRenderPipelineDescriptor
@@ -663,11 +663,35 @@ internal static class PipelineTests
             };
             Check.Equal(null, ErrorOf(device, () => device.CreateRenderPipeline(render)), "What is wrong with a render pipeline");
             var plan = (RenderPipelinePlan)backend.Asked[^1].Plan;
-            Check.EqualText("vertex @v\noutput : vec4<f32> builtin position\n\nfn @v() {\n  return vec4<f32>(2f, 2f, 2f, 2f)\n}\n", plan.VertexShader.ToString(), "Its vertex shader");
+            Check.EqualText("vertex @v\nsafe\noutput : vec4<f32> builtin position\n\nfn @v() {\n  return vec4<f32>(2f, 2f, 2f, 2f)\n}\n", plan.VertexShader.ToString(), "Its vertex shader");
 
-            // An external texture is a 2D texture there, as it is in the layout.
-            Check.EqualText("fragment @f\noutput : vec4<f32> location 0\n\nvar @t : ptr<handle, texture_2d<f32>, read> at 0, 1\n\nfn @f() {\n  %1 : texture_2d<f32> = load handle @t\n  %2 : vec4<f32> = textureLoad(%1, vec2<i32>(3i, 3i), 0u)\n  return %2\n}\n",
-                plan.FragmentShader!.ToString(), "Its fragment shader");
+            // An external texture is a 2D texture there, as it is in the layout. And nobody can tell whether it has this texel.
+            string fragment = """
+                fragment @f
+                safe
+                output : vec4<f32> location 0
+
+                var @t : ptr<handle, texture_2d<f32>, read> at 0, 1
+
+                fn @f() {
+                  %1 : texture_2d<f32> = load handle @t
+                  %2 : vec2<u32> = textureDimensions(%1)
+                  %3 : vec2<u32> = %2 - vec2<u32>(1u, 1u)
+                  %4 : vec2<u32> = min(vec2<u32>(3u, 3u), %3)
+                  %5 : vec4<f32> = textureLoad(%1, %4, 0u)
+                  return %5
+                }
+
+                """;
+            Check.EqualText(fragment, plan.FragmentShader!.ToString(), "Its fragment shader");
+
+            // A backend can see to some of this itself. Then the shader has no guards against it.
+            backend.HandledRisks = IrRisks.Texels | IrRisks.OpenArrays;
+            Check.Equal(null, ErrorOf(device, () => device.CreateRenderPipeline(render)), "What is wrong with a render pipeline for a backend that looks after texels");
+            plan = (RenderPipelinePlan)backend.Asked[^1].Plan;
+            Check.True(plan.VertexShader.Risks == backend.HandledRisks && plan.FragmentShader!.ToString().Contains("textureLoad(%1, vec2<i32>(3i, 3i), 0u)", StringComparison.Ordinal), $"The guards are left out: {plan.FragmentShader}");
+            Check.True(Loop.Run(() => device.CreateComputePipelineAsync(compute)).IsValid && ((ComputePipelinePlan)backend.Asked[^1].Plan).Shader.Risks == backend.HandledRisks, "It is the same if another thread makes the pipeline.");
+            backend.HandledRisks = IrRisks.None;
 
             // A pipeline that only draws depths can do without a fragment shader.
             var depths = new GpuRenderPipelineDescriptor { Vertex = new() { Module = module }, DepthStencil = new() { Format = GpuTextureFormat.Depth24Plus, DepthWriteEnabled = true, DepthCompare = GpuCompareFunction.Less } };

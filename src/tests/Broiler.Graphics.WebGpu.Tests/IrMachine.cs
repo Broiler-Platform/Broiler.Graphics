@@ -11,8 +11,10 @@ namespace Broiler.Graphics.WebGpu.Tests;
 /// instruction to the next, and invocations wait for each other.
 /// </summary>
 /// <remarks>
-/// Memory is bytes, as buffers have them, and a pointer is the rest of these from some place on. In values, each scalar is its bits, and everything that has parts is an
-/// array of them. An index that is too large leads to a place without bytes. There, a shader finds only zeros, and what it writes gets lost.
+/// <para>Memory is bytes, as buffers have them, and a pointer is the rest of these from some place on. In values, each scalar is its bits, and everything that has parts is an
+/// array of them.</para>
+/// <para>If something goes wrong that <see cref="IrRisks"/> has, this machine does what WGSL says. Where that leaves several ways, an index that is too large leads to the last
+/// part. But if the module promises that it has a guard against this, the machine stops.</para>
 /// </remarks>
 internal sealed partial class IrMachine
 {
@@ -22,7 +24,10 @@ internal sealed partial class IrMachine
     private readonly Dictionary<IrValue, object> _variables = [];
     private readonly Dictionary<IrConstant, object> _constants = [];
 
-    /// <param name="resources">What the bind groups give to the shader: the bytes of each buffer, or anything else for a texture or a sampler.</param>
+    // What fills memory that nobody has written. As a number, it stands out.
+    private const byte Garbage = 0xB3;
+
+    /// <param name="resources">What the bind groups give to the shader: the bytes of each buffer, a <see cref="MachineTexture"/>, or anything else for a sampler.</param>
     public IrMachine(IrModule module, params (uint Group, uint Binding, object Resource)[] resources)
     {
         _module = module;
@@ -57,10 +62,25 @@ internal sealed partial class IrMachine
             Run([i % x, i / x % y, i / x / y], [x, y, z]);
     }
 
+    /// <summary>What is in a variable that the workgroups have for themselves. This is that of the last one that has run.</summary>
+    public ReadOnlyMemory<byte> GetMemory(IrVariable variable) => (Memory<byte>)_variables[variable];
+
+    /// <summary>Stops if something happens against which the module has promised to have a guard.</summary>
+    private void Watch(IrRisks risk, bool isRight, string what)
+    {
+        if (!isRight && (_module.Risks & risk) == 0)
+            throw new InvalidOperationException($"{what} The module has promised that this does not happen.");
+    }
+
     private void Run(uint[] group, uint[] groups)
     {
         foreach (IrVariable variable in _module.Variables.Where(variable => GetPointer(variable.Type).Space == AddressSpace.Workgroup))
-            _variables[variable] = new Memory<byte>(new byte[GetPointer(variable.Type).Target.Size!.Value]);
+        {
+            var bytes = new byte[GetPointer(variable.Type).Target.Size!.Value];
+            if ((_module.Risks & IrRisks.WorkgroupMemory) == 0)
+                Array.Fill(bytes, Garbage);
+            _variables[variable] = new Memory<byte>(bytes);
+        }
 
         (uint x, uint y, uint z) = _module.WorkgroupSize;
         var waiting = new List<IEnumerator<BuiltInFunction>>();

@@ -55,6 +55,8 @@ internal sealed partial class IrVerifier
         bool isResource = pointer.Space is AddressSpace.Uniform or AddressSpace.Storage or AddressSpace.Handle;
         if (pointer.Space == AddressSpace.Function)
             Report($"{name} is in the memory of a function, and no function has it.");
+        else if (pointer.Space == AddressSpace.Workgroup && _module.Stage != ShaderStages.Compute)
+            Report($"{name} belongs to a workgroup, and there are none in this stage.");
         else if (pointer is { Space: AddressSpace.Uniform or AddressSpace.Workgroup, Target.Size: null })
             Report($"{name} has no size, and only a storage buffer can be like that.");
         else if (isResource != (variable.Place is not null))

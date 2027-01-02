@@ -86,6 +86,9 @@ internal sealed class FakeDevice : IGpuBackendDevice
     /// <summary>What has gone back, by name, in this order.</summary>
     public List<string> Returned { get; } = [];
 
+    /// <summary>What it says about shaders.</summary>
+    public IrRisks HandledRisks { get; set; }
+
     /// <summary>What has something in it, if the device is strict.</summary>
     public FakeContents? Contents { get; private set; }
 

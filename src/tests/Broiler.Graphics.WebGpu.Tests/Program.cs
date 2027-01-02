@@ -52,6 +52,7 @@ internal static class Program
         WgslReflectionTests.Register(tests);
         WgslConstantTests.Register(tests);
         WgslVerifierTests.Register(tests);
+        WgslGuardTests.Register(tests);
         WgslLoweringTests.Register(tests);
 
         int failures = 0;

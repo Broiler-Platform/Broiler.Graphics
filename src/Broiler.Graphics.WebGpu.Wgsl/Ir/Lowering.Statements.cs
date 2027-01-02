@@ -45,7 +45,7 @@ internal sealed partial class Lowering
             case IncrementStatement { Target: var target, IsDecrement: var isDecrement }:
                 IrValue place = Locate(target);
                 IrLoad old = Load(place);
-                Store(place, Add(new IrBinary(old.Type, isDecrement ? IrOperator.Subtract : IrOperator.Add, old, MakeNumber(old.Type.Scalar!.Value, 1))));
+                Store(place, Add(new IrBinary(old.Type, isDecrement ? IrOperator.Subtract : IrOperator.Add, old, IrScalarConstant.From(old.Type.Scalar!.Value, 1))));
                 break;
             case CallStatement { Call: var call }:
                 Call(call);
@@ -128,16 +128,16 @@ internal sealed partial class Lowering
         (IrBlock outer, int depth) = (_block, _depth);
 
         // If the chain does not have to be cut, nobody uses this, and it is left out in the end.
-        IrLocal isOpen = AddLocal(MakeNumber(ShaderScalar.Bool, 0));
+        IrLocal isOpen = AddLocal(IrScalarConstant.From(ShaderScalar.Bool, 0));
         var written = new Stack<(IrBlock Around, IrIf Choice)>();
         foreach ((int i, IfClause clause) in choice.Clauses.Index())
         {
             if (i > 0 && _depth >= MostChained)
             {
-                Store(isOpen, MakeNumber(ShaderScalar.Bool, 1));
+                Store(isOpen, IrScalarConstant.From(ShaderScalar.Bool, 1));
                 Leave();
                 Enter(Add(new IrIf(Load(isOpen), new IrBlock(), new IrBlock())).Then);
-                Store(isOpen, MakeNumber(ShaderScalar.Bool, 0));
+                Store(isOpen, IrScalarConstant.From(ShaderScalar.Bool, 0));
             }
 
             IrIf next = Add(new IrIf(Evaluate(clause.Condition), new IrBlock(), new IrBlock()));

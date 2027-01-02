@@ -94,7 +94,7 @@ internal sealed partial class IrMachine
             case IrSwizzle { Components: var components }:
                 return components.Select(component => ((object[])operands[0])[component]).ToArray();
             case IrAccess access:
-                return PointTo(GetPointer(access.Pointer.Type).Target, (Memory<byte>)operands[0], (uint)operands[1]);
+                return PointTo(GetPointer(access.Pointer.Type), (Memory<byte>)operands[0], (uint)operands[1]);
             case IrLoad:
                 return operands[0] is Memory<byte> bytes ? Read(type, bytes.Span) : operands[0];
             default:
@@ -102,24 +102,28 @@ internal sealed partial class IrMachine
         }
     }
 
-    private static Memory<byte> PointTo(IrType type, Memory<byte> memory, uint index)
+    private Memory<byte> PointTo(IrPointerType pointer, Memory<byte> memory, uint index)
     {
-        // The number of elements can depend on the buffer.
-        uint count = type.PartCount ?? (uint)(memory.Length / ((IrArrayType)type).Stride);
-        return index >= count || memory.IsEmpty ? Memory<byte>.Empty : type.GetPart(index).Size is { } size ? memory.Slice(FindOffset(type, index), (int)size) : memory[FindOffset(type, index)..];
+        // The number of elements can depend on the buffer. There is always one.
+        IrType type = pointer.Target;
+        uint count = type.PartCount ?? Math.Max((uint)(memory.Length / ((IrArrayType)type).Stride), 1);
+        IrRisks risk = pointer.Space is not (AddressSpace.Uniform or AddressSpace.Storage) ? IrRisks.Indices : type.PartCount is null ? IrRisks.OpenArrays : IrRisks.BufferIndices;
+        Watch(risk, index < count, $"The index {index} is for one of {count} parts.");
+        index = Math.Min(index, count - 1);
+        return type.GetPart(index).Size is { } size ? memory.Slice(FindOffset(type, index), (int)size) : memory[FindOffset(type, index)..];
     }
 
     private static object Map(object value, Func<uint, uint> function) => value is object[] parts ? Array.ConvertAll(parts, part => Map(part, function)) : function((uint)value);
 
     /// <summary>Joins each scalar of a value with the one of another that belongs to it. A single one goes with all of them.</summary>
-    private static object Apply(IrOperator sign, ShaderScalar kind, object left, object right) => (left, right) switch
+    private object Apply(IrOperator sign, ShaderScalar kind, object left, object right) => (left, right) switch
     {
         (object[] first, object[] second) => first.Zip(second, (a, b) => Apply(sign, kind, a, b)).ToArray(),
         (object[] first, _) => Array.ConvertAll(first, part => Apply(sign, kind, part, right)),
         _ => Calculate(sign, kind, (uint)left, (uint)right),
     };
 
-    private static uint Calculate(IrOperator sign, ShaderScalar kind, uint left, uint right)
+    private uint Calculate(IrOperator sign, ShaderScalar kind, uint left, uint right)
     {
         double a = GetNumber(kind, left), b = GetNumber(kind, right);
         if (sign >= IrOperator.Equal)
@@ -148,6 +152,10 @@ internal sealed partial class IrMachine
         }
 
         (long first, long second) = ((long)a, (long)b);
+        if (sign is IrOperator.Divide or IrOperator.Remainder)
+            Watch(IrRisks.Divisions, second != 0 && (first, second) != (int.MinValue, -1), $"{first} is divided by {second}.");
+        else if (sign is IrOperator.ShiftLeft or IrOperator.ShiftRight)
+            Watch(IrRisks.Shifts, right < 32, $"A number is shifted by {right} bits.");
         int distance = (int)(right % 32);
         return (uint)(sign switch
         {
@@ -164,7 +172,7 @@ internal sealed partial class IrMachine
         });
     }
 
-    private static object MultiplyMatrices(IrBinary binary, object left, object right)
+    private object MultiplyMatrices(IrBinary binary, object left, object right)
     {
         ShaderScalar kind = binary.Type.Scalar!.Value;
         object[][] columns = binary.Left.Type is IrMatrixType ? [.. ((object[])left).Cast<object[]>()] : [.. ((object[])left).Select(part => new[] { part })];
@@ -196,13 +204,22 @@ internal sealed partial class IrMachine
         _ => (uint)(long)number,
     };
 
-    /// <summary>Converts a number. If it is too large for a whole one, it becomes the largest one that f32 has as well.</summary>
-    private static uint Convert(ShaderScalar from, ShaderScalar to, uint bits) => GetBits(to, to switch
+    /// <summary>Converts a number. If it is too large for a whole one, it becomes the one next to it that the other type has as well.</summary>
+    private uint Convert(ShaderScalar from, ShaderScalar to, uint bits)
     {
-        ShaderScalar.I32 => Math.Clamp(Math.Truncate(GetNumber(from, bits)), int.MinValue, 2147483520),
-        ShaderScalar.U32 => Math.Clamp(Math.Truncate(GetNumber(from, bits)), 0, 4294967040),
-        _ => GetNumber(from, bits),
-    });
+        double number = GetNumber(from, bits);
+        if (to is ShaderScalar.I32 or ShaderScalar.U32 && from is ShaderScalar.F32 or ShaderScalar.F16)
+        {
+            (double least, double most) = to == ShaderScalar.I32 ? (int.MinValue, 2147483520) : (0.0, 4294967040);
+            if (from == ShaderScalar.F16)
+                (least, most) = (Math.Max(least, -65504), 65504);
+            double whole = Math.Truncate(number);
+            Watch(IrRisks.Conversions, whole >= least && whole <= most, $"{number} becomes a whole number.");
+            number = double.IsNaN(number) ? 0 : Math.Clamp(whole, least, most);
+        }
+
+        return GetBits(to, number);
+    }
 
     private object Call(IrBuiltInCall call, object[] operands)
     {
@@ -216,16 +233,18 @@ internal sealed partial class IrMachine
             case BuiltInFunction.BufferLength:
                 return (uint)((Memory<byte>)operands[0]).Length;
             case BuiltInFunction.BufferView or BuiltInFunction.BufferArrayView:
-                var buffer = (Memory<byte>)operands[0];
-
-                // If the type cannot be there, the view begins a little before.
-                int start = (int)((uint)operands[1] & ~(GetPointer(call.Type).Target.Alignment - 1));
-                return start > buffer.Length ? Memory<byte>.Empty : operands is [_, _, uint length] ? buffer.Slice(start, (int)length) : buffer[start..];
+                return View(GetPointer(call.Type).Target, (Memory<byte>)operands[0], (uint)operands[1], operands.Length > 2 ? (uint)operands[2] : null);
             case BuiltInFunction.ExtractBits or BuiltInFunction.InsertBits:
                 // While a shader runs, no offset and no count is too large. They only end with the last bit.
-                uint offset = Math.Min((uint)operands[^2], 32);
-                (operands[^2], operands[^1]) = (offset, Math.Min((uint)operands[^1], 32 - offset));
+                uint offset = Math.Min((uint)operands[^2], 32), count = Math.Min((uint)operands[^1], 32 - offset);
+                Watch(IrRisks.BitRanges, offset == (uint)operands[^2] && count == (uint)operands[^1], $"A shader asks for {operands[^1]} bits from bit {operands[^2]} on.");
+                (operands[^2], operands[^1]) = (offset, count);
                 break;
+            case BuiltInFunction.Clamp when types[0].Scalar is ShaderScalar.F32 or ShaderScalar.F16:
+                // The guards in front of conversions count on this: what is no number at all becomes one of the limits.
+                ShaderScalar type = types[0].Scalar!.Value;
+                return Join(Join(operands[0], operands[1], (value, least) => GetNumber(type, value) >= GetNumber(type, least) ? value : least), operands[2],
+                    (value, most) => GetNumber(type, value) <= GetNumber(type, most) ? value : most);
             case BuiltInFunction.FaceForward:
                 // Of the product, only the sign counts. It has one even if it is too large for a number.
                 ShaderScalar kind = types[0].Scalar!.Value;
@@ -236,15 +255,34 @@ internal sealed partial class IrMachine
         }
 
         string name = IrWriter.GetName(call.Function);
+        if (operands is [MachineTexture texture, ..])
+            return CallTexture(call, texture, operands);
         if (name.StartsWith("texture", StringComparison.Ordinal) || name.StartsWith("dpd", StringComparison.Ordinal) || name.StartsWith("fwidth", StringComparison.Ordinal)
             || name.StartsWith("subgroup", StringComparison.Ordinal) || name.StartsWith("quad", StringComparison.Ordinal))
             return CallOther?.Invoke(call, operands) ?? throw new NotSupportedException($"This machine cannot call '{name}'.");
 
         return CallFunction(call.Function, call.Type, types, operands);
 
+        static object Join(object first, object second, Func<uint, uint, uint> function) =>
+            first is object[] parts ? parts.Zip((object[])second, (a, b) => Join(a, b, function)).ToArray() : function((uint)first, (uint)second);
+
         static object Choose(object no, object yes, object condition) => condition is object[] conditions
             ? conditions.Select((part, i) => Choose(((object[])no)[i], ((object[])yes)[i], part)).ToArray()
             : (uint)condition != 0 ? yes : no;
+    }
+
+    /// <summary>Looks at a part of a buffer as a type. There is always room for one element, if the type ends with an array.</summary>
+    /// <param name="start">Where the view should begin.</param>
+    /// <param name="length">How many bytes it should have. Without this, it has all that come behind its beginning.</param>
+    private Memory<byte> View(IrType type, Memory<byte> buffer, uint start, uint? length)
+    {
+        uint first = type is IrStructType { Members: [.., { Offset: var offset }] } && type.Size is null ? offset : 0;
+        uint stride = type is IrArrayType array ? array.Stride : type is IrStructType { Members: [.., { Type: IrArrayType last }] } ? last.Stride : 0;
+        uint least = type.Size ?? first + stride, all = (uint)buffer.Length;
+        uint size = Math.Max(Math.Min(length ?? least, all), least), end = length is null ? least : first + (size - first) / stride * stride;
+        uint place = Math.Min(start, all - end) / type.Alignment * type.Alignment;
+        Watch(IrRisks.Views, place == start && end == (length ?? end), $"A view of '{type}' begins at {start} and has {length ?? least} bytes, and the buffer has {all}.");
+        return length is null ? buffer[(int)place..] : buffer.Slice((int)place, (int)end);
     }
 
     /// <summary>Calls a function of mathematics, or one for the bits of numbers. The compiler calculates it.</summary>

@@ -1,6 +1,6 @@
 # WebGPU roadmap
 
-**Status, 2027-01-01: proposal, with the first parts built.** [M1](#m1-a-device-that-says-no-correctly) and
+**Status, 2027-01-02: proposal, with the first parts built.** [M1](#m1-a-device-that-says-no-correctly) and
 [M2](#m2-wgsl-understood) are complete: a C# program can create every object of the core, record copies,
 dispatches and draws, submit them, and read back what was copied. All of it is checked as the specification
 says, and so are the shaders. It runs on an adapter without a GPU, which carries out the copies and nothing
@@ -26,7 +26,8 @@ of a module to its tokens ([WG-S01](roadmap.webgpu.slices.md#wg-s01)), on to its
 ([WG-S06](roadmap.webgpu.slices.md#wg-s06)), to memory layout and entry points
 ([WG-S07](roadmap.webgpu.slices.md#wg-s07)), to uniformity ([WG-S08](roadmap.webgpu.slices.md#wg-s08)), to
 what a pipeline needs to know about a shader ([WG-S09](roadmap.webgpu.slices.md#wg-s09)), and to the
-intermediate form that backends get ([WG-S10](roadmap.webgpu.slices.md#wg-s10)). Two
+intermediate form that backends get ([WG-S10](roadmap.webgpu.slices.md#wg-s10)). Guards in that form keep a
+shader from doing harm, whatever it gets to work with ([WG-S11](roadmap.webgpu.slices.md#wg-s11)). Two
 [decisions](#decisions-to-take) have been taken, on where the code lives and on the revision of the
 specification. The others are open, and no person has reviewed the plan. It was drafted with AI assistance,
 after reading the repositories it names and measuring what it relies on
@@ -337,7 +338,8 @@ thing, and an index that only the running shader knows is in one kind of instruc
 
 The safety passes belong to the IR and not to the writers: an index that leaves its array, a division by
 zero and memory that was never written must be harmless on every backend, and one implementation of each is
-easier to trust than three.
+easier to trust than three. They put guards in front of everything that can go wrong while a shader runs. A
+backend gets shaders with all of them, unless it says what the GPU or its driver guards already.
 
 ### Memory a page can see
 
@@ -696,7 +698,9 @@ The first four help Broiler even if WebGPU is never finished.
 30. **[WG-C11](roadmap.webgpu.slices.md#wg-c11)**: passes, bundles and conflicting uses, the last card of M2.
     Done.
 31. **[WG-S11](roadmap.webgpu.slices.md#wg-s11)**: the safety passes, which every backend needs in front of its
-    shader writer. The longest chain of cards goes on with it.
+    shader writer. Done.
+32. **[WG-V04](roadmap.webgpu.slices.md#wg-v04)**: SPIR-V for compute shaders. It needs no graphics card and
+    nothing from Broiler.Native, and the longest chain of cards goes on with it.
 
 ## Work in other repositories
 

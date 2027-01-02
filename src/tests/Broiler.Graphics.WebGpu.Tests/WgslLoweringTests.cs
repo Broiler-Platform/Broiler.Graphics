@@ -35,21 +35,23 @@ internal static class WgslLoweringTests
 
     /// <summary>Lowers the first entry point of a module, and checks what comes out.</summary>
     /// <param name="constants">What the pipeline sets: <c>a=1 b=2.5</c>.</param>
-    private static IrModule Lower(string source, string constants = "")
+    /// <param name="handled">Against what there are no guards.</param>
+    internal static IrModule Lower(string source, string constants = "", IrRisks handled = IrRisks.All)
     {
         ShaderModule module = ShaderModule.Read(source, (Extensions)~0);
         Check.Equal("", string.Join(" ", module.Problems.Where(problem => problem.Severity == Severity.Error)), $"What is wrong with {source}");
         ShaderProgram program = module.EntryPoints[0].Build(
             constants.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(constant => constant.Split('=')).ToDictionary(pair => pair[0], pair => double.Parse(pair[1], CultureInfo.InvariantCulture)), new ShaderLimits());
         Check.Equal("", string.Join(" ", program.Problems), $"What is wrong with {source} and {constants}");
-        return CheckCode(program.Code!, source);
+        return CheckCode(handled == IrRisks.All ? program.Code! : program.WriteSafeCode(handled)!, source);
     }
 
     /// <summary>Checks that the verifier has nothing to say about some code, and that its text has all that is in it.</summary>
     /// <returns>What was read from the text.</returns>
-    private static IrModule CheckCode(IrModule code, string source)
+    internal static IrModule CheckCode(IrModule code, string source)
     {
         Check.Equal("", string.Join(" ", code.FindProblems()), $"What the verifier says about {source}");
+        Check.Equal("", string.Join(" ", GuardChecker.Check(code)), $"What has no guard in {source}");
         string text = code.ToString();
         IrModule again = IrModule.Read(text);
         Check.EqualText(text, again.ToString(), $"The text of {source}");
@@ -62,13 +64,18 @@ internal static class WgslLoweringTests
     /// <returns>The first numbers in <c>o</c>.</returns>
     private static string Run(string declarations, string body, int count, string constants = "", string size = "1", uint groups = 1)
     {
-        IrModule code = Lower($"@group(0) @binding(0) var<storage, read_write> o : array<i32>; @group(0) @binding(1) var<storage> i : array<i32, 8>; {declarations} "
-            + $"@compute @workgroup_size({size}) fn main(@builtin(global_invocation_id) id : vec3u) {{ {body} }}", constants);
-        var numbers = new int[64];
-        byte[] output = new byte[256], input = MemoryMarshal.AsBytes<int>(Enumerable.Range(0, 8).ToArray()).ToArray();
-        new IrMachine(code, (0, 0, output), (0, 1, input)).Dispatch(groups);
-        MemoryMarshal.Cast<byte, int>(output).CopyTo(numbers);
-        return string.Join(", ", numbers.Take(count));
+        string source = $"@group(0) @binding(0) var<storage, read_write> o : array<i32>; @group(0) @binding(1) var<storage> i : array<i32, 8>; {declarations} "
+            + $"@compute @workgroup_size({size}) fn main(@builtin(global_invocation_id) id : vec3u) {{ {body} }}";
+
+        // With guards, it has to do the same.
+        string[] results = [.. new[] { IrRisks.All, IrRisks.None }.Select(handled =>
+        {
+            byte[] output = new byte[256], input = MemoryMarshal.AsBytes<int>(Enumerable.Range(0, 8).ToArray()).ToArray();
+            new IrMachine(Lower(source, constants, handled), (0, 0, output), (0, 1, input)).Dispatch(groups);
+            return string.Join(", ", MemoryMarshal.Cast<byte, int>(output)[..count].ToArray());
+        })];
+        Check.Equal(results[0], results[1], $"What guards make of \"{body}\"");
+        return results[0];
     }
 
     /// <summary>Checks what some shaders write.</summary>
@@ -705,7 +712,16 @@ internal static class WgslLoweringTests
             $"{string.Join(" else ", Enumerable.Range(0, 5_000).Select(i => $"if x == {i} {{ x = {i}; }}"))}",
         ];
         foreach (string body in deepest)
-            WgslVerifierTests.RunWithSmallStack(() => Lower($"var<private> x : i32; var<private> b : bool; var<private> a : array<i32, 2>; @compute @workgroup_size(1) fn main() {{ {body} }}"));
+        {
+            WgslVerifierTests.RunWithSmallStack(() =>
+            {
+                string source = $"var<private> x : i32; var<private> b : bool; var<private> a : array<i32, 2>; @group(0) @binding(0) var t : texture_storage_1d<r32uint, write>; @compute @workgroup_size(1) fn main() {{ {body} }}";
+                Lower(source);
+
+                // Guards can have blocks in them, and there has to be room for these as well.
+                Lower(source.Replace("x++;", "x++; textureStore(t, x, vec4(1)); while b { x++; } ", StringComparison.Ordinal).Replace("x = 2;", "x = 2; textureStore(t, x, vec4(1)); ", StringComparison.Ordinal), handled: IrRisks.None);
+            });
+        }
 
         const int length = 5_000;
         static string Write(int count, Func<int, string> write) => string.Concat(Enumerable.Range(0, count).Select(write));
@@ -720,8 +736,9 @@ internal static class WgslLoweringTests
                      $"var<private> x = 1; @fragment fn main() {{ {Write(length, i => $"if x == {i} {{ x = 1; }} ")} }}",
                  })
         {
-            IrModule code = ShaderModule.Read(source, []).EntryPoints[0].Build(new Dictionary<string, double>(), new ShaderLimits()).Code!;
-            CheckCode(code, source[..Math.Min(60, source.Length)]);
+            ShaderProgram program = ShaderModule.Read(source, []).EntryPoints[0].Build(new Dictionary<string, double>(), new ShaderLimits());
+            CheckCode(program.Code!, source[..Math.Min(60, source.Length)]);
+            CheckCode(program.WriteSafeCode()!, source[..Math.Min(60, source.Length)]);
         }
 
         // It takes about a second. If the time grew faster than the length, it would be minutes.
@@ -763,6 +780,7 @@ internal static class WgslLoweringTests
                 if (!program.IsValid)
                     continue;
                 CheckCode(program.Code!, source);
+                CheckCode(program.WriteSafeCode()!, source);
                 functions++;
             }
 
@@ -773,7 +791,8 @@ internal static class WgslLoweringTests
                 HashSet<Declaration> needed = NameResolver.FindNeeded(function);
                 if (needed.OfType<VariableDeclaration>().Any(variable => variable.Kind == VariableKind.Override))
                     continue;
-                CheckFunction(Lowering.Lower(function, [.. module.Order.Where(needed.Contains)], null!, [], default, null), source);
+                CheckFunction(Lowering.Lower(function, [.. module.Order.Where(needed.Contains)], null!, [], default, null), source, hasGuards: false);
+                CheckFunction(Lowering.Lower(function, [.. module.Order.Where(needed.Contains)], null!, [], default, null), source, hasGuards: true);
                 functions++;
             }
         }
@@ -781,14 +800,14 @@ internal static class WgslLoweringTests
         Check.True(modules > 3000 && functions > 3000, $"The tests have {modules} right modules, and {functions} functions in them became IR.");
 
         // An empty entry point behind a function makes a whole module of it. Some functions are only for one stage, and some are for none.
-        static void CheckFunction(IrModule code, string source)
+        static void CheckFunction(IrModule code, string source, bool hasGuards)
         {
             var main = new IrFunction("main__", [], IrType.None);
             main.Body.Add(new IrReturn());
             IrModule[] stages = [.. new[] { ShaderStages.Fragment, ShaderStages.Compute }.Select(stage => new IrModule(stage, [], [], code.Variables, [.. code.Functions, main]) { WorkgroupSize = stage == ShaderStages.Compute ? (1u, 1u, 1u) : default })];
             IrModule? right = Array.Find(stages, stage => stage.FindProblems().Count == 0);
             if (right is not null || !stages.All(stage => stage.FindProblems().All(problem => problem.EndsWith("in this stage.", StringComparison.Ordinal) || problem.EndsWith("has fragments.", StringComparison.Ordinal))))
-                CheckCode(right ?? stages[0], source);
+                CheckCode(Guards.Add(right ?? stages[0], hasGuards ? IrRisks.None : IrRisks.All), source);
         }
     }
 }

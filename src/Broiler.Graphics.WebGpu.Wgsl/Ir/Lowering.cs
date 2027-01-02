@@ -222,15 +222,7 @@ internal sealed partial class Lowering
         return known;
     }
 
-    private static IrScalarConstant Make(ScalarConstant value) => MakeNumber(TypeMap.Get(value.Kind), (value.Kind & Scalars.Floats) != 0 ? value.Number : value.Integer);
+    private static IrScalarConstant Make(ScalarConstant value) => IrScalarConstant.From(TypeMap.Get(value.Kind), (value.Kind & Scalars.Floats) != 0 ? value.Number : value.Integer);
 
-    private static IrScalarConstant MakeNumber(ShaderScalar kind, double number) => new(kind, kind switch
-    {
-        ShaderScalar.F32 => BitConverter.SingleToUInt32Bits((float)number),
-        ShaderScalar.F16 => BitConverter.HalfToUInt16Bits((Half)number),
-        ShaderScalar.I32 => (uint)(int)number,
-        _ => (uint)number,
-    });
-
-    private static IrScalarConstant MakeIndex(long number) => MakeNumber(ShaderScalar.U32, number);
+    private static IrScalarConstant MakeIndex(long number) => IrScalarConstant.From(ShaderScalar.U32, number);
 }

@@ -79,9 +79,9 @@ application. There is also the front end of the shader compiler. It turns the so
 syntax tree, finds out what its names stand for, gives every value a type, calculates the constants, checks
 the rules for statements and functions, lays out the memory, checks the entry points, finds calls to which
 not all invocations of a shader may get, tells what a pipeline needs to know about a shader, and writes each
-shader down in a form for backends. With that, the core checks pipelines against their shaders, and gives
-these to backends. So milestones M1 and M2 of the plan are complete. The backends for real GPUs are still to
-come.
+shader down in a form for backends, with guards against everything that can go wrong while it runs. With
+that, the core checks pipelines against their shaders, and gives these to backends. So milestones M1 and M2
+of the plan are complete. The backends for real GPUs are still to come.
 
 Today's packages would change in two places:
 

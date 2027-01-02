@@ -606,6 +606,33 @@ some signs wrong for vectors whose values it finds out, such as `==` for two vec
 
 *M4 · M · Broiler.Graphics · needs WG-S10*
 
+**Status:** Done on 2027-01-02. Twelve things can go wrong while a shader runs, and a module says which of
+them it still leaves open. Against each of the others there are guards in its code. An index that is too
+large leads to the last part of what it is for, wherever that is in memory, and so does one below 0. This
+works for every pointer, because a binding has room for at least one element and for each view. Whole
+numbers that are divided by 0, large shifts, conversions, and the functions for a range of bits give what
+WGSL says. A view begins where its type can begin, and ends inside of its buffer. The invocations of a
+workgroup clear its memory together, so that no one of them has to do all of the work. What is known to fit
+gets no guard.
+
+Two things are not in the card below. `textureLoad` and `textureStore` can ask for a texel, a layer, a
+sample or a mip level that is not there. Vulkan's `robustImageAccess` promises nothing about mip levels, so
+a backend cannot leave all of this to the driver. And a loop that never ends can be more than a nuisance: a
+compiler for GPUs may take it for granted that each loop ends, and then it can find other guards needless
+and leave them out. Browsers guard against this too. So a loop ends after 2^64 rounds now. Nearly all loops
+count to some number, which ends them in any case, and these stay as they are.
+
+The core asks for all guards, unless a backend says what it handles itself. So a backend that says nothing
+gets safe shaders. The text form has a line for it, such as `safe except for open arrays`.
+
+The small machine in the tests stops now if something goes wrong against which the module promises a guard.
+The suite's execution tests for compute shaders pass on it, as far as they need no textures and no
+subgroups, and they give the same with guards and without. These are 56,800 cases. All 208,000 entry points
+and functions of the suite's own shaders were given guards, and another check, which only looks at the code,
+finds that none is missing. 5,800 random programs with guards gave the same numbers as in Chromium, except
+for one, in which its optimizer makes the mistake that WG-S10 describes. Where WGSL leaves it open which
+part of its memory a shader gets for an index that is too large, Chromium takes the last one as well.
+
 - **Work:** Make every operation harmless before a shader writer sees it. Clamp indices that the backend
   does not guard itself: `IrAccess` is the only instruction with any that are not known. Give division by
   zero, large shifts and conversions from float to integer the results WGSL fixes. A view of a buffer begins
@@ -646,7 +673,8 @@ some signs wrong for vectors whose values it finds out, such as `==` for two vec
 
 - **Work:** One change per feature, through all layers: 16-bit floats, subgroups, clip distances, blending
   from two sources, `primitive-index`, the format tiers, texture swizzles. With subgroups, the adapter's
-  info also has to tell their real sizes.
+  info also has to tell their real sizes. The functions for subgroups can ask for an invocation that is not
+  there, and this has to be harmless as well (WG-S11).
 - **Accept:** Each is offered only where the backend can do it, refused when a page did not ask for it, and
   brings its part of the suite into the lists.
 
@@ -733,12 +761,15 @@ some signs wrong for vectors whose values it finds out, such as `==` for two vec
 *M4 · M · Broiler.Graphics · needs WG-N03, WG-C03, WG-C04, decision 4*
 
 - **Work:** Turn each graphics card into an adapter with limits, features and kind. Require Vulkan 1.3 and
-  what the backend relies on: robust buffer access, dynamic rendering, the newer barriers, timeline
-  semaphores, the Vulkan memory model, cube arrays, independent blending, shading per sample, 32-bit
-  indices, storage writes from fragment shaders, and uniform buffers with the layout of storage buffers
-  (WG-S07). Honour `powerPreference`. Keep the identity numbers that later tell whether two APIs use the
-  same card. Have the architecture test read `Broiler.Native.Vulkan` too, and hold the libraries it loads to
-  the list in the roadmap.
+  what the backend relies on: robust buffer and image access, dynamic rendering, the newer barriers,
+  timeline semaphores, the Vulkan memory model, cube arrays, independent blending, shading per sample,
+  32-bit indices, storage writes from fragment shaders, and uniform buffers with the layout of storage
+  buffers (WG-S07). Honour `powerPreference`. Keep the identity numbers that later tell whether two APIs use
+  the same card. Have the architecture test read `Broiler.Native.Vulkan` too, and hold the libraries it
+  loads to the list in the roadmap. Tell the core which risks of shaders (WG-S11) the device handles: arrays
+  without a size only with `robustBufferAccess2`, because plain robust access can write to another place in
+  the same buffer, and the suite does not accept that; texels, and mip levels only with
+  `robustImageAccess2`; and the memory of workgroups, if the device can set it to zero.
 - **Accept:** Mesa's driver yields an adapter with at least the default limits. A card that lacks something
   is skipped, and the log says what it lacked. Two devices from one card do not affect each other.
 
@@ -777,7 +808,10 @@ some signs wrong for vectors whose values it finds out, such as `==` for two vec
   structured control flow, functions, workgroup memory, atomics, barriers, and the built-in values of
   compute shaders. Functions can have pointers as parameters, also to a part of a variable or of a buffer.
   Where SPIR-V does not allow that, write the function once for each variable that it gets. And if a
-  function takes a buffer without a size, one that has a size keeps it there.
+  function takes a buffer without a size, one that has a size keeps it there. The guards of WG-S11 count on
+  one thing: if the number in a `clamp` is no number at all, the result is one of the limits. SPIR-V has
+  such a version. And look at what Vulkan says about the remainder of numbers below 0, and about a `clamp`
+  whose limits are the wrong way round.
 - **Accept:** `spirv-val` accepts the output for every test module. The writer has a text dump, so that its
   tests do not need that tool.
 
@@ -966,7 +1000,8 @@ some signs wrong for vectors whose values it finds out, such as `==` for two vec
 *M7 · M · Broiler.Graphics · needs WG-N04, WG-C03, WG-C04, WG-C12*
 
 - **Work:** Adapters with their limits and features, fences as serial numbers, command allocators that are
-  used again, and the loss of the device, in which every fence shows the highest number there is.
+  used again, and the loss of the device, in which every fence shows the highest number there is. Tell the
+  core which risks of shaders (WG-S11) Direct3D handles. Bounds of buffers and of textures are among them.
 - **Accept:** The device tests of the Vulkan backend pass unchanged. WARP reports itself as a fallback
   adapter.
 
@@ -989,7 +1024,8 @@ some signs wrong for vectors whose values it finds out, such as `==` for two vec
 
 - **Work:** Everything WG-V04 covers, as DXIL. Its control flow is made of jumps, so the IR's structured
   form is flattened here. Uniform buffers can have any layout (WG-S07), and Direct3D reads them in rows of
-  16 bytes, so a load has to find its value in these.
+  16 bytes, so a load has to find its value in these. For a range of bits, Direct3D only looks at 5 bits of
+  its length. So a range of all 32 bits needs a case of its own.
 - **Accept:** The development check of WG-D03 accepts every compute module among the tests. The reader finds
   the resources and the workgroup size that reflection reports.
 
@@ -1105,7 +1141,8 @@ some signs wrong for vectors whose values it finds out, such as `==` for two vec
 - **Work:** Turn the IR into a compact program and run it for several invocations at once. Fragments run in
   blocks of two by two, so that derivatives have neighbours to compare. No code is generated at run time.
   The tests of WG-S10 have a machine that runs the IR one instruction after the other. It is slow, but it
-  shows what each of them has to do.
+  shows what each of them has to do. A loop can go on for longer than anybody wants to wait, in spite of its
+  guard. So the program looks from time to time whether its device has ended.
 - **Accept:** Exact operations give the same bits as constant evaluation, for every expression that it
   knows. Derivatives of simple functions come out as worked out by hand.
 

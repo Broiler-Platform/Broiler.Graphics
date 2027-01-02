@@ -146,7 +146,7 @@ internal sealed partial class IrVerifier
             return "The function does not exist in this stage.";
         foreach (Limit limit in (choice.Signature.Limits ?? []).Where(limit => limit.IsConstant))
         {
-            if (call.Operands[limit.Argument] is not IrConstant constant || !GetNumbers(constant).All(number => number >= limit.Least && number <= limit.Most))
+            if (call.Operands[limit.Argument] is not IrConstant constant || !constant.GetNumbers().All(number => number.Whole >= limit.Least && number.Whole <= limit.Most))
                 return $"Value {limit.Argument + 1} has to be a constant from {limit.Least} to {limit.Most}.";
         }
 
@@ -163,9 +163,4 @@ internal sealed partial class IrVerifier
     /// <summary>Whether a shader can look at a part of a buffer as this type. Only the function for an array says how long that part is.</summary>
     private static bool IsView(BuiltInFunction function, IrType type) =>
         type.Alignment > 0 && (type.Contents & IrContents.Atomics) == 0 && (function == BuiltInFunction.BufferView || (type.Contents & IrContents.Open) != 0);
-
-    /// <summary>The whole numbers in a scalar or a vector.</summary>
-    private static IEnumerable<long> GetNumbers(IrConstant constant) => constant is IrScalarConstant { Kind: var kind, Bits: var bits }
-        ? [kind == ShaderScalar.I32 ? (int)bits : bits]
-        : Enumerable.Range(0, (int)constant.Type.PartCount!.Value).SelectMany(i => GetNumbers(constant.GetPart((uint)i)));
 }

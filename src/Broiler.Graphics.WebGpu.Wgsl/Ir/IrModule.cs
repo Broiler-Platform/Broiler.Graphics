@@ -59,7 +59,7 @@ public sealed class IrFunction
 /// <item>What constants are made of has been calculated, also with those that the pipeline sets.</item>
 /// <item>There are no jumps. Blocks are in each other, and never more than <see cref="MostDepth"/> of them. So whoever goes through them can use methods that call themselves.</item>
 /// <item>No value comes out of a block. What a branch decides is in a variable.</item>
-/// <item>An index that is known only while the shader runs is only in <see cref="IrAccess"/>.</item>
+/// <item>An index that is known only while the shader runs is only in <see cref="IrAccess"/>. Functions for textures can have numbers of texels, layers, samples and levels like that.</item>
 /// <item>The entry point gets each input as a parameter, and returns each output by itself. They are in no structure.</item>
 /// <item>An external texture is a 2D texture of floats with one level.</item>
 /// </list>
@@ -87,6 +87,9 @@ public sealed class IrModule
 
     /// <summary>How many invocations a subgroup has to have. It is null if the device can choose.</summary>
     public uint? SubgroupSize { get; init; }
+
+    /// <summary>What can still go wrong while it runs. Against everything else, there are guards in its code.</summary>
+    public IrRisks Risks { get; init; } = IrRisks.All;
 
     /// <summary>What the parameters of the entry point are, one by one.</summary>
     public IReadOnlyList<ShaderValue> Inputs { get; }

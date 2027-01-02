@@ -5,8 +5,8 @@ namespace Broiler.Graphics.WebGpu.Wgsl.Ir;
 
 /// <summary>A step in a function. If it gives a value, it is this value itself. Otherwise, its type is <see cref="IrType.None"/>.</summary>
 /// <remarks>
-/// What an instruction does is what WGSL says about it. This includes the cases for which WGSL has no answer, such as an index that is too large. Whoever turns an
-/// instruction into something for a GPU has to see to it that these do no harm.
+/// What an instruction does is what WGSL says about it. This includes the cases for which WGSL has no answer, such as an index that is too large. <see cref="IrRisks"/> has all
+/// of these.
 /// </remarks>
 public abstract class IrInstruction : IrValue
 {
