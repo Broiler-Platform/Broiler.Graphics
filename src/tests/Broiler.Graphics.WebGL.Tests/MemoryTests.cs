@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using static Broiler.Graphics.WebGL.Tests.Drawing;
 using static Broiler.Native.OpenGLES.GlesConstants;
 
@@ -712,6 +713,23 @@ internal static class MemoryTests
             gl.LinkProgram(another);
             Check.That(another.Linked is not null, "another good link");
             Check.Equal(2, InDriver(device).Count(), "programs and shaders after that");
+
+            // The driver has the next one, but nobody has asked yet how it went. So the shaders are still there.
+            gl.GetExtension("KHR_parallel_shader_compile");
+            WebGLProgram early = gl.CreateProgram();
+            gl.AttachShader(early, Compile(gl, GL_VERTEX_SHADER, Vertex));
+            gl.AttachShader(early, Compile(gl, GL_FRAGMENT_SHADER, Fragment));
+            gl.LinkProgram(early);
+            for (int tries = 0; InDriver(device).Count() == 2; tries++)
+            {
+                Check.That(tries < 1000, "a link that begins");
+                gl.GetProgramParameter(early, WebGLContext.CompletionStatus);
+                Thread.Sleep(1);
+            }
+
+            gl.DeleteProgram(early);
+            gl.DeleteProgram(another);
+            Check.Equal($"{program.Linked!.Name}", string.Join(' ', InDriver(device)), "programs and shaders after two were deleted");
             Check.Errors(gl);
         }
 

@@ -110,6 +110,9 @@ internal sealed record GlslInterface(
         public GlslBlockPlace? MovedBy(int bytes) => Place is { } place ? place with { Offset = place.Offset + bytes } : null;
     }
 
+    /// <summary>Whether one of OpenGL's numbers for types is that of a sampler.</summary>
+    public static bool IsSampler(uint number) => number is 0x8B5E or 0x8B5F or 0x8B60 or 0x8B62 or 0x8DC1 or 0x8DC4 or 0x8DC5 or (>= 0x8DCA and <= 0x8DD7);
+
     /// <summary>OpenGL's number for a type, or for the type of an array's elements.</summary>
     public static uint NumberOf(GlslType type) => (type.Basic, type.Columns, type.Rows) switch
     {

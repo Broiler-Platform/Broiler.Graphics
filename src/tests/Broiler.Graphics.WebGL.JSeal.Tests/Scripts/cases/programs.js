@@ -124,7 +124,7 @@ Object.assign(cases, {
   "getActiveUniform: every uniform": function (gl) {
     var it = everything(gl), list = [];
     for (var i = 0; i < gl.getProgramParameter(it, gl.ACTIVE_UNIFORMS); i++) { var one = gl.getActiveUniform(it, i); list.push(one.name + " " + one.type + " " + one.size); }
-    // The order is up to the implementation.
+    // The order is up to the implementation. With some graphics cards, Chromium puts those with fewer bits first.
     return list.sort().concat(error(gl), each(gl, "getActiveUniform", { "too far": [it, i], negative: [it, -1], "not linked": [gl.createProgram(), 0], "of another context": [program(newContext()), 0] }));
   },
   "validateProgram: linked or not": function (gl) {

@@ -71,8 +71,10 @@ internal sealed class GlslLinker
 
     private GlslProgram Describe(GlslTranslation vertex, GlslTranslation fragment)
     {
-        // Both shaders can use the same uniform, and have the same block.
-        List<GlslActiveVariable> uniforms = [.. _vertex.ActiveUniforms.Concat(_fragment.ActiveUniforms).DistinctBy(variable => variable.Name).SelectMany(GlslInterface.PartsOf)];
+        // Both shaders can use the same uniform, and have the same block. Nobody says in which order a page finds them, but
+        // browsers put samplers behind the others, and those of blocks at the end.
+        List<GlslActiveVariable> uniforms = [.. _vertex.ActiveUniforms.Concat(_fragment.ActiveUniforms).DistinctBy(variable => variable.Name)
+            .SelectMany(GlslInterface.PartsOf).OrderBy(uniform => GlslInterface.IsSampler(uniform.Type))];
         var blocks = new List<GlslActiveBlock>();
         foreach (GlslUniformBlock block in _vertex.Blocks.Concat(_fragment.Blocks).DistinctBy(block => block.Name))
         {

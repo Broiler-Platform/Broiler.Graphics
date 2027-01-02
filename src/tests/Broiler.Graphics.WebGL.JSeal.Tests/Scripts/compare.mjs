@@ -306,7 +306,7 @@ const from = Number(options.from), count = Number(options.count), length = Numbe
 for (let first = from; first < from + count && found < Number(options.most); first += 20) {
   const requests = [];
   for (let seed = first; seed < Math.min(first + 20, from + count); seed++) requests.push({ seed, count: length, skipped: [] });
-  for (const [i, { difference }] of (await ask(requests)).entries()) {
+  for (const [i, { theirs: whole, difference }] of (await ask(requests)).entries()) {
     steps += difference ? Math.max(difference.index, 0) : length;
     if (!difference) continue;
     if (difference.allowed) {
@@ -317,9 +317,13 @@ for (let first = from; first < from + count && found < Number(options.most); fir
     found++;
     const { seed } = requests[i];
     const skipped = await shorten(seed, difference.index + 1 || length);
-    const [{ theirs, difference: last }] = await ask([{ seed, count: difference.index + 1 || length, skipped }]);
+    let [{ theirs, difference: last }] = await ask([{ seed, count: difference.index + 1 || length, skipped }]);
+
+    // Something may come only now and then, when a thread is slow for example. Then there is nothing to shorten.
+    const comesBack = last !== null && !last.allowed;
+    if (!comesBack) [theirs, last] = [whole.trace ? { trace: whole.trace.slice(0, difference.index + 1) } : whole, difference];
     const calls = theirs.trace ? theirs.trace.filter(Boolean).map(it => `  ${it[0]}\n      -> ${it[1]}`).join('\n') : theirs.exception;
-    const report = `Seed ${seed}, WebGL ${options.webgl}, ${options.engine}, ${options.kind}\n${calls}\n  Chromium: ${last.chromium[1]}\n  Broiler:  ${last.ours[1]}   ${last.reasons.join(' | ')}\n` +
+    const report = `Seed ${seed}, WebGL ${options.webgl}, ${options.engine}, ${options.kind}${comesBack ? '' : ', but it did not come back when it was played again'}\n${calls}\n  Chromium: ${last.chromium[1]}\n  Broiler:  ${last.ours[1]}   ${last.reasons.join(' | ')}\n` +
       (isClose(last.chromium[2], last.ours[2]) ? '' : `  Pixels in Chromium ${pixels(last.chromium[2])}\n  Pixels here ${pixels(last.ours[2])}\n`);
     console.log(report);
     if (options.out) {

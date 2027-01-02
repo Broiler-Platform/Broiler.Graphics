@@ -265,10 +265,21 @@ internal static class LinkerTests
             "rooms[0].lights[0].color=_rooms[0]._lights[0]._color rooms[0].lights[0].power[0]=_rooms[0]._lights[0]._power[0] rooms[0].lights[1].color=_rooms[0]._lights[1]._color "
             + "rooms[0].lights[1].power[0]=_rooms[0]._lights[1]._power[0] rooms[0].__open=_rooms[0]._0_1_1open rooms[1].lights[0].color=_rooms[1]._lights[0]._color "
             + "rooms[1].lights[0].power[0]=_rooms[1]._lights[0]._power[0] rooms[1].lights[1].color=_rooms[1]._lights[1]._color rooms[1].lights[1].power[0]=_rooms[1]._lights[1]._power[0] "
-            + "rooms[1].__open=_rooms[1]._0_1_1open sizes[0]=_sizes[0] sky=_sky gl_DepthRange.near=gl_DepthRange.near gl_DepthRange.far=gl_DepthRange.far gl_DepthRange.diff=gl_DepthRange.diff",
+            + "rooms[1].__open=_rooms[1]._0_1_1open sizes[0]=_sizes[0] gl_DepthRange.near=gl_DepthRange.near gl_DepthRange.far=gl_DepthRange.far gl_DepthRange.diff=gl_DepthRange.diff sky=_sky",
             Names(program.Uniforms));
         AssertEx.AreEqual("vec4 place 1, mat3 texture 1", string.Join(", ", program.Attributes.Select(Describe)));
         AssertEx.AreEqual("ivec2 sizes[0] 4", Describe(program.Uniforms.Single(variable => variable.Name.StartsWith("sizes", StringComparison.Ordinal))));
+
+        // Every kind of sampler comes behind the other uniforms, wherever it is, and blocks come at the end.
+        string[] kinds = ["sampler2D", "sampler3D", "samplerCube", "samplerCubeShadow", "sampler2DShadow", "sampler2DArray", "sampler2DArrayShadow",
+            "isampler2D", "isampler3D", "isamplerCube", "isampler2DArray", "usampler2D", "usampler3D", "usamplerCube", "usampler2DArray"];
+        foreach (string kind in kinds)
+        {
+            string at = kind switch { "sampler2D" or "isampler2D" or "usampler2D" => "vec2(0.0)", "samplerCubeShadow" or "sampler2DArrayShadow" => "vec4(0.0)", _ => "vec3(0.0)" };
+            program = LinkEs300(
+                $"struct S {{ highp {kind} first; float a; }}; uniform S s; uniform highp {kind} second; uniform Block {{ float last; }}; uniform float b;", $"gl_Position = vec4(s.a + b + last) + vec4(texture(s.first, {at})) + vec4(texture(second, {at}));", "uniform int c;", "c");
+            AssertEx.AreEqual("s.a b c s.first second last", string.Join(' ', program.Uniforms.Select(uniform => uniform.Name)), program.InfoLog);
+        }
 
         static string Names(IEnumerable<GlslActiveVariable> variables) => string.Join(' ', variables.Select(variable => $"{variable.Name}={variable.DriverName}"));
     }
