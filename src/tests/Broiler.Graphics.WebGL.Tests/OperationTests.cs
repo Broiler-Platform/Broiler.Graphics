@@ -29,7 +29,6 @@ internal static class OperationTests
         WebGLDevices.Add(tests, "operation: a buffer without memory is empty", NoMemory);
         WebGLDevices.Add(tests, "operation: a program that the driver refuses is not linked", DriverRefusesProgram);
         WebGLDevices.Add(tests, "operation: attributes get places, and matrices several", AttributePlaces);
-        WebGLDevices.Add(tests, "operation: a shader without a colour leaves the pixels alone", NoColor);
         WebGLDevices.Add(tests, "operation: points are as large as the shader says", PointSize);
         WebGLDevices.Add(tests, "operation: a new link replaces the program of the driver", Relinking);
     }
@@ -499,50 +498,6 @@ internal static class OperationTests
         Supply(gl, 2, [0, 0.4f, 0, 0, 0.4f, 0], 3);
         gl.DrawArrays(GL_TRIANGLES, 0, 3);
         Check.Errors(gl, GL_INVALID_OPERATION);
-    }
-
-    /// <summary>
-    /// Mesa leaves the pixels alone by itself. The standard does not say so, and other drivers may write
-    /// anything. So the test also looks at what the driver gets.
-    /// </summary>
-    private static void NoColor(WebGLDevice real)
-    {
-        StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device);
-        using (device)
-        using (WebGLContext gl = device.CreateContext())
-        {
-            using WebGLTurn turn = WebGLTurn.Enter();
-            gl.ClearColor(1, 0, 0, 1);
-            gl.Clear(GL_COLOR_BUFFER_BIT);
-            Prepare(gl, fragment: "void main() { }");
-            driver.Commands.Clear();
-            gl.DrawArrays(GL_TRIANGLES, 0, 3);
-            Check.Equal("255,0,0,255", Pixel(gl, 4, 4), "pixel under a shader without a colour");
-            Check.Equal("mask 0000, draw 3, mask 1111", string.Join(", ", driver.Commands), "commands for a shader without a colour");
-            driver.Commands.Clear();
-
-            // The mask of the page comes back, also after a draw with indices.
-            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, gl.CreateBuffer());
-            gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, [0, 1, 2], GL_STATIC_DRAW);
-            for (int i = 0; i < 4; i++)
-            {
-                gl.ColorMask(i == 0, i == 1, i == 2, i == 3);
-                gl.DrawElements(GL_TRIANGLES, 3, GL_UNSIGNED_BYTE, 0);
-            }
-
-            Check.Equal("mask 1000, mask 0000, draw 3 indices, mask 1000, mask 0100, mask 0000, draw 3 indices, mask 0100, " +
-                "mask 0010, mask 0000, draw 3 indices, mask 0010, mask 0001, mask 0000, draw 3 indices, mask 0001", string.Join(", ", driver.Commands), "commands with indices");
-            gl.ColorMask(true, true, true, true);
-            driver.Commands.Clear();
-
-            // The next one draws again.
-            WebGLProgram program = Prepare(gl);
-            SetColor(gl, program, 0, 0, 1);
-            gl.DrawArrays(GL_TRIANGLES, 0, 3);
-            Check.Equal("0,0,255,255", Pixel(gl, 4, 4), "pixel under a shader with a colour");
-            Check.Equal("draw 3", string.Join(", ", driver.Commands), "commands for a shader with a colour");
-            Check.Errors(gl);
-        }
     }
 
     private static void PointSize(WebGLDevice device)

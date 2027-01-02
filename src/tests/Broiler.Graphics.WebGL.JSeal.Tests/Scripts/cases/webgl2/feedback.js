@@ -242,6 +242,20 @@ Object.assign(cases, {
     gl.bindVertexArray(null);
     return result.concat("in another vertex array: " + run(gl, "POINTS", 0, 1));
   },
+  "drawing with a block of uniforms that is being filled": function (gl) {
+    var it = captures(gl, "layout(std140) uniform Block { float x; }; out float a; void main() { a = x + 1.0; gl_Position = vec4(0, 0, 0, 1); gl_PointSize = 8.0; }", ["a"]), own = room(gl, 0, 64), other = gl.createBuffer(), result = [];
+    gl.useProgram(it);
+    gl.clearColor(0, 0, 1, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, own);
+    gl.beginTransformFeedback(gl.POINTS);
+    result.push("begin " + error(gl), "draw " + (gl.drawArrays(gl.POINTS, 0, 1), error(gl)), "pause " + (gl.pauseTransformFeedback(), error(gl)), "draw " + (gl.drawArrays(gl.POINTS, 0, 1), error(gl)));
+    result.push(pixel(gl, 4, 4).join());
+    gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, other);
+    gl.bufferData(gl.UNIFORM_BUFFER, new Float32Array([5, 0, 0, 0]), gl.STATIC_DRAW);
+    result.push("resume " + (gl.resumeTransformFeedback(), error(gl)), "draw " + (gl.drawArrays(gl.POINTS, 0, 1), error(gl)), "end " + (gl.endTransformFeedback(), error(gl)));
+    return result.concat(pixel(gl, 4, 4).join(), numbers(gl, own, Float32Array, 3));
+  },
   "drawing into a buffer with two roles: which mistake counts": function (gl) {
     var it = captures(gl, POINTS, ["a"]), own = room(gl, 0, 4), result = [], say = function (label) { result.push(label + ": " + error(gl)); };
     gl.useProgram(it);

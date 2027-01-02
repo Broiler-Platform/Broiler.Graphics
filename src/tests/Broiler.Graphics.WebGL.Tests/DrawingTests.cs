@@ -19,6 +19,7 @@ internal static class DrawingTests
     {
         WebGLDevices.Add(tests, "draw: without robust access, the core looks at every index", LooksAtIndices);
         WebGLDevices.Add(tests, "draw: indices that are too great for the driver", GreatIndices);
+        WebGLDevices.Add(tests, "draw: what changes with the instance has to be there", InstancesNeedValues);
         WebGLDevices.Add(tests, "draw: with robust access, the driver keeps to its buffers", LeavesIndicesToDriver);
         WebGLDevices.Add(tests, "draw: instances outside of their buffer", Instances);
         WebGLDevices.Add(tests, "draw: a framebuffer that only the driver finds fault with", DriverRefusesFramebuffer);
@@ -75,6 +76,60 @@ internal static class DrawingTests
                 Check.Equal(isFine ? 0u : GL_INVALID_OPERATION, gl.GetError(), $"error for {count} indices from number {first} on");
                 gl.DrawElementsInstanced(GL_POINTS, count, GL_UNSIGNED_SHORT, first * 2, 2);
                 Check.Equal(isFine ? 0u : GL_INVALID_OPERATION, gl.GetError(), $"error for two instances of {count} indices from number {first} on");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Both are allowed if there are too few values (6.6), and Chromium makes something up. But a page of the Khronos suite
+    /// wants the error, with and without indices.
+    /// </summary>
+    private static void InstancesNeedValues(WebGLDevice real)
+    {
+        foreach (bool isRobust in new[] { true, false })
+        {
+            var driver = new StandInDriver(real.Driver) { RefusesRobustContexts = !isRobust };
+            Check.That(WebGLDevice.TryCreate(s_options, driver.Open, out WebGLDevice? device, out string diagnostic), diagnostic);
+            using (device)
+            {
+                foreach (bool isWebGL2 in new[] { false, true })
+                {
+                    using WebGLContext gl = isWebGL2 ? device!.CreateWebGL2Context() : device!.CreateContext();
+                    using WebGLTurn turn = WebGLTurn.Enter();
+                    gl.GetExtension("ANGLE_instanced_arrays");
+                    gl.GetExtension("WEBGL_multi_draw");
+                    Prepare(gl, "attribute vec4 position; attribute vec2 more; void main() { gl_Position = position + vec4(more, 0, 0); }", "void main() { gl_FragColor = vec4(1); }");
+                    gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, gl.CreateBuffer());
+                    gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, [0, 1, 2], GL_STATIC_DRAW);
+                    foreach ((int values, uint divisor, int most) in new[] { (0, 1u, 0), (1, 1u, 1), (1, 3u, 3), (2, 2u, 4), (2, uint.MaxValue, 7) })
+                    {
+                        WebGLBuffer buffer = gl.CreateBuffer();
+                        gl.BindBuffer(GL_ARRAY_BUFFER, buffer);
+                        gl.BufferData(GL_ARRAY_BUFFER, values * 8, GL_STATIC_DRAW);
+                        gl.EnableVertexAttribArray(1);
+                        gl.VertexAttribPointer(1, 2, GL_FLOAT, false, 0, 0);
+                        gl.VertexAttribDivisor(1, divisor);
+                        for (int instances = 0; instances < 7; instances++)
+                        {
+                            uint expected = instances <= most ? 0 : GL_INVALID_OPERATION;
+                            string what = $"{instances} instances with {values} values for {divisor} each";
+                            gl.DrawArraysInstanced(GL_TRIANGLES, 0, 3, instances);
+                            Check.Equal(expected, gl.GetError(), $"error for {what}");
+                            gl.DrawElementsInstanced(GL_TRIANGLES, 3, GL_UNSIGNED_BYTE, 0, instances);
+                            Check.Equal(expected, gl.GetError(), $"error for {what} and indices");
+                            gl.MultiDrawElementsInstanced(GL_TRIANGLES, [3, 3], 0, GL_UNSIGNED_BYTE, [0, 0], 0, [0, instances], 0, 2);
+                            Check.Equal(expected, gl.GetError(), $"error for {what} in the second of two draws");
+                        }
+
+                        // Without a number of instances, there is one.
+                        gl.DrawElements(GL_TRIANGLES, 3, GL_UNSIGNED_BYTE, 0);
+                        Check.Equal(most > 0 ? 0 : GL_INVALID_OPERATION, gl.GetError(), $"error for a draw with {values} values");
+                        gl.VertexAttribDivisor(1, 0);
+                        gl.DisableVertexAttribArray(1);
+                        gl.DrawElementsInstanced(GL_TRIANGLES, 3, GL_UNSIGNED_BYTE, 0, 7);
+                        Check.Errors(gl);
+                    }
+                }
             }
         }
     }

@@ -30,6 +30,7 @@ internal static class MemoryTests
         WebGLDevices.Add(tests, "memory: a new texture of WebGL 2 is empty, whatever its format and its kind", device => WithDirt(device, NewTexturesOfWebGL2));
         WebGLDevices.Add(tests, "memory: every level of a large texture with slices or layers is empty", device => WithDirt(device, LargeVolume));
         WebGLDevices.Add(tests, "memory: new compressed blocks are zeros", device => WithDirt(device, NewBlocks));
+        WebGLDevices.Add(tests, "memory: and so are those of a large texture", device => WithDirt(device, ManyBlocks));
         WebGLDevices.Add(tests, "memory: a new renderbuffer of WebGL 2 is empty, with and without samples", device => WithDirt(device, NewRenderbuffersOfWebGL2));
         WebGLDevices.Add(tests, "memory: a new buffer is full of zeros at every target", device => WithDirt(device, NewBuffersOfWebGL2));
         WebGLDevices.Add(tests, "memory: a drawing buffer in another format is empty", device => WithDirt(device, NewDrawingBufferStorage));
@@ -37,6 +38,7 @@ internal static class MemoryTests
         WebGLDevices.Add(tests, "memory: indices of a large buffer, in several steps", IndicesInSteps);
         WebGLDevices.Add(tests, "memory: shaders do not stay in the driver", NoShadersLeft);
         WebGLDevices.Add(tests, "memory: fences do not stay in the driver", NoFencesLeft);
+        WebGLDevices.Add(tests, "memory: nor does a buffer that was deleted while it was filled", NoCapturedBufferLeft);
     }
 
     private static void WithDirt(WebGLDevice real, Action<WebGLDevice> test)
@@ -351,6 +353,31 @@ internal static class MemoryTests
     }
 
     /// <summary>WebGL 2.0, 6.47. What zeros look like depends on the format, so this compares with a texture that has got some.</summary>
+    /// <summary>8 MB for each layer, which takes eight steps. Every row of the picture shows another one.</summary>
+    private static void ManyBlocks(WebGLDevice device)
+    {
+        const uint Dxt5 = 0x83F3;
+        using WebGL2Context gl = device.CreateWebGL2Context();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        Check.That(gl.GetExtension("WEBGL_compressed_texture_s3tc") is not null, "a format that every driver for PCs has");
+        foreach ((uint target, string sampler, string place) in new[] { (GL_TEXTURE_2D, "2D", "at"), (GL_TEXTURE_2D_ARRAY, "2DArray", "vec3(at, 1)") })
+        {
+            Prepare(gl, FullVertex, $"#version 300 es\nprecision highp float; uniform highp sampler{sampler} image; out vec4 color; void main() {{ vec2 at = gl_FragCoord.xy / 8.0; color = textureLod(image, {place}, 0.0); }}");
+            gl.BindTexture(target, gl.CreateTexture());
+            if (target == GL_TEXTURE_2D)
+                gl.TexStorage2D(target, 1, Dxt5, 2048, 4096);
+            else
+                gl.TexStorage3D(target, 1, Dxt5, 2048, 4096, 2);
+            gl.ClearColor(1, 1, 1, 1);
+            gl.Clear(GL_COLOR_BUFFER_BIT);
+            gl.DrawArrays(GL_TRIANGLES, 0, 3);
+            Check.Errors(gl);
+            var pixels = new byte[256];
+            gl.ReadPixels(0, 0, 8, 8, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+            Check.That(!pixels.AsSpan().ContainsAnyExcept((byte)0), $"nothing in a texture 0x{target:X}, and not {Convert.ToHexString(pixels)}");
+        }
+    }
+
     private static void NewBlocks(WebGLDevice device)
     {
         using WebGL2Context gl = device.CreateWebGL2Context();
@@ -610,6 +637,31 @@ internal static class MemoryTests
     /// The driver needs shaders only for as long as it links. Nobody would see it if they stayed, until there is no
     /// memory left.
     /// </summary>
+    /// <summary>Mesa does not delete a buffer as long as transform feedback is active, so the core does it afterwards.</summary>
+    private static void NoCapturedBufferLeft(WebGLDevice device)
+    {
+        using WebGL2Context gl = device.CreateWebGL2Context();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        WebGLProgram program = gl.CreateProgram();
+        gl.AttachShader(program, Compile(gl, GL_VERTEX_SHADER, "#version 300 es\nout float a; void main() { a = 1.0; gl_Position = vec4(0); gl_PointSize = 1.0; }"));
+        gl.AttachShader(program, Compile(gl, GL_FRAGMENT_SHADER, "#version 300 es\nprecision mediump float; out vec4 o; void main() { o = vec4(1); }"));
+        gl.TransformFeedbackVaryings(program, ["a"], GL_INTERLEAVED_ATTRIBS);
+        gl.LinkProgram(program);
+        gl.UseProgram(program);
+        WebGLBuffer buffer = gl.CreateBuffer();
+        gl.BindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, buffer);
+        gl.BufferData(GL_TRANSFORM_FEEDBACK_BUFFER, 16, GL_STATIC_DRAW);
+        gl.BeginTransformFeedback(GL_POINTS);
+        gl.DrawArrays(GL_POINTS, 0, 1);
+        uint name = buffer.Name;
+        gl.DeleteBuffer(buffer);
+        Check.Errors(gl);
+        Check.That(!gl.IsBuffer(buffer) && device.Functions.IsBuffer(name), "a buffer that only the driver still has");
+        gl.EndTransformFeedback();
+        Check.Errors(gl);
+        Check.That(!device.Functions.IsBuffer(name), "no buffer at the end");
+    }
+
     private static void NoFencesLeft(WebGLDevice real)
     {
         StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device);

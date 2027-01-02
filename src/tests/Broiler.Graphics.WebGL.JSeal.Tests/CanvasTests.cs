@@ -20,6 +20,7 @@ internal static class CanvasTests
             WebGLDevices.Add(tests, $"canvas: {engine} hears why there is no context", device => HasNoContext(engine, device));
             WebGLDevices.Add(tests, $"canvas: {engine} gets a context back when there is room again", device => WaitsForRoom(engine, device));
             WebGLDevices.Add(tests, $"canvas: {engine} gets a context back after a reset of the graphics card", device => SurvivesReset(engine, device));
+            WebGLDevices.Add(tests, $"canvas: {engine} gets answers from a host that opens no turns", device => LearnsLater(engine, device));
         }
     }
 
@@ -100,6 +101,27 @@ internal static class CanvasTests
         page.Run("all[3].getExtension('WEBGL_lose_context').loseContext()");
         page.RunTasks();
         Check.Equal("d lost | +---", page.Run("state()"), "when nobody waits any more");
+    }
+
+    /// <summary>
+    /// The answer of a fence or a query may not come within the script that has asked (WebGL 2.0, 6.23 and 6.39). Without a turn
+    /// around the script, the binding asks the host for a task to learn when it is over.
+    /// </summary>
+    private static void LearnsLater(string engine, WebGLDevice device)
+    {
+        using var page = new TestPage(engine, device) { HasNoTurns = true };
+        page.Run("""
+            var gl = newCanvas(4, 4).getContext("webgl2"), query = gl.createQuery(), sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+            gl.beginQuery(gl.ANY_SAMPLES_PASSED, query);
+            gl.endQuery(gl.ANY_SAMPLES_PASSED);
+            function ask() { gl.finish(); return [gl.getSyncParameter(sync, gl.SYNC_STATUS) === gl.SIGNALED, gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)].join(); }
+            """);
+        Check.Equal("false,false,false,false", page.Run("ask() + ',' + ask()"), "answers in the same script");
+        Check.Equal(1, page.RunTasks(), "tasks for all these calls");
+        Check.Equal("true,true", page.Run("ask()"), "answers in a later one");
+        page.RunTasks();
+        page.Run("ask()");
+        Check.Equal(0, page.RunTasks(), "tasks when nobody waits");
     }
 
     /// <summary>A graphics card that starts anew takes all contexts with it. The first attempts to get new ones can fail.</summary>

@@ -447,6 +447,27 @@ Object.assign(cases, {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     return result.concat("stencil: " + error(gl) + " " + picture(gl, 8), gl.getParameter(gl.DEPTH_BITS), gl.getParameter(gl.STENCIL_BITS));
   },
+  // Bits for what only one side has do nothing, and the area still has to be one that numbers can describe.
+  "blitFramebuffer: depths or stencil values on one side": function (gl) {
+    var M = 2147483647, C = gl.COLOR_BUFFER_BIT, D = gl.DEPTH_BUFFER_BIT, S = gl.STENCIL_BUFFER_BIT, kinds = {}, result = [];
+    [["none"], ["depth", "DEPTH_COMPONENT24", "DEPTH_ATTACHMENT"], ["stencil", "STENCIL_INDEX8", "STENCIL_ATTACHMENT"], ["both", "DEPTH24_STENCIL8", "DEPTH_STENCIL_ATTACHMENT"]].forEach(function (it) {
+      kinds[it[0]] = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, kinds[it[0]]);
+      attach(gl, gl.COLOR_ATTACHMENT0, renderbuffer(gl, gl.RGBA8));
+      if (it[1]) attach(gl, gl[it[2]], renderbuffer(gl, gl[it[1]]));
+    });
+    Object.keys(kinds).forEach(function (from) {
+      Object.keys(kinds).forEach(function (to) {
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, kinds[from]);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, kinds[to]);
+        result.push(from + " to " + to + ": " + [["colours", C], ["depths", D], ["stencil", S], ["depths and stencil", D | S]].map(function (bits) {
+          return bits[0] + " " + [[0, 0, 8, 8, 0, 0, 8, 8], [0, 0, 8, 8, 0, 0, M, M], [-5, -5, M, M, 0, 0, 8, 8], [0, 0, 8, 8, -M, 0, M, 8], [3, 3, 3, 3, 0, 0, 8, 8]].map(function (area) { gl.blitFramebuffer.apply(gl, area.concat(bits[1], gl.NEAREST)); return error(gl); }).join() +
+            (gl.blitFramebuffer(0, 0, 8, 8, 0, 0, 4, 4, bits[1], gl.LINEAR), ", mixed " + error(gl));
+        }).join("; "));
+      });
+    });
+    return result;
+  },
   "blitFramebuffer: one format into another": function (gl) {
     var names = ["RGBA8", "RGB8", "RGB565", "RGBA4", "RGB5_A1", "RGB10_A2", "SRGB8_ALPHA8", "R8", "RG8", "RGBA8I", "RG16I", "RGBA8UI", "R32UI"], result = [];
     names.forEach(function (source) {

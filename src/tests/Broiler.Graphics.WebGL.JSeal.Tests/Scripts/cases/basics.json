@@ -330,6 +330,22 @@
    true,
    0
   ],
+  "drawArrays: a shader without a colour": [
+   "nothing: canvas OPERATION, no vertices OPERATION, masked ok, only blue OPERATION, texture OPERATION, depths alone ok,",
+   "discards: canvas OPERATION, no vertices OPERATION, masked ok, only blue OPERATION, texture OPERATION, depths alone ok,",
+   "discards sometimes: canvas OPERATION, no vertices OPERATION, masked ok, only blue OPERATION, texture OPERATION, depths alone ok,",
+   "if (false): canvas OPERATION, no vertices OPERATION, masked ok, only blue OPERATION, texture OPERATION, depths alone ok,",
+   "after return: canvas OPERATION, no vertices OPERATION, masked ok, only blue OPERATION, texture OPERATION, depths alone ok,",
+   "in a function that nobody calls: canvas OPERATION, no vertices OPERATION, masked ok, only blue OPERATION, texture OPERATION, depths alone ok,",
+   "under a uniform: canvas ok, no vertices ok, masked ok, only blue ok, texture ok, depths alone ok,",
+   "only red: canvas ok, no vertices ok, masked ok, only blue ok, texture ok, depths alone ok,",
+   "only read: canvas OPERATION, no vertices OPERATION, masked ok, only blue OPERATION, texture OPERATION, depths alone ok,",
+   "read and used: canvas ok, no vertices ok, masked ok, only blue ok, texture ok, depths alone ok,",
+   "in a loop without rounds: canvas ok, no vertices ok, masked ok, only blue ok, texture ok, depths alone ok,",
+   "out of a function: canvas ok, no vertices ok, masked ok, only blue ok, texture ok, depths alone ok,",
+   "itself: canvas ok, no vertices ok, masked ok, only blue ok, texture ok, depths alone ok,",
+   "complete"
+  ],
   "linkProgram: a program of another context": [
    1282,
    "TypeError"

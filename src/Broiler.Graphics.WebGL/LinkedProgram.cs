@@ -72,9 +72,7 @@ internal sealed class LinkedProgram
     /// <summary>The numbers that each vertex puts into each of the buffers for transform feedback.</summary>
     public IReadOnlyList<int> CapturedComponents { get; private init; } = [];
 
-    /// <summary>
-    /// How many buffers the fragment shader gives a colour. If it is none, the pixels stay as they are (6.38).
-    /// </summary>
+    /// <summary>How many buffers the fragment shader gives a colour.</summary>
     public int ColorOutputs => _interface.ColorOutputs;
 
     /// <summary>

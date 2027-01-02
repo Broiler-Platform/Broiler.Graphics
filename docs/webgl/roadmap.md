@@ -264,8 +264,7 @@ every night, and the third was done once:
 case. The larger ones are:
 
 - A draw that needs vertices outside of their buffer is refused here. Chromium reads something else
-  instead. Both are allowed (6.6).
-- A fragment shader without a colour leaves the pixels as they are (6.38). Chromium refuses the draw.
+  instead. Both are allowed (6.6), but one page of the suite wants the error for instances.
 - Chromium also lets pages draw into textures with three floating-point numbers. The extensions leave
   that open, and OpenGL ES 3.0 has no such thing.
 - Chromium remembers some arguments that it has refused, and answers questions with them.

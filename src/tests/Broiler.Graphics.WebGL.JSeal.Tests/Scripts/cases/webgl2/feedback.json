@@ -185,6 +185,18 @@
    "in a vertex array, and not enabled: ok OPERATION ok",
    "in another vertex array: ok ok ok"
   ],
+  "drawing with a block of uniforms that is being filled": [
+   "begin ok",
+   "draw OPERATION",
+   "pause ok",
+   "draw OPERATION",
+   "0,0,255,255",
+   "resume ok",
+   "draw ok",
+   "end ok",
+   "255,255,255,255",
+   "6,77,77"
+  ],
   "drawing into a buffer with two roles: which mistake counts": [
    "one vertex: OPERATION",
    "no vertex: OPERATION",

@@ -125,6 +125,24 @@ Object.assign(cases, {
       return first + " " + fresh + " " + error(gl) + " " + texels(gl, kindOf(internal), 2, 2);
     });
   },
+  // Levels from before are gone, also those that the new storage does not have.
+  "texStorage2D: in the place of other levels": function (gl) {
+    var T = gl.TEXTURE_2D, it = newTexture(gl, "TEXTURE_2D"), result = [], say = function (label) { result.push(label + ": " + error(gl)); };
+    gl.texImage2D(T, 0, gl.RGBA8, 8, 8, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.generateMipmap(T);
+    gl.texSubImage2D(T, 1, 0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    say("a level of the image");
+    gl.texStorage2D(T, 1, gl.RGBA8, 2, 2);
+    say("new storage");
+    gl.texSubImage2D(T, 1, 0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    say("the same level");
+    gl.copyTexSubImage2D(T, 1, 0, 0, 0, 0, 1, 1);
+    say("a copy into it");
+    gl.texSubImage2D(T, 0, 2, 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    say("a part that was there");
+    gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+    return result.concat([0, 1].map(function (level) { gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, T, it, level); return "level " + level + ": " + status(gl) + " " + error(gl); }));
+  },
   "texStorage2D: what stays": function (gl) {
     var T = gl.TEXTURE_2D, result = [], say = function (label) { result.push(label + ": " + error(gl)); }, names = ["TEXTURE_IMMUTABLE_FORMAT", "TEXTURE_IMMUTABLE_LEVELS", "TEXTURE_BASE_LEVEL", "TEXTURE_MAX_LEVEL"], ask = function () { return names.map(function (name) { return gl.getTexParameter(T, gl[name]); }).join(); };
     newTexture(gl, "TEXTURE_2D");
@@ -166,6 +184,8 @@ Object.assign(cases, {
       play("from 1 to 2", { TEXTURE_MAX_LEVEL: 2 });
       play("from 2 to 1", { TEXTURE_BASE_LEVEL: 2, TEXTURE_MAX_LEVEL: 1 });
       play("from 9", { TEXTURE_BASE_LEVEL: 9, TEXTURE_MAX_LEVEL: 1000 });
+      play("from 1 again", { TEXTURE_BASE_LEVEL: 1 });
+      play("from 7, where there is nothing", { TEXTURE_BASE_LEVEL: 7 });
       play("at least 1.6", { TEXTURE_BASE_LEVEL: 0, TEXTURE_MIN_LOD: 1.6 });
       play("at most 0.4", { TEXTURE_MIN_LOD: -1000, TEXTURE_MAX_LOD: 0.4 });
     });

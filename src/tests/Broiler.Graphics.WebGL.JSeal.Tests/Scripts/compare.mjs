@@ -49,10 +49,6 @@ const ALLOWED = [
     when: step => step.reasons.some(it => it.includes('A buffer does not have that many vertices')) && isStricter(step),
   },
   {
-    why: 'A fragment shader sets no colour. The pixels stay as they are (6.38), and Chromium refuses the draw.',
-    when: step => /draw(Arrays|Elements)/.test(step.chromium[0]) && step.chromium[1] === ' INVALID_OPERATION' && step.usesDiscard,
-  },
-  {
     why: 'A page may be able to draw into textures with three floating-point numbers. In Chromium it is (WEBGL_color_buffer_float, EXT_color_buffer_half_float).',
     when: step => step.hasThreeFloats && /checkFramebufferStatus|clear|draw|copyTex|readPixels|getParameter|makeFramebuffer/.test(step.chromium[0]) &&
       (step.ours[1].includes('36054') || step.ours[1].includes('INVALID_FRAMEBUFFER_OPERATION') || step.chromium[1].includes('36053') || (isError(step.chromium[2]) && !step.ours[2])),
@@ -241,11 +237,10 @@ const explained = new Map();
 // The first step whose answers differ, or null. "allowed" says that something on the list explains it.
 function findDifference(theirs, ours) {
   if (theirs.exception || ours.exception) return { index: -1, chromium: ['', theirs.exception ?? '', null], ours: ['', ours.exception ?? '', null], reasons: [], allowed: null };
-  let usesDiscard = false, usesFloats = false, hasThreeFloats = false, hasDeletedTexture = false, hasRefusedPlace = false, hasRefusedStorage = false, hasRefusedPointer = false, hasLaterLevel = false, isMoved = false;
+  let usesFloats = false, hasThreeFloats = false, hasDeletedTexture = false, hasRefusedPlace = false, hasRefusedStorage = false, hasRefusedPointer = false, hasLaterLevel = false, isMoved = false;
   for (let index = 0; index < theirs.trace.length; index++) {
     const a = theirs.trace[index], b = ours.trace[index];
     if (!a && !b) continue;
-    usesDiscard ||= a[0].includes('discard');
     usesFloats ||= a[0].includes('OES_texture_float') || a[0].includes('OES_texture_half_float');
     hasDeletedTexture ||= a[0].includes('gl.deleteTexture(textures');
     hasThreeFloats ||= /gl\.texImage2D\(\d+, -?\d+, 6407, .*6407, (5126|36193)/.test(a[0]);
@@ -260,7 +255,7 @@ function findDifference(theirs, ours) {
       isMoved ||= hasMovedEdges(a[2], b[2]);
       if (isMoved) { moved++; continue; }
     }
-    const step = { index, chromium: a, ours: b, reasons: ours.reasons[index] ?? [], usesDiscard, usesFloats, hasThreeFloats, hasDeletedTexture, hasRefusedPlace, hasRefusedStorage, hasRefusedPointer, hasLaterLevel };
+    const step = { index, chromium: a, ours: b, reasons: ours.reasons[index] ?? [], usesFloats, hasThreeFloats, hasDeletedTexture, hasRefusedPlace, hasRefusedStorage, hasRefusedPointer, hasLaterLevel };
     const allowed = ALLOWED.find(it => it.when(step));
     if (allowed?.isListed) {
       const what = `${allowed.why} ${a[0].slice(0, a[0].indexOf('('))}, ${a[1].trim()} there and ${b[1].trim()} here`;

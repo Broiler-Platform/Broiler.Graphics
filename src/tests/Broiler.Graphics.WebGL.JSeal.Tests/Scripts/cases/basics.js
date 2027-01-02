@@ -301,6 +301,37 @@ Object.assign(cases, {
     gl.useProgram(it);
     return [gl.getProgramParameter(it, gl.LINK_STATUS), gl.getError()];
   },
+  // The specification says that such a shader leaves the pixels alone (6.38). The tests of Khronos want an error.
+  "drawArrays: a shader without a colour": function (gl) {
+    var bodies = {
+      nothing: "void main() { }", discards: "void main() { discard; }", "discards sometimes": "void main() { if (gl_FragCoord.x > 3.0) discard; }", "if (false)": "void main() { if (false) gl_FragColor = vec4(1); }",
+      "after return": "void main() { return; gl_FragColor = vec4(1); }", "in a function that nobody calls": "void f() { gl_FragColor = vec4(1); } void main() { }", "under a uniform": "uniform bool u; void main() { if (u) gl_FragColor = vec4(1); }",
+      "only red": "void main() { gl_FragColor.r = 1.0; }", "only read": "void main() { vec4 a = gl_FragColor; }", "read and used": "void main() { if (gl_FragColor.r > 0.5) discard; }", "in a loop without rounds": "void main() { for (int i = 0; i < 0; i++) gl_FragColor = vec4(1); }",
+      "out of a function": "void f(out vec4 a) { a = vec4(1); } void main() { f(gl_FragColor); }", itself: "void main() { gl_FragColor = gl_FragColor; }"
+    };
+    var own = framebuffer(gl, texture(gl, 8, 8)), deep = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, deep);
+    attach(gl, gl.DEPTH_ATTACHMENT, renderbuffer(gl, gl.DEPTH_COMPONENT16));
+    var canDraw = status(gl);
+    triangle(gl, 0);
+    return Object.keys(bodies).map(function (name) {
+      gl.useProgram(program(gl, null, "precision mediump float; " + bodies[name]));
+      var line = name + ":", go = function (label, count) { gl.drawArrays(gl.TRIANGLES, 0, count); line += " " + label + " " + error(gl) + ","; };
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      go("canvas", 3);
+      go("no vertices", 0);
+      gl.colorMask(false, false, false, false);
+      go("masked", 3);
+      gl.colorMask(false, false, true, false);
+      go("only blue", 3);
+      gl.colorMask(true, true, true, true);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, own);
+      go("texture", 3);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, deep);
+      go("depths alone", 3);
+      return line;
+    }).concat(canDraw);
+  },
   "linkProgram: a program of another context": function (gl) {
     gl.linkProgram(newContext().createProgram());
     return [gl.getError(), thrown(function () { gl.linkProgram(null); })];

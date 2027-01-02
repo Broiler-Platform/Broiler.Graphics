@@ -183,7 +183,9 @@ public partial class WebGLContext
                 return DrawCheck.Empty;
             if (offset > indices.ByteLength - ((long)count * size))
                 Fail(GL_INVALID_OPERATION, operation, "The element buffer does not have that many indices (6.7).");
-            else if (indices.Indices is null || HasIndices(program!, indices.Indices.GreatestIn(type, offset, count), instances ?? 1, operation))
+            else if (indices.Indices is null
+                ? HasVertices(program!, last: null, instances ?? 1, operation)
+                : HasIndices(program!, indices.Indices.GreatestIn(type, offset, count), instances ?? 1, operation))
                 return DrawCheck.Good;
         }
 
@@ -306,14 +308,16 @@ public partial class WebGLContext
     }
 
     /// <summary>
-    /// Whether the shader sets the colour of each buffer that it draws into. If it sets none at all, nothing
-    /// happens to them.
+    /// Whether the shader sets the colour of each buffer that it draws into. According to 6.38, a shader without any colour
+    /// leaves the pixels alone. But the tests of Khronos want an error, as for a missing second colour, and browsers do that.
     /// </summary>
     private bool HasColors(LinkedProgram program)
     {
         // WebGL 2 has its own rules for this. They are in HasRightTypes.
-        if (IsWebGL2 || _state.Framebuffer is not { } framebuffer || program.ColorOutputs == 0 || !_state.Writing[0].LetsAnythingThrough)
+        if (IsWebGL2 || !_state.Writing[0].LetsAnythingThrough)
             return true;
+        if (_state.Framebuffer is not { } framebuffer)
+            return program.ColorOutputs > 0 || _state.DrawBuffer == GL_NONE;
 
         for (int i = program.ColorOutputs; i < framebuffer.DrawBuffers.Length; i++)
         {
@@ -363,17 +367,22 @@ public partial class WebGLContext
     }
 
     /// <summary>
-    /// Whether every buffer that the program reads has values up to this vertex. WebGL would also allow the
-    /// driver to make something up (6.6). Not every driver keeps to its buffers, though.
+    /// Whether every buffer that the program reads has values up to this vertex, and for all instances. WebGL would also
+    /// allow the driver to make something up (6.6). Not every driver keeps to its buffers, though.
     /// </summary>
-    private bool HasVertices(LinkedProgram program, long last, int instances, string operation)
+    /// <param name="last">
+    /// Null if nobody has looked at the indices, because the driver keeps to its buffers. What changes with the instance
+    /// has to be there all the same: nobody needs the indices for that, and the tests of Khronos want the error.
+    /// </param>
+    private bool HasVertices(LinkedProgram program, long? last, int instances, string operation)
     {
         // Drivers count in 32 bits.
-        bool hasAll = last <= int.MaxValue;
-        for (uint left = program.AttributeMask & _state.VertexArray.Enabled; hasAll && left != 0; left &= left - 1)
+        bool hasAll = last is null or <= int.MaxValue;
+        uint read = program.AttributeMask & _state.VertexArray.Enabled;
+        for (uint left = last is null ? read & _state.VertexArray.Divided : read; hasAll && left != 0; left &= left - 1)
         {
             ref readonly VertexAttribute attribute = ref _state.VertexArray.Attributes[BitOperations.TrailingZeroCount(left)];
-            hasAll = attribute.EndOf(attribute.Divisor == 0 ? last : (instances - 1) / attribute.Divisor) <= attribute.Buffer!.ByteLength;
+            hasAll = attribute.EndOf(attribute.Divisor == 0 ? last.GetValueOrDefault() : (instances - 1) / attribute.Divisor) <= attribute.Buffer!.ByteLength;
         }
 
         if (!hasAll)
@@ -384,15 +393,6 @@ public partial class WebGLContext
     /// <summary>Changes for the time of a draw what the driver would do differently, and changes it back.</summary>
     private void Prepare(LinkedProgram program, bool isBefore)
     {
-        // A shader that sets no colour leaves the pixels alone (6.38). Drivers may write anything then.
-        if (program.ColorOutputs == 0)
-        {
-            if (isBefore)
-                _gl.ColorMask(false, false, false, false);
-            else
-                RestoreColorMask();
-        }
-
         // A texture that is not complete is black, and so is none. Drivers have other ideas of that.
         bool isChanged = false;
         foreach (LinkedUniform sampler in program.Samplers)

@@ -20,8 +20,10 @@ internal static class TextureTests
         tests.Add(("texture: rows that are turned", Flipping));
         tests.Add(("texture: pixels become texels of every format", Converting));
         tests.Add(("texture: a fourth number behind each three", Widening));
+        tests.Add(("texture: four numbers in one for whoever reads pixels", Narrowing));
         WebGLDevices.Add(tests, "texture: the driver has every format", EveryFormat);
         WebGLDevices.Add(tests, "texture: a large image is copied in parts", LargeUpload);
+        WebGLDevices.Add(tests, "texture: large layers are copied in parts, and small ones together", LargeLayers);
         WebGLDevices.Add(tests, "texture: the largest images are refused or fit", LargestImages);
         WebGLDevices.Add(tests, "texture: every level that a side can have", Levels);
         WebGLDevices.Add(tests, "texture: a copy without pixels is an image without pixels", EmptyCopy);
@@ -179,6 +181,21 @@ internal static class TextureTests
         Texels.Widen([], Lay(0, 0, 12, 1), 12, []);
     }
 
+    private static void Narrowing()
+    {
+        // Two pixels, and a third one that nobody asks for
+        uint[] numbers = [1, 2, 3, 1, 1023, 512, 7, 3, 9, 9, 9, 9];
+        var packed = new uint[3];
+        Texels.Narrow(MemoryMarshal.AsBytes(numbers.AsSpan(0, 8)), GL_UNSIGNED_INT, GL_RGBA_INTEGER, GL_UNSIGNED_INT_2_10_10_10_REV, MemoryMarshal.AsBytes(packed.AsSpan(0, 2)));
+        Check.Equal((0x40300801u, 0xC07803FFu, 0u), (packed[0], packed[1], packed[2]), "whole numbers");
+        float[] floats = [1, 2, 4, 1, 0.5f, 0, -1, 1, 9, 9, 9, 9];
+        packed = new uint[3];
+        Texels.Narrow(MemoryMarshal.AsBytes(floats.AsSpan(0, 8)), GL_FLOAT, GL_RGB, GL_UNSIGNED_INT_10F_11F_11F_REV, MemoryMarshal.AsBytes(packed.AsSpan(0, 2)));
+
+        // 15 stands for an exponent of 0, and there are 6, 6 and 5 bits behind it. Nothing below 0 is left.
+        Check.Equal(((15u << 6) | (16u << 17) | (17u << 27), 14u << 6, 0u), (packed[0], packed[1], packed[2]), "floating-point numbers");
+    }
+
     private static void Flipping()
     {
         byte[] rows = [1, 2, 0, 3, 4, 0, 5, 6];
@@ -289,6 +306,36 @@ internal static class TextureTests
                 int from = isFlipped ? Height - 1 - row : row;
                 Check.Equal($"{from & 255},{from >> 8},7,255", Pixel(gl, Width - 1, row), $"last pixel of row {row}, {(isFlipped ? "turned" : "not turned")}");
             }
+        }
+    }
+
+    /// <summary>
+    /// 64 MB go at once. That is three of four layers with 2,100 x 2,100 texels, and not quite one with 4,200 x 4,100.
+    /// </summary>
+    private static void LargeLayers(WebGLDevice device)
+    {
+        using WebGL2Context gl = device.CreateWebGL2Context();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        foreach ((int width, int height, int depth, int parts) in new[] { (2100, 2100, 4, 2), (4200, 4100, 2, 4) })
+        {
+            WebGLTexture texture = gl.CreateTexture();
+            gl.BindTexture(GL_TEXTURE_2D_ARRAY, texture);
+            var source = new Rows(width);
+            gl.TexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, width, height, depth, 0, GL_RGBA, GL_UNSIGNED_BYTE, source);
+            Check.Errors(gl);
+            Check.Equal(parts, source.Copies, "parts");
+            gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+            for (int layer = 0; layer < depth; layer++)
+            {
+                gl.FramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, texture, 0, layer);
+                foreach (int row in new[] { 0, 1, 1999, 2099, height - 105, height - 104, height - 1 })
+                {
+                    int from = (layer * height) + row;
+                    Check.Equal($"{from & 255},{from >> 8},7,255", Pixel(gl, width - 1, row), $"last pixel of row {row} in layer {layer} of {depth}");
+                }
+            }
+
+            gl.DeleteTexture(texture);
         }
     }
 

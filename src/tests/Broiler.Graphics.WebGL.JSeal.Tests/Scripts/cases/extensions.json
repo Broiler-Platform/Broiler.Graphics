@@ -374,7 +374,14 @@
    "one colour for one ok 51,51,51,51 0,0,0,0",
    "one colour for two OPERATION 0,0,0,0 0,0,0,0",
    "one colour for all ok 102,102,102,102 102,102,102,102",
-   "masked ok 102,102,102,102 102,102,102,102"
+   "no colour for two OPERATION 0,0,0,0 0,0,0,0",
+   "no colour for two, without the extension in the shader OPERATION 0,0,0,0 0,0,0,0",
+   "no colour for the second OPERATION 0,0,0,0 0,0,0,0",
+   "no colour for none ok 0,0,0,0 0,0,0,0",
+   "masked ok 0,0,0,0 0,0,0,0",
+   "masked, and no colour ok 0,0,0,0 0,0,0,0",
+   "no colour for the drawing buffer, 0: ok",
+   "no colour for the drawing buffer, 1029: OPERATION"
   ],
   "WEBGL_draw_buffers: the bits are those of the first colour that is there": [
    "only the second: 8,8,8,0,0 ok complete",

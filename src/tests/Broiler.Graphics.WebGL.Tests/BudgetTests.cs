@@ -121,6 +121,12 @@ internal static class BudgetTests
         {
             ("four levels at once", GL_TEXTURE_2D, () => gl.TexStorage2D(GL_TEXTURE_2D, 4, GL_RGBA8, 8, 8), (64 + 16 + 4 + 1) * 4),
             ("a cube", GL_TEXTURE_CUBE_MAP, () => gl.TexStorage2D(GL_TEXTURE_CUBE_MAP, 2, GL_RG8, 4, 4), 6 * (16 + 4) * 2),
+            ("fixed storage in the place of four levels", GL_TEXTURE_2D, () =>
+            {
+                gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+                gl.GenerateMipmap(GL_TEXTURE_2D);
+                gl.TexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, 2, 2);
+            }, 2 * 2 * 4),
             ("slices, which become fewer with each level", GL_TEXTURE_3D, () => gl.TexStorage3D(GL_TEXTURE_3D, 3, GL_R8, 4, 4, 4), 64 + 8 + 1),
             ("layers, which do not", GL_TEXTURE_2D_ARRAY, () => gl.TexStorage3D(GL_TEXTURE_2D_ARRAY, 2, GL_R32F, 4, 4, 5), (80 + 20) * 4),
             ("blocks", GL_TEXTURE_2D_ARRAY, () => gl.TexStorage3D(GL_TEXTURE_2D_ARRAY, 4, 0x83F3, 8, 8, 2), 2 * (64 + 16 + 16 + 16)),

@@ -406,9 +406,17 @@ Object.assign(cases, {
     draw("one colour for one", one, [C]);
     draw("one colour for two", one, [C, C + 1]);
     draw("one colour for all", all, [C, C + 1]);
+    var nothing = program(gl, null, "#extension GL_EXT_draw_buffers : require\nvoid main() { }"), empty = program(gl, null, "void main() { }");
+    draw("no colour for two", nothing, [C, C + 1]);
+    draw("no colour for two, without the extension in the shader", empty, [C, C + 1]);
+    draw("no colour for the second", nothing, [gl.NONE, C + 1]);
+    draw("no colour for none", nothing, [gl.NONE, gl.NONE]);
     gl.colorMask(false, false, false, false);
     draw("masked", one, [C, C + 1]);
-    return result;
+    draw("masked, and no colour", nothing, [C, C + 1]);
+    gl.colorMask(true, true, true, true);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return result.concat([gl.NONE, gl.BACK].map(function (name) { ext.drawBuffersWEBGL([name]); gl.drawArrays(gl.TRIANGLES, 0, 3); return "no colour for the drawing buffer, " + name + ": " + error(gl); }));
   },
   "WEBGL_draw_buffers: the bits are those of the first colour that is there": function (gl) {
     var ext = gl.getExtension("WEBGL_draw_buffers"), result = [], first = ext.COLOR_ATTACHMENT0_WEBGL, plain = texture(gl, 8, 8, gl.RGB), small = texture(gl, 8, 8, gl.RGBA, gl.UNSIGNED_SHORT_4_4_4_4);

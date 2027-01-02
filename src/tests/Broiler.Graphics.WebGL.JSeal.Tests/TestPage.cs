@@ -51,6 +51,9 @@ internal sealed class TestPage : IWebGLScriptHost, IDisposable
     /// <summary>Whether the page gets no contexts, as on a computer without a graphics driver.</summary>
     public bool HasNoContexts { get; set; }
 
+    /// <summary>Whether the host does not say where a script begins and ends. Then each call has a turn of its own.</summary>
+    public bool HasNoTurns { get; set; }
+
     /// <summary>How long the page has waited for its tasks.</summary>
     public TimeSpan Waited { get; private set; }
 
@@ -132,7 +135,7 @@ internal sealed class TestPage : IWebGLScriptHost, IDisposable
     /// <summary>Runs a task of the page. The promises that it settles belong to the same turn.</summary>
     private T Finish<T>(Func<T> task)
     {
-        using (WebGLTurn.Enter())
+        using (HasNoTurns ? default : WebGLTurn.Enter())
         {
             T result = task();
             if (!_isDisposed)

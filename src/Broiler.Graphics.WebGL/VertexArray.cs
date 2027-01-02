@@ -21,6 +21,9 @@ internal sealed class VertexArray(uint name, int attributes)
     /// <summary>The attributes that have a buffer, one bit for each number.</summary>
     public uint Supplied { get; private set; }
 
+    /// <summary>The attributes that change with the instance and not with the vertex, one bit for each number.</summary>
+    public uint Divided { get; private set; }
+
     /// <summary>The buffer with the indices.</summary>
     public WebGLBuffer? Indices { get; set; }
 
@@ -30,6 +33,7 @@ internal sealed class VertexArray(uint name, int attributes)
         Attributes[index] = attribute;
         uint bit = 1u << (int)index;
         Supplied = attribute.Buffer is null ? Supplied & ~bit : Supplied | bit;
+        Divided = attribute.Divisor == 0 ? Divided & ~bit : Divided | bit;
     }
 
     /// <summary>Forgets a buffer that was deleted.</summary>

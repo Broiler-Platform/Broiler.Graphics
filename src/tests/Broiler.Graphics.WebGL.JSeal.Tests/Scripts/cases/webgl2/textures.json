@@ -219,6 +219,15 @@
    "LUMINANCE LUMINANCE UNSIGNED_BYTE: ENUM",
    "ALPHA ALPHA UNSIGNED_BYTE: ENUM"
   ],
+  "texStorage2D: in the place of other levels": [
+   "a level of the image: ok",
+   "new storage: ok",
+   "the same level: OPERATION",
+   "a copy into it: VALUE",
+   "a part that was there: VALUE",
+   "level 0: complete ok",
+   "level 1: attachment ok"
+  ],
   "texStorage2D: what stays": [
    "false,0,0,1000",
    "true,3,0,1000",
@@ -236,6 +245,8 @@
    "from 1 to 2: 100,100,150,150,150",
    "from 2 to 1: 0,0,0,0,0",
    "from 9: 0,0,0,0,0",
+   "from 1 again: 100,100,150,200,200",
+   "from 7, where there is nothing: 0,0,0,0,0",
    "at least 1.6: 150,150,150,150,200",
    "at most 0.4: 50,50,50,50,50",
    "fixed, as it is: 50,50,100,150,200",
@@ -243,6 +254,8 @@
    "fixed, from 1 to 2: 100,100,150,150,150",
    "fixed, from 2 to 1: 150,150,150,150,150",
    "fixed, from 9: 200,200,200,200,200",
+   "fixed, from 1 again: 100,100,150,200,200",
+   "fixed, from 7, where there is nothing: 200,200,200,200,200",
    "fixed, at least 1.6: 150,150,150,150,200",
    "fixed, at most 0.4: 50,50,50,50,50",
    "level 0 in a format of its own: ok 10,20,30,40",

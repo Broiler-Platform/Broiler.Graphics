@@ -71,7 +71,7 @@ public sealed class GlslProgram
 
     /// <summary>
     /// How many buffers the program draws to, or one more than the last of them. If it is 0, the shader gives no colour
-    /// at all, and the caller has to see to it that what is in the buffers stays as it is (WebGL 1.0, 6.38).
+    /// at all. Drivers may write anything then, so nobody should let such a program draw into a buffer.
     /// </summary>
     public int ColorOutputs { get; private init; }
 

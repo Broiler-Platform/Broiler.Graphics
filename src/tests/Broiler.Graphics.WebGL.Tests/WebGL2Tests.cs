@@ -35,6 +35,7 @@ internal static class WebGL2Tests
         WebGLDevices.Add(tests, "webgl 2: whether a page waits for an answer", Answers);
         WebGLDevices.Add(tests, "webgl 2: arguments count without a buffer, too", AttributeArguments);
         WebGLDevices.Add(tests, "webgl 2: a drawing buffer in sRGB", EncodedDrawingBuffer);
+        WebGLDevices.Add(tests, "webgl 2: numbers have all their bits, whatever a shader calls them", Precision);
         WebGLDevices.Add(tests, "webgl 2: nothing comes of a lost context", Lost);
         tests.Add(("webgl 2: which pixels of a blit come from the source", BlitRanges));
     }
@@ -350,39 +351,51 @@ internal static class WebGL2Tests
         int[] marked = [0, 1, 1999, 3994, 3995, 3996, 4099];
         using WebGL2Context gl = device.CreateWebGL2Context();
         using WebGLTurn turn = WebGLTurn.Enter();
-        WebGLRenderbuffer renderbuffer = gl.CreateRenderbuffer();
-        gl.BindRenderbuffer(GL_RENDERBUFFER, renderbuffer);
-        gl.RenderbufferStorage(GL_RENDERBUFFER, GL_RGB10_A2, Width, Height);
+        gl.GetExtension("EXT_color_buffer_float");
         gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
-        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, renderbuffer);
-        gl.Enable(GL_SCISSOR_TEST);
-        for (int i = 0; i < marked.Length; i++)
-        {
-            gl.Scissor(0, marked[i], Width, 1);
-            gl.ClearColor((i + 1) / 1023f, 0, 0, 1);
-            gl.Clear(GL_COLOR_BUFFER_BIT);
-        }
 
-        foreach (int gap in new[] { 0, 4 })
+        // Drivers hand out the first of these themselves.
+        Play(GL_RGB10_A2, GL_RGBA, GL_UNSIGNED_INT_2_10_10_10_REV, i => i / 1023f, i => 0xC0000000 | (uint)i);
+        Play(GL_R11F_G11F_B10F, GL_RGB, GL_UNSIGNED_INT_10F_11F_11F_REV, i => i, i => (uint)BitConverter.HalfToUInt16Bits((Half)i) >> 4);
+
+        void Play(uint storage, uint format, uint type, Func<int, float> redOf, Func<int, uint> pixelOf)
         {
-            long stride = (Width + gap) * 4L;
-            gl.PixelStorei(GL_PACK_ROW_LENGTH, gap == 0 ? 0 : Width + gap);
-            gl.BindBuffer(GL_PIXEL_PACK_BUFFER, gl.CreateBuffer());
-            gl.BufferData(GL_PIXEL_PACK_BUFFER, 8 + (stride * Height), GL_STREAM_READ);
-            gl.ReadPixels(0, 0, Width, Height, GL_RGBA, GL_UNSIGNED_INT_2_10_10_10_REV, 8L);
-            Check.Errors(gl);
-            var bytes = new byte[stride * Height];
-            gl.GetBufferSubData(GL_PIXEL_PACK_BUFFER, 8, new Memory(bytes));
-            Check.Errors(gl);
-            ReadOnlySpan<uint> pixels = MemoryMarshal.Cast<byte, uint>(bytes);
-            for (int row = 0; row < Height; row++)
+            WebGLRenderbuffer renderbuffer = gl.CreateRenderbuffer();
+            gl.BindRenderbuffer(GL_RENDERBUFFER, renderbuffer);
+            gl.RenderbufferStorage(GL_RENDERBUFFER, storage, Width, Height);
+            gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, renderbuffer);
+            gl.Enable(GL_SCISSOR_TEST);
+            for (int i = 0; i < marked.Length; i++)
             {
-                int start = (int)(row * stride / 4);
-                uint expected = Array.IndexOf(marked, row) is >= 0 and int i ? 0xC0000000 | (uint)(i + 1) : 0;
-                Check.Equal((expected, expected), (pixels[start], pixels[start + Width - 1]), $"first and last pixel of row {row} with a gap of {gap}");
-                if (gap > 0 && row < Height - 1)
-                    Check.Equal(0u, pixels[start + Width], $"the gap behind row {row}");
+                gl.Scissor(0, marked[i], Width, 1);
+                gl.ClearColor(redOf(i + 1), 0, 0, 1);
+                gl.Clear(GL_COLOR_BUFFER_BIT);
             }
+
+            foreach (int gap in new[] { 0, 4 })
+            {
+                long stride = (Width + gap) * 4L;
+                gl.PixelStorei(GL_PACK_ROW_LENGTH, gap == 0 ? 0 : Width + gap);
+                gl.BindBuffer(GL_PIXEL_PACK_BUFFER, gl.CreateBuffer());
+                gl.BufferData(GL_PIXEL_PACK_BUFFER, 8 + (stride * Height), GL_STREAM_READ);
+                gl.ReadPixels(0, 0, Width, Height, format, type, 8L);
+                Check.Errors(gl);
+                var bytes = new byte[stride * Height];
+                gl.GetBufferSubData(GL_PIXEL_PACK_BUFFER, 8, new Memory(bytes));
+                Check.Errors(gl);
+                gl.DeleteBuffer((WebGLBuffer)gl.GetParameter(GL_PIXEL_PACK_BUFFER_BINDING).AsObject!);
+                ReadOnlySpan<uint> pixels = MemoryMarshal.Cast<byte, uint>(bytes);
+                for (int row = 0; row < Height; row++)
+                {
+                    int start = (int)(row * stride / 4);
+                    uint expected = Array.IndexOf(marked, row) is >= 0 and int i ? pixelOf(i + 1) : 0;
+                    Check.Equal((expected, expected), (pixels[start], pixels[start + Width - 1]), $"first and last pixel of row {row} of 0x{storage:X} with a gap of {gap}");
+                    if (gap > 0 && row < Height - 1)
+                        Check.Equal(0u, pixels[start + Width], $"the gap behind row {row} of 0x{storage:X}");
+                }
+            }
+
+            gl.DeleteRenderbuffer(renderbuffer);
         }
     }
 
@@ -470,6 +483,25 @@ internal static class WebGL2Tests
         Check.Errors(gl);
         Check.Equal("188,137,255,128", Pixel(gl, 1, 1), "the colour");
         Check.Equal((double)GL_SRGB, gl.GetFramebufferAttachmentParameter(GL_FRAMEBUFFER, GL_BACK, GL_FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING).AsNumber, "the encoding");
+        Check.Errors(gl);
+    }
+
+    /// <summary>
+    /// Chromium passes on what the graphics card promises for <c>mediump</c>. With Mesa, that is 16 bits. Here, no shader
+    /// on a PC gets fewer than 32, so the answers are the same for all.
+    /// </summary>
+    private static void Precision(WebGLDevice device)
+    {
+        using WebGL2Context gl = device.CreateWebGL2Context();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        foreach (uint shader in new[] { GL_VERTEX_SHADER, GL_FRAGMENT_SHADER })
+        {
+            foreach (uint type in new[] { GL_LOW_FLOAT, GL_MEDIUM_FLOAT, GL_HIGH_FLOAT })
+                Check.Equal(new WebGLShaderPrecisionFormat(127, 127, 23), gl.GetShaderPrecisionFormat(shader, type), $"precision 0x{type:X}");
+            foreach (uint type in new[] { GL_LOW_INT, GL_MEDIUM_INT, GL_HIGH_INT })
+                Check.Equal(new WebGLShaderPrecisionFormat(31, 30, 0), gl.GetShaderPrecisionFormat(shader, type), $"precision 0x{type:X}");
+        }
+
         Check.Errors(gl);
     }
 
