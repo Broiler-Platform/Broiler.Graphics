@@ -16,6 +16,7 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
 {
     private const uint OutOfMemory = 0x0505;
     private const uint MaxViewportDims = 0x0D3A;
+    private const uint GpuDisjoint = 0x8FBB;
     private const uint MaxElementIndex = 0x8D6B;
 
     private readonly HashSet<NativeContext> _contexts = [];
@@ -95,6 +96,9 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
     private delegate nint FenceSync(uint condition, uint flags);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate uint ClientWaitSync(nint fence, uint flags, ulong timeout);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void DeleteSync(nint fence);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
@@ -156,6 +160,15 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
 
     /// <summary>The masks and draws that it was asked for.</summary>
     public List<string> Commands { get; } = [];
+
+    /// <summary>What it says next about a fence. When nothing is left here, the real one answers.</summary>
+    public Queue<uint> Waits { get; } = [];
+
+    /// <summary>Whether it says that something has disturbed the clock.</summary>
+    public bool IsDisturbed { get; set; }
+
+    /// <summary>The targets whose framebuffer it was asked about.</summary>
+    public List<uint> Checked { get; } = [];
 
     /// <summary>The greatest number that somebody has told it about rows and images in memory.</summary>
     public int GreatestLength { get; set; }
@@ -330,7 +343,11 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
                 else
                     command(target, size, data, usage);
             }),
-            "glCheckFramebufferStatus" => Replace<CheckFramebufferStatus>(address, command => target => RefusesFramebuffers ? GL_FRAMEBUFFER_UNSUPPORTED : command(target)),
+            "glCheckFramebufferStatus" => Replace<CheckFramebufferStatus>(address, command => target =>
+            {
+                Checked.Add(target);
+                return RefusesFramebuffers ? GL_FRAMEBUFFER_UNSUPPORTED : command(target);
+            }),
             "glLinkProgram" => Replace<LinkProgram>(address, command => program =>
             {
                 if (!RefusesPrograms)
@@ -358,6 +375,8 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
                     Marshal.WriteInt32(values, sizeof(int), ViewportHeight);
                 if (query is GL_MAX_VERTEX_UNIFORM_VECTORS or GL_MAX_FRAGMENT_UNIFORM_VECTORS && UniformVectors != 0)
                     Marshal.WriteInt32(values, UniformVectors);
+                if (query == GpuDisjoint && IsDisturbed)
+                    Marshal.WriteInt32(values, 1);
             }),
             "glPixelStorei" => Replace<PixelStorei>(address, command => (name, value) =>
             {
@@ -385,6 +404,7 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
                 Fences++;
                 return command(condition, flags);
             }),
+            "glClientWaitSync" => Replace<ClientWaitSync>(address, command => (fence, flags, timeout) => Waits.TryDequeue(out uint answer) ? answer : command(fence, flags, timeout)),
             "glDeleteSync" => Replace<DeleteSync>(address, command => fence =>
             {
                 Fences--;
@@ -491,11 +511,12 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
         gl.GetIntegerv(GL_COLOR_WRITEMASK, colorMask);
         gl.GetIntegerv(GL_DEPTH_WRITEMASK, depthMask);
         gl.GetIntegerv(GL_STENCIL_WRITEMASK, stencilMask);
-        bool isInBox = gl.IsEnabled(GL_SCISSOR_TEST);
+        bool isInBox = gl.IsEnabled(GL_SCISSOR_TEST), isDiscarded = gl.IsEnabled(GL_RASTERIZER_DISCARD);
         gl.ColorMask(true, true, true, true);
         gl.DepthMask(true);
         gl.StencilMask(uint.MaxValue);
         gl.Disable(GL_SCISSOR_TEST);
+        gl.Disable(GL_RASTERIZER_DISCARD);
         Span<uint> framebuffer = [0];
         gl.GenFramebuffers(framebuffer);
         gl.BindFramebuffer(GL_FRAMEBUFFER, framebuffer[0]);
@@ -520,6 +541,8 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
         gl.ColorMask(colorMask[0] != 0, colorMask[1] != 0, colorMask[2] != 0, colorMask[3] != 0);
         gl.DepthMask(depthMask[0] != 0);
         gl.StencilMask((uint)stencilMask[0]);
+        if (isDiscarded)
+            gl.Enable(GL_RASTERIZER_DISCARD);
         if (isInBox)
             gl.Enable(GL_SCISSOR_TEST);
     }

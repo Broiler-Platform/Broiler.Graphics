@@ -93,7 +93,7 @@ const ALLOWED = [
     goesOn: true,
   },
   {
-    why: 'While a buffer is bound for texels, null in place of an array is an error (WebGL 2.0, 3.7.6). Chromium reads from the buffer.',
+    why: 'While a buffer is bound for texels, null in place of an array is an error (WebGL 2.0, 4.7.6). Chromium reads from the buffer.',
     when: step => step.reasons.some(it => /^INVALID_OPERATION: tex(Sub)?Image3D: A buffer is bound to PIXEL_UNPACK_BUFFER/.test(it)) && isStricter(step),
   },
   {

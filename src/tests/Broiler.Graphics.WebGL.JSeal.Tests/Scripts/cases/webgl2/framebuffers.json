@@ -107,13 +107,13 @@
    "TEXTURE_3D none: ok missing 0"
   ],
   "renderbufferStorageMultisample: as many as there are": [
-   "ok true",
-   "ok true",
-   "ok true",
-   "ok true",
-   "ok true",
-   "ok true",
-   "OPERATION true",
+   "ok true true",
+   "ok true true",
+   "ok true true",
+   "ok true true",
+   "ok true true",
+   "ok true true",
+   "OPERATION true true",
    0,
    "ok"
   ],
@@ -340,6 +340,18 @@
    "the drawing buffer into R11F_G11F_B10F: ok",
    "the drawing buffer into RGBA32F: ok",
    "the drawing buffer into RGBA8I: OPERATION"
+  ],
+  "deleteFramebuffer: one that is only drawn into, or only read from": [
+   "DRAW_FRAMEBUFFER: null, the other ok, clear ok, readPixels FRAMEBUFFER",
+   "READ_FRAMEBUFFER: the other, null ok, clear FRAMEBUFFER, readPixels ok",
+   "FRAMEBUFFER: null, null ok, clear ok, readPixels ok"
+  ],
+  "framebufferTexture2D: a texture that was never bound": [
+   "TEXTURE_2D: OPERATION OPERATION OPERATION",
+   "TEXTURE_CUBE_MAP_POSITIVE_X: OPERATION OPERATION OPERATION",
+   "TEXTURE_CUBE_MAP: OPERATION OPERATION OPERATION",
+   "TEXTURE_3D: OPERATION OPERATION OPERATION",
+   "RGBA: OPERATION OPERATION OPERATION"
   ],
   "bindFramebuffer: one for reading and one for drawing": [
    "both: two two two true true ok",

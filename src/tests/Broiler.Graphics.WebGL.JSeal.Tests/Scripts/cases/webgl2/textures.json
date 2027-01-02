@@ -373,6 +373,13 @@
    "an array while the buffer is bound: OPERATION",
    "no buffer: OPERATION"
   ],
+  "bindSampler: the last unit, and the one after it": [
+   "ok",
+   "ok",
+   "VALUE",
+   "VALUE",
+   "VALUE"
+  ],
   "samplers: settings that count instead of those of the texture": [
    "not complete: ok 0,0,0,255",
    "its own: ok 255,0,0,255",

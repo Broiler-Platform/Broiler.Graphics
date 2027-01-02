@@ -242,7 +242,8 @@ Object.assign(cases, {
   "renderbufferStorageMultisample: as many as there are": function (gl) {
     var result = [], most = gl.getParameter(gl.MAX_SAMPLES), R = gl.RENDERBUFFER;
     gl.bindRenderbuffer(R, gl.createRenderbuffer());
-    [0, 1, 2, 3, 4, most, most + 1].forEach(function (samples) { gl.renderbufferStorageMultisample(R, samples, gl.RGBA8, 4, 4); result.push(error(gl) + " " + (gl.getRenderbufferParameter(R, gl.RENDERBUFFER_SAMPLES) >= Math.min(samples, most))); });
+    var counts = Array.prototype.slice.call(gl.getInternalformatParameter(R, gl.RGBA8, gl.SAMPLES)).concat(0);
+    [0, 1, 2, 3, 4, most, most + 1].forEach(function (samples) { gl.renderbufferStorageMultisample(R, samples, gl.RGBA8, 4, 4); var found = gl.getRenderbufferParameter(R, gl.RENDERBUFFER_SAMPLES); result.push(error(gl) + " " + (found >= Math.min(samples, most)) + " " + (counts.indexOf(found) >= 0)); });
     gl.renderbufferStorage(R, gl.RGBA8, 4, 4);
     return result.concat(gl.getRenderbufferParameter(R, gl.RENDERBUFFER_SAMPLES), error(gl));
   },
@@ -540,6 +541,26 @@ Object.assign(cases, {
   },
 
   // ---- two framebuffers at once -------------------------------------------------------------------
+  "deleteFramebuffer: one that is only drawn into, or only read from": function (gl) {
+    var F = gl.FRAMEBUFFER;
+    return ["DRAW_FRAMEBUFFER", "READ_FRAMEBUFFER", "FRAMEBUFFER"].map(function (role) {
+      var it = gl.createFramebuffer(), other = gl.createFramebuffer(), name = function (found) { return found === it ? "it" : found === other ? "the other" : found; };
+      gl.bindFramebuffer(F, other);
+      gl.bindFramebuffer(gl[role], it);
+      gl.deleteFramebuffer(it);
+      var line = role + ": " + name(gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING)) + ", " + name(gl.getParameter(gl.READ_FRAMEBUFFER_BINDING)) + " " + error(gl);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      line += ", clear " + error(gl);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+      return line + ", readPixels " + error(gl);
+    });
+  },
+  "framebufferTexture2D: a texture that was never bound": function (gl) {
+    frame(gl, {});
+    return ["TEXTURE_2D", "TEXTURE_CUBE_MAP_POSITIVE_X", "TEXTURE_CUBE_MAP", "TEXTURE_3D", "RGBA"].map(function (target) {
+      return target + ": " + [0, -1, 99].map(function (level) { gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl[target], gl.createTexture(), level); return error(gl); }).join(" ");
+    });
+  },
   "bindFramebuffer: one for reading and one for drawing": function (gl) {
     var one = frame(gl, { 0: store(gl, "RGBA8") }), two = frame(gl, { 0: store(gl, "RGBA8") }), result = [], name = function (it) { return it === one ? "one" : it === two ? "two" : it; };
     var say = function (label) { result.push(label + ": " + [name(gl.getParameter(gl.FRAMEBUFFER_BINDING)), name(gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING)), name(gl.getParameter(gl.READ_FRAMEBUFFER_BINDING)), gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE, gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE].join(" ") + " " + error(gl)); };

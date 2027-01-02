@@ -34,6 +34,8 @@ internal static class WebGL2Tests
         WebGLDevices.Add(tests, "webgl 2: whole numbers that are multiplied with alpha", MultipliedIntegers);
         WebGLDevices.Add(tests, "webgl 2: pixels for a buffer, in several steps", LargeReads);
         WebGLDevices.Add(tests, "webgl 2: whether a page waits for an answer", Answers);
+        WebGLDevices.Add(tests, "webgl 2: answers stay the same for a whole script", AnswersStay);
+        WebGLDevices.Add(tests, "webgl 2: the driver is asked about the right framebuffer", RightFramebuffer);
         WebGLDevices.Add(tests, "webgl 2: arguments count without a buffer, too", AttributeArguments);
         WebGLDevices.Add(tests, "webgl 2: a drawing buffer in sRGB", EncodedDrawingBuffer);
         WebGLDevices.Add(tests, "webgl 2: numbers have all their bits, whatever a shader calls them", Precision);
@@ -61,6 +63,11 @@ internal static class WebGL2Tests
                 Check.Equal(vertex * 4.0, gl.GetParameter(GL_MAX_VERTEX_UNIFORM_COMPONENTS).AsNumber, "numbers of a vertex shader");
                 Check.Equal((double)fragment, gl.GetParameter(GL_MAX_FRAGMENT_UNIFORM_VECTORS).AsNumber, $"vectors of a fragment shader if the driver has {has}");
                 Check.Equal(fragment * 4.0, gl.GetParameter(GL_MAX_FRAGMENT_UNIFORM_COMPONENTS).AsNumber, "numbers of a fragment shader");
+
+                // With those of all the blocks that it can have
+                double block = gl.GetParameter(GL_MAX_UNIFORM_BLOCK_SIZE).AsNumber / sizeof(float);
+                Check.Equal((vertex * 4) + (gl.GetParameter(GL_MAX_VERTEX_UNIFORM_BLOCKS).AsNumber * block), gl.GetParameter(GL_MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS).AsNumber, "numbers of a vertex shader with blocks");
+                Check.Equal((fragment * 4) + (gl.GetParameter(GL_MAX_FRAGMENT_UNIFORM_BLOCKS).AsNumber * block), gl.GetParameter(GL_MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS).AsNumber, "numbers of a fragment shader with blocks");
             }
         }
     }
@@ -305,7 +312,7 @@ internal static class WebGL2Tests
     }
 
     /// <summary>
-    /// What an image element can become (WebGL 2.0, 3.7.6, and the table of texImage2D in 5.14.8). Some of these calls end
+    /// What an image element can become (WebGL 2.0, 4.7.6, and the table of texImage2D in 5.14.8). Some of these calls end
     /// Chromium's process.
     /// </summary>
     private static void Pictures(WebGLDevice device)
@@ -606,6 +613,15 @@ internal static class WebGL2Tests
         Check.That(gl.GetQueryParameter(query, GL_QUERY_RESULT_AVAILABLE).AsBoolean, "an answer");
         Waits(false, "no query");
 
+        // What ends now has no answer before the next script, no matter when it began.
+        gl.BeginQuery(GL_ANY_SAMPLES_PASSED, query);
+        EndTask();
+        gl.EndQuery(GL_ANY_SAMPLES_PASSED);
+        gl.Finish();
+        Check.That(!gl.GetQueryParameter(query, GL_QUERY_RESULT_AVAILABLE).AsBoolean, "no answer in the same script");
+        EndTask();
+        Check.That(gl.GetQueryParameter(query, GL_QUERY_RESULT_AVAILABLE).AsBoolean, "an answer in the next one");
+
         // Nobody gets an answer from a lost context.
         gl.GetExtension("WEBGL_lose_context");
         gl.FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -620,6 +636,62 @@ internal static class WebGL2Tests
         {
             gl.Finish();
             gl.EndTask();
+        }
+    }
+
+    /// <summary>A page must not see something change while its script runs (WebGL 2.0, 4.7.14), even if the graphics card is done by then.</summary>
+    private static void AnswersStay(WebGLDevice real)
+    {
+        StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device);
+        using (device)
+        using (WebGL2Context gl = device.CreateWebGL2Context())
+        using (WebGLTurn.Enter())
+        {
+            WebGLSync fence = gl.FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0)!;
+            gl.EndTask();
+            driver.Waits.Enqueue(GL_TIMEOUT_EXPIRED);
+            driver.Waits.Enqueue(GL_CONDITION_SATISFIED);
+            for (int i = 0; i < 2; i++)
+            {
+                Check.Equal(GL_TIMEOUT_EXPIRED, gl.ClientWaitSync(fence, 0, 0), "a fence that is not signaled yet");
+                Check.Equal((double)GL_UNSIGNALED, gl.GetSyncParameter(fence, GL_SYNC_STATUS).AsNumber, "its state");
+            }
+
+            gl.EndTask();
+            Check.Equal((double)GL_SIGNALED, gl.GetSyncParameter(fence, GL_SYNC_STATUS).AsNumber, "its state in the next script");
+            Check.Equal(GL_ALREADY_SIGNALED, gl.ClientWaitSync(fence, 0, 0), "a fence that is signaled");
+
+            // Only OpenGL ES can say that something has disturbed the clock.
+            const uint GpuDisjoint = 0x8FBB;
+            if (gl.GetExtension("EXT_disjoint_timer_query_webgl2") is not null)
+            {
+                driver.IsDisturbed = true;
+                Check.Equal(device.Later.TellsDisturbances, gl.GetParameter(GpuDisjoint).AsBoolean, "whether something has disturbed the clock");
+            }
+
+            Check.Errors(gl);
+        }
+    }
+
+    /// <summary>A driver can find fault with a framebuffer that is fine for everybody else.</summary>
+    private static void RightFramebuffer(WebGLDevice real)
+    {
+        StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device);
+        using (device)
+        using (WebGL2Context gl = device.CreateWebGL2Context())
+        using (WebGLTurn.Enter())
+        {
+            WebGLFramebuffer read = gl.CreateFramebuffer();
+            gl.BindFramebuffer(GL_FRAMEBUFFER, read);
+            Attach(gl, GL_COLOR_ATTACHMENT0, GL_RGBA8);
+            gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+            Attach(gl, GL_COLOR_ATTACHMENT0, GL_RGBA8);
+            gl.BindFramebuffer(GL_READ_FRAMEBUFFER, read);
+            driver.Checked.Clear();
+            gl.CheckFramebufferStatus(GL_READ_FRAMEBUFFER);
+            gl.CheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
+            Check.Equal($"{GL_READ_FRAMEBUFFER} {GL_DRAW_FRAMEBUFFER}", string.Join(' ', driver.Checked), "what the driver was asked about");
+            Check.Errors(gl);
         }
     }
 

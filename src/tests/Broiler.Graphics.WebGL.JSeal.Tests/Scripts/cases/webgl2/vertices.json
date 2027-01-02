@@ -34,6 +34,11 @@
    "an array without signs: Uint32Array(5,6,7,4294967295) ok",
    "fractions: Float32Array(0.5,1.5,0,1) ok"
   ],
+  "vertexAttribI4i and the like: what a shader gets": [
+   "numbers: ok 255,255,0,255",
+   "zeros: ok 0,0,0,255",
+   "lists: ok 255,255,0,255"
+  ],
   "vertexAttribI4i and the like: too few numbers, and no such attribute": [
    "vertexAttribI4i ok ok VALUE VALUE",
    "vertexAttribI4ui ok ok VALUE VALUE",

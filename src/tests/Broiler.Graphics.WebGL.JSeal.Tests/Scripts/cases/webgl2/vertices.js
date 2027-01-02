@@ -99,6 +99,20 @@ Object.assign(cases, {
     say("fractions");
     return result;
   },
+  "vertexAttribI4i and the like: what a shader gets": function (gl) {
+    var it = use(gl, "in ivec4 i; in uvec4 u; flat out ivec4 a; flat out uvec4 b; void main() { a = i; b = u; gl_Position = vec4(0.0, 0.0, 0.0, 1.0); gl_PointSize = 8.0; }",
+      "flat in ivec4 a; flat in uvec4 b; out vec4 o; void main() { o = vec4(a == ivec4(1, -2, 2147483647, -5), b == uvec4(1u, 4294967295u, 2147483648u, 7u), 0, 1); }"), i = gl.getAttribLocation(it, "i"), u = gl.getAttribLocation(it, "u");
+    var drawn = function (label) { gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.POINTS, 0, 1); return label + ": " + error(gl) + " " + pixel(gl, 4, 4); }, result = [];
+    gl.vertexAttribI4i(i, 1, -2, 2147483647, -5);
+    gl.vertexAttribI4ui(u, 1, 4294967295, 2147483648, 7);
+    result.push(drawn("numbers"));
+    gl.vertexAttribI4i(i, 0, 0, 0, 0);
+    gl.vertexAttribI4ui(u, 0, 0, 0, 0);
+    result.push(drawn("zeros"));
+    gl.vertexAttribI4iv(i, [1, -2, 2147483647, -5]);
+    gl.vertexAttribI4uiv(u, [1, 4294967295, 2147483648, 7]);
+    return result.concat(drawn("lists"));
+  },
   // Both sides of an attribute have to have the same kind of numbers (6.31).
   "vertexAttribI4i and the like: too few numbers, and no such attribute": function (gl) {
     var none = gl.getParameter(gl.MAX_VERTEX_ATTRIBS);
