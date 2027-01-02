@@ -446,22 +446,27 @@ internal static class LiveImageTests
         bitmap.Clear(BColor.Green);
         surface.EndEdit();
 
-        // From now on, the surface is prepared. The picture has another size in the end, and until then the old one.
-        using BBitmap large = Plain(8, 2, BColor.Blue);
-        long version = surface.ContentVersion;
-        for (int i = 0; i < 2; i++)
+        // From now on, the surface is prepared. The next picture can have another size, and until it is ready there is the one before.
+        using BBitmap same = Plain(4, 4, new BColor(0, 60, 0)), flat = Plain(4, 2, new BColor(0, 90, 0)), large = Plain(8, 2, BColor.Blue);
+        (BBitmap now, BColor color) = (bitmap, BColor.Green);
+        foreach (BBitmap next in new[] { same, flat, large })
         {
+            long version = surface.ContentVersion;
             surface.BeginEdit();
-            bitmap.Clear(BColor.Black);
-            surface.Show(large);
-            AssertEx.AreEqual(BColor.Green, Seen(surface), "the picture before");
-            AssertEx.AreEqual(version, surface.ContentVersion);
-            using var renderer = new BImageRenderer();
-            AssertDraws(renderer, ListOf(renderer.CreateImage(surface)), BColor.Green, "for a new painter");
-            bitmap.Clear(BColor.Green);
-            surface.Show(i == 0 ? bitmap : large);
+            now.Clear(BColor.Black);
+            surface.Show(next);
+
+            // One change can lie in another. What is there then is half a picture, and nobody gets to see that.
+            surface.BeginEdit();
+            AssertEx.AreEqual((now.Width, now.Height), (surface.PixelWidth, surface.PixelHeight));
+            AssertEx.AreEqual(color, Seen(surface), "the picture before");
             surface.EndEdit();
-            version = surface.ContentVersion;
+            AssertEx.AreEqual(version, surface.ContentVersion, "It is not ready yet.");
+            using var renderer = new BImageRenderer();
+            AssertDraws(renderer, ListOf(renderer.CreateImage(surface)), color, "for a new painter");
+            surface.EndEdit();
+            AssertEx.AreNotEqual(version, surface.ContentVersion);
+            (now, color) = (next, next.GetPixel(0, 0));
         }
 
         AssertEx.AreEqual((8, 2), (surface.PixelWidth, surface.PixelHeight));
