@@ -68,7 +68,8 @@ public partial class WebGLContext : IDisposable, IBCurrentContextOwner
 
     /// <summary>
     /// Raised for every wrong call, with the reason in words. Scripts only see a number, through
-    /// <see cref="GetError"/>. Browsers show the words in their console.
+    /// <see cref="GetError"/>. Browsers show the words in their console. This comes in the middle of the call, so whoever
+    /// listens can only take a note of it, and must neither use the context nor run a script.
     /// </summary>
     public event Action<string>? ErrorRecorded;
 
@@ -476,12 +477,19 @@ public partial class WebGLContext : IDisposable, IBCurrentContextOwner
         WebGLFramebuffer? bound = _state.ReadFramebuffer;
         _state.ReadFramebuffer = null;
         BindCurrentFramebuffer();
-        if (_drawingBuffer.Format.ComponentType == GL_FLOAT)
-            ReadFloatsAsBytes(_drawingBuffer.Width, _drawingBuffer.Height, stride, pixels);
-        else
-            ReadRgba(0, 0, _drawingBuffer.Width, _drawingBuffer.Height, stride, pixels);
-        _state.ReadFramebuffer = bound;
-        BindCurrentFramebuffer();
+        try
+        {
+            if (_drawingBuffer.Format.ComponentType == GL_FLOAT)
+                ReadFloatsAsBytes(_drawingBuffer.Width, _drawingBuffer.Height, stride, pixels);
+            else
+                ReadRgba(0, 0, _drawingBuffer.Width, _drawingBuffer.Height, stride, pixels);
+        }
+        finally
+        {
+            _state.ReadFramebuffer = bound;
+            BindCurrentFramebuffer();
+        }
+
         Texels.Flip(pixels, new TexelRows(0, (long)_drawingBuffer.Width * BytesPerPixel, stride, _drawingBuffer.Height, 0, 1));
     }
 
