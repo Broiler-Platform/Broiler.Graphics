@@ -293,7 +293,7 @@ public partial class WebGLContext
         if (pixels.Picture is { } picture)
         {
             long between = store.ImageHeight == 0 ? box.Height : store.ImageHeight;
-            if ((long)store.SkipPixels + box.Width <= picture.Width && store.SkipRows + ((store.SkipImages + box.Depth - 1L) * between) + box.Height <= picture.Height)
+            if ((long)store.SkipPixels + box.Width <= picture.Width && store.SkipRows + (((long)store.SkipImages + box.Depth - 1) * between) + box.Height <= picture.Height)
                 return true;
 
             Fail(GL_INVALID_OPERATION, operation, "The part does not lie within the image that the pixels come from.");

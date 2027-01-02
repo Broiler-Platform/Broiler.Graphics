@@ -11,6 +11,7 @@
 | `page.js` | The few things of a document that canvases need, for an engine that has none |
 | `shape.js`, `interface.json` | Describes every interface of both versions, down to the flags of each property, and what Chromium has |
 | `random.js`, `random.webgl2.js` | Random calls. The same seed always gives the same sequence. The second file adds the words of WebGL 2 |
+| `extremes.js` | The smallest and the greatest numbers in place of every number, alone and in pairs. Chromium has no part in this: what counts is that nothing throws, and that the driver never has to refuse anything |
 | `triangle.png`, `cubes.png` | Chromium's pictures of the scripts of the [demo](../../../demos/Broiler.Graphics.WebGL.Demo) |
 | `chromium.mjs` | A page of Chromium with the functions that the scripts expect |
 | `record.mjs` | Asks Chromium and writes its answers, `interface.json` and the pictures anew |

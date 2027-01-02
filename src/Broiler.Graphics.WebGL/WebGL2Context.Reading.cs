@@ -58,7 +58,7 @@ public sealed partial class WebGL2Context
 
         bool isResolved = BindForReading();
         _gl.BindBuffer(GL_PIXEL_PACK_BUFFER, buffer.Name);
-        _gl.PixelStorei(GL_PACK_ROW_LENGTH, (int)(rows.Stride / pixelSize));
+        _gl.PixelStorei(GL_PACK_ROW_LENGTH, RowLengthFor(count, rows.Stride, pixelSize));
         _gl.ReadPixelsToBuffer(left, bottom, columns, count, format, type, (nint)start);
         _gl.PixelStorei(GL_PACK_ROW_LENGTH, 0);
         _gl.BindBuffer(GL_PIXEL_PACK_BUFFER, 0);

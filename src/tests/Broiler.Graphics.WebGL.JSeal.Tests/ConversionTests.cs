@@ -3,6 +3,8 @@ using Broiler.Graphics.WebGL.Tests;
 using Broiler.JSeal;
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
 
 namespace Broiler.Graphics.WebGL.JSeal.Tests;
 
@@ -18,6 +20,61 @@ internal static class ConversionTests
         {
             WebGLDevices.Add(tests, $"conversion: {engine} walks through lists as their iterators say", device => WalksThroughLists(engine, device));
             WebGLDevices.Add(tests, $"conversion: {engine} does not read a list for ever", device => StopsSomewhere(engine, device));
+        }
+
+        // What numbers mean is up to the core, so this needs only one of the engines. The other one does not let a script go on
+        // for that long.
+        foreach (bool isWebGL2 in new[] { false, true })
+            WebGLDevices.Add(tests, $"conversion: no number takes WebGL {(isWebGL2 ? 2 : 1)} by surprise", device => TakesAnyNumber(device, isWebGL2));
+    }
+
+    /// <summary>
+    /// Every operation with the smallest and the greatest numbers, and with those whose products are a little more than 32 or
+    /// 64 bits can hold. All that a page may get is an error of WebGL. An exception ends the test, and so does an error that
+    /// only the driver has noticed.
+    /// </summary>
+    private static void TakesAnyNumber(WebGLDevice device, bool isWebGL2)
+    {
+        string current = "";
+        var surprises = new List<string>();
+        using var host = new ScriptHost(Engines.Names[0], device, isWebGL2) { Budget = new WebGLBudget(maxBytes: 64 << 20, maxContexts: 16) };
+        host.ErrorRecorded += message =>
+        {
+            if (message.Contains(WebGLContext.DriverReport, StringComparison.Ordinal))
+                surprises.Add($"{current}: {message}");
+        };
+        host.Run("cases/helpers.js");
+        host.Run(isWebGL2 ? "cases/webgl2/conversions.js" : "cases/conversions.js");
+        host.Run("extremes.js");
+
+        bool before = WebGLContext.AsksDriverAlways;
+        WebGLContext.AsksDriverAlways = true;
+        try
+        {
+            long calls = 0;
+            foreach (string label in JsonSerializer.Deserialize<string[]>(host.Call("extremeLabels"))!)
+            {
+                current = label;
+                calls += Play("tryExtremes", label);
+                if (isWebGL2 && (label.StartsWith("tex", StringComparison.Ordinal) || label.StartsWith("compressedTex", StringComparison.Ordinal) || label.StartsWith("readPixels", StringComparison.Ordinal)))
+                    Play("tryStores", label);
+            }
+
+            Check.That(calls > 30_000, $"more than {calls} calls");
+        }
+        finally
+        {
+            WebGLContext.AsksDriverAlways = before;
+        }
+
+        Check.Equal("", string.Join('\n', surprises), "what only the driver has noticed");
+
+        long Play(string function, string label)
+        {
+            Dictionary<string, long> codes = JsonSerializer.Deserialize<Dictionary<string, long>>(host.Call(function, JsValue.String(label)))!;
+            Check.That(!host.Contexts[^1].IsContextLost, $"a context after '{label}'");
+            host.CleanUp();
+            return codes.Values.Sum();
         }
     }
 

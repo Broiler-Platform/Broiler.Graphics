@@ -3,6 +3,7 @@ using Broiler.Graphics.Tests.Shared;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using static Broiler.Graphics.WebGL.Tests.Drawing;
 using static Broiler.Native.OpenGLES.GlesConstants;
@@ -37,7 +38,9 @@ internal static class WebGL2Tests
         WebGLDevices.Add(tests, "webgl 2: a drawing buffer in sRGB", EncodedDrawingBuffer);
         WebGLDevices.Add(tests, "webgl 2: numbers have all their bits, whatever a shader calls them", Precision);
         WebGLDevices.Add(tests, "webgl 2: nothing comes of a lost context", Lost);
+        WebGLDevices.Add(tests, "webgl 2: rows and images that are longer than anybody can count", EndlessRows);
         tests.Add(("webgl 2: which pixels of a blit come from the source", BlitRanges));
+        tests.Add(("webgl 2: where the rows of an image are, whatever the page says", RowsOfImages));
     }
 
     /// <summary>Chromium remembers the buffer, its place and its kind, and only asks the driver afterwards.</summary>
@@ -344,6 +347,137 @@ internal static class WebGL2Tests
     /// 4,200 x 4,100 pixels take 69 MB, which is more than the layer copies at once. Packed pixels go through memory on their
     /// way into a buffer, because not every driver has them, and <c>getBufferSubData</c> takes several steps as well.
     /// </summary>
+    /// <summary>
+    /// <c>pixelStorei</c> takes six numbers, and some of their products do not fit into 64 bits. If they wrapped around, the
+    /// driver would look for texels far outside of the array or the buffer.
+    /// </summary>
+    private static void EndlessRows(WebGLDevice real)
+    {
+        StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device);
+        using (device)
+        using (WebGL2Context gl = device.CreateWebGL2Context())
+        {
+            using WebGLTurn turn = WebGLTurn.Enter();
+            gl.GetExtension("EXT_color_buffer_float");
+            gl.BindTexture(GL_TEXTURE_2D, gl.CreateTexture());
+            gl.TexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA32F, 2, 2);
+            gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+            gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, (WebGLTexture)gl.GetParameter(GL_TEXTURE_BINDING_2D).AsObject!, 0);
+            gl.BindTexture(GL_TEXTURE_3D, gl.CreateTexture());
+            var floats = new Memory([.. Enumerable.Range(1, 12).SelectMany(i => BitConverter.GetBytes((float)i))], WebGLElementType.Float32);
+            WebGLBuffer buffer = gl.CreateBuffer();
+            gl.BindBuffer(GL_COPY_WRITE_BUFFER, buffer);
+            gl.BufferData(GL_COPY_WRITE_BUFFER, floats, GL_STATIC_DRAW);
+            driver.GreatestLength = 0;
+
+            // An image of 2^64 bytes, several of them, two of 2^63, and so on. A texel has 16 bytes.
+            const int Most = int.MaxValue;
+            foreach ((int rowLength, int imageHeight, int skipImages, int skipRows, int depth) in new[]
+            {
+                (1 << 30, 1 << 30, 0, 0, 2), (1 << 30, 1 << 30, 1, 0, 1), (1 << 30, 1 << 30, 4, 0, 1), (1 << 30, 1 << 29, 1, 0, 1), (1 << 30, 1 << 29, 1, 0, 2),
+                (Most, Most, 0, 0, 2), (Most, Most, Most, 0, 1), (Most, Most, Most, Most - 1, 2), (0, Most, Most, 0, 1), (1 << 30, 0, 0, 1 << 30, 1),
+            })
+            {
+                gl.PixelStorei(GL_UNPACK_ROW_LENGTH, rowLength);
+                gl.PixelStorei(GL_UNPACK_IMAGE_HEIGHT, imageHeight);
+                gl.PixelStorei(GL_UNPACK_SKIP_IMAGES, skipImages);
+                gl.PixelStorei(GL_UNPACK_SKIP_ROWS, skipRows);
+                gl.TexImage3D(GL_TEXTURE_3D, 0, GL_RGBA32F, 1, 1, depth, 0, GL_RGBA, GL_FLOAT, floats);
+                Check.Errors(gl, GL_INVALID_OPERATION);
+                gl.BindBuffer(GL_PIXEL_UNPACK_BUFFER, buffer);
+                gl.TexImage3D(GL_TEXTURE_3D, 0, GL_RGBA32F, 1, 1, depth, 0, GL_RGBA, GL_FLOAT, 0L);
+                Check.Errors(gl, GL_INVALID_OPERATION);
+                gl.BindBuffer(GL_PIXEL_UNPACK_BUFFER, null);
+            }
+
+            // An image in memory has another end.
+            gl.PixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+            gl.PixelStorei(GL_UNPACK_IMAGE_HEIGHT, 0);
+            gl.PixelStorei(GL_UNPACK_SKIP_IMAGES, Most);
+            gl.TexImage3D(GL_TEXTURE_3D, 0, GL_RGBA32F, 1, 1, 1, 0, GL_RGBA, GL_FLOAT, new BBitmap(1, 1, [1, 2, 3, 4]));
+            Check.Errors(gl, GL_INVALID_OPERATION);
+            foreach ((int rowLength, int skipRows) in new[] { (1 << 30, 1 << 29), (1 << 30, 1 << 30), (Most, Most), (0, Most) })
+            {
+                gl.PixelStorei(GL_PACK_ROW_LENGTH, rowLength);
+                gl.PixelStorei(GL_PACK_SKIP_ROWS, skipRows);
+                gl.ReadPixels(0, 0, 1, 1, GL_RGBA, GL_FLOAT, floats);
+                Check.Errors(gl, GL_INVALID_OPERATION);
+                gl.BindBuffer(GL_PIXEL_PACK_BUFFER, buffer);
+                gl.ReadPixels(0, 0, 1, 1, GL_RGBA, GL_FLOAT, 0L);
+                Check.Errors(gl, GL_INVALID_OPERATION);
+                gl.BindBuffer(GL_PIXEL_PACK_BUFFER, null);
+            }
+
+            Check.Equal(0, driver.GreatestLength, "what the driver was told");
+
+            // If there is only one row, its length does not matter. Then the driver does not hear of it either.
+            gl.PixelStorei(GL_PACK_SKIP_ROWS, 0);
+            gl.PixelStorei(GL_UNPACK_SKIP_IMAGES, 0);
+            gl.PixelStorei(GL_UNPACK_IMAGE_HEIGHT, Most);
+            foreach (int rowLength in new[] { (1 << 27) + 1, (1 << 29) + 1, Most })
+            {
+                gl.PixelStorei(GL_UNPACK_ROW_LENGTH, rowLength);
+                gl.PixelStorei(GL_PACK_ROW_LENGTH, rowLength);
+                gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 2, 1, GL_RGBA, GL_FLOAT, floats);
+                gl.BindBuffer(GL_PIXEL_UNPACK_BUFFER, buffer);
+                gl.TexSubImage2D(GL_TEXTURE_2D, 0, 1, 0, 1, 1, GL_RGBA, GL_FLOAT, 0L);
+                gl.TexImage3D(GL_TEXTURE_3D, 0, GL_RGBA32F, 2, 1, 1, 0, GL_RGBA, GL_FLOAT, 0L);
+                gl.BindBuffer(GL_PIXEL_UNPACK_BUFFER, null);
+                var read = new float[8];
+                gl.ReadPixels(0, 0, 2, 1, GL_RGBA, GL_FLOAT, MemoryMarshal.AsBytes(read.AsSpan()));
+                Check.Equal("1 2 3 4 1 2 3 4", string.Join(' ', read), "two texels");
+                gl.BindBuffer(GL_PIXEL_PACK_BUFFER, gl.CreateBuffer());
+                gl.BufferData(GL_PIXEL_PACK_BUFFER, 32, GL_STREAM_READ);
+                gl.ReadPixels(0, 0, 2, 1, GL_RGBA, GL_FLOAT, 0L);
+                var bytes = new byte[32];
+                gl.GetBufferSubData(GL_PIXEL_PACK_BUFFER, 0, new Memory(bytes));
+                gl.BindBuffer(GL_PIXEL_PACK_BUFFER, null);
+                Check.Equal("1 2 3 4 1 2 3 4", string.Join(' ', MemoryMarshal.Cast<byte, float>(bytes).ToArray()), "the same in a buffer");
+                Check.Errors(gl);
+            }
+
+            Check.Equal(0, driver.GreatestLength, "what the driver was told about single rows");
+
+            // For two of them, it has to.
+            gl.PixelStorei(GL_UNPACK_ROW_LENGTH, 2);
+            gl.PixelStorei(GL_UNPACK_IMAGE_HEIGHT, 0);
+            gl.PixelStorei(GL_PACK_ROW_LENGTH, 3);
+            gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 2, GL_RGBA, GL_FLOAT, floats);
+            Check.Equal(2, driver.GreatestLength, "the length of two rows");
+            var texels = new float[16];
+            gl.ReadPixels(0, 0, 1, 2, GL_RGBA, GL_FLOAT, MemoryMarshal.AsBytes(texels.AsSpan()));
+            Check.Equal("1 2 3 4 0 0 0 0 0 0 0 0 9 10 11 12", string.Join(' ', texels), "the first texel of two rows");
+            Check.Errors(gl);
+        }
+    }
+
+    /// <summary>The same numbers again with integers that have no end.</summary>
+    private static void RowsOfImages()
+    {
+        var random = new Random(8);
+        int[] numbers = [0, 1, 2, 3, 5, 255, 256, 1 << 16, (1 << 29) - 1, 1 << 29, (1 << 29) + 1, 1 << 30, int.MaxValue - 1, int.MaxValue];
+        int[] sizes = [1, 2, 3, 4, 6, 8, 12, 16];
+        int tooLarge = 0;
+        for (int i = 0; i < 50_000; i++)
+        {
+            var store = new PixelStore { Alignment = 1 << random.Next(4), RowLength = Pick(), ImageHeight = Pick(), SkipPixels = Pick(), SkipRows = Pick(), SkipImages = Pick() };
+            (int width, int height, int depth, int size) = (random.Next(5), random.Next(5), random.Next(5), sizes[random.Next(sizes.Length)]);
+            BigInteger stride = ((new BigInteger(store.RowLength == 0 ? width : store.RowLength) * size) + store.Alignment - 1) / store.Alignment * store.Alignment;
+            BigInteger imageStride = stride * (store.ImageHeight == 0 ? height : store.ImageHeight);
+            BigInteger start = (store.SkipImages * imageStride) + (store.SkipRows * stride) + (new BigInteger(store.SkipPixels) * size);
+            BigInteger end = width * height * depth == 0 ? 0 : start + ((depth - 1) * imageStride) + ((height - 1) * stride) + (width * size);
+            TexelRows rows = TexelRows.Of(width, height, depth, size, store);
+            Check.Equal((Limit(start), Limit(imageStride), Limit(stride), Limit(end)), (rows.Start, rows.ImageStride, rows.Stride, rows.End), $"{width}x{height}x{depth} texels of {size} bytes with {store}");
+            if (end > long.MaxValue)
+                tooLarge++;
+        }
+
+        Check.That(tooLarge > 5_000, $"more than {tooLarge} images without an end");
+
+        int Pick() => numbers[random.Next(numbers.Length)];
+        static long Limit(BigInteger number) => (long)BigInteger.Min(number, long.MaxValue);
+    }
+
     private static void LargeReads(WebGLDevice device)
     {
         const int Width = 4200;

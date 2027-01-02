@@ -187,7 +187,7 @@ public partial class WebGLContext
         (uint Format, uint Type) usual = source.UsualReadFormat;
         if (IsReadByDriver(format, type, source))
         {
-            Read(left, bottom, columns, count, format, type, (int)rows.Stride, pixels[start..]);
+            Read(left, bottom, columns, count, format, type, rows.Stride, pixels[start..]);
             return;
         }
 
@@ -221,7 +221,7 @@ public partial class WebGLContext
 
     /// <summary>Reads pixels that all lie inside of the framebuffer, the bottom row first.</summary>
     /// <param name="stride">How many bytes lie between the beginnings of two rows. A multiple of the size of a pixel.</param>
-    private void Read(int x, int y, int width, int height, uint format, uint type, int stride, Span<byte> pixels)
+    private void Read(int x, int y, int width, int height, uint format, uint type, long stride, Span<byte> pixels)
     {
         // Not every driver learns how long the span is. If the callers got this wrong, it would write into
         // memory that belongs to somebody else.
@@ -234,12 +234,18 @@ public partial class WebGLContext
         // Reading has to wait for the drawing by itself. Still, the Linux presenter has caught Mesa's software
         // driver answering with an older picture. To wait here costs nothing.
         _gl.Finish();
-        _gl.PixelStorei(GL_PACK_ROW_LENGTH, stride / pixelSize);
+        _gl.PixelStorei(GL_PACK_ROW_LENGTH, RowLengthFor(height, stride, pixelSize));
         _gl.ReadPixels(x, y, width, height, format, type, pixels[..(int)end]);
         _gl.PixelStorei(GL_PACK_ROW_LENGTH, 0);
         if (isResolved)
             BindCurrentFramebuffer();
     }
+
+    /// <summary>
+    /// How many pixels a row has for the driver. For a single row, that does not matter, and the page can have asked for more
+    /// than a driver can calculate with.
+    /// </summary>
+    private protected static int RowLengthFor(int rows, long stride, int pixelSize) => rows > 1 ? (int)(stride / pixelSize) : 0;
 
     /// <summary>
     /// Several samples for each pixel cannot be read. If the drawing buffer has them, this puts one pixel for

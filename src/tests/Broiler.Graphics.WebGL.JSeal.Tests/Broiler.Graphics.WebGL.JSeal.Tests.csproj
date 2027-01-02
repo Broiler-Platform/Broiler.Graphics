@@ -35,7 +35,7 @@
     <!-- Scripts, and what Chromium answers to them; see Scripts/README.md. -->
     <EmbeddedResource Include="Scripts\cases\*" LogicalName="cases/%(Filename)%(Extension)" />
     <EmbeddedResource Include="Scripts\cases\webgl2\*" LogicalName="cases/webgl2/%(Filename)%(Extension)" />
-    <EmbeddedResource Include="Scripts\random.js;Scripts\random.webgl2.js" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Scripts\random.js;Scripts\random.webgl2.js;Scripts\extremes.js" LogicalName="%(Filename)%(Extension)" />
     <EmbeddedResource Include="Scripts\interface.json" LogicalName="interface.json" />
     <EmbeddedResource Include="Scripts\shape.js;Scripts\page.js;Scripts\events.js;Scripts\events.json" LogicalName="%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\..\generators\Broiler.Graphics.WebGL.JSeal.Generator\Definitions\*" LogicalName="%(Filename)%(Extension)" />

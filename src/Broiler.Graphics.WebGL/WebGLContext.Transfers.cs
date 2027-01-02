@@ -22,8 +22,15 @@ public partial class WebGLContext
             return;
         }
 
-        PixelStore store = _state.Unpack with { SkipPixels = 0, SkipRows = 0, SkipImages = 0 };
-        SetUnpack(store);
+        // How long rows and images are does not matter if there is only one. Then it can be more than a driver can calculate
+        // with.
+        bool hasSeveral = rows.Images > 1;
+        SetUnpack(new PixelStore
+        {
+            Alignment = _state.Unpack.Alignment,
+            RowLength = hasSeveral || rows.Count > 1 ? _state.Unpack.RowLength : 0,
+            ImageHeight = hasSeveral ? _state.Unpack.ImageHeight : 0,
+        });
         if (pixels.Buffer is { } buffer)
         {
             _gl.BindBuffer(GL_PIXEL_UNPACK_BUFFER, buffer.Name);

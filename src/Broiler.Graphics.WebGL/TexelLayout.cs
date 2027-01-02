@@ -77,7 +77,8 @@ internal sealed record TexelLayout(uint Format, uint Type, int ByteLength, uint 
 
 /// <summary>
 /// Where the rows of an image are in the memory of a page, or in a buffer. There can be gaps before the first one, between
-/// them and between images. All sizes that a page can ask for fit into 64 bits.
+/// them and between images. With <c>pixelStorei</c>, a page can ask for more than 64 bits can say. Then a number here is the
+/// greatest there is. Nobody has that much memory, so the page gets its error.
 /// </summary>
 /// <param name="Start">Where the first row begins.</param>
 /// <param name="RowLength">How many bytes of a row belong to the image.</param>
@@ -89,15 +90,15 @@ internal readonly record struct TexelRows(long Start, long RowLength, long Strid
     public bool IsEmpty => RowLength == 0 || Count == 0 || Images == 0;
 
     /// <summary>How many bytes there have to be, from the beginning of the memory to the end of the last row.</summary>
-    public long End => IsEmpty ? 0 : Start + ((Images - 1) * ImageStride) + ((Count - 1) * Stride) + RowLength;
+    public long End => IsEmpty ? 0 : Limit((Int128)Start + ((Images - 1) * (Int128)ImageStride) + ((Count - 1) * (Int128)Stride) + RowLength);
 
     /// <summary>The rows as a page has described them with <c>pixelStorei</c>.</summary>
     public static TexelRows Of(int width, int height, int depth, int bytesPerTexel, PixelStore store)
     {
         long stride = Align((long)(store.RowLength == 0 ? width : store.RowLength) * bytesPerTexel, store.Alignment);
-        long imageStride = stride * (store.ImageHeight == 0 ? height : store.ImageHeight);
-        long start = (store.SkipImages * imageStride) + (store.SkipRows * stride) + ((long)store.SkipPixels * bytesPerTexel);
-        return new TexelRows(start, (long)width * bytesPerTexel, stride, height, imageStride, depth);
+        Int128 imageStride = (Int128)stride * (store.ImageHeight == 0 ? height : store.ImageHeight);
+        Int128 start = (store.SkipImages * imageStride) + (store.SkipRows * (Int128)stride) + ((long)store.SkipPixels * bytesPerTexel);
+        return new TexelRows(Limit(start), (long)width * bytesPerTexel, stride, height, Limit(imageStride), depth);
     }
 
     /// <summary>Rows of one image without any gap.</summary>
@@ -108,4 +109,6 @@ internal readonly record struct TexelRows(long Start, long RowLength, long Strid
     }
 
     private static long Align(long length, int alignment) => (length + alignment - 1) / alignment * alignment;
+
+    private static long Limit(Int128 bytes) => (long)Int128.Min(bytes, long.MaxValue);
 }

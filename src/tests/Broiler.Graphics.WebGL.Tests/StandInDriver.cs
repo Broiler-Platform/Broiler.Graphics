@@ -80,6 +80,9 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
     private delegate void GetInteger64v(uint name, nint values);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void PixelStorei(uint name, int value);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate nint GetStringi(uint name, uint index);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
@@ -150,6 +153,9 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
 
     /// <summary>The masks and draws that it was asked for.</summary>
     public List<string> Commands { get; } = [];
+
+    /// <summary>The greatest number that somebody has told it about rows and images in memory.</summary>
+    public int GreatestLength { get; set; }
 
     /// <summary>How often it was asked to make a context current.</summary>
     public int Switches { get; private set; }
@@ -347,6 +353,13 @@ internal sealed class StandInDriver(NativeDriver? real = null) : NativeDriver
                 command(query, values);
                 if (query == MaxViewportDims && ViewportHeight != 0)
                     Marshal.WriteInt32(values, sizeof(int), ViewportHeight);
+            }),
+            "glPixelStorei" => Replace<PixelStorei>(address, command => (name, value) =>
+            {
+                Check.That(value >= 0, $"{value} for 0x{name:X}");
+                if (name is not (GL_PACK_ALIGNMENT or GL_UNPACK_ALIGNMENT))
+                    GreatestLength = Math.Max(GreatestLength, value);
+                command(name, value);
             }),
             "glGetInteger64v" when GreatestIndex != 0 => Replace<GetInteger64v>(address, command => (query, values) =>
             {
