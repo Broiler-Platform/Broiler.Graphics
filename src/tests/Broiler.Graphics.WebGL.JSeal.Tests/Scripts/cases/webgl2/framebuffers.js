@@ -396,6 +396,34 @@ Object.assign(cases, {
     show("everything");
     return result;
   },
+  "blitFramebuffer: depths and stencil values with several samples": function (gl) {
+    var from = frame(gl, { 0: store(gl, "RGBA8", 4), DEPTH_STENCIL_ATTACHMENT: store(gl, "DEPTH24_STENCIL8", 4) }), result = [];
+    gl.clearBufferfi(gl.DEPTH_STENCIL, 0, 0.25, 3);
+    var to = frame(gl, { 0: store(gl, "RGBA8"), DEPTH_STENCIL_ATTACHMENT: store(gl, "DEPTH24_STENCIL8") }), other = frame(gl, { DEPTH_ATTACHMENT: store(gl, "DEPTH_COMPONENT16") });
+    var areas = { same: [0, 0, 8, 8, 0, 0, 8, 8], part: [2, 2, 6, 5, 2, 2, 6, 5], moved: [0, 0, 4, 4, 2, 2, 6, 6], smaller: [0, 0, 8, 8, 0, 0, 4, 4], "turned here": [0, 0, 8, 8, 8, 0, 0, 8], "turned there, too": [8, 0, 0, 8, 8, 0, 0, 8], "too large": [-2, 0, 20, 3, -2, 0, 20, 3] };
+    filling(gl, "out vec4 a;", "a = vec4(0, 1, 0, 1);");
+    gl.stencilFunc(gl.EQUAL, 3, 255);
+    [["DEPTH_BUFFER_BIT", "DEPTH_TEST"], ["STENCIL_BUFFER_BIT", "STENCIL_TEST"]].forEach(function (it) {
+      Object.keys(areas).forEach(function (name) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, to);
+        gl.clearBufferfi(gl.DEPTH_STENCIL, 0, 1, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from);
+        gl.blitFramebuffer.apply(gl, areas[name].concat(gl[it[0]], gl.NEAREST));
+        var problem = error(gl);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, to);
+        gl.enable(gl[it[1]]);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.disable(gl[it[1]]);
+        result.push(it[0] + ", " + name + ": " + problem + " " + picture(gl, 8));
+      });
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, other);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from);
+      gl.blitFramebuffer(0, 0, 8, 8, 0, 0, 8, 8, gl[it[0]], gl.NEAREST);
+      result.push(it[0] + ", another format: " + error(gl));
+    });
+    return result;
+  },
   // Whoever asks for one of the two, gets a drawing buffer that counts as if it had both. Nobody knows what would be in the
   // other one, so this only looks at the errors.
   "blitFramebuffer: depths and stencil values of the drawing buffer": function () {

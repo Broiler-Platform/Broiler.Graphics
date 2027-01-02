@@ -221,6 +221,24 @@
    "everything, DEPTH_TEST: ok rrrrrrrr/rrrrrrrr/rrrrrrrr/rrrrrrrr/rrrrrrrr/rrrrrrrr/rrrrrrrr/rrrrrrrr",
    "everything, STENCIL_TEST: ok ggggrrrr/ggggrrrr/ggggrrrr/ggggrrrr/ggggrrrr/ggggrrrr/ggggrrrr/ggggrrrr"
   ],
+  "blitFramebuffer: depths and stencil values with several samples": [
+   "DEPTH_BUFFER_BIT, same: ok ......../......../......../......../......../......../......../........",
+   "DEPTH_BUFFER_BIT, part: ok gggggggg/gggggggg/gggggggg/gg....gg/gg....gg/gg....gg/gggggggg/gggggggg",
+   "DEPTH_BUFFER_BIT, moved: OPERATION gggggggg/gggggggg/gggggggg/gggggggg/gggggggg/gggggggg/gggggggg/gggggggg",
+   "DEPTH_BUFFER_BIT, smaller: OPERATION gggggggg/gggggggg/gggggggg/gggggggg/gggggggg/gggggggg/gggggggg/gggggggg",
+   "DEPTH_BUFFER_BIT, turned here: OPERATION gggggggg/gggggggg/gggggggg/gggggggg/gggggggg/gggggggg/gggggggg/gggggggg",
+   "DEPTH_BUFFER_BIT, turned there, too: ok ......../......../......../......../......../......../......../........",
+   "DEPTH_BUFFER_BIT, too large: ok gggggggg/gggggggg/gggggggg/gggggggg/gggggggg/......../......../........",
+   "DEPTH_BUFFER_BIT, another format: OPERATION",
+   "STENCIL_BUFFER_BIT, same: ok gggggggg/gggggggg/gggggggg/gggggggg/gggggggg/gggggggg/gggggggg/gggggggg",
+   "STENCIL_BUFFER_BIT, part: ok ......../......../......../..gggg../..gggg../..gggg../......../........",
+   "STENCIL_BUFFER_BIT, moved: OPERATION ......../......../......../......../......../......../......../........",
+   "STENCIL_BUFFER_BIT, smaller: OPERATION ......../......../......../......../......../......../......../........",
+   "STENCIL_BUFFER_BIT, turned here: OPERATION ......../......../......../......../......../......../......../........",
+   "STENCIL_BUFFER_BIT, turned there, too: ok gggggggg/gggggggg/gggggggg/gggggggg/gggggggg/gggggggg/gggggggg/gggggggg",
+   "STENCIL_BUFFER_BIT, too large: ok ......../......../......../......../......../gggggggg/gggggggg/gggggggg",
+   "STENCIL_BUFFER_BIT, another format: ok"
+  ],
   "blitFramebuffer: depths and stencil values of the drawing buffer": [
    "depth false, stencil false, DEPTH_COMPONENT16 at DEPTH_ATTACHMENT: depths from it OPERATION, depths into it ok, stencil from it ok, stencil into it ok, both from it OPERATION, both into it ok",
    "depth false, stencil false, DEPTH_COMPONENT24 at DEPTH_ATTACHMENT: depths from it OPERATION, depths into it ok, stencil from it ok, stencil into it ok, both from it OPERATION, both into it ok",
