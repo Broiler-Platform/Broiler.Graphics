@@ -124,8 +124,11 @@ public sealed partial class WebGL2Context
             (int width, int height) = SourceSize;
             (int columns, int rows) = drawn?.Size ?? (_drawingBuffer.Width, _drawingBuffer.Height);
             bool isInside = Math.Min(sourceX0, sourceX1) >= 0 && Math.Max(sourceX0, sourceX1) <= width && Math.Min(sourceY0, sourceY1) >= 0 && Math.Max(sourceY0, sourceY1) <= height;
+
+            // Pixels whose centre would come from outside of the source stay as they are (4.7.4). Drivers do not all see to that
+            // if they mix colours.
             if (!isInside)
-                StartScissor(BlitRange.Of(sourceX0, sourceX1, width, targetX0, targetX1, columns), BlitRange.Of(sourceY0, sourceY1, height, targetY0, targetY1, rows));
+                KeepWithin(PixelRange.OfBlit(sourceX0, sourceX1, width, targetX0, targetX1, columns), PixelRange.OfBlit(sourceY0, sourceY1, height, targetY0, targetY1, rows));
             _gl.BlitFramebuffer(sourceX0, sourceY0, sourceX1, sourceY1, targetX0, targetY0, targetX1, targetY1, mask, filter);
             if (!isInside)
                 RestoreScissor();
@@ -150,29 +153,6 @@ public sealed partial class WebGL2Context
             hasColors |= FormatAt(i) is not null;
         return mask & ((hasColors ? GL_COLOR_BUFFER_BIT : 0) | (from.Depth > 0 && to.Depth > 0 ? GL_DEPTH_BUFFER_BIT : 0) |
             (from.Stencil > 0 && to.Stencil > 0 ? GL_STENCIL_BUFFER_BIT : 0));
-    }
-
-    /// <summary>
-    /// Pixels whose centre would come from outside of the source stay as they are (4.7.4). Drivers do not all see to that
-    /// if they mix colours, so the scissor box does. What the page has set counts as well.
-    /// </summary>
-    private void StartScissor(BlitRange x, BlitRange y)
-    {
-        if (_state.Has(Capability.ScissorTest))
-        {
-            x = x.Intersect(_state.Scissor[0], (long)_state.Scissor[0] + _state.Scissor[2]);
-            y = y.Intersect(_state.Scissor[1], (long)_state.Scissor[1] + _state.Scissor[3]);
-        }
-
-        _gl.Enable(GL_SCISSOR_TEST);
-        _gl.Scissor(x.First, y.First, x.Length, y.Length);
-    }
-
-    private void RestoreScissor()
-    {
-        _gl.Scissor(_state.Scissor[0], _state.Scissor[1], _state.Scissor[2], _state.Scissor[3]);
-        if (!_state.Has(Capability.ScissorTest))
-            _gl.Disable(GL_SCISSOR_TEST);
     }
 
     /// <summary>

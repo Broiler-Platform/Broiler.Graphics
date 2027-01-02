@@ -83,9 +83,10 @@ contains all 246 commands of ES 3.0 and accepts shaders written in GLSL ES 3.00.
 creates a desktop context through WGL. A single function table resolved every command and drew the
 same triangle on both kinds of context. WebGL 1 and WebGL 2 both run on it.
 
-A desktop context differs in six places:
+A desktop context differs in seven places. The probe showed the first six, and a page of the Khronos
+suite the last one:
 
-| Difference | Seen in the probe | Remedy |
+| Difference | Seen | Remedy |
 | --- | --- | --- |
 | Points ignore the size that the shader sets | 1 pixel, not 64 | Switch on `GL_PROGRAM_POINT_SIZE` |
 | Colours are not converted when drawing into sRGB | 128, not 187 | Switch on `GL_FRAMEBUFFER_SRGB` |
@@ -93,6 +94,7 @@ A desktop context differs in six places:
 | Luminance and alpha textures do not exist | `INVALID_VALUE` | Red or red-green textures with a swizzle |
 | A float texture with an unsized format loses its range | 64, not 159 | Always ask for a sized format |
 | A few queries fail, such as `GL_RED_BITS` | `INVALID_ENUM` | The core knows the answer itself |
+| A point vanishes as soon as its centre leaves the view | Nothing, not half a point | For points, the view becomes larger by half of the largest one, and the vertex shader makes the positions smaller by the same factor |
 
 The core has all of these remedies. Luminance and alpha work the same way on OpenGL ES, so there is
 only one path. Mesa offers both kinds of context, and every

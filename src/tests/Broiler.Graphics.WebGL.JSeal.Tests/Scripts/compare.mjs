@@ -73,7 +73,7 @@ const ALLOWED = [
   },
   {
     why: 'Chromium remembers an attachment that it has refused, and the framebuffer is not complete or refuses more.',
-    when: step => step.hasRefusedPlace && (/INVALID_FRAMEBUFFER_OPERATION|360(54|57|61)/.test(step.chromium[1]) ||
+    when: step => step.hasRefusedPlace && (/INVALID_FRAMEBUFFER_OPERATION|360(54|57|61)/.test(step.chromium[1]) || (isError(step.chromium[2]) && !step.ours[2]) ||
       ((PLACE_FOR_DEPTH.test(step.chromium[0]) || /^gl\.delete(Texture|Renderbuffer)/.test(step.chromium[0])) && step.chromium[1].includes('INVALID_'))),
   },
   {
@@ -92,8 +92,17 @@ const ALLOWED = [
     goesOn: true,
   },
   {
-    why: 'Stencil values are whole numbers without a sign (OpenGL ES 3.0, 6.1.13). Chromium calls them fractions.',
-    when: step => /^gl\.getFramebufferAttachmentParameter\(\d+, 36128, 33297\)$/.test(step.chromium[0]) && step.chromium[1] === '35863' && step.ours[1] === '5125',
+    why: 'While a buffer is bound for texels, null in place of an array is an error (WebGL 2.0, 3.7.6). Chromium reads from the buffer.',
+    when: step => step.reasons.some(it => it.includes('texImage3D: A buffer is bound to PIXEL_UNPACK_BUFFER')) && isStricter(step),
+  },
+  {
+    why: 'Stencil values are whole numbers without a sign (OpenGL ES 3.0, 6.1.13). Chromium says what the depths next to them are.',
+    when: step => /^gl\.getFramebufferAttachmentParameter\(\d+, 36128, 33297\)$/.test(step.chromium[0]) && /^(35863|5126)$/.test(step.chromium[1]) && step.ours[1] === '5125',
+    goesOn: true,
+  },
+  {
+    why: 'Chromium still answers for a buffer that was deleted while another vertex array has it, although it is not bound any more.',
+    when: step => step.hasDeletedBuffer && /^gl\.getBufferParameter/.test(step.chromium[0]) && /^\d+$/.test(step.chromium[1]) && step.ours[1] === 'null INVALID_OPERATION',
     goesOn: true,
   },
   {
@@ -242,12 +251,13 @@ const explained = new Map();
 // The first step whose answers differ, or null. "allowed" says that something on the list explains it.
 function findDifference(theirs, ours) {
   if (theirs.exception || ours.exception) return { index: -1, chromium: ['', theirs.exception ?? '', null], ours: ['', ours.exception ?? '', null], reasons: [], allowed: null };
-  let usesFloats = false, hasThreeFloats = false, hasDeletedTexture = false, hasRefusedPlace = false, hasRefusedStorage = false, hasRefusedPointer = false, hasLaterLevel = false, isMoved = false;
+  let usesFloats = false, hasThreeFloats = false, hasDeletedTexture = false, hasDeletedBuffer = false, hasRefusedPlace = false, hasRefusedStorage = false, hasRefusedPointer = false, hasLaterLevel = false, isMoved = false;
   for (let index = 0; index < theirs.trace.length; index++) {
     const a = theirs.trace[index], b = ours.trace[index];
     if (!a && !b) continue;
     usesFloats ||= a[0].includes('OES_texture_float') || a[0].includes('OES_texture_half_float');
     hasDeletedTexture ||= a[0].includes('gl.deleteTexture(textures');
+    hasDeletedBuffer ||= a[0].includes('gl.deleteBuffer(buffers');
     hasThreeFloats ||= /gl\.texImage2D\(\d+, -?\d+, 6407, .*6407, (5126|36193)/.test(a[0]);
     hasRefusedPlace ||= /^gl\.framebuffer/.test(a[0]) && b[1].includes('INVALID');
     hasRefusedStorage ||= /^gl\.renderbufferStorage/.test(a[0]) && b[1].includes('INVALID');
@@ -260,7 +270,7 @@ function findDifference(theirs, ours) {
       isMoved ||= hasMovedEdges(a[2], b[2]);
       if (isMoved) { moved++; continue; }
     }
-    const step = { index, chromium: a, ours: b, reasons: ours.reasons[index] ?? [], usesFloats, hasThreeFloats, hasDeletedTexture, hasRefusedPlace, hasRefusedStorage, hasRefusedPointer, hasLaterLevel };
+    const step = { index, chromium: a, ours: b, reasons: ours.reasons[index] ?? [], usesFloats, hasThreeFloats, hasDeletedTexture, hasDeletedBuffer, hasRefusedPlace, hasRefusedStorage, hasRefusedPointer, hasLaterLevel };
     const allowed = ALLOWED.find(it => it.when(step));
     if (allowed?.isListed) {
       const what = `${allowed.why} ${a[0].slice(0, a[0].indexOf('('))}, ${a[1].trim()} there and ${b[1].trim()} here`;

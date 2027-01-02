@@ -35,7 +35,7 @@ internal sealed partial class RandomShader
     /// <summary>Here, too, some look like the names that the front end gives.</summary>
     private static readonly string[] NamesOfEs300 =
     [
-        "a", "b", "c", "d", "x", "y", "uint_", "a_b", "f", "g", "S1", "_q", "out_", "zero", "color0", "result", "output_color", "local0_a", "acc_", "depth", "block_Box", "swizzle",
+        "a", "b", "c", "d", "x", "y", "uint_", "a_b", "f", "g", "S1", "_q", "out_", "zero", "shrink", "color0", "result", "output_color", "local0_a", "acc_", "depth", "block_Box", "swizzle",
     ];
 
     /// <summary>

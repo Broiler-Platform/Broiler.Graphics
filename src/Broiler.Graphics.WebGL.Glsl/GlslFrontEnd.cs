@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 namespace Broiler.Graphics.WebGL.Glsl;
 
@@ -80,6 +81,9 @@ public sealed class GlslTranslation
 
     /// <summary>What <see cref="GlslLinker"/> needs. Null if there was an error.</summary>
     internal GlslInterface? Interface { get; }
+
+    /// <summary>Whether it has the uniform for <see cref="GlslProgram.PointShrink"/>.</summary>
+    internal bool ShrinksPoints => Stage == GlslStage.Vertex && _resources.DropsPoints && Interface!.BuiltIns.Any(variable => variable is { IsActive: true, Name: GlslBuiltIns.PointSizeName });
 
     internal static GlslTranslation Of(GlslStage stage, string source, GlslExtensions extensions, GlslResources resources, GlslLimits limits, bool samplersAreHigh)
     {

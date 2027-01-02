@@ -302,6 +302,50 @@ Object.assign(cases, {
     return [gl.getProgramParameter(it, gl.LINK_STATUS), gl.getError()];
   },
   // The specification says that such a shader leaves the pixels alone (6.38). The tests of Khronos want an error.
+  // What can be seen of a point is drawn, wherever its centre is. Desktop OpenGL goes by the centre (roadmap M3-16). The
+  // answer says which columns and rows are covered.
+  "drawing: points at the edge of the view": function (gl) {
+    var it = program(gl, "attribute vec4 position; attribute float size; void main() { gl_Position = position; gl_PointSize = size; }", "precision mediump float; void main() { gl_FragColor = vec4(0, 1, 0, 1); }"), result = [];
+    var at = gl.getAttribLocation(it, "position"), size = gl.getAttribLocation(it, "size"), instances = gl.getExtension("ANGLE_instanced_arrays"), many = gl.getExtension("WEBGL_multi_draw");
+    gl.useProgram(it);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.enableVertexAttribArray(at);
+    gl.vertexAttribPointer(at, 4, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint8Array([0]), gl.STATIC_DRAW);
+    var covered = function () {
+      var all = new Uint8Array(256), columns = {}, rows = {};
+      gl.readPixels(0, 0, 8, 8, gl.RGBA, gl.UNSIGNED_BYTE, all);
+      for (var i = 0; i < 64; i++) if (all[i * 4 + 1]) { columns[i % 8] = 1; rows[i >> 3] = 1; }
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      return (Object.keys(columns).join("") || "none") + "/" + (Object.keys(rows).join("") || "none");
+    };
+    var ways = {
+      drawArrays: function () { gl.drawArrays(gl.POINTS, 0, 1); }, drawElements: function () { gl.drawElements(gl.POINTS, 1, gl.UNSIGNED_BYTE, 0); },
+      instances: function () { if (instances) instances.drawArraysInstancedANGLE(gl.POINTS, 0, 1, 1); else gl.drawArraysInstanced(gl.POINTS, 0, 1, 1); },
+      "many draws": function () { many.multiDrawArraysWEBGL(gl.POINTS, [0], 0, [1], 0, 1); }, "many draws with indices": function () { many.multiDrawElementsWEBGL(gl.POINTS, [1], 0, gl.UNSIGNED_BYTE, [0], 0, 1); }
+    };
+    // The place is in pixels from the lower left corner of the view.
+    var put = function (view, x, y, pixels, z, w) { w = w || 1; gl.viewport.apply(gl, view); gl.vertexAttrib1f(size, pixels); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([(x / view[2] * 2 - 1) * w, (y / view[3] * 2 - 1) * w, (z || 0) * w, w]), gl.STATIC_DRAW); };
+    [[0, 0, 8, 8], [2, 1, 4, 5], [-3, 0, 20, 8], [0, 0, 1, 1]].forEach(function (view) {
+      var line = [];
+      [[-2.25, 3], [-1, 3], [-0.25, 3], [0, 3], [2, 3], [view[2] - 0.5, 3], [view[2], 3], [view[2] + 1, 3], [view[2] + 2.25, 3], [3, -2], [3, view[3] + 2], [-1, -1], [view[2] + 1, view[3] + 1], [-1000, 3]].forEach(function (place) {
+        put(view, place[0], place[1], 5);
+        gl.drawArrays(gl.POINTS, 0, 1);
+        line.push(place.join() + " " + covered());
+      });
+      result.push(view.join() + ": " + line.join("; ") + " " + error(gl));
+    });
+    Object.keys(ways).forEach(function (name) { put([0, 0, 8, 8], -1, 9, 7); ways[name](); result.push(name + " " + covered() + " " + error(gl)); });
+    [[0.5, 4], [-1, 0.25], [0.99, 1], [1.01, 1], [-1.01, 1]].forEach(function (depth) { put([0, 0, 8, 8], 9, 4, 6, depth[0], depth[1]); gl.drawArrays(gl.POINTS, 0, 1); result.push("depth " + depth.join(" with w = ") + ": " + covered()); });
+    // Afterwards, everything is as it was, for other draws and for what a page asks.
+    put([1, 2, 3, 4], 0, 0, 3);
+    gl.drawArrays(gl.POINTS, 0, 1);
+    covered();
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 0, 1, 3, -1, 0, 1, -1, 3, 0, 1]), gl.STATIC_DRAW);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    return result.concat(covered(), show(gl.getParameter(gl.VIEWPORT)), error(gl));
+  },
   "drawArrays: a shader without a colour": function (gl) {
     var bodies = {
       nothing: "void main() { }", discards: "void main() { discard; }", "discards sometimes": "void main() { if (gl_FragCoord.x > 3.0) discard; }", "if (false)": "void main() { if (false) gl_FragColor = vec4(1); }",

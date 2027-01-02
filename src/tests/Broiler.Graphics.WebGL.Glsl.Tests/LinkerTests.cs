@@ -33,6 +33,7 @@ internal static class LinkerTests
         tests.Add(("linker: a sampler of two precisions gets the higher one in both shaders", SamplersOfTwoPrecisionsFit));
         tests.Add(("linker: the program says how many colours it has", ColorsAreCounted));
         tests.Add(("linker: many draws in one call have numbers", DrawsHaveNumbers));
+        tests.Add(("linker: points that desktop OpenGL would drop have a uniform for that", PointsBecomeSmaller));
         tests.Add(("linker: a shader with errors, or in the wrong place, is noticed", WrongShadersAreNoticed));
         tests.Add(("linker: varyings are packed as the specification says", VaryingsArePacked));
         tests.Add(("limits: structures of thousands of fields and samplers are linked or refused at once", LargeStructuresAreHarmless));
@@ -338,6 +339,34 @@ internal static class LinkerTests
             AssertEx.AreEqual(name, program.DrawNumber, vertex);
             AssertEx.AreEqual("draw", string.Join(' ', program.Uniforms.Select(uniform => uniform.Name)), vertex);
             AssertEx.AreEqual(name is not null, program.VertexSource.Contains("uniform highp int draw;\n", StringComparison.Ordinal), program.VertexSource);
+        }
+    }
+
+    /// <summary>
+    /// Only for desktop OpenGL, and only if a shader says how large its points are. The positions are final when the page's own
+    /// <c>main</c> is done, wherever it returns.
+    /// </summary>
+    private static void PointsBecomeSmaller()
+    {
+        const string statement = "gl_Position.xy -= gl_Position.xy * shrink;\n}\n";
+        foreach (bool dropsPoints in new[] { true, false })
+        {
+            GlslResources resources = Reading.ResourcesFor(isWebGL2: false) with { DropsPoints = dropsPoints };
+            foreach ((string body, bool hasSize) in new[]
+            {
+                ("gl_Position = vec4(shrink); gl_PointSize = 9.0;", true), ("gl_Position = vec4(shrink); if (shrink > 1.0) return; gl_PointSize = 9.0;", true), ("gl_Position = vec4(shrink);", false),
+                ("gl_Position = vec4(shrink); if (false) gl_PointSize = 9.0;", false),
+            })
+            {
+                string vertex = $"uniform float shrink; void main() {{ {body} }}";
+                GlslProgram program = Link(vertex, "void main() { }", resources);
+                AssertEx.AreEqual("", program.InfoLog);
+                bool shrinks = dropsPoints && hasSize;
+                AssertEx.AreEqual(shrinks ? "shrink" : null, program.PointShrink, vertex);
+                AssertEx.AreEqual("shrink", string.Join(' ', program.Uniforms.Select(uniform => uniform.Name)), vertex);
+                AssertEx.AreEqual(shrinks, program.VertexSource.Contains("uniform highp vec2 shrink;\n", StringComparison.Ordinal), program.VertexSource);
+                AssertEx.AreEqual(shrinks, program.VertexSource.EndsWith(statement, StringComparison.Ordinal), program.VertexSource);
+            }
         }
     }
 

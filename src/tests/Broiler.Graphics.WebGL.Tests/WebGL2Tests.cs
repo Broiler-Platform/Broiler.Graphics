@@ -665,7 +665,7 @@ internal static class WebGL2Tests
             int[] numbers = [.. Enumerable.Range(0, 4).Select(_ => chance.Next(-9, 20))];
             (int source0, int source1, int target0, int target1) = (numbers[0], numbers[1], numbers[2], numbers[3]);
             (int sourceSize, int targetSize) = (chance.Next(1, 12), chance.Next(1, 12));
-            BlitRange range = BlitRange.Of(source0, source1, sourceSize, target0, target1, targetSize);
+            PixelRange range = PixelRange.OfBlit(source0, source1, sourceSize, target0, target1, targetSize);
             for (int pixel = -1; pixel <= targetSize; pixel++)
             {
                 bool isInRange = pixel >= range.First && pixel < range.First + range.Length;
@@ -689,11 +689,11 @@ internal static class WebGL2Tests
         Check.That(count > 100_000, $"more pixels than {count}");
 
         // The greatest numbers that the operation takes
-        Check.Equal(new BlitRange(0, 8), BlitRange.Of(0, int.MaxValue, int.MaxValue, 0, int.MaxValue, 8), "a range as long as possible");
-        Check.Equal(new BlitRange(7, 1), BlitRange.Of(int.MinValue, -1, 8, int.MinValue + 8, 7, 8) is { Length: 0 } ? new BlitRange(7, 1) : default, "a range that lies before the source");
-        Check.Equal(default, BlitRange.Of(5, 5, 8, 0, 8, 8), "a range of no pixels");
-        Check.Equal(new BlitRange(2, 3), new BlitRange(0, 8).Intersect(2, 5), "a part of a range");
-        Check.Equal(default, new BlitRange(0, 2).Intersect(long.MinValue, -1), "no part of a range");
+        Check.Equal(new PixelRange(0, 8), PixelRange.OfBlit(0, int.MaxValue, int.MaxValue, 0, int.MaxValue, 8), "a range as long as possible");
+        Check.Equal(new PixelRange(7, 1), PixelRange.OfBlit(int.MinValue, -1, 8, int.MinValue + 8, 7, 8) is { Length: 0 } ? new PixelRange(7, 1) : default, "a range that lies before the source");
+        Check.Equal(default, PixelRange.OfBlit(5, 5, 8, 0, 8, 8), "a range of no pixels");
+        Check.Equal(new PixelRange(2, 3), new PixelRange(0, 8).Intersect(2, 5), "a part of a range");
+        Check.Equal(default, new PixelRange(0, 2).Intersect(long.MinValue, -1), "no part of a range");
     }
 
     // ---- help ------------------------------------------------------------------------------------------------------

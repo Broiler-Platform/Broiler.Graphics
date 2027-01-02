@@ -74,9 +74,9 @@ public partial class WebGLContext
         if (!Begin() || !HasProgram(operation, out LinkedProgram? program) || CheckArrays(program, mode, first, count, instances, operation, ref isReady) != DrawCheck.Good)
             return;
 
-        Prepare(program, isBefore: true);
+        Prepare(program, mode, isBefore: true);
         PutArrays(mode, first, count, instances);
-        Prepare(program, isBefore: false);
+        Prepare(program, mode, isBefore: false);
         PictureChanged();
     }
 
@@ -121,9 +121,9 @@ public partial class WebGLContext
             return;
 
         // A driver that keeps to its buffers makes something up for a vertex that is not there.
-        Prepare(program!, isBefore: true);
+        Prepare(program!, mode, isBefore: true);
         PutElements(mode, count, type, offset, instances);
-        Prepare(program!, isBefore: false);
+        Prepare(program!, mode, isBefore: false);
         PictureChanged();
     }
 
@@ -391,8 +391,12 @@ public partial class WebGLContext
     }
 
     /// <summary>Changes for the time of a draw what the driver would do differently, and changes it back.</summary>
-    private void Prepare(LinkedProgram program, bool isBefore)
+    private void Prepare(LinkedProgram program, uint mode, bool isBefore)
     {
+        // What transform feedback takes has to be as the page calculates it.
+        if (mode == GL_POINTS && program.ShrinksPoints && _state.Capture is not { IsActive: true, IsPaused: false })
+            WidenView(program, isBefore);
+
         // A texture that is not complete is black, and so is none. Drivers have other ideas of that.
         bool isChanged = false;
         foreach (LinkedUniform sampler in program.Samplers)
@@ -414,6 +418,55 @@ public partial class WebGLContext
 
         if (isChanged)
             _gl.ActiveTexture(GL_TEXTURE0 + (uint)_state.ActiveTexture);
+    }
+
+    /// <summary>
+    /// Desktop OpenGL leaves out a point as soon as its centre is outside of the view, although a part of it may be inside.
+    /// So the view becomes larger on all sides by half of the largest point. The shader makes the positions smaller by the
+    /// same factor, and everything stays where it is. What lies outside of the page's view is not drawn, as in browsers.
+    /// </summary>
+    private void WidenView(LinkedProgram program, bool isBefore)
+    {
+        (int x, int y, int width, int height) = (_state.Viewport[0], _state.Viewport[1], _state.Viewport[2], _state.Viewport[3]);
+        (int columns, int rows) = _state.Framebuffer?.Size ?? (_drawingBuffer.Width, _drawingBuffer.Height);
+        bool isPart = x > 0 || y > 0 || (long)x + width < columns || (long)y + height < rows;
+        if (!isBefore)
+        {
+            _gl.Viewport(x, y, width, height);
+            program.SetPointShrink(0, 0);
+            if (isPart)
+                RestoreScissor();
+            return;
+        }
+
+        if (isPart)
+            KeepWithin(new PixelRange(x, width), new PixelRange(y, height));
+
+        int radius = (int)MathF.Ceiling(_limits.PointSizes[1] / 2);
+        int across = Math.Min(radius, (_limits.Viewport[0] - width) / 2);
+        int up = Math.Min(radius, (_limits.Viewport[1] - height) / 2);
+        _gl.Viewport(unchecked(x - across), unchecked(y - up), width + (2 * across), height + (2 * up));
+        program.SetPointShrink(across == 0 ? 0 : 2f * across / (width + (2 * across)), up == 0 ? 0 : 2f * up / (height + (2 * up)));
+    }
+
+    /// <summary>Lets the driver draw only within a box, until <see cref="RestoreScissor"/>. The page's own one counts as well.</summary>
+    private protected void KeepWithin(PixelRange x, PixelRange y)
+    {
+        if (_state.Has(Capability.ScissorTest))
+        {
+            x = x.Intersect(_state.Scissor[0], (long)_state.Scissor[0] + _state.Scissor[2]);
+            y = y.Intersect(_state.Scissor[1], (long)_state.Scissor[1] + _state.Scissor[3]);
+        }
+
+        _gl.Enable(GL_SCISSOR_TEST);
+        _gl.Scissor(x.First, y.First, x.Length, y.Length);
+    }
+
+    private protected void RestoreScissor()
+    {
+        _gl.Scissor(_state.Scissor[0], _state.Scissor[1], _state.Scissor[2], _state.Scissor[3]);
+        if (!_state.Has(Capability.ScissorTest))
+            _gl.Disable(GL_SCISSOR_TEST);
     }
 
     private protected WebGLTexture? TextureAt(LinkedUniform sampler, int unit) => _state.TextureUnits[unit].Get(sampler.Sampler.Target);

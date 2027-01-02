@@ -98,7 +98,8 @@ internal static partial class WriterTests
         var nameFromText = new Regex("structOf[0-9A-F]{64}");
         foreach (RecordedShader shader in ShaderCorpus.Suite.Concat(ShaderCorpus.SuiteOfWebGL2).Concat(ShaderCorpus.CornerCases).Where(shader => shader.Extensions is not null))
         {
-            string? full = ShaderCorpus.Translate(shader).DriverSource, kept = ShaderCorpus.Translate(shader, keepsPrecision: true).DriverSource;
+            GlslResources resources = Reading.ResourcesFor(shader.IsWebGL2, keepsPrecision: true) with { KeepsPrecision = false };
+            string? full = GlslFrontEnd.Translate(shader.Stage, shader.Source, shader.Extensions!.Value, resources).DriverSource, kept = ShaderCorpus.Translate(shader, keepsPrecision: true).DriverSource;
             if (full is null || !fewerBits.IsMatch(kept!))
                 continue;
             count++;

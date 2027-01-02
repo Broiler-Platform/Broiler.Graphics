@@ -99,7 +99,7 @@ public partial class WebGLContext
         if (!draws)
             return;
 
-        Prepare(program, isBefore: true);
+        Prepare(program, mode, isBefore: true);
         for (int i = 0; i < counts.Length; i++)
         {
             if (counts[i] == 0 || (!instances.IsEmpty && instances[i] == 0))
@@ -110,7 +110,7 @@ public partial class WebGLContext
         }
 
         program.SetDrawNumber(0);
-        Prepare(program, isBefore: false);
+        Prepare(program, mode, isBefore: false);
         PictureChanged();
     }
 
@@ -130,7 +130,7 @@ public partial class WebGLContext
         if (!draws)
             return;
 
-        Prepare(program!, isBefore: true);
+        Prepare(program!, mode, isBefore: true);
         for (int i = 0; i < counts.Length; i++)
         {
             if (counts[i] == 0 || (!instances.IsEmpty && instances[i] == 0))
@@ -141,7 +141,7 @@ public partial class WebGLContext
         }
 
         program!.SetDrawNumber(0);
-        Prepare(program, isBefore: false);
+        Prepare(program, mode, isBefore: false);
         PictureChanged();
     }
 }

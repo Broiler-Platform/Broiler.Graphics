@@ -2,16 +2,16 @@ using System;
 
 namespace Broiler.Graphics.WebGL;
 
-/// <summary>Which pixels of a row or a column a blit has to change.</summary>
-internal readonly record struct BlitRange(int First, int Length)
+/// <summary>Some pixels of a row or a column, one next to the other.</summary>
+internal readonly record struct PixelRange(int First, int Length)
 {
     /// <summary>
-    /// The pixels that lie within the target and whose centre comes from within the source. Everything is counted exactly,
-    /// because a centre can lie right on the edge.
+    /// What a blit has to change: the pixels that lie within the target and whose centre comes from within the source.
+    /// Everything is counted exactly, because a centre can lie right on the edge.
     /// </summary>
     /// <param name="sourceSize">How many pixels the source has in this direction.</param>
     /// <param name="targetSize">How many the target has.</param>
-    public static BlitRange Of(int source0, int source1, int sourceSize, int target0, int target1, int targetSize)
+    public static PixelRange OfBlit(int source0, int source1, int sourceSize, int target0, int target1, int targetSize)
     {
         // The centre of pixel p comes from source0 + (p + 1/2 - target0) * scale, and scale is (source1 - source0) /
         // (target1 - target0). Times 2 * (target1 - target0), all of this is whole: slope * p + start.
@@ -32,15 +32,15 @@ internal readonly record struct BlitRange(int First, int Length)
             : (Floor(start - end, -slope) + 1, Floor(start, -slope) + 1);
         first = Int128.Max(first, Math.Max(0, Math.Min(target0, target1)));
         last = Int128.Min(last, Math.Min(targetSize, Math.Max(target0, target1)));
-        return last <= first ? default : new BlitRange((int)first, (int)(last - first));
+        return last <= first ? default : new PixelRange((int)first, (int)(last - first));
     }
 
     /// <summary>What of it lies between two pixels.</summary>
-    public BlitRange Intersect(long from, long to)
+    public PixelRange Intersect(long from, long to)
     {
         long first = Math.Max(First, from);
         long last = Math.Min((long)First + Length, to);
-        return last <= first ? default : new BlitRange((int)first, (int)(last - first));
+        return last <= first ? default : new PixelRange((int)first, (int)(last - first));
     }
 
     private static Int128 Floor(Int128 value, Int128 by)

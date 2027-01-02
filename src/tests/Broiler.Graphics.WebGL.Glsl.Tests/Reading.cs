@@ -46,9 +46,12 @@ internal static class Reading
         SeparatelyCapturedComponents = 4,
     };
 
-    /// <param name="keepsPrecision">As on phones, the driver sees <c>lowp</c> and <c>mediump</c>.</param>
+    /// <param name="keepsPrecision">
+    /// As on phones, the driver sees <c>lowp</c> and <c>mediump</c>. Otherwise it is one for desktop OpenGL, which has an idea of
+    /// its own about points.
+    /// </param>
     public static GlslResources ResourcesFor(bool isWebGL2, bool keepsPrecision = false) =>
-        (isWebGL2 ? ChromiumResourcesOfWebGL2 : ChromiumResources) with { KeepsPrecision = keepsPrecision };
+        (isWebGL2 ? ChromiumResourcesOfWebGL2 : ChromiumResources) with { KeepsPrecision = keepsPrecision, DropsPoints = !keepsPrecision };
 
     /// <summary>Checks everything about a shader.</summary>
     public static (GlslShader Shader, GlslDiagnostics Diagnostics) Check(

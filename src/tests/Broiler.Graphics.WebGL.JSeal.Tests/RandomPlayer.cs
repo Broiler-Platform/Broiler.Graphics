@@ -32,7 +32,8 @@ internal static class RandomPlayer
 
         using WebGLDevice owned = device;
         Console.WriteLine("ready");
-        while (PlaySome(engine, device, isWebGL2))
+        string? again = null;
+        while (PlaySome(engine, device, isWebGL2, ref again))
         {
         }
 
@@ -41,10 +42,11 @@ internal static class RandomPlayer
 
     /// <summary>
     /// Plays some sequences in one realm. The VM has a limit for everything that a realm ever does (roadmap U-4),
-    /// and a hundred sequences are too much for it.
+    /// and a hundred sequences are too much for it. On a slow machine, fewer are.
     /// </summary>
+    /// <param name="next">What was read already, but the realm before this one has come to its end.</param>
     /// <returns>Whether there may be more.</returns>
-    private static bool PlaySome(string engine, WebGLDevice device, bool isWebGL2)
+    private static bool PlaySome(string engine, WebGLDevice device, bool isWebGL2, ref string? next)
     {
         using var host = new ScriptHost(engine, device, isWebGL2);
         var reasons = new Dictionary<int, List<string>>();
@@ -66,7 +68,9 @@ internal static class RandomPlayer
         host.Realm.EvaluateHostScript("function answer(request) { var it = JSON.parse(request); return JSON.stringify(play(it.seed, it.count, it.skipped)); }", "answer.js");
         for (int i = 0; i < 20; i++)
         {
-            if (Console.ReadLine() is not { Length: > 0 } request)
+            string? request = next ?? Console.ReadLine();
+            next = null;
+            if (string.IsNullOrEmpty(request))
                 return false;
 
             reasons.Clear();
@@ -74,6 +78,12 @@ internal static class RandomPlayer
             try
             {
                 answer["trace"] = JsonNode.Parse(host.Call("answer", JsValue.String(request)));
+            }
+            catch (Exception) when (i > 0)
+            {
+                // If it is not the realm's fault, the same will happen in a new one.
+                next = request;
+                return true;
             }
             catch (Exception exception)
             {

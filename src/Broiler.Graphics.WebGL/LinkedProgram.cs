@@ -27,6 +27,9 @@ internal sealed class LinkedProgram
     /// <summary>Where the driver has <c>gl_DrawID</c>, or -1 if it does without. Null before somebody wants to know.</summary>
     private int? _drawNumber;
 
+    /// <summary>The same for what makes the positions of points smaller.</summary>
+    private int? _pointShrink;
+
     private bool? _hasSamplerConflict;
 
     private LinkedProgram(GlesFunctions gl, uint name, GlslProgram @interface)
@@ -54,6 +57,17 @@ internal sealed class LinkedProgram
         int location = _drawNumber ??= _gl.GetUniformLocation(Name, name);
         if (location >= 0)
             _gl.Uniform1i(location, number);
+    }
+
+    /// <summary>Whether it draws points that the driver drops if their centre is outside of the view.</summary>
+    public bool ShrinksPoints => _interface.PointShrink is not null;
+
+    /// <summary>Makes the positions smaller by a part of them. The program has to be in use.</summary>
+    public void SetPointShrink(float x, float y)
+    {
+        int location = _pointShrink ??= _gl.GetUniformLocation(Name, _interface.PointShrink!);
+        if (location >= 0)
+            _gl.Uniform2f(location, x, y);
     }
 
     public LinkedUniform[] Uniforms { get; }

@@ -146,8 +146,8 @@ internal sealed record WebGLLimits
         {
             VertexAttribs = vertexAttributes,
 
-            // Two vectors are for the front end.
-            VertexUniformVectors = Math.Min(Ask(gl, GL_MAX_VERTEX_UNIFORM_VECTORS) - 2, MostUniformVectors),
+            // Three vectors are for the front end.
+            VertexUniformVectors = Math.Min(Ask(gl, GL_MAX_VERTEX_UNIFORM_VECTORS) - 3, MostUniformVectors),
             VaryingVectors = Ask(gl, GL_MAX_VARYING_VECTORS),
             VertexTextureImageUnits = Ask(gl, GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS),
             CombinedTextureImageUnits = Ask(gl, GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS),
@@ -158,6 +158,7 @@ internal sealed record WebGLLimits
             // Mesa's software driver has this name, also when another driver uses it.
             ClampsCoordinates = gl.GetString(GL_RENDERER)?.Contains("llvmpipe", StringComparison.OrdinalIgnoreCase) ?? false,
             KeepsPrecision = OperatingSystem.IsAndroid(),
+            DropsPoints = gl.IsDesktop,
         };
         WebGLExtensions extensions = WebGLExtension.FindSupported(gl, later, shaders);
         var anisotropy = new float[] { 1 };

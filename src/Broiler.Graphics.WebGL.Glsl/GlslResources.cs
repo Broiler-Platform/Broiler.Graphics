@@ -92,6 +92,13 @@ public sealed record GlslResources
     /// </summary>
     public bool KeepsPrecision { get; init; }
 
+    /// <summary>
+    /// Whether the driver leaves out a point as soon as its centre is outside of the view, as desktop OpenGL does. OpenGL ES
+    /// still draws what can be seen of it. If this is set, whoever draws points has to make the view larger, and the shader
+    /// makes its positions smaller by the same factor (<see cref="GlslProgram.PointShrink"/>).
+    /// </summary>
+    public bool DropsPoints { get; init; }
+
     /// <summary>The newest version of the language that the context knows.</summary>
     internal GlslVersion Newest => IsWebGL2 ? GlslVersion.Es300 : GlslVersion.Es100;
 }

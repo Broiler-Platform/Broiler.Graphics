@@ -234,8 +234,8 @@ internal sealed class OpenGlDriver
         List<GlslActiveVariable> active = ListActive(program, ActiveUniforms, _getActiveUniform);
         for (int i = 0; i < active.Count; i++)
         {
-            // With the zero, the front end hides where a loop ends.
-            if (active[i].DriverName == "zero")
+            // With the zero, the front end hides where a loop ends. The other one is for the core.
+            if (active[i].DriverName == "zero" || active[i].DriverName == known.PointShrink)
                 continue;
             GlslActiveVariable? own = uniforms.GetValueOrDefault(active[i].DriverName);
             if (own is null || own.Type != active[i].Type || own.Size < active[i].Size)

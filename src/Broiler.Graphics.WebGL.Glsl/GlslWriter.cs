@@ -32,6 +32,9 @@ internal sealed partial class GlslWriter
     /// <summary>The uniform in place of <c>gl_DrawID</c>.</summary>
     public const string DrawNumber = "draw";
 
+    /// <summary>The uniform for <see cref="GlslProgram.PointShrink"/>.</summary>
+    public const string PointShrink = "shrink";
+
     // Deeper blocks are not indented any further. A thousand lines two hundred levels deep would otherwise
     // be mostly spaces.
     private const int DeepestIndent = 8;
@@ -130,7 +133,7 @@ internal sealed partial class GlslWriter
             foreach (GlslVariable variable in _shader.BuiltIns.Where(variable => variable.IsInvariant))
                 WriteLine($"invariant {variable.Name};");
             WriteStart("gl_Position = vec4(0.0);");
-            if (_builtInsInUse.Contains("gl_PointSize"))
+            if (_builtInsInUse.Contains(GlslBuiltIns.PointSizeName))
                 WriteStart("gl_PointSize = 1.0;");
             return;
         }
@@ -173,10 +176,13 @@ internal sealed partial class GlslWriter
     /// </summary>
     private void WriteMain()
     {
+        string? shrink = _shader.Stage == GlslStage.Vertex && _resources.DropsPoints && _builtInsInUse.Contains(GlslBuiltIns.PointSizeName) ? OwnUniform(PointShrink, "vec2") : null;
         WriteLine("void main() {");
         _text.Append(_start);
         _indent++;
         WriteLine($"{GlslNames.ForDriver("main")}();");
+        if (shrink is not null)
+            WriteLine($"gl_Position.xy -= gl_Position.xy * {shrink};");
         if (_builtInsInUse.Contains("gl_FragData") || IsColorCopied)
         {
             for (int i = 0; i < DrawBuffers; i++)
@@ -483,14 +489,14 @@ internal sealed partial class GlslWriter
     /// <summary>A uniform that nobody sets, so it is always zero. The driver does not know that.</summary>
     private string Zero() => OwnUniform("zero");
 
-    /// <summary>A whole number that the page does not know of. It is declared when something needs it for the first time.</summary>
-    private string OwnUniform(string name)
+    /// <summary>A uniform that the page does not know of. It is declared when something needs it for the first time.</summary>
+    private string OwnUniform(string name, string type = "int")
     {
         if (_ownUniforms.Add(name))
         {
             (StringBuilder text, int indent) = (_text, _indent);
             (_text, _indent) = (_shaderText, 0);
-            WriteLine($"uniform highp int {name};");
+            WriteLine($"uniform highp {type} {name};");
             (_text, _indent) = (text, indent);
         }
 

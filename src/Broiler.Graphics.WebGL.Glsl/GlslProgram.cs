@@ -81,6 +81,13 @@ public sealed class GlslProgram
     /// </summary>
     public string? DrawNumber { get; private init; }
 
+    /// <summary>
+    /// The driver's name of a uniform that says by which part the positions become smaller, for both directions. Null if no
+    /// point can be larger than a pixel, or if the driver draws them as it should (<see cref="GlslResources.DropsPoints"/>).
+    /// At (0, 0), where every uniform starts, nothing happens. It has to be there again for everything else that is drawn.
+    /// </summary>
+    public string? PointShrink { get; private init; }
+
     internal static GlslProgram Failed(IEnumerable<string> reasons) => new() { InfoLog = string.Join('\n', reasons) };
 
     internal static GlslProgram Linked(
@@ -102,6 +109,7 @@ public sealed class GlslProgram
             CapturedVaryings = captured,
             ColorOutputs = fragment.Interface!.ColorOutputs,
             DrawNumber = vertex.Interface!.BuiltIns.Any(variable => variable is { IsActive: true, Name: GlslBuiltIns.DrawNumberName }) ? GlslWriter.DrawNumber : null,
+            PointShrink = vertex.ShrinksPoints ? GlslWriter.PointShrink : null,
         };
 }
 

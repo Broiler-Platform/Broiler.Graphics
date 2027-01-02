@@ -25,6 +25,8 @@ internal sealed record GlslBuiltInFunction(
 /// </summary>
 internal static partial class GlslBuiltIns
 {
+    public const string PointSizeName = "gl_PointSize";
+
     /// <summary><c>gl_DrawID</c> of <c>GL_ANGLE_multi_draw</c></summary>
     public const string DrawNumberName = "gl_DrawID";
 
