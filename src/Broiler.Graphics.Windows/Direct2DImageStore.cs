@@ -1,9 +1,11 @@
 using static Broiler.Native.Windows.Direct2D.Direct2DImageStoreApi;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using Broiler.Graphics.Imaging;
 using Broiler.Graphics.Geometry;
+using Broiler.Graphics.Rendering;
 using Broiler.Graphics.Resources;
 using Broiler.Native.Windows.Direct2D;
 
@@ -33,6 +35,23 @@ internal sealed class Direct2DImageStore : IDisposable
         return BImageHandle.FromId(id, new BSize(pixels.Width, pixels.Height));
     }
 
+    /// <summary>
+    /// Follows a live surface, and returns a handle that carries the size it has now. The handle is not valid if there is nothing to show.
+    /// </summary>
+    public BImageHandle Add(ILiveSurface surface)
+    {
+        ArgumentNullException.ThrowIfNull(surface);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        Direct2DLiveImage image = _entries.Values.OfType<Direct2DLiveImage>().FirstOrDefault(it => it.DoesFor(surface)) ?? new Direct2DLiveImage(new BSurfaceReader(surface));
+        if (image.Width <= 0 || image.Height <= 0)
+            return BImageHandle.Invalid;
+
+        ulong id = BResourceIds.NextImageId();
+        _entries[id] = image;
+        return BImageHandle.FromId(id, new BSize(image.Width, image.Height));
+    }
+
     /// <summary>Resolves a handle to its stored image, throwing if it is not known here.</summary>
     public Direct2DImage Get(BImageHandle image)
     {
@@ -48,7 +67,10 @@ internal sealed class Direct2DImageStore : IDisposable
     {
         if (!image.IsValid || !_entries.Remove(image.Handle.Id, out Direct2DImage? entry))
             return false;
-        entry.Dispose();
+
+        // The images of one surface share their bitmap.
+        if (entry is not Direct2DLiveImage || !_entries.ContainsValue(entry))
+            entry.Dispose();
         return true;
     }
 
@@ -85,9 +107,8 @@ internal sealed class Direct2DImageStore : IDisposable
 }
 
 /// <summary>One stored image: its size, and its premultiplied BGRA pixels or (once drawn) its D2D bitmap.</summary>
-internal sealed class Direct2DImage(int width, int height, byte[] bgraPremultiplied) : IDisposable
+internal class Direct2DImage(int width, int height, byte[]? bgraPremultiplied) : IDisposable
 {
-
     private readonly ComPtr _bitmap = new(); // ID2D1Bitmap, created lazily
 
     public int Width { get; } = width;
@@ -105,8 +126,25 @@ internal sealed class Direct2DImage(int width, int height, byte[] bgraPremultipl
     /// </summary>
     public IntPtr EnsureBitmap(IntPtr deviceContext)
     {
-        if (!_bitmap.IsNull)
-            return _bitmap.Pointer;
+        if (_bitmap.IsNull)
+        {
+            Upload(deviceContext, BgraPremultiplied!);
+            BgraPremultiplied = null;
+        }
+
+        return _bitmap.Pointer;
+    }
+
+    /// <summary>The bitmap as it is, or zero.</summary>
+    protected IntPtr Bitmap => _bitmap.Pointer;
+
+    /// <summary>The bitmap to draw in a replay, or zero if there is nothing to show.</summary>
+    /// <param name="replay">The number of the replay. What belongs to one shows one and the same picture.</param>
+    public virtual IntPtr GetBitmap(IntPtr deviceContext, long replay) => EnsureBitmap(deviceContext);
+
+    /// <summary>Makes a bitmap of pixels, in place of the one that was there.</summary>
+    protected void Upload(IntPtr deviceContext, byte[] bgraPremultiplied)
+    {
         if (deviceContext == IntPtr.Zero)
             throw new InvalidOperationException("No Direct2D device context is available to upload the image.");
 
@@ -126,7 +164,7 @@ internal sealed class Direct2DImage(int width, int height, byte[] bgraPremultipl
 
         // Pin the pixels only for the call: CreateBitmap copies the source into device memory, so the
         // managed buffer need not stay fixed afterwards.
-        GCHandle pin = GCHandle.Alloc(BgraPremultiplied, GCHandleType.Pinned);
+        GCHandle pin = GCHandle.Alloc(bgraPremultiplied, GCHandleType.Pinned);
         try
         {
             int hr = createBitmap(
@@ -134,8 +172,6 @@ internal sealed class Direct2DImage(int width, int height, byte[] bgraPremultipl
                 ref properties, out IntPtr bitmap);
             NativeMethods.ThrowIfFailed(hr, "ID2D1DeviceContext::CreateBitmap");
             _bitmap.Attach(bitmap);
-            BgraPremultiplied = null;
-            return bitmap;
         }
         finally
         {
@@ -144,4 +180,46 @@ internal sealed class Direct2DImage(int width, int height, byte[] bgraPremultipl
     }
 
     public void Dispose() => _bitmap.Dispose();
+}
+
+/// <summary>An image whose pixels come from a live surface, each time that has new ones.</summary>
+internal sealed class Direct2DLiveImage(BSurfaceReader reader) : Direct2DImage(reader.Width, reader.Height, null)
+{
+    private byte[]? _pixels;
+    private long _replay = -1;
+    private IntPtr _shown;
+
+    /// <inheritdoc cref="BSurfaceReader.DoesFor"/>
+    public bool DoesFor(ILiveSurface other) => reader.DoesFor(other);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Within a replay, the bitmap is never replaced. Direct2D carries out its commands later, and they refer to it.
+    /// </remarks>
+    public override IntPtr GetBitmap(IntPtr deviceContext, long replay)
+    {
+        if (replay == _replay)
+            return _shown;
+
+        _replay = replay;
+        if (reader.HasChanged)
+        {
+            _pixels ??= new byte[Width * Height * BPixelBuffer.BytesPerPixel];
+            if (reader.TryRead(_pixels, out bool isPremultiplied))
+            {
+                if (!isPremultiplied)
+                    BAlpha.Multiply(_pixels);
+                SwapRedAndBlue(_pixels);
+                Upload(deviceContext, _pixels);
+            }
+        }
+
+        return _shown = reader.HasPicture ? Bitmap : IntPtr.Zero;
+    }
+
+    internal static void SwapRedAndBlue(Span<byte> pixels)
+    {
+        for (int i = 0; i < pixels.Length; i += BPixelBuffer.BytesPerPixel)
+            (pixels[i], pixels[i + 2]) = (pixels[i + 2], pixels[i]);
+    }
 }

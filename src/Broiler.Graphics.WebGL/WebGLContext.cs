@@ -50,6 +50,12 @@ public partial class WebGLContext : IDisposable, IBCurrentContextOwner
     /// </summary>
     private bool _wasPresented;
 
+    /// <summary>Whether the drawing buffer is empty for that reason, and the page has not drawn since.</summary>
+    private bool _isEmptied;
+
+    /// <summary>What has to stay on the screen although the page has read from its empty drawing buffer.</summary>
+    private byte[]? _shownPicture;
+
     private bool _isDisposed;
 
     internal WebGLContext(WebGLDevice device, WebGLLimits limits, NativeContext native, WebGLContextAttributes attributes, WebGLBudget budget)
@@ -192,9 +198,13 @@ public partial class WebGLContext : IDisposable, IBCurrentContextOwner
     }
 
     /// <summary>
-    /// Copies the picture, for example to save it: the top row first, and with colours that are not
-    /// multiplied with their alpha. The drawing buffer stays as it is.
+    /// Copies what a page finds in the drawing buffer, for example for <c>toDataURL</c>: the top row first, and with colours that
+    /// are not multiplied with their alpha.
     /// </summary>
+    /// <remarks>
+    /// Once the picture was shown, the drawing buffer is empty, unless the page wants to keep it. What is on the screen can
+    /// still be had from the <see cref="Surface"/>.
+    /// </remarks>
     public BBitmap CopyDrawingBuffer()
     {
         ObjectDisposedException.ThrowIf(_isDisposed, this);
@@ -202,13 +212,14 @@ public partial class WebGLContext : IDisposable, IBCurrentContextOwner
         if (!Begin())
             throw new InvalidOperationException("The context is lost, and its picture with it.");
 
+        EmptyForReading();
         int width = _drawingBuffer.Width;
         int height = _drawingBuffer.Height;
         int stride = checked(width * BytesPerPixel);
         var pixels = new byte[checked(stride * height)];
         ReadDrawingBuffer(pixels, stride);
         if (Attributes is { Alpha: true, PremultipliedAlpha: true })
-            Texels.DivideByAlpha(pixels);
+            BAlpha.Divide(pixels);
         ColorSpaces.Convert(pixels, DrawingBufferColorSpace, WebGLColorSpace.Srgb);
 
         var picture = new BBitmap(width, height);
@@ -291,12 +302,20 @@ public partial class WebGLContext : IDisposable, IBCurrentContextOwner
             if (!Begin())
                 return false;
 
-            bool isRightSize = (width, height) == (_drawingBuffer.Width, _drawingBuffer.Height);
-            if (isRightSize)
+            // There was no memory for a copy if the buffer was emptied and nobody has kept the picture.
+            bool isThere = (width, height) == (_drawingBuffer.Width, _drawingBuffer.Height) && (!_isEmptied || _shownPicture is not null);
+            if (isThere)
             {
-                ReadDrawingBuffer(rgba, stride);
-                if (DrawingBufferColorSpace != WebGLColorSpace.Srgb)
-                    ConvertPicture(rgba, stride);
+                if (_shownPicture is null)
+                {
+                    ReadPicture(rgba, stride);
+                }
+                else
+                {
+                    for (int y = 0; y < height; y++)
+                        _shownPicture.AsSpan(y * (int)rowLength, (int)rowLength).CopyTo(rgba[(y * stride)..]);
+                }
+
                 _wasPresented = true;
                 _surface.Taken();
             }
@@ -304,12 +323,20 @@ public partial class WebGLContext : IDisposable, IBCurrentContextOwner
             // The turn may go on, and a script on another thread may need the context now.
             if (!wasCurrent)
                 Release(endsTask: false);
-            return isRightSize;
+            return isThere;
         }
         finally
         {
             EndBorrowing();
         }
+    }
+
+    /// <summary>Reads the drawing buffer for somebody who shows it.</summary>
+    private void ReadPicture(Span<byte> rgba, int stride)
+    {
+        ReadDrawingBuffer(rgba, stride);
+        if (DrawingBufferColorSpace != WebGLColorSpace.Srgb)
+            ConvertPicture(rgba, stride);
     }
 
     /// <summary>Turns the colours of the picture into sRGB. Alpha may not be in them while that happens.</summary>
@@ -320,10 +347,10 @@ public partial class WebGLContext : IDisposable, IBCurrentContextOwner
         {
             Span<byte> row = rgba.Slice(y * stride, _drawingBuffer.Width * BytesPerPixel);
             if (isMultiplied)
-                Texels.DivideByAlpha(row);
+                BAlpha.Divide(row);
             ColorSpaces.Convert(row, DrawingBufferColorSpace, WebGLColorSpace.Srgb);
             if (isMultiplied)
-                Texels.MultiplyByAlpha(row);
+                BAlpha.Multiply(row);
         }
     }
 
@@ -436,26 +463,71 @@ public partial class WebGLContext : IDisposable, IBCurrentContextOwner
         _wasPresented = false;
         _gl.BindRenderbuffer(GL_RENDERBUFFER, _state.Renderbuffer?.Name ?? 0);
         BindCurrentFramebuffer();
+        ThereIsAnotherPicture();
+    }
+
+    /// <summary>What was shown last is not what has to be on the screen any more.</summary>
+    private void ThereIsAnotherPicture()
+    {
+        (_isEmptied, _shownPicture) = (false, null);
         _surface.Changed();
     }
 
-    /// <summary>Empties the drawing buffer if it was shown and the page has not asked to keep it.</summary>
-    private void ClearIfPresented()
+    /// <summary>
+    /// To be called before something is drawn. If the page sees it, this is the next picture, and it begins with an empty
+    /// buffer, unless the page wants to keep the last one.
+    /// </summary>
+    private protected void StartPicture()
+    {
+        if (_state.Framebuffer is null)
+            EmptyIfPresented(isForReading: false);
+    }
+
+    /// <summary>To be called after something was drawn. If the page sees it, there is a new picture to show.</summary>
+    private protected void PictureChanged()
+    {
+        if (_state.Framebuffer is null)
+            ThereIsAnotherPicture();
+    }
+
+    /// <summary>To be called before the page reads from the drawing buffer. Once its picture was shown, there is nothing in it.</summary>
+    private void EmptyForReading() => EmptyIfPresented(isForReading: true);
+
+    /// <param name="isForReading">
+    /// Whether the page only looks at the buffer. Then its last picture has to stay on the screen, and a copy of it remains for
+    /// painters that do not have it yet.
+    /// </param>
+    private void EmptyIfPresented(bool isForReading)
     {
         if (!_wasPresented)
             return;
 
         _wasPresented = false;
-        if (Attributes.PreserveDrawingBuffer)
+        if (Attributes.PreserveDrawingBuffer || _isEmptied)
             return;
 
-        // In WebGL 2, a page can read from the drawing buffer while it draws into something else.
-        bool isForReading = _state.Framebuffer is not null;
         if (isForReading)
+        {
+            try
+            {
+                int stride = checked(_drawingBuffer.Width * BytesPerPixel);
+                _shownPicture = new byte[checked(stride * _drawingBuffer.Height)];
+                ReadPicture(_shownPicture, stride);
+            }
+            catch (Exception exception) when (exception is OutOfMemoryException or OverflowException)
+            {
+                _shownPicture = null;
+            }
+        }
+
+        // A page can have something else bound that it draws into.
+        bool isElsewhere = _state.Framebuffer is not null;
+        if (isElsewhere)
             _gl.BindFramebuffer(GL_FRAMEBUFFER, _drawingBuffer.Framebuffer);
         ClearDrawingBuffer();
-        if (isForReading)
+        if (isElsewhere)
             BindCurrentFramebuffer();
+        _isEmptied = true;
     }
 
     /// <summary>Empties the drawing buffer, which is bound in the driver for drawing.</summary>

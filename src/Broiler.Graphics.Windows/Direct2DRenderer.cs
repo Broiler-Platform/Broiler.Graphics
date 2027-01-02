@@ -30,6 +30,7 @@ public sealed class Direct2DRenderer : IBroilerRenderer
 
     private const int MaxBrushCacheCapacity = 128;
     private BMatrix3x2 _currentTransform = BMatrix3x2.Identity;
+    private long _replay;
     private long _brushCacheHits;
     private long _brushCacheMisses;
     private bool _disposed;
@@ -90,6 +91,12 @@ public sealed class Direct2DRenderer : IBroilerRenderer
         return _images.Add(pixels);
     }
 
+    public BImageHandle CreateImage(ILiveSurface surface)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _images.Add(surface);
+    }
+
     public void ReleaseImage(BImageHandle image)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -111,6 +118,7 @@ public sealed class Direct2DRenderer : IBroilerRenderer
 
         renderList.Validate();
         ResetManagedDrawingState();
+        _replay++;
 
         _frameAntialiasMode = frameContext.Options.Antialias
             ? D2DNative.D2D1_ANTIALIAS_MODE.PER_PRIMITIVE
@@ -409,7 +417,9 @@ public sealed class Direct2DRenderer : IBroilerRenderer
         // Resolve the handle, upload the pixels on first use, then draw onto the context.
         Direct2DImage image = _images.Get(c.Image);
         IntPtr context = surface.Context;
-        IntPtr bitmap = image.EnsureBitmap(context);
+        IntPtr bitmap = image.GetBitmap(context, _replay);
+        if (bitmap == IntPtr.Zero)
+            return;
 
         if (c.Sampling == BImageSampling.NearestNeighbor)
         {

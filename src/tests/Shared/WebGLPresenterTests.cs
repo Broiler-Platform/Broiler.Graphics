@@ -27,14 +27,17 @@ internal static class WebGLPresenterTests
         Func<IBroilerSurface, BBitmap> read, Func<IBroilerSurface, bool> isGpuBacked, Action<IBroilerRenderer>? meanwhile = null)
     {
         foreach (WebGLNativeApi kind in WebGLDevices.Kinds)
-            tests.Add(($"{presenter}: shares a thread with WebGL ({kind})", () => ShareAThread(kind, createRenderer, read, isGpuBacked, meanwhile)));
+        {
+            tests.Add(($"{presenter}: shares a thread with WebGL ({kind})", () => WithBoth(kind, createRenderer, isGpuBacked,
+                (renderer, surface, gl) => ShareAThread(renderer, surface, gl, read, meanwhile))));
+            tests.Add(($"{presenter}: shows a canvas of WebGL ({kind})", () => WithBoth(kind, createRenderer, isGpuBacked,
+                (renderer, surface, gl) => ShowACanvas(renderer, surface, gl, read))));
+        }
     }
 
-    private static void ShareAThread(WebGLNativeApi kind, Func<IBroilerRenderer> createRenderer,
-        Func<IBroilerSurface, BBitmap> read, Func<IBroilerSurface, bool> isGpuBacked, Action<IBroilerRenderer>? meanwhile)
+    private static void WithBoth(WebGLNativeApi kind, Func<IBroilerRenderer> createRenderer, Func<IBroilerSurface, bool> isGpuBacked,
+        Action<IBroilerRenderer, IBroilerSurface, WebGLContext> test)
     {
-        var list = new BRenderList();
-        list.FillRect(new BRect(0, 0, 2, 2), BColor.Red);
         using IBroilerRenderer renderer = createRenderer();
         using IBroilerSurface surface = renderer.CreateSurface(BSurfaceDescriptor.Default(new BSize(8, 8)));
 
@@ -51,38 +54,76 @@ internal static class WebGLPresenterTests
 
         using (device)
         using (WebGLContext gl = device.CreateContext())
+            test(renderer, surface, gl);
+    }
+
+    /// <summary>
+    /// The renderer fetches the picture of the canvas while it draws the page, in the middle of a script's turn or outside of any.
+    /// </summary>
+    private static void ShowACanvas(IBroilerRenderer renderer, IBroilerSurface surface, WebGLContext gl, Func<IBroilerSurface, BBitmap> read)
+    {
+        var list = new BRenderList();
+        double width = gl.DrawingBufferWidth, height = gl.DrawingBufferHeight;
+        list.DrawImage(renderer.CreateImage(gl.Surface), new BRect(0, 0, width, height), new BRect(2, 2, width, height));
+        for (int i = 1; i <= 20; i++)
         {
             using (WebGLTurn.Enter())
             {
-                for (int i = 1; i <= 20; i++)
-                {
-                    // The script has not finished its turn when the presenter takes the thread.
-                    gl.ClearColor(i / 255f, 0, 0, 1);
-                    Present(i);
-                    gl.Clear(ColorBufferBit);
-                    if (i % 5 == 0)
-                        meanwhile?.Invoke(renderer);
-                    Expect(new BColor((byte)i, 0, 0, 255), Pixel(gl), $"pixel of WebGL in round {i}");
-                    using BBitmap frame = read(surface);
-                    Expect(new BColor(0, 0, (byte)i, 255), frame.GetPixel(5, 5), $"pixel of the presenter in round {i}");
-                    Expect(BColor.Red, frame.GetPixel(1, 1), $"pixel of the presenter's rectangle in round {i}");
-                }
-
-                // The turn ends while nobody has the thread.
-                Present(1);
+                // Its light is added to the page, for it has no alpha.
+                gl.ClearColor(i / 255f, 0, 0, 0);
+                gl.Clear(ColorBufferBit);
+                if (i % 2 == 0)
+                    Show(i);
+                Expect(BColor.FromArgb(0, i % 2 == 0 ? 0 : i, 0, 0), Pixel(gl), $"pixel of WebGL in round {i}, which is gone once it was shown");
             }
 
-            // Neither of them has left the context on this thread.
-            BColor seen = default;
-            var other = new Thread(() =>
-            {
-                using WebGLTurn turn = WebGLTurn.Enter();
-                seen = Pixel(gl);
-            });
-            other.Start();
-            other.Join();
-            Expect(new BColor(20, 0, 0, 255), seen, "pixel on another thread");
+            Show(i);
         }
+
+        void Show(int shade)
+        {
+            renderer.Render(surface, list, new BFrameContext(new BColor(0, 0, (byte)shade, 255)));
+            using BBitmap frame = read(surface);
+            Expect(new BColor(0, 0, (byte)shade, 255), frame.GetPixel(1, 1), $"pixel of the page in round {shade}");
+            Expect(new BColor((byte)shade, 0, (byte)shade, 255), frame.GetPixel(3, 3), $"pixel of the canvas in round {shade}");
+        }
+    }
+
+    private static void ShareAThread(IBroilerRenderer renderer, IBroilerSurface surface, WebGLContext gl,
+        Func<IBroilerSurface, BBitmap> read, Action<IBroilerRenderer>? meanwhile)
+    {
+        var list = new BRenderList();
+        list.FillRect(new BRect(0, 0, 2, 2), BColor.Red);
+        using (WebGLTurn.Enter())
+        {
+            for (int i = 1; i <= 20; i++)
+            {
+                // The script has not finished its turn when the presenter takes the thread.
+                gl.ClearColor(i / 255f, 0, 0, 1);
+                Present(i);
+                gl.Clear(ColorBufferBit);
+                if (i % 5 == 0)
+                    meanwhile?.Invoke(renderer);
+                Expect(new BColor((byte)i, 0, 0, 255), Pixel(gl), $"pixel of WebGL in round {i}");
+                using BBitmap frame = read(surface);
+                Expect(new BColor(0, 0, (byte)i, 255), frame.GetPixel(5, 5), $"pixel of the presenter in round {i}");
+                Expect(BColor.Red, frame.GetPixel(1, 1), $"pixel of the presenter's rectangle in round {i}");
+            }
+
+            // The turn ends while nobody has the thread.
+            Present(1);
+        }
+
+        // Neither of them has left the context on this thread.
+        BColor seen = default;
+        var other = new Thread(() =>
+        {
+            using WebGLTurn turn = WebGLTurn.Enter();
+            seen = Pixel(gl);
+        });
+        other.Start();
+        other.Join();
+        Expect(new BColor(20, 0, 0, 255), seen, "pixel on another thread");
 
         void Present(int shade) => renderer.Render(surface, list, new BFrameContext(new BColor(0, 0, (byte)shade, 255)));
     }

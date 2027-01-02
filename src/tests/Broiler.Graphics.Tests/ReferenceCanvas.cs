@@ -1,6 +1,7 @@
 using Broiler.Graphics.Color;
 using Broiler.Graphics.Imaging;
 using Broiler.Graphics.Rendering;
+using Broiler.Graphics.RenderList;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -34,6 +35,7 @@ internal interface IRasterCanvas
     void FillPolygon(PointF[] points, BColor color);
     void FillGlyphContours(IReadOnlyList<PointF[]> contours, BColor color);
     void DrawBitmap(BBitmap source, RectangleF destination, RectangleF sourceRect);
+    void DrawPicture(BBitmap source, bool isPremultiplied, RectangleF destination, RectangleF sourceRect, float opacity, BImageSampling sampling);
     void FillRectTiled(BBitmap source, RectangleF destination, RectangleF sourceRect, PointF origin);
     void FillLinearGradientRect(RectangleF rect, BColor[] colors, float[]? positions, float angle);
     void FillRadialGradientRect(RectangleF rect, BColor[] colors, float[]? positions, float centerX, float centerY);
@@ -66,6 +68,8 @@ internal sealed class TestedCanvas(BCanvas canvas) : IRasterCanvas
     public void FillPolygon(PointF[] points, BColor color) => canvas.FillPolygon(points, color);
     public void FillGlyphContours(IReadOnlyList<PointF[]> contours, BColor color) => canvas.FillGlyphContours(contours, color);
     public void DrawBitmap(BBitmap source, RectangleF destination, RectangleF sourceRect) => canvas.DrawBitmap(source, destination, sourceRect);
+    public void DrawPicture(BBitmap source, bool isPremultiplied, RectangleF destination, RectangleF sourceRect, float opacity, BImageSampling sampling) =>
+        canvas.DrawPicture(source, isPremultiplied, destination, sourceRect, opacity, sampling);
     public void FillRectTiled(BBitmap source, RectangleF destination, RectangleF sourceRect, PointF origin) => canvas.FillRectTiled(source, destination, sourceRect, origin);
     public void FillLinearGradientRect(RectangleF rect, BColor[] colors, float[]? positions, float angle) => canvas.FillLinearGradientRect(rect, colors, positions, angle);
     public void FillRadialGradientRect(RectangleF rect, BColor[] colors, float[]? positions, float centerX, float centerY) => canvas.FillRadialGradientRect(rect, colors, positions, centerX, centerY);
@@ -180,7 +184,10 @@ internal sealed class ReferenceCanvas(int width, int height) : IRasterCanvas
     // ── Pixels ───────────────────────────────────────────────────────────────
 
     /// <summary>Asks <paramref name="colorAt"/> about the centre of every visible pixel the bounds touch.</summary>
-    private void Paint(float left, float top, float right, float bottom, Func<float, float, BColor> colorAt)
+    private void Paint(float left, float top, float right, float bottom, Func<float, float, BColor> colorAt) =>
+        Paint(left, top, right, bottom, colorAt, static (source, destination) => Blend(source, destination, BCanvas.BlendMode.normal));
+
+    private void Paint(float left, float top, float right, float bottom, Func<float, float, BColor> colorAt, Func<BColor, BColor, BColor> blend)
     {
         BColor[] pixels = _layers.Peek().Pixels;
         for (int y = Math.Max(0, (int)Math.Floor(top)); y < Math.Min(height, (int)Math.Ceiling(bottom)); y++)
@@ -188,7 +195,7 @@ internal sealed class ReferenceCanvas(int width, int height) : IRasterCanvas
             for (int x = Math.Max(0, (int)Math.Floor(left)); x < Math.Min(width, (int)Math.Ceiling(right)); x++)
             {
                 if (IsVisible(x + 0.5f, y + 0.5f))
-                    pixels[(y * width) + x] = Blend(colorAt(x + 0.5f, y + 0.5f), pixels[(y * width) + x], BCanvas.BlendMode.normal);
+                    pixels[(y * width) + x] = blend(colorAt(x + 0.5f, y + 0.5f), pixels[(y * width) + x]);
             }
         }
     }
@@ -220,6 +227,26 @@ internal sealed class ReferenceCanvas(int width, int height) : IRasterCanvas
         float alpha = sourceAlpha + (destinationAlpha * (1f - sourceAlpha));
         byte Over(byte s, byte d) => (byte)Math.Clamp(
             (int)Math.Round(((Mix(s, d) * sourceAlpha) + (d * destinationAlpha * (1f - sourceAlpha))) / alpha), 0, 255);
+
+        return new BColor(
+            Over(source.R, destination.R),
+            Over(source.G, destination.G),
+            Over(source.B, destination.B),
+            (byte)Math.Clamp((int)Math.Round(alpha * 255f), 0, 255));
+    }
+
+    /// <summary>
+    /// A colour that is multiplied with its alpha, over one that is not. It can be brighter than its alpha allows, and then it adds
+    /// its light to what is there. That is how Chromium puts a canvas on a page.
+    /// </summary>
+    internal static BColor BlendPremultiplied(BColor source, BColor destination)
+    {
+        float through = destination.A / 255f * (1f - (source.A / 255f));
+        float alpha = (source.A / 255f) + through;
+        if (alpha == 0f)
+            return destination;
+
+        byte Over(byte s, byte d) => (byte)Math.Clamp((int)Math.Round((s + (d * through)) / alpha), 0, 255);
 
         return new BColor(
             Over(source.R, destination.R),
@@ -393,6 +420,61 @@ internal sealed class ReferenceCanvas(int width, int height) : IRasterCanvas
                 ? default
                 : Sample(source, sourceRect.Left + (u * sourceRect.Width), sourceRect.Top + (v * sourceRect.Height));
         });
+    }
+
+    /// <summary>In its own size, a picture is drawn pixel for pixel. In any other, each pixel is a mix of the four around it.</summary>
+    public void DrawPicture(BBitmap source, bool isPremultiplied, RectangleF destination, RectangleF sourceRect, float opacity, BImageSampling sampling)
+    {
+        if (destination.Width <= 0 || destination.Height <= 0 || sourceRect.Width <= 0 || sourceRect.Height <= 0)
+            return;
+
+        RectangleF device = Map(destination);
+        bool isSmooth = sampling == BImageSampling.Linear
+            && (Math.Abs(device.Width - sourceRect.Width) > 0.01f || Math.Abs(device.Height - sourceRect.Height) > 0.01f);
+        Func<BColor, BColor, BColor> blend = isPremultiplied || isSmooth
+            ? BlendPremultiplied
+            : static (source, destination) => Blend(source, destination, BCanvas.BlendMode.normal);
+        Paint(device.Left, device.Top, device.Right, device.Bottom, ColorAt, blend);
+
+        BColor ColorAt(float x, float y)
+        {
+            float u = (x - device.Left) / device.Width;
+            float v = (y - device.Top) / device.Height;
+            if (u is < 0f or >= 1f || v is < 0f or >= 1f)
+                return default;
+
+            (float left, float top) = (sourceRect.Left + (u * sourceRect.Width), sourceRect.Top + (v * sourceRect.Height));
+            if (isSmooth)
+                return Faded(Mixed(left - 0.5f, top - 0.5f));
+
+            BColor color = Sample(source, left, top);
+            return isPremultiplied ? Faded(color) : new BColor(color.R, color.G, color.B, (byte)Math.Round(color.A * opacity));
+        }
+
+        BColor Mixed(float x, float y)
+        {
+            int right = Share(x), bottom = Share(y);
+            BColor a = Premultiplied(x, y), b = Premultiplied(x + 1, y), c = Premultiplied(x, y + 1), d = Premultiplied(x + 1, y + 1);
+            return new BColor(Mix(a.R, b.R, c.R, d.R), Mix(a.G, b.G, c.G, d.G), Mix(a.B, b.B, c.B, d.B), Mix(a.A, b.A, c.A, d.A));
+
+            static int Share(float place) => (int)(((place - MathF.Floor(place)) * 256f) + 0.5f);
+            byte Mix(int a, int b, int c, int d) => (byte)((
+                (((a * (256 - right)) + (b * right)) * (256 - bottom)) +
+                (((c * (256 - right)) + (d * right)) * bottom) + 32768) >> 16);
+        }
+
+        BColor Premultiplied(float x, float y)
+        {
+            BColor color = Sample(source, x, y);
+            byte Times(byte channel) => (byte)(((channel * color.A) + 127) / 255);
+            return isPremultiplied ? color : new BColor(Times(color.R), Times(color.G), Times(color.B), color.A);
+        }
+
+        BColor Faded(BColor color)
+        {
+            byte Times(byte channel) => (byte)((channel * opacity) + 0.5f);
+            return new BColor(Times(color.R), Times(color.G), Times(color.B), Times(color.A));
+        }
     }
 
     public void FillRectTiled(BBitmap source, RectangleF destination, RectangleF sourceRect, PointF origin)

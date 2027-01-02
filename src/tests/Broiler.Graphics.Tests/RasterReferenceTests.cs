@@ -49,9 +49,12 @@ internal static class RasterReferenceTests
         tests.Add(("Text that cannot be seen costs no outlines", UnseenTextAllocatesNoOutlines));
         tests.Add(("Thousands of edges in no order match the reference", TangledEdgesMatchReference));
         tests.Add(("Blending matches the reference for every colour, backdrop and alpha", BlendingMatchesReference));
+        tests.Add(("Blending premultiplied colours matches the reference, however bright they are", PremultipliedBlendingMatchesReference));
+        tests.Add(("An image that is drawn from far outside of it matches the reference", ImageFromOutsideMatchesReference));
         tests.Add(("Text matches its glyphs filled one by one by the reference", TextMatchesReference));
         tests.Add(("Text in a carried face matches its outline filled by the reference", CarriedFaceTextMatchesReference));
         tests.Add(("A translucent image matches the image in an opacity layer", TranslucentImageMatchesLayer));
+        tests.Add(("A live image matches its picture on the reference", LiveImageMatchesPicture));
     }
 
     // ── Primitives on a canvas ───────────────────────────────────────────────
@@ -86,6 +89,16 @@ internal static class RasterReferenceTests
         {
             using BBitmap image = Image(random);
             canvas.DrawBitmap(image, Rect(random), SourceRect(random, image));
+        });
+
+        yield return ("pictures", (canvas, random) =>
+        {
+            using BBitmap image = Image(random);
+            RectangleF source = SourceRect(random, image);
+            RectangleF destination = Rect(random);
+            if (random.Next(2) == 0)
+                destination.Size = random.Next(2) == 0 ? source.Size : new SizeF(source.Width / 2, source.Height);
+            canvas.DrawPicture(image, random.Next(2) == 0, destination, source, random.Next(1, 5) / 4f, (BImageSampling)random.Next(2));
         });
 
         yield return ("tiles", (canvas, random) =>
@@ -379,6 +392,72 @@ internal static class RasterReferenceTests
         });
     }
 
+    /// <summary>As above, and most of these colours are brighter than their alpha allows.</summary>
+    private static void PremultipliedBlendingMatchesReference()
+    {
+        static BColor Source(int value, int alpha) => new((byte)value, (byte)(255 - value), (byte)(value ^ 0xA5), (byte)alpha);
+        static BColor Backdrop(int value, int alpha) => new((byte)value, (byte)(value ^ 0x3C), (byte)(255 - value), (byte)alpha);
+
+        Parallel.For(0, 256, alpha =>
+        {
+            foreach (int backdropAlpha in (ReadOnlySpan<int>)[255, 0, ((alpha * 7) + 1) % 256])
+            {
+                using var picture = new BBitmap(256, 256);
+                using var bitmap = new BBitmap(256, 256);
+                for (int y = 0; y < 256; y++)
+                {
+                    for (int x = 0; x < 256; x++)
+                    {
+                        picture.SetPixel(x, y, Source(y, alpha));
+                        bitmap.SetPixel(x, y, Backdrop(x, backdropAlpha));
+                    }
+                }
+
+                var all = new RectangleF(0, 0, 256, 256);
+                using (BCanvas canvas = bitmap.OpenCanvas())
+                    canvas.DrawPicture(picture, isPremultiplied: true, all, all, 1f, BImageSampling.Linear);
+
+                for (int y = 0; y < 256; y++)
+                {
+                    for (int x = 0; x < 256; x++)
+                    {
+                        BColor expected = ReferenceCanvas.BlendPremultiplied(Source(y, alpha), Backdrop(x, backdropAlpha));
+                        if (bitmap.GetPixel(x, y) != expected)
+                            throw new AssertException($"{Source(y, alpha)} over {Backdrop(x, backdropAlpha)} should be {expected}, but was {bitmap.GetPixel(x, y)}.");
+                    }
+                }
+            }
+        });
+    }
+
+    /// <summary>
+    /// The first columns show the edge of the image again and again, and the others leave out every second column. So many columns
+    /// lie between the first and the last one as if none was left out.
+    /// </summary>
+    private static void ImageFromOutsideMatchesReference()
+    {
+        using var image = new BBitmap(8, 8);
+        for (int i = 0; i < 64; i++)
+            image.SetPixel(i % 8, i / 8, new BColor((byte)(i * 4), (byte)(255 - i), (byte)i));
+
+        foreach (RectangleF source in new[] { new RectangleF(-6, -6, 12, 12), new RectangleF(3, 3, 12, 12), new RectangleF(-3, -3, 8, 8), new RectangleF(0, 0, 8, 8) })
+        {
+            var reference = new ReferenceCanvas(Width, Height);
+            using var bitmap = new BBitmap(Width, Height);
+            using (BCanvas canvas = bitmap.OpenCanvas())
+            {
+                foreach (IRasterCanvas target in new IRasterCanvas[] { reference, new TestedCanvas(canvas) })
+                {
+                    target.DrawBitmap(image, new RectangleF(1, 1, 6, 6), source);
+                    target.DrawBitmap(image, new RectangleF(10.3f, 1.6f, 8, 8), source);
+                    target.DrawPicture(image, isPremultiplied: true, new RectangleF(20, 1, 6, 6), source, 1f, BImageSampling.NearestNeighbor);
+                }
+            }
+
+            AssertSame(reference.ToRgba(), bitmap, $"drawing from {source}");
+        }
+    }
+
     // ── Text and images through the renderer ─────────────────────────────────
 
     private static void TextMatchesReference()
@@ -470,12 +549,28 @@ internal static class RasterReferenceTests
         reference.RestoreOpacityLayer();
     });
 
+    private static void LiveImageMatchesPicture() => AssertRendererMatchesReference((random, list, reference, transform) =>
+    {
+        BBitmap image = Image(random);
+        RectangleF source = SourceRect(random, image);
+        var destination = new BRect(random.Next(-8, 50), random.Next(-8, 40), random.Next(1, 40), random.Next(1, 40));
+        double opacity = random.Next(1, 5) / 4.0;
+        bool isPremultiplied = random.Next(2) == 0;
+        var surface = new BBitmapSurface(isPremultiplied ? BSurfaceAlpha.Premultiplied : BSurfaceAlpha.Straight);
+        surface.Show(image);
+
+        list.DrawImage(list.Upload(surface), new BRect(source.X, source.Y, source.Width, source.Height), destination, opacity);
+        reference.DrawPicture(image, isPremultiplied, ToRectangleF(BRenderGeometry.ToDeviceAabb(transform, destination)), source, (float)opacity, BImageSampling.Linear);
+    });
+
     /// <summary>A render list and the renderer whose images it draws.</summary>
     private sealed class RecordingList(BImageRenderer renderer)
     {
         public BRenderList Commands { get; } = new();
 
         public BImageHandle Upload(BBitmap image) => renderer.CreateImage(image.ToPixelBuffer());
+
+        public BImageHandle Upload(ILiveSurface surface) => renderer.CreateImage(surface);
 
         public void DrawText(BTextRun run, BPoint origin) => Commands.DrawText(run, origin);
 
@@ -594,11 +689,16 @@ internal static class RasterReferenceTests
 
     private static BBitmap Image(Random random)
     {
+        // An opaque image is copied where that is possible, so there have to be enough of them.
         var image = new BBitmap(random.Next(1, 12), random.Next(1, 12));
+        bool isOpaque = random.Next(2) == 0;
         for (int y = 0; y < image.Height; y++)
         {
             for (int x = 0; x < image.Width; x++)
-                image.SetPixel(x, y, Color(random));
+            {
+                BColor color = Color(random);
+                image.SetPixel(x, y, isOpaque ? new BColor(color.R, color.G, color.B) : color);
+            }
         }
 
         return image;

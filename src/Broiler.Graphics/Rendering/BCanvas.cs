@@ -2,10 +2,12 @@ using static Broiler.Graphics.Rendering.BPixelCompositor;
 using static Broiler.Graphics.Rendering.BGradientSampler;
 using Broiler.Graphics.Color;
 using Broiler.Graphics.Imaging;
+using Broiler.Graphics.RenderList;
 using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Runtime.CompilerServices;
 
 namespace Broiler.Graphics.Rendering;
 
@@ -204,6 +206,7 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
     // whether a fill is worth several threads.
     private const double CopyCost = 1.0 / 16;
     private const double GradientCost = 4;
+    private const double SmoothCost = 4;
 
     /// <summary>
     /// Splits a fill's rows into bands across threads, or runs them inline when the fill is too small
@@ -535,24 +538,74 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
         if (destRect.Width <= 0 || destRect.Height <= 0 || srcRect.Width <= 0 || srcRect.Height <= 0)
             return;
 
+        DrawUnscaled<StraightColors>(source, Translate(destRect), srcRect, opacity);
+    }
+
+    /// <summary>
+    /// Draws a picture that can have premultiplied colours, and smooths it if it is not drawn in its own size. Each pixel is then a
+    /// mix of the four around it, however small the picture becomes: that is what browsers do with a canvas.
+    /// </summary>
+    internal void DrawPicture(BBitmap source, bool isPremultiplied, RectangleF destRect, RectangleF srcRect, float opacity, BImageSampling sampling)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+
+        if (destRect.Width <= 0 || destRect.Height <= 0 || srcRect.Width <= 0 || srcRect.Height <= 0)
+            return;
+
         RectangleF translatedDest = Translate(destRect);
-        BPixelBox box = Narrow(BPixelBox.Touching(translatedDest));
+        if (sampling == BImageSampling.Linear && (Math.Abs(translatedDest.Width - srcRect.Width) > 0.01f || Math.Abs(translatedDest.Height - srcRect.Height) > 0.01f))
+            DrawSmoothed(source, isPremultiplied, translatedDest, srcRect, opacity);
+        else if (isPremultiplied)
+            DrawUnscaled<PremultipliedColors>(source, translatedDest, srcRect, opacity);
+        else
+            DrawUnscaled<StraightColors>(source, translatedDest, srcRect, opacity);
+    }
+
+    /// <summary>Draws an image whose pixels stay whole, whatever size it is drawn in.</summary>
+    private void DrawUnscaled<TColors>(BBitmap source, RectangleF dest, RectangleF srcRect, float opacity) where TColors : struct, IColors
+    {
+        BPixelBox box = Narrow(BPixelBox.Touching(dest));
         if (box.IsEmpty)
             return;
 
         // Which column of the image each column of the target shows is the same in every row.
         int[] columns = ArrayPool<int>.Shared.Rent(box.Width);
+        bool isPixelForPixel = true;
         for (int i = 0; i < box.Width; i++)
         {
-            float normalizedX = (box.MinX + i + 0.5f - translatedDest.Left) / translatedDest.Width;
+            float normalizedX = (box.MinX + i + 0.5f - dest.Left) / dest.Width;
             columns[i] = normalizedX < 0f || normalizedX >= 1f ? -1 : NearestIndex(srcRect.Left + (normalizedX * srcRect.Width), source.Width);
+            isPixelForPixel &= i == 0 || columns[i] < 0 || columns[i - 1] < 0 || columns[i] == columns[i - 1] + 1;
         }
 
-        Paint(box, new ImagePainter(source, translatedDest, srcRect, opacity, columns, box.MinX));
+        Paint(box, new ImagePainter<TColors>(source, dest, srcRect, opacity, columns, box.MinX, isPixelForPixel));
         ArrayPool<int>.Shared.Return(columns);
     }
 
-    private readonly struct ImagePainter(BBitmap source, RectangleF dest, RectangleF srcRect, float opacity, int[] columns, int left) : IPainter
+    /// <summary>What the colours of an image are, and with that, how they are put on top of something.</summary>
+    private interface IColors
+    {
+        static abstract void Blend(ref BRgba pixel, BRgba color, float opacity);
+    }
+
+    private readonly struct StraightColors : IColors
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Blend(ref BRgba pixel, BRgba color, float opacity) =>
+            BPixelCompositor.Blend(ref pixel, opacity < 1f ? ApplyOpacity(color, opacity) : color);
+    }
+
+    private readonly struct PremultipliedColors : IColors
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Blend(ref BRgba pixel, BRgba color, float opacity) =>
+            BlendPremultiplied(ref pixel, opacity < 1f ? Fade(color, opacity) : color);
+    }
+
+    /// <param name="isPixelForPixel">Whether the columns of the image follow each other as they do in the image.</param>
+    private readonly struct ImagePainter<TColors>(
+        BBitmap source, RectangleF dest, RectangleF srcRect, float opacity, int[] columns, int left, bool isPixelForPixel) : IPainter
+        where TColors : struct, IColors
     {
         public void Paint(Span<BRgba> pixels, int x, int y)
         {
@@ -562,14 +615,98 @@ public sealed class BCanvas(BBitmap bitmap) : IDisposable
 
             ReadOnlySpan<BRgba> row = source.Row(NearestIndex(srcRect.Top + (normalizedY * srcRect.Height), source.Height));
             ReadOnlySpan<int> from = columns.AsSpan(x - left, pixels.Length);
+
+            // A canvas is nearly always drawn like this, and most of them are opaque.
+            if (isPixelForPixel && opacity >= 1f && from.Length > 0 && from[0] >= 0 && from[^1] >= 0)
+            {
+                ReadOnlySpan<BRgba> shown = row.Slice(from[0], from.Length);
+                if (BAlpha.IsOpaque(shown))
+                {
+                    shown.CopyTo(pixels);
+                    return;
+                }
+            }
+
             for (int i = 0; i < pixels.Length; i++)
             {
-                if ((uint)from[i] >= (uint)row.Length)
+                if ((uint)from[i] < (uint)row.Length)
+                    TColors.Blend(ref pixels[i], row[from[i]], opacity);
+            }
+        }
+    }
+
+    private void DrawSmoothed(BBitmap source, bool isPremultiplied, RectangleF dest, RectangleF srcRect, float opacity)
+    {
+        BPixelBox box = Narrow(BPixelBox.Touching(dest));
+        if (box.IsEmpty)
+            return;
+
+        Blending[] columns = ArrayPool<Blending>.Shared.Rent(box.Width);
+        for (int i = 0; i < box.Width; i++)
+            columns[i] = Blending.At((box.MinX + i + 0.5f - dest.Left) / dest.Width, srcRect.Left, srcRect.Width, source.Width);
+
+        Paint(box, new SmoothImagePainter(source, isPremultiplied, dest, srcRect, opacity, columns, box.MinX), SmoothCost);
+        ArrayPool<Blending>.Shared.Return(columns);
+    }
+
+    /// <summary>Two neighbours along an axis, and how much of the second one is in their mix, in parts of 256.</summary>
+    private readonly record struct Blending(int First, int Second, int Share)
+    {
+        /// <param name="normalized">The place in the part of the image that is drawn, from 0 to 1. Everywhere else, <see cref="First"/> is negative.</param>
+        public static Blending At(float normalized, float start, float length, int size)
+        {
+            if (normalized is not (>= 0f and < 1f))
+                return new Blending(-1, -1, 0);
+
+            // A colour belongs to the centre of its pixel.
+            float place = start + (normalized * length) - 0.5f;
+            float first = MathF.Floor(place);
+            return new Blending(Math.Clamp((int)first, 0, size - 1), Math.Clamp((int)first + 1, 0, size - 1), (int)(((place - first) * 256f) + 0.5f));
+        }
+    }
+
+    private readonly struct SmoothImagePainter(
+        BBitmap source, bool isPremultiplied, RectangleF dest, RectangleF srcRect, float opacity, Blending[] columns, int left) : IPainter
+    {
+        public void Paint(Span<BRgba> pixels, int x, int y)
+        {
+            Blending rows = Blending.At((y + 0.5f - dest.Top) / dest.Height, srcRect.Top, srcRect.Height, source.Height);
+            if (rows.First < 0)
+                return;
+
+            ReadOnlySpan<BRgba> upper = source.Row(rows.First), lower = source.Row(rows.Second);
+            ReadOnlySpan<Blending> from = columns.AsSpan(x - left, pixels.Length);
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                Blending across = from[i];
+                if (across.First < 0)
                     continue;
 
-                BRgba pixel = row[from[i]];
-                Blend(ref pixels[i], opacity < 1f ? ApplyOpacity(pixel, opacity) : pixel);
+                // Only premultiplied colours can be mixed: one that cannot be seen would otherwise tint its neighbours.
+                ulong above = Mix(Channels(upper[across.First]), Channels(upper[across.Second]), across.Share);
+                ulong below = Mix(Channels(lower[across.First]), Channels(lower[across.Second]), across.Share);
+                PremultipliedColors.Blend(ref pixels[i], MixRows(above, below, rows.Share), opacity);
             }
+        }
+
+        /// <summary>The channels of a pixel, with sixteen bits for each.</summary>
+        private ulong Channels(BRgba pixel)
+        {
+            ulong word = (isPremultiplied ? pixel : MultiplyByAlpha(pixel)).Word;
+            word = (word | (word << 16)) & 0x0000FFFF0000FFFF;
+            return (word | (word << 8)) & 0x00FF00FF00FF00FF;
+        }
+
+        /// <summary>The result is 256 times as large, which still fits.</summary>
+        private static ulong Mix(ulong first, ulong second, int share) => (first * (ulong)(256 - share)) + (second * (ulong)share);
+
+        private static BRgba MixRows(ulong above, ulong below, int share)
+        {
+            const ulong channels = 0x0000FFFF0000FFFF;
+            const ulong half = 0x0000800000008000;
+            ulong even = ((Mix(above & channels, below & channels, share) + half) >> 16) & 0x000000FF000000FF;
+            ulong odd = ((Mix((above >> 16) & channels, (below >> 16) & channels, share) + half) >> 16) & 0x000000FF000000FF;
+            return new BRgba((uint)(even | (even >> 16)) | ((uint)(odd | (odd >> 16)) << 8));
         }
     }
 

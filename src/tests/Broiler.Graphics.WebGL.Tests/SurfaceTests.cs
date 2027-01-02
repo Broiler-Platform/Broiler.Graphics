@@ -21,6 +21,7 @@ internal static class SurfaceTests
         WebGLDevices.Add(tests, "surface: or not, if the page wants to keep it", KeptAfterwards);
         WebGLDevices.Add(tests, "surface: whatever the page has bound and set", WhateverIsBound);
         WebGLDevices.Add(tests, "surface: emptied for a page that only reads from it", EmptyForReading);
+        WebGLDevices.Add(tests, "surface: what is on the screen stays there while the page reads from the empty buffer", StaysOnTheScreen);
         WebGLDevices.Add(tests, "surface: formats of WebGL 2", OtherFormats);
         WebGLDevices.Add(tests, "surface: smooth edges", SmoothEdges);
         WebGLDevices.Add(tests, "surface: on another thread", AnotherThread);
@@ -363,6 +364,94 @@ internal static class SurfaceTests
                 Check.Equal(expected, Pixel(gl, 1, 1), $"pixel of the page's framebuffer after {what}");
                 Check.Errors(gl);
             }
+        }
+    }
+
+    /// <summary>
+    /// A page can read from its canvas after the picture was shown, and finds nothing there. In Chromium, the picture stays on the
+    /// screen all the same, also if the page around the canvas is painted again.
+    /// </summary>
+    private static void StaysOnTheScreen(WebGLDevice device)
+    {
+        foreach (bool isKept in new[] { false, true })
+        {
+            using WebGL2Context gl = device.CreateWebGL2Context(8, 8, new WebGLContextAttributes { Antialias = false, PreserveDrawingBuffer = isKept });
+            using (WebGLTurn.Enter())
+                gl.DrawingBufferColorSpace = WebGLColorSpace.DisplayP3;
+            string found = isKept ? "0,51,102,255" : "0,0,0,0";
+            foreach ((string what, Action read) in new (string, Action)[]
+            {
+                ("readPixels", () => Check.Equal(found, Pixel(gl, 1, 1), "pixel that the page reads")),
+                ("toDataURL", () =>
+                {
+                    using Imaging.BBitmap picture = gl.CopyDrawingBuffer();
+                    Check.Equal(isKept, picture.GetPixel(1, 1).A == 255, "a picture that the page gets");
+                }),
+                ("copyTexImage2D", () => gl.CopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 0, 0, 8, 8, 0)),
+                ("two of them", () =>
+                {
+                    gl.CopyDrawingBuffer().Dispose();
+                    Check.Equal(found, Pixel(gl, 1, 1), "pixel that the page reads after that");
+                }),
+                ("draws that fail", () =>
+                {
+                    gl.DrawArrays(GL_TRIANGLES, 0, 3);
+                    Check.Equal(GL_INVALID_OPERATION, gl.GetError(), "error without a program");
+                    Prepare(gl);
+                    gl.DrawArrays(7, 0, 3);
+                    Check.Equal(GL_INVALID_ENUM, gl.GetError(), "error for a mode that does not exist");
+                    gl.DrawArrays(GL_TRIANGLES, 100_000, 3);
+                    Check.Equal(GL_INVALID_OPERATION, gl.GetError(), "error for vertices that do not exist");
+                    gl.DrawArrays(GL_TRIANGLES, 0, 0);
+                    gl.UseProgram(null);
+                }),
+            })
+            {
+                using (WebGLTurn.Enter())
+                {
+                    gl.BindTexture(GL_TEXTURE_2D, gl.CreateTexture());
+                    gl.Disable(GL_SCISSOR_TEST);
+                    gl.ClearColor(0, 0.2f, 0.4f, 1);
+                    gl.Clear(GL_COLOR_BUFFER_BIT);
+                }
+
+                var picture = new byte[256];
+                Check.That(gl.Surface.TryCopyFrame(8, 8, picture, 32), "a picture");
+                byte[] first = [.. picture];
+                long version = gl.Surface.ContentVersion;
+                using (WebGLTurn.Enter())
+                    read();
+                Check.Equal(version, gl.Surface.ContentVersion, $"version after {what}");
+
+                // Rows can be further apart this time.
+                var other = new byte[7 * 40 + 32];
+                for (int i = 0; i < 2; i++)
+                {
+                    Check.That(gl.Surface.TryCopyFrame(8, 8, other, 40), $"the picture after {what}");
+                    for (int y = 0; y < 8; y++)
+                        Check.That(other.AsSpan(y * 40, 32).SequenceEqual(first.AsSpan(y * 32, 32)), $"the same row {y} after {what}");
+                }
+
+                // The next picture begins with an empty buffer all the same.
+                using (WebGLTurn.Enter())
+                {
+                    gl.Enable(GL_SCISSOR_TEST);
+                    gl.Scissor(0, 0, 1, 1);
+                    gl.ClearColor(1, 1, 1, 1);
+                    gl.Clear(GL_COLOR_BUFFER_BIT);
+                }
+
+                Check.Equal(version + 1, gl.Surface.ContentVersion, $"version of the next picture after {what}");
+                Check.That(gl.Surface.TryCopyFrame(8, 8, picture, 32), "the next picture");
+                Check.Equal(255, picture[28 * 8], "pixel at the bottom left");
+                Check.That(picture.AsSpan(0, 4).SequenceEqual(isKept ? first.AsSpan(0, 4) : [0, 0, 0, 0]), $"the rest of the next picture after {what}");
+                using (WebGLTurn.Enter())
+                    Check.Errors(gl);
+            }
+
+            gl.Resize(4, 4);
+            var empty = new byte[64];
+            Check.That(gl.Surface.TryCopyFrame(4, 4, empty, 16) && !empty.AsSpan().ContainsAnyExcept((byte)0), "an empty picture of another size");
         }
     }
 

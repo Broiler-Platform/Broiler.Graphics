@@ -16,6 +16,7 @@ internal static class Program
         CanvasTransformPolicyTests.Register(tests);
         CanvasFramePlannerTests.Register(tests);
         OracleConformanceTests.Register(tests);
+        CanvasLiveImagesTests.Register(tests);
 
         int passed = 0;
         var failures = new List<string>();

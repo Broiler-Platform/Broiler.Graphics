@@ -8,6 +8,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using System.Runtime.CompilerServices;
 
 namespace Broiler.Graphics.Rendering;
@@ -27,6 +28,7 @@ public sealed class BImageRenderer : IBroilerRenderer
 {
     // IDs are shared across backends so a foreign handle cannot alias a local image.
     private readonly ConcurrentDictionary<ulong, BBitmap> _images = new();
+    private readonly ConcurrentDictionary<ulong, BLiveImage> _liveImages = new();
     private volatile bool _disposed;
 
     /// <summary>
@@ -41,7 +43,30 @@ public sealed class BImageRenderer : IBroilerRenderer
         public BMatrix3x2 CurrentTransform = BMatrix3x2.Identity;
         public readonly BMatrix3x2 PixelScaleTransform = BMatrix3x2.Scale(dpiScale, dpiScale);
 
+        private Dictionary<BLiveImage, BLiveImage.Picture?>? _pictures;
+
         public BMatrix3x2 Effective => CurrentTransform * PixelScaleTransform;
+
+        /// <summary>The picture that a surface had when this replay first came across it. It may be drawn more than once.</summary>
+        public BLiveImage.Picture? PictureOf(BLiveImage image)
+        {
+            _pictures ??= [];
+            if (!_pictures.TryGetValue(image, out BLiveImage.Picture? picture))
+                _pictures.Add(image, picture = image.Borrow());
+            return picture;
+        }
+
+        public void ReturnPictures()
+        {
+            if (_pictures is null)
+                return;
+
+            foreach ((BLiveImage image, BLiveImage.Picture? picture) in _pictures)
+            {
+                if (picture is not null)
+                    image.Return(picture);
+            }
+        }
     }
 
     public IBroilerSurface CreateSurface(BSurfaceDescriptor descriptor)
@@ -65,6 +90,20 @@ public sealed class BImageRenderer : IBroilerRenderer
         return AddImage(new BBitmap(pixels.Width, pixels.Height, pixels.Rgba));
     }
 
+    public BImageHandle CreateImage(ILiveSurface surface)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(surface);
+
+        BLiveImage image = _liveImages.Values.FirstOrDefault(it => it.DoesFor(surface)) ?? new BLiveImage(surface);
+        if (image.Width <= 0 || image.Height <= 0)
+            return BImageHandle.Invalid;
+
+        ulong id = BResourceIds.NextImageId();
+        _liveImages[id] = image;
+        return BImageHandle.FromId(id, new BSize(image.Width, image.Height));
+    }
+
     private BImageHandle AddImage(BBitmap image)
     {
         ulong id = BResourceIds.NextImageId();
@@ -75,7 +114,7 @@ public sealed class BImageRenderer : IBroilerRenderer
     public void ReleaseImage(BImageHandle image)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (!image.IsValid || !_images.TryRemove(image.Handle.Id, out BBitmap? bitmap))
+        if (!image.IsValid || _liveImages.TryRemove(image.Handle.Id, out _) || !_images.TryRemove(image.Handle.Id, out BBitmap? bitmap))
             return;
 
         bitmap.Dispose();
@@ -98,10 +137,17 @@ public sealed class BImageRenderer : IBroilerRenderer
     private void Replay(BCanvas canvas, BRenderList renderList, BFrameContext frameContext, double dpiScale)
     {
         var state = new ReplayState(dpiScale);
-        canvas.Clear(frameContext.ClearColor);
+        try
+        {
+            canvas.Clear(frameContext.ClearColor);
 
-        foreach (BRenderCommand command in renderList.Commands)
-            Dispatch(canvas, command, state);
+            foreach (BRenderCommand command in renderList.Commands)
+                Dispatch(canvas, command, state);
+        }
+        finally
+        {
+            state.ReturnPictures();
+        }
     }
 
     public BBitmap RenderToImage(BRenderList renderList, BSurfaceDescriptor descriptor, BFrameContext frameContext)
@@ -143,6 +189,7 @@ public sealed class BImageRenderer : IBroilerRenderer
             bitmap.Dispose();
 
         _images.Clear();
+        _liveImages.Clear();
     }
 
     private void Dispatch(BCanvas canvas, BRenderCommand command, ReplayState state)
@@ -317,18 +364,25 @@ public sealed class BImageRenderer : IBroilerRenderer
         if (command.Opacity <= 0)
             return;
 
-        if (!command.Image.IsValid || !_images.TryGetValue(command.Image.Handle.Id, out BBitmap? image))
+        BBitmap? image = null;
+        BLiveImage? liveImage = null;
+        if (!command.Image.IsValid || (!_images.TryGetValue(command.Image.Handle.Id, out image) && !_liveImages.TryGetValue(command.Image.Handle.Id, out liveImage)))
             throw new ArgumentException($"Image #{command.Image.Handle.Id} was not created by this renderer.", nameof(command));
 
         RectangleF source = BRenderGeometry.ToRectangleF(command.Source);
         if (!IsDrawable(source))
-            source = new RectangleF(0, 0, image.Width, image.Height);
+            source = new RectangleF(0, 0, (float)command.Image.PixelSize.Width, (float)command.Image.PixelSize.Height);
 
         RectangleF destination = TransformRect(command.Destination, state);
         if (!IsDrawable(destination))
             return;
 
-        canvas.DrawBitmap(image, destination, source, (float)command.Opacity);
+        // Whoever makes a list for this renderer brings other images to the size in which they are shown. A picture that is not
+        // there yet cannot be brought to one.
+        if (image is not null)
+            canvas.DrawBitmap(image, destination, source, (float)command.Opacity);
+        else if (state.PictureOf(liveImage!) is { } picture)
+            canvas.DrawPicture(picture.Pixels, picture.IsPremultiplied, destination, source, (float)command.Opacity, command.Sampling);
     }
 
     /// <summary>Reports which real font (if any) backs text rendering; for host diagnostics.</summary>

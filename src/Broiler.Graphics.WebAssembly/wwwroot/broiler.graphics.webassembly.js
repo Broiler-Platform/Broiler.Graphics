@@ -260,9 +260,13 @@ export function presentImageData(backingWidth, backingHeight, rgba, cssWidth, cs
 }
 
 export function uploadImage(id, width, height, rgba) {
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
+    // The image of a live surface comes again and again, always in the same size.
+    let canvas = state.resources.get(id);
+    if (!canvas) {
+        canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+    }
     const rctx = canvas.getContext('2d');
     // Straight-alpha RGBA in, drawn once into a reusable resource canvas so that
     // later drawImage calls are synchronous (no createImageBitmap promise).

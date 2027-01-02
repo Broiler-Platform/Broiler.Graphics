@@ -26,6 +26,7 @@ public partial class WebGLContext
         if (!HasCompleteFramebuffer(Operation) || ((mask & GL_COLOR_BUFFER_BIT) != 0 && !HasFractions(Operation)))
             return;
 
+        StartPicture();
         _gl.Clear(mask);
         PictureChanged();
     }
@@ -74,6 +75,7 @@ public partial class WebGLContext
         if (!Begin() || !HasProgram(operation, out LinkedProgram? program) || CheckArrays(program, mode, first, count, instances, operation, ref isReady) != DrawCheck.Good)
             return;
 
+        StartPicture();
         for (DrawStep? step = FirstStep(program, mode); step is { } now; step = NextStep(now))
         {
             Prepare(program, mode, now, isBefore: true);
@@ -125,6 +127,7 @@ public partial class WebGLContext
             return;
 
         // A driver that keeps to its buffers makes something up for a vertex that is not there.
+        StartPicture();
         Prepare(program!, mode, DrawStep.Everything, isBefore: true);
         PutElements(mode, count, type, offset, instances);
         Prepare(program!, mode, DrawStep.Everything, isBefore: false);
@@ -553,12 +556,5 @@ public partial class WebGLContext
         for (uint side = 0; target == GL_TEXTURE_CUBE_MAP && side < 6; side++)
             _gl.TexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + side, 0, (int)storage, 1, 1, 0, format, type, black);
         return name;
-    }
-
-    /// <summary>To be called after something was drawn. If the page sees it, there is a new picture to show.</summary>
-    private protected void PictureChanged()
-    {
-        if (_state.Framebuffer is null)
-            _surface.Changed();
     }
 }

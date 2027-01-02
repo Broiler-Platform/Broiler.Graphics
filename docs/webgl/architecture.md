@@ -303,8 +303,8 @@ Nothing in this is special to WebGL. The 2D canvas can use the same route, and t
 the Broiler repository asks for the same thing for live video (RTC-5). The contract therefore does not
 name a canvas.
 
-The contract exists (`ILiveSurface`), and a WebGL context has such a surface. Nobody paints it yet
-(M6).
+The contract exists (`ILiveSurface`), a WebGL context has such a surface, and every renderer can draw
+one. How that works is [below](#live-surface).
 
 ### D-11. Off, then a setting, then on by default
 
@@ -702,8 +702,6 @@ public ref struct WasmHostCall                     // proposed for the profile, 
 
 ### Live surface
 
-This contract exists. Only WebGL contexts have such a surface so far:
-
 ```csharp
 namespace Broiler.Graphics.Rendering;
 
@@ -715,8 +713,26 @@ public interface ILiveSurface
     long ContentVersion { get; }                   // moves when there is a new frame to show
     BSurfaceAlpha Alpha { get; }                   // Opaque, Premultiplied or Straight
     bool TryCopyFrame(int width, int height, Span<byte> rgba, int stride);
+    BBitmap? TakePicture();                        // the frame of now, for somebody who wants only that
+}
+
+public interface IBroilerRenderer
+{
+    BImageHandle CreateImage(ILiveSurface surface);
+    // and what it had before
 }
 ```
+
+Two kinds of surface exist: the drawing buffer of a WebGL context, and `BBitmapSurface` for
+everything that is a bitmap, such as a 2D canvas or the frames of a video.
+
+**A renderer fetches the frames itself.** `CreateImage(surface)` gives a handle like that of any other
+image. Each time the renderer draws it, it looks whether `ContentVersion` has moved, and only then
+copies. So one handle and one render list do for all frames, and a page that only changes its canvases
+needs nothing but a repaint. An image has one size for life. If the surface gets another one, the last
+frame stays until the host has made a new list. Whoever replaces a list makes the new one before the
+old one goes. Then the last frame goes over to the new list, even if the page has begun to draw the
+next one.
 
 `BBitmap` stores straight alpha and counts rows from the top. WebGL's default is premultiplied alpha,
 and GL counts rows from the bottom. The surface says which alpha it has, and `TryCopyFrame` always
@@ -729,7 +745,16 @@ because that can have changed since it asked. The other way round, a script wait
 needs the context only for a moment.
 
 Copying a frame counts as showing it. Unless the page wants to keep the drawing buffer, it is empty
-when the page draws the next time.
+when the page draws or reads the next time. What is on the screen stays there, as in Chromium, until
+the page really draws: a page that only reads from its empty buffer makes the context keep a copy of
+the last frame.
+
+**Alpha and scale are those of Chromium.** A premultiplied colour can be brighter than its alpha
+allows, and then it adds its light to the page. A detour through straight alpha would lose that, and
+be wrong by up to half of the range. So the renderers keep premultiplied frames as they are. Only
+the one for WebAssembly cannot, because a browser takes nothing but straight alpha there. A canvas that
+is shown in another size is smoothed: every pixel is a mix of the four around it, also if the canvas
+becomes much smaller. Images are different there, for they have smaller versions.
 
 ## One call, from both guests
 

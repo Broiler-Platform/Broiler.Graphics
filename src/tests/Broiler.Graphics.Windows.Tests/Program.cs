@@ -25,6 +25,7 @@ internal static class Program
         WindowResizePaintTests.Register(tests);
         Direct2DTriangleTests.Register(tests);
         Direct2DImageSamplingTests.Register(tests);
+        Direct2DLiveImageTests.Register(tests);
         Direct2DFontFaceTests.Register(tests);
         SystemFontCollectionTests.Register(tests);
         BackendExperienceTests.Register(tests);

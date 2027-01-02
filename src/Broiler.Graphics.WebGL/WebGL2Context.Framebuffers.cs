@@ -121,6 +121,7 @@ public sealed partial class WebGL2Context
         }
         else if ((mask = PartsOfBoth(mask, read, drawn)) != 0)
         {
+            StartPicture();
             (int width, int height) = SourceSize;
             (int columns, int rows) = drawn?.Size ?? (_drawingBuffer.Width, _drawingBuffer.Height);
             bool isInside = Math.Min(sourceX0, sourceX1) >= 0 && Math.Max(sourceX0, sourceX1) <= width && Math.Min(sourceY0, sourceY1) >= 0 && Math.Max(sourceY0, sourceY1) <= height;
@@ -191,6 +192,7 @@ public sealed partial class WebGL2Context
         if (!CanClear(buffer, GL_DEPTH, drawBuffer, values.Length, sourceOffset, NumberKind.Float, Operation))
             return;
 
+        StartPicture();
         _gl.ClearBufferfv(buffer, drawBuffer, values.Slice((int)sourceOffset, buffer == GL_COLOR ? 4 : 1));
         PictureChanged();
     }
@@ -203,6 +205,7 @@ public sealed partial class WebGL2Context
         if (!CanClear(buffer, GL_STENCIL, drawBuffer, values.Length, sourceOffset, NumberKind.Signed, Operation))
             return;
 
+        StartPicture();
         _gl.ClearBufferiv(buffer, drawBuffer, values.Slice((int)sourceOffset, buffer == GL_COLOR ? 4 : 1));
         PictureChanged();
     }
@@ -215,6 +218,7 @@ public sealed partial class WebGL2Context
         if (!CanClear(buffer, GL_NONE, drawBuffer, values.Length, sourceOffset, NumberKind.Unsigned, Operation))
             return;
 
+        StartPicture();
         _gl.ClearBufferuiv(buffer, drawBuffer, values.Slice((int)sourceOffset, 4));
         PictureChanged();
     }
@@ -233,6 +237,7 @@ public sealed partial class WebGL2Context
             Fail(GL_INVALID_VALUE, Operation, "There is only one buffer for depths and stencil values.");
         else if (HasCompleteFramebuffer(Operation))
         {
+            StartPicture();
             _gl.ClearBufferfi(buffer, drawBuffer, depth, stencil);
             PictureChanged();
         }

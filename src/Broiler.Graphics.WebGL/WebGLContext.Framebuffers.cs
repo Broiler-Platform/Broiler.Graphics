@@ -324,23 +324,22 @@ public partial class WebGLContext
 
     private protected WebGLFramebuffer? FramebufferAt(uint target) => target == GL_READ_FRAMEBUFFER ? _state.ReadFramebuffer : _state.Framebuffer;
 
-    /// <summary>
-    /// Whether an operation can draw into the framebuffer that is bound. If that is the drawing buffer, it is brought into
-    /// order.
-    /// </summary>
+    /// <summary>Whether an operation can draw into the framebuffer that is bound.</summary>
     private protected bool HasCompleteFramebuffer(string operation) => HasCompleteFramebuffer(_state.Framebuffer, operation);
 
-    /// <summary>The same for the framebuffer that is read from.</summary>
-    private protected bool HasCompleteReadFramebuffer(string operation) => HasCompleteFramebuffer(_state.ReadFramebuffer, operation);
-
-    private protected bool HasCompleteFramebuffer(WebGLFramebuffer? framebuffer, string operation)
+    /// <summary>
+    /// The same for the framebuffer that is read from. If that is the drawing buffer and its picture was shown, there is nothing
+    /// in it any more.
+    /// </summary>
+    private protected bool HasCompleteReadFramebuffer(string operation)
     {
-        if (framebuffer is null)
-        {
-            ClearIfPresented();
-            return true;
-        }
+        if (_state.ReadFramebuffer is null)
+            EmptyForReading();
+        return HasCompleteFramebuffer(_state.ReadFramebuffer, operation);
+    }
 
+    private bool HasCompleteFramebuffer(WebGLFramebuffer? framebuffer, string operation)
+    {
         if (GetStatus(framebuffer) == GL_FRAMEBUFFER_COMPLETE)
             return true;
 

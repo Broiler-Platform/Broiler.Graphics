@@ -454,7 +454,7 @@ public partial class WebGLContext
         _blackTextures.Clear();
         _driverUnpack = new PixelStore();
         _wasPresented = false;
-        _surface.Changed();
+        ThereIsAnotherPicture();
     }
 
     /// <summary>What a context for WebGL 2 has made for itself is gone with the driver's context.</summary>

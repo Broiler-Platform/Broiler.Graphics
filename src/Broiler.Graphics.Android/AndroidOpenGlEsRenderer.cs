@@ -69,6 +69,12 @@ public sealed class AndroidOpenGlEsRenderer : IBroilerRenderer
         return _cpuRenderer.CreateImage(pixels);
     }
 
+    public BImageHandle CreateImage(ILiveSurface surface)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _cpuRenderer.CreateImage(surface);
+    }
+
     public void ReleaseImage(BImageHandle image)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

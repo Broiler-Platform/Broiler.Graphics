@@ -67,7 +67,10 @@ internal static partial class CanvasInterop
     [JSImport("measureVerticalMetrics", ModuleName)]
     internal static partial double[] MeasureVerticalMetrics(double fontPx, int weight, int italic, string family);
 
-    /// <summary>Uploads a decoded RGBA image as a reusable resource canvas keyed by <paramref name="id"/>.</summary>
+    /// <summary>
+    /// Uploads a decoded RGBA image as a reusable resource canvas keyed by <paramref name="id"/>. The same id again replaces the
+    /// pixels; the size has to be the same then.
+    /// </summary>
     [JSImport("uploadImage", ModuleName)]
     internal static partial void UploadImage(double id, int width, int height, byte[] rgba);
 

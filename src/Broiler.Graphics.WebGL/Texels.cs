@@ -1,3 +1,4 @@
+using Broiler.Graphics.Imaging;
 using System;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -11,12 +12,20 @@ internal static class Texels
     /// <summary>Puts the last row of an image first. The gaps between the rows stay where they are.</summary>
     public static void Flip(Span<byte> texels, TexelRows rows)
     {
+        // Parts of a row that fit here. Each of them is copied in one piece, which is much faster than byte by byte.
+        Span<byte> kept = stackalloc byte[2048];
         for (int top = 0, bottom = rows.Count - 1; top < bottom; top++, bottom--)
         {
             Span<byte> first = texels.Slice((int)(top * rows.Stride), (int)rows.RowLength);
             Span<byte> second = texels.Slice((int)(bottom * rows.Stride), (int)rows.RowLength);
-            for (int i = 0; i < first.Length; i++)
-                (first[i], second[i]) = (second[i], first[i]);
+            while (!first.IsEmpty)
+            {
+                int length = Math.Min(first.Length, kept.Length);
+                first[..length].CopyTo(kept);
+                second[..length].CopyTo(first);
+                kept[..length].CopyTo(second);
+                (first, second) = (first[length..], second[length..]);
+            }
         }
     }
 
@@ -105,9 +114,9 @@ internal static class Texels
     /// <param name="multiplies">Whether to multiply the colours with their alpha first. That can change the source.</param>
     public static void Convert(Span<byte> rgba, TexelLayout layout, bool multiplies, Span<byte> texels)
     {
-        // Floating-point numbers keep what bytes would lose.
+        // Floating-point numbers keep what bytes would lose. Here Chromium does round.
         if (multiplies && layout.DriverType is not (GL_FLOAT or GL_HALF_FLOAT))
-            MultiplyByAlpha(rgba);
+            BAlpha.Multiply(rgba);
         switch (layout.Type)
         {
             case GL_UNSIGNED_SHORT_5_6_5 or GL_UNSIGNED_SHORT_4_4_4_4 or GL_UNSIGNED_SHORT_5_5_5_1:
@@ -343,33 +352,6 @@ internal static class Texels
                 GL_UNSIGNED_SHORT_4_4_4_4 => (pixel[0] >> 4 << 12) | (pixel[1] >> 4 << 8) | (pixel[2] >> 4 << 4) | (pixel[3] >> 4),
                 _ => (pixel[0] >> 3 << 11) | (pixel[1] >> 3 << 6) | (pixel[2] >> 3 << 1) | (pixel[3] >> 7),
             });
-        }
-    }
-
-    /// <summary>Multiplies colours with their alpha. Here Chromium does round.</summary>
-    public static void MultiplyByAlpha(Span<byte> rgba)
-    {
-        for (int i = 0; i < rgba.Length; i += 4)
-        {
-            int alpha = rgba[i + 3];
-            for (int channel = i; alpha != byte.MaxValue && channel < i + 3; channel++)
-                rgba[channel] = (byte)(((rgba[channel] * alpha) + 127) / 255);
-        }
-    }
-
-    /// <summary>
-    /// Turns premultiplied colours into straight ones. A colour that is brighter than its alpha allows becomes
-    /// the brightest one.
-    /// </summary>
-    public static void DivideByAlpha(Span<byte> rgba)
-    {
-        for (int i = 0; i < rgba.Length; i += 4)
-        {
-            int alpha = rgba[i + 3];
-            if (alpha == byte.MaxValue)
-                continue;
-            for (int channel = i; channel < i + 3; channel++)
-                rgba[channel] = alpha == 0 ? (byte)0 : (byte)Math.Min(((rgba[channel] * byte.MaxValue) + (alpha / 2)) / alpha, byte.MaxValue);
         }
     }
 

@@ -35,7 +35,8 @@ public sealed class BrowserCanvasRenderer : IDisposable
 {
     private readonly CanvasFramePlanner _planner = new();
     private readonly BImageRenderer _resources = new();
-    private readonly HashSet<ulong> _liveImages = [];
+    private readonly HashSet<ulong> _uploaded = [];
+    private readonly CanvasLiveImages _liveImages = new(static (id, width, height, rgba) => CanvasInterop.UploadImage(id, width, height, rgba), static id => CanvasInterop.ReleaseImage(id));
 
     private readonly CanvasCpuFallback _fallback = new();
     private long _frameIndex;
@@ -66,18 +67,33 @@ public sealed class BrowserCanvasRenderer : IDisposable
 
         BImageHandle handle = _resources.CreateImage(pixels);
         CanvasInterop.UploadImage(handle.Handle.Id, pixels.Width, pixels.Height, pixels.Rgba);
-        _liveImages.Add(handle.Handle.Id);
+        _uploaded.Add(handle.Handle.Id);
         return handle;
     }
 
-    /// <summary>Releases an image resource created by <see cref="CreateImage(BPixelBuffer)"/>.</summary>
+    /// <summary>
+    /// Creates an image of something that keeps changing. Each frame shows the picture that the surface has then
+    /// (<see cref="IBroilerRenderer.CreateImage(ILiveSurface)"/>).
+    /// </summary>
+    public BImageHandle CreateImage(ILiveSurface surface)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        BImageHandle handle = _resources.CreateImage(surface);
+        if (handle.IsValid)
+            _liveImages.Add(handle, surface);
+        return handle;
+    }
+
+    /// <summary>Releases an image that one of the <c>CreateImage</c> methods has created.</summary>
     public void ReleaseImage(BImageHandle image)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (!_liveImages.Remove(image.Handle.Id))
+        if (_uploaded.Remove(image.Handle.Id))
+            CanvasInterop.ReleaseImage(image.Handle.Id);
+        else if (!_liveImages.Remove(image))
             return;
 
-        CanvasInterop.ReleaseImage(image.Handle.Id);
         _resources.ReleaseImage(image);
     }
 
@@ -107,6 +123,7 @@ public sealed class BrowserCanvasRenderer : IDisposable
         }
         else
         {
+            _liveImages.Update(renderList);
             CanvasInterop.PresentFrame(
                 frame.Stream,
                 frame.StreamLength,
@@ -159,7 +176,7 @@ public sealed class BrowserCanvasRenderer : IDisposable
         _disposed = true;
         _fallback.Dispose();
         _resources.Dispose();
-        _liveImages.Clear();
+        _uploaded.Clear();
         CanvasInterop.Dispose();
     }
 }

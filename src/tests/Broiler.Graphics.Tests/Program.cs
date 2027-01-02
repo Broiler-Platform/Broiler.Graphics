@@ -47,6 +47,7 @@ internal static class Program
         MissingCharacterTests.Register(tests);
         TextBaselineTests.Register(tests);
         ImageSamplingTests.Register(tests);
+        LiveImageTests.Register(tests);
         PagingTests.Register(tests);
 
         Broiler.Graphics.Tests.Shared.CpuPresentationTests.Register(tests, "CPU",

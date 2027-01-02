@@ -1,3 +1,4 @@
+using Broiler.Graphics.Imaging;
 using System;
 using System.Threading;
 
@@ -36,11 +37,30 @@ public interface ILiveSurface
     /// <param name="stride">How many bytes lie between the beginnings of two rows. A multiple of 4.</param>
     /// <returns>
     /// False if there is no picture of this size now. The size may have changed since the painter has asked for it,
-    /// or a script is still drawing on another thread. What the painter already has then stays right, and it can
-    /// ask again later.
+    /// or a script is still drawing on another thread. Then nothing was written. What the painter already has stays
+    /// right, and it can ask again later.
     /// </returns>
     /// <exception cref="ArgumentException">Rows of this size do not fit.</exception>
     bool TryCopyFrame(int width, int height, Span<byte> rgba, int stride);
+
+    /// <summary>
+    /// The picture of now, as a bitmap of its own that no longer changes. Null if there is none, or if nobody can have it for
+    /// a moment.
+    /// </summary>
+    BBitmap? TakePicture()
+    {
+        var reader = new BSurfaceReader(this);
+        if (reader.Width <= 0 || reader.Height <= 0)
+            return null;
+
+        var rgba = new byte[checked(reader.Width * reader.Height * BPixelBuffer.BytesPerPixel)];
+        if (!reader.TryRead(rgba, out bool isPremultiplied))
+            return null;
+
+        if (isPremultiplied)
+            BAlpha.Divide(rgba);
+        return new BBitmap(reader.Width, reader.Height, rgba, takeOwnership: true);
+    }
 
     /// <summary>A number for a new surface.</summary>
     static ulong NewId() => Interlocked.Increment(ref s_lastId);

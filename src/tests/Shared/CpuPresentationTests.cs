@@ -65,6 +65,35 @@ internal static class CpuPresentationTests
             Equal(BColor.Blue, result.GetPixel(0, 0));
         }));
 
+        tests.Add(($"{backend}: an image of a surface shows each new picture", () =>
+        {
+            using var renderer = createRenderer();
+            using var surface = renderer.CreateSurface(BSurfaceDescriptor.Default(new BSize(4, 2)));
+            using var picture = new BBitmap(2, 2);
+            var canvas = new BBitmapSurface(BSurfaceAlpha.Premultiplied);
+            canvas.Show(picture);
+
+            // The list stays the same for all pictures.
+            var list = new BRenderList();
+            var image = renderer.CreateImage(canvas);
+            list.DrawImage(image, new BRect(0, 0, 2, 2), new BRect(0, 0, 2, 2));
+            AssertShows(new BColor(0, 0, 0, 0), BColor.Green);
+            AssertShows(BColor.Red, BColor.Red);
+            AssertShows(new BColor(0, 0, 255, 0), new BColor(0, BColor.Green.G, 255));
+            renderer.ReleaseImage(image);
+            Throws<ArgumentException>(() => renderer.Render(surface, list, new BFrameContext(BColor.Green)));
+
+            void AssertShows(BColor color, BColor expected)
+            {
+                using (canvas.Edit())
+                    picture.Clear(color);
+                renderer.Render(surface, list, new BFrameContext(BColor.Green));
+                using var result = read(surface);
+                Equal(expected, result.GetPixel(1, 1));
+                Equal(BColor.Green, result.GetPixel(3, 1));
+            }
+        }));
+
         tests.Add(($"{backend}: an image is the picture the CPU renderer draws", () =>
         {
             using var renderer = createRenderer();

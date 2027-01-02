@@ -47,6 +47,63 @@ internal static class BPixelCompositor
             Blend(ref destination, ApplyBlendMode(source, destination, blendMode));
     }
 
+    /// <summary>Composites a colour that is multiplied with its alpha over <paramref name="destination"/>, which is not.</summary>
+    /// <remarks>
+    /// The colour can be brighter than its alpha allows. Then it adds light to what is there, as a browser does it with a canvas.
+    /// On a pixel without any alpha there is nothing to add it to.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void BlendPremultiplied(ref BRgba destination, BRgba source)
+    {
+        uint alpha = source.A;
+        if (alpha == 255)
+            destination = source;
+        else if (source.Word != 0)
+            destination = destination.A == 255 ? Add(source, destination, alpha) : CompositePremultiplied(source, destination);
+    }
+
+    /// <summary>All four channels times an opacity, which fades a premultiplied colour.</summary>
+    internal static BRgba Fade(BRgba color, float opacity)
+    {
+        opacity = Math.Clamp(opacity, 0f, 1f);
+        return new BRgba(Times(color.R, opacity), Times(color.G, opacity), Times(color.B, opacity), Times(color.A, opacity));
+
+        static byte Times(byte channel, float opacity) => (byte)((channel * opacity) + 0.5f);
+    }
+
+    internal static BRgba MultiplyByAlpha(BRgba color)
+    {
+        uint alpha = color.A;
+        return alpha == 255 ? color : Mix(color, default, alpha).WithAlpha((byte)alpha);
+    }
+
+    /// <summary><c>min(s + (d·(255 − a) + 127) / 255, 255)</c> in all four channels of an opaque backdrop, which stays opaque.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static BRgba Add(BRgba source, BRgba destination, uint alpha)
+    {
+        const uint channels = 0x00FF00FF;
+        uint even = (source.Word & channels) + DivideBy255((destination.Word & channels) * (255 - alpha));
+        uint odd = ((source.Word >> 8) & channels) + DivideBy255(((destination.Word >> 8) & channels) * (255 - alpha));
+        return new BRgba(Saturate(even) | (Saturate(odd) << 8));
+
+        // A sum of two bytes has nine bits. If the ninth is set, all others become so.
+        static uint Saturate(uint halves) => (halves | (((halves >> 8) & 0x00010001) * 255)) & channels;
+    }
+
+    private static BRgba CompositePremultiplied(BRgba source, BRgba destination)
+    {
+        float through = destination.A / 255f * (1f - (source.A / 255f));
+        float outA = (source.A / 255f) + through;
+        if (outA == 0f)
+            return destination;
+
+        return new BRgba(Channel(source.R, destination.R), Channel(source.G, destination.G), Channel(source.B, destination.B), ToByte(outA * 255f));
+
+        byte Channel(byte source, byte destination) => ToByte((source + (destination * through)) / outA);
+
+        static byte ToByte(float value) => (byte)Math.Clamp((int)Math.Round(value), 0, 255);
+    }
+
     /// <summary>
     /// <c>(s·a + d·(255 − a) + 127) / 255</c> in all four channels of an opaque backdrop, two
     /// channels to a word so that each has sixteen bits to multiply in.

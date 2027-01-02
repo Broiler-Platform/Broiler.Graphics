@@ -99,6 +99,7 @@ public partial class WebGLContext
         if (!draws)
             return;
 
+        StartPicture();
         for (DrawStep? step = FirstStep(program, mode); step is { } now; step = NextStep(now))
         {
             Prepare(program, mode, now, isBefore: true);
@@ -134,6 +135,7 @@ public partial class WebGLContext
         if (!draws)
             return;
 
+        StartPicture();
         Prepare(program!, mode, DrawStep.Everything, isBefore: true);
         for (int i = 0; i < counts.Length; i++)
         {
