@@ -612,6 +612,8 @@ case, and tests in C# show what is right. The larger ones are:
 - `drawBuffers([NONE])` holds until the page says something else. Chromium forgets it when the
   framebuffer gets another attachment.
 - A `getBufferSubData` beyond the end of the buffer is an error and leaves the array as it was.
+- A framebuffer takes only levels between the first and the last one of a texture. Chromium takes the
+  first one even if it lies beyond the last, and fails a page of the suite for that.
 - A texture that is not complete is black with an alpha of 1, for whole numbers too. A shader that
   asks for a level that is not there gets zeros (6.12).
 - Offsets count in full. Chromium cuts some of them to 32 bits, so 2^32 is 0 there.

@@ -252,7 +252,8 @@ Object.assign(cases, {
     [beyond, beyond + 1, 1].forEach(function (level, i) { gl.texParameteri(T, gl.TEXTURE_MAX_LEVEL, 1000); gl.texParameteri(T, gl.TEXTURE_BASE_LEVEL, level); play(["from one after the last possible level", "from the next one", "from the second"][i]); });
     return result;
   },
-  // The levels are red, green and blue. In the end, there are three letters for the levels that can be drawn into.
+  // The levels are red, green and blue. In the end, there are three letters for the levels that can be drawn into. Chromium
+  // also takes the first one if it lies beyond the last. That is wrong (OpenGL ES 3.0, 4.4.4.1), so the case does not ask.
   "texParameteri: every first and every last level": function (gl) {
     var T = gl.TEXTURE_2D, result = [], frame = gl.createFramebuffer(), colours = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]];
     filling(gl, "uniform sampler2D image; out vec4 o;", "o = texture(image, vec2(0.5));");
@@ -272,7 +273,7 @@ Object.assign(cases, {
             gl.texParameteri(T, gl.TEXTURE_BASE_LEVEL, first);
             var line = "to " + last + " " + shown(gl) + " ";
             gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
-            colours.forEach(function (_, level) { gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, T, own, level); line += gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE ? "rgb"[level] : "-"; });
+            if (first <= last || isFixed) colours.forEach(function (_, level) { gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, T, own, level); line += gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE ? "rgb"[level] : "-"; });
             gl.bindFramebuffer(gl.FRAMEBUFFER, null);
             gl.generateMipmap(T);
             return line + " " + error(gl) + " " + gl.getTexParameter(T, gl.TEXTURE_BASE_LEVEL) + " " + gl.getTexParameter(T, gl.TEXTURE_MAX_LEVEL);

@@ -37,6 +37,7 @@ internal static class WebGL2Tests
         WebGLDevices.Add(tests, "webgl 2: answers stay the same for a whole script", AnswersStay);
         WebGLDevices.Add(tests, "webgl 2: the driver is asked about the right framebuffer", RightFramebuffer);
         WebGLDevices.Add(tests, "webgl 2: arguments count without a buffer, too", AttributeArguments);
+        WebGLDevices.Add(tests, "webgl 2: framebuffers keep to the levels that a texture has", LevelsInFramebuffers);
         WebGLDevices.Add(tests, "webgl 2: a drawing buffer in sRGB", EncodedDrawingBuffer);
         WebGLDevices.Add(tests, "webgl 2: numbers have all their bits, whatever a shader calls them", Precision);
         WebGLDevices.Add(tests, "webgl 2: a page gets as many uniforms as it can count on", FewUniforms);
@@ -716,6 +717,42 @@ internal static class WebGL2Tests
         gl.VertexAttribDivisor(0, uint.MaxValue);
         Check.Equal((double)uint.MaxValue, gl.GetVertexAttrib(0, GL_VERTEX_ATTRIB_ARRAY_DIVISOR).AsNumber, "a divisor with all bits");
         Check.Errors(gl);
+    }
+
+    /// <summary>
+    /// A level can be part of a framebuffer if it lies between the first and the last one (OpenGL ES 3.0, 4.4.4.1). Chromium also
+    /// takes the first one if it lies beyond the last, and fails a page of Khronos for that
+    /// (immutable-tex-render-feedback.html). With fixed storage, neither of the two counts.
+    /// </summary>
+    private static void LevelsInFramebuffers(WebGLDevice device)
+    {
+        using WebGL2Context gl = device.CreateWebGL2Context();
+        using WebGLTurn turn = WebGLTurn.Enter();
+        gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+        foreach (bool isFixed in new[] { false, true })
+        {
+            WebGLTexture texture = gl.CreateTexture();
+            gl.BindTexture(GL_TEXTURE_2D, texture);
+            if (isFixed)
+                gl.TexStorage2D(GL_TEXTURE_2D, 3, GL_RGBA8, 4, 4);
+            for (int level = 0; level < 3 && !isFixed; level++)
+                gl.TexImage2D(GL_TEXTURE_2D, level, (int)GL_RGBA8, 4 >> level, 4 >> level, 0, GL_RGBA, GL_UNSIGNED_BYTE);
+            foreach ((int first, int last, string levels) in new[] { (0, 1000, "012"), (1, 1000, "12"), (0, 1, "01"), (1, 1, "1"), (1, 0, ""), (2, 0, ""), (2, 1, "") })
+            {
+                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, first);
+                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, last);
+                string found = "";
+                for (int level = 0; level < 3; level++)
+                {
+                    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, level);
+                    found += gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE ? level : "";
+                }
+
+                Check.Equal(isFixed ? "012" : levels, found, $"levels from {first} to {last} that can be drawn into");
+            }
+
+            Check.Errors(gl);
+        }
     }
 
     /// <summary>What is drawn is encoded, as in every other framebuffer with such a format.</summary>

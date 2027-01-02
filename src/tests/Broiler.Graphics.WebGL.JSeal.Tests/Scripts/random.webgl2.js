@@ -372,7 +372,12 @@
     [5, function () { this.gl_("generateMipmap", this.name(TARGETS)); }],
     [12, function (chance) {
       var target = this.name(TARGETS), name = this.name(["TEXTURE_BASE_LEVEL", "TEXTURE_MAX_LEVEL", "TEXTURE_WRAP_R", "TEXTURE_MIN_LOD", "TEXTURE_MAX_LOD", "TEXTURE_COMPARE_MODE", "TEXTURE_COMPARE_FUNC"]), gl = this.gl;
-      this.gl_("texParameteri", target, name, name === gl.TEXTURE_WRAP_R ? this.name(WRAPS) : name === gl.TEXTURE_COMPARE_MODE ? this.name(["NONE"]) : name === gl.TEXTURE_COMPARE_FUNC ? this.name(["LEQUAL", "GREATER"]) : chance.pick([0, 0, 1, 2, -1, 1000]));
+      var value = name === gl.TEXTURE_WRAP_R ? this.name(WRAPS) : name === gl.TEXTURE_COMPARE_MODE ? this.name(["NONE"]) : name === gl.TEXTURE_COMPARE_FUNC ? this.name(["LEQUAL", "GREATER"]) : chance.pick([0, 0, 1, 2, -1, 1000]);
+      // Chromium draws into the first level of a texture even if it lies beyond the last one, so this keeps them in order.
+      if (name === gl.TEXTURE_BASE_LEVEL) value = Math.min(value, gl.getTexParameter(target, gl.TEXTURE_MAX_LEVEL) || 0);
+      if (name === gl.TEXTURE_MAX_LEVEL && value >= 0) value = Math.max(value, gl.getTexParameter(target, gl.TEXTURE_BASE_LEVEL) || 0);
+      gl.getError();
+      this.gl_("texParameteri", target, name, value);
     }],
     [6, function () { this.gl_("getTexParameter", this.name(TARGETS), this.name(["TEXTURE_BASE_LEVEL", "TEXTURE_MAX_LEVEL", "TEXTURE_WRAP_R", "TEXTURE_MIN_LOD", "TEXTURE_MAX_LOD", "TEXTURE_COMPARE_MODE", "TEXTURE_COMPARE_FUNC", "TEXTURE_IMMUTABLE_FORMAT", "TEXTURE_IMMUTABLE_LEVELS"])); }],
     [6, function (chance) { this.samplers[chance.below(SLOTS.samplers)] = this.gl_("createSampler"); }], [10, function (chance) { this.gl_("bindSampler", chance.pick([0, 0, 1, 2, 5000]), chance.once(3) ? null : this.object("samplers")); }],
