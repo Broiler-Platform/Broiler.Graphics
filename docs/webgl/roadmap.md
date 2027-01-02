@@ -1,17 +1,18 @@
 # WebGL layer: roadmap
 
-**Status: proposal, with five pieces built.** WebGL 1 is complete in C# and for scripts, on both
-JavaScript engines and on both kinds of OpenGL context ([M2](#m2-one-triangle-through-every-layer),
-[M3](#m3-the-webgl-1-core)): all 137 operations and 17 extensions, with the errors that Chromium
-gives. The shader front end ([M4](#m4-the-glsl-es-front-end)) checks shaders and writes them for the
-driver, and random shaders have been through it. It reads the shaders of WebGL 2 as well, which is
-the first piece of [M8](#m8-webgl-2). Both still have to show that they hold for a week of nights.
-Scripts have the whole interface, with images, canvases and events
-([M5](#m5-webgl-1-for-javascript)). Two of its tasks wait for an efficient way to a script's
-buffers, which Broiler.JSeal has to open (U-3). All of it stands on the OpenGL ES bindings
-([M1](#m1-opengl-es-bindings-in-broilernative)), which are written, on a branch of Broiler.Native.
-Until that is merged and published, this repository cannot restore its packages, and no nightly run
-can begin. What nobody has tried yet is a Windows PC with a graphics driver.
+**Status: proposal, with six pieces built.** WebGL 1 and WebGL 2 are complete in C# and for scripts,
+on both JavaScript engines and on both kinds of OpenGL context
+([M2](#m2-one-triangle-through-every-layer), [M3](#m3-the-webgl-1-core), [M8](#m8-webgl-2)): all 225
+operations and 31 extensions, with the errors that Chromium gives. The shader front end
+([M4](#m4-the-glsl-es-front-end)) checks the shaders of both versions and writes them for the driver,
+and random shaders have been through it. All of this still has to show that it holds for a week of
+nights. Scripts have the whole interfaces, with images, canvases and events
+([M5](#m5-webgl-1-for-javascript)). Two tasks there wait for an efficient way to a script's buffers,
+which Broiler.JSeal has to open (U-3). No page gets to see any of it before the browser has a setting
+for it ([M6](#m6-the-browser-behind-a-setting)), which makes that the next step. All of it stands on
+the OpenGL ES bindings ([M1](#m1-opengl-es-bindings-in-broilernative)), which are written, on a branch
+of Broiler.Native. Until that is merged and published, this repository cannot restore its packages,
+and no nightly run can begin. What nobody has tried yet is a Windows PC with a graphics driver.
 
 Two decisions are taken: Broiler checks WebGL calls and shaders itself (Q-2), and it works without
 ANGLE (Q-3). This plan builds the layer that [architecture.md](architecture.md) describes. Decisions
@@ -239,7 +240,7 @@ start with the first of them and grow with the rest.
 | M3-13 | Budgets: bytes per context and per page, and the number of contexts. | M | **Done.** Going over gives `OUT_OF_MEMORY` or loses the oldest context, never a crash |
 | M3-14 | The comparison with Chromium: random call sequences on both, shortened when they differ, and a list of differences that WebGL allows. | L | It runs every night and keeps what it finds. **Written.** **Open:** the nights begin when the workflow is on the main branch and the packages can be restored |
 | M3-15 | A table from operation to section to tests. | S | **Done.** [operations.md](operations.md). CI fails for an operation without a test for success and one for each defined error |
-| M3-16 | Even out a desktop context: the six differences listed under [D-1](architecture.md#d-1-one-native-interface-the-commands-of-opengl-es-30). | M | **Done.** Every test of this milestone passes on both kinds of context. The one about sRGB waits for a format that has it (M8) |
+| M3-16 | Even out a desktop context: the six differences listed under [D-1](architecture.md#d-1-one-native-interface-the-commands-of-opengl-es-30). | M | **Done.** Every test of this milestone passes on both kinds of context. The one about sRGB came with the formats of WebGL 2 |
 
 **M3-6 splits into** the format table with its size arithmetic; uploads from memory with the
 `pixelStorei` settings; clearing before first use; copies from a framebuffer; parameters, mipmaps and
@@ -265,8 +266,8 @@ case. The larger ones are:
 - A draw that needs vertices outside of their buffer is refused here. Chromium reads something else
   instead. Both are allowed (6.6).
 - A fragment shader without a colour leaves the pixels as they are (6.38). Chromium refuses the draw.
-- With floating-point textures, Chromium lets pages draw into them, too. Here that comes with
-  `WEBGL_color_buffer_float` (M8-11).
+- Chromium also lets pages draw into textures with three floating-point numbers. The extensions leave
+  that open, and OpenGL ES 3.0 has no such thing.
 - Chromium remembers some arguments that it has refused, and answers questions with them.
 - Three mistakes of Chromium are not repeated here, and tests show what is right. A `copyTexImage2D`
   without pixels leaves the old image. If a page deletes the framebuffer in use, the stencil test can

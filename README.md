@@ -190,10 +190,10 @@ using (WebGLTurn.Enter())
 using BBitmap picture = gl.CopyDrawingBuffer();
 ```
 
-If the application implements `IWebGLScriptHost`, its scripts also get contexts with `getContext`, the events
-of a canvas, and images as textures.
+For WebGL 2, the device has `TryCreateWebGL2Context`. If the application implements `IWebGLScriptHost`, its
+scripts also get contexts with `getContext`, the events of a canvas, and images as textures.
 
-This is an early preview. It has all operations of WebGL 1 and 17 extensions. The
+This is an early preview. It has all operations of WebGL 1 and WebGL 2 and 31 extensions. The
 [roadmap](docs/webgl/roadmap.md) says what comes next.
 
 ## Packages
@@ -207,9 +207,9 @@ This is an early preview. It has all operations of WebGL 1 and 17 extensions. Th
 | `Broiler.Graphics.Linux.Vulkan` | `net10.0` | Vulkan 1.2 loader/device path. Presentation is still CPU-present. |
 | `Broiler.Graphics.Android` | `net10.0` | EGL / OpenGL ES presentation. Reaches Android through P/Invoke, so it needs no `Mono.Android` reference and no android workload. |
 | `Broiler.Graphics.WebAssembly` | `net10.0` | Browser Canvas backend: a platform-neutral frame planner plus `JSImport`/`JSExport` interop gated with `[SupportedOSPlatform("browser")]`. |
-| `Broiler.Graphics.WebGL` | `net10.0` | WebGL in managed code over the system's OpenGL ES or OpenGL driver. It checks every call itself. Early preview: WebGL 1, for trusted scripts only. |
+| `Broiler.Graphics.WebGL` | `net10.0` | WebGL in managed code over the system's OpenGL ES or OpenGL driver. WebGL 1 and WebGL 2. It checks every call itself. Early preview, for trusted scripts only. |
 | `Broiler.Graphics.WebGL.Glsl` | `net10.0` | Shader front end for WebGL 1 and 2: checks shaders in GLSL ES 1.00 and 3.00, and writes new ones for the driver. No dependencies. |
-| `Broiler.Graphics.WebGL.JSeal` | `net10.0` | `WebGLRenderingContext` for scripts, for any JavaScript engine behind `Broiler.JSeal`. |
+| `Broiler.Graphics.WebGL.JSeal` | `net10.0` | `WebGLRenderingContext` and `WebGL2RenderingContext` for scripts, for any JavaScript engine behind `Broiler.JSeal`. |
 
 Every package ships XML documentation for IntelliSense and a `.snupkg` symbol package, and is built
 deterministically with SourceLink.

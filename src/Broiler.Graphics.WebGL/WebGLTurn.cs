@@ -10,8 +10,8 @@ namespace Broiler.Graphics.WebGL;
 /// <remarks>
 /// <para>
 /// A context can be on one thread at a time, and moving it costs more than most calls. So whoever runs the
-/// script opens the turn before it and disposes of it afterwards. A turn is for all contexts, and it costs
-/// next to nothing if the script does not use any.
+/// script opens the turn before it and disposes of it afterwards, when its promise jobs have run as well. A turn is for
+/// all contexts, and it costs next to nothing if the script does not use any.
 /// </para>
 /// <para>
 /// Turns can lie inside each other. Only the end of the outer one lets go. A turn ends on the thread on

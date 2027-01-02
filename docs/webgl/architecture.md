@@ -1,9 +1,10 @@
 # WebGL layer: architecture
 
-**Status: proposal, with WebGL 1 in the code.** The core is complete for WebGL 1, and scripts on
-both engines find the whole interface, with images, canvases and events. Their buffers still take a
-slow way (U-3). The shader front end is complete for WebGL 2 as well. D-1, D-3 and D-4 are decided.
-The other decisions below are recommendations until the owner takes them. The [roadmap](roadmap.md)
+**Status: proposal, with WebGL 1 and WebGL 2 in the code.** The core and the shader front end are
+complete for both versions, and scripts on both engines find their whole interfaces, with images,
+canvases and events. Their buffers still take a slow way (U-3), and no page gets to see any of it yet
+(M6). D-1, D-3 and D-4 are decided. The other decisions below are recommendations until the owner
+takes them. The [roadmap](roadmap.md)
 plans the work. Statements about other repositories were read on 2026-12-30 at the revisions in
 [Sources](#sources), and the numbers in [Measurements](#measurements) were taken that day, unless
 they say otherwise.
@@ -87,14 +88,14 @@ A desktop context differs in six places:
 | Difference | Seen in the probe | Remedy |
 | --- | --- | --- |
 | Points ignore the size that the shader sets | 1 pixel, not 64 | Switch on `GL_PROGRAM_POINT_SIZE` |
-| Colours are not converted when drawing into sRGB | 128, not 187 | Switch on `GL_FRAMEBUFFER_SRGB`, as soon as there are such formats (M8) |
+| Colours are not converted when drawing into sRGB | 128, not 187 | Switch on `GL_FRAMEBUFFER_SRGB` |
 | Cube maps are not filtered across their edges | Off by default | Switch on `GL_TEXTURE_CUBE_MAP_SEAMLESS` |
 | Luminance and alpha textures do not exist | `INVALID_VALUE` | Red or red-green textures with a swizzle |
 | A float texture with an unsized format loses its range | 64, not 159 | Always ask for a sized format |
 | A few queries fail, such as `GL_RED_BITS` | `INVALID_ENUM` | The core knows the answer itself |
 
-The core has all of these remedies except for the one that waits for sRGB. Luminance and alpha work
-the same way on OpenGL ES, so there is only one path. Mesa offers both kinds of context, and every
+The core has all of these remedies. Luminance and alpha work the same way on OpenGL ES, so there is
+only one path. Mesa offers both kinds of context, and every
 test runs on both. Only WGL itself needs a Windows PC. Its bindings have run under Wine, with Mesa as
 the driver, and a Windows build machine has shown how a PC without a graphics driver is reported. A PC
 with one has not been tried yet.
@@ -143,6 +144,10 @@ an implementation may refuse the draw or read zeros. There are two such comparis
 show each error of each operation ([operations.md](operations.md)), and a nightly run makes random
 calls on both sides. Where Chromium does not keep to the specification, the specification decides, and
 the run has a list of these cases.
+
+For WebGL 2 there is more that a driver gets wrong or does not say, for example about a buffer that
+transform feedback still fills. The core keeps such calls away from it, and the
+[roadmap](roadmap.md#m8-webgl-2) lists them.
 
 Two rules need the driver's part of the answer. Whether a framebuffer works at all is up to the
 driver, so it has the last word after WebGL's own checks. And if it has robust buffer access, it keeps
@@ -373,7 +378,7 @@ size, such as `glReadnPixels`, the binding uses them, and the driver checks once
 
 ### Core
 
-This part exists for WebGL 1:
+This part exists:
 
 ```csharp
 namespace Broiler.Graphics.WebGL;
@@ -383,6 +388,7 @@ public sealed class WebGLDevice : IDisposable      // the graphics driver, once 
     public static bool TryCreate(WebGLDeviceOptions options, out WebGLDevice? device, out string diagnostic);
     public bool TryCreateContext(WebGLContextAttributes attributes, int width, int height,
         out WebGLContext? context, out string diagnostic, WebGLBudget? budget = null);
+    public bool TryCreateWebGL2Context(/* the same */ out WebGL2Context? context, /* … */);
     public bool IsRobust { get; }
 }
 
@@ -397,7 +403,7 @@ public readonly ref struct WebGLTurn : IDisposable // for the thread, and for al
     public static WebGLTurn Enter();
 }
 
-public sealed class WebGLContext : IDisposable
+public class WebGLContext : IDisposable
 {
     public uint GetError();
     public event Action<string>? ErrorRecorded;    // the same in words, for a console
@@ -422,6 +428,14 @@ public sealed class WebGLContext : IDisposable
     public bool TryRestore(out string diagnostic); // then webglcontextrestored
 }
 
+public sealed class WebGL2Context : WebGLContext   // what WebGL 2 adds, in the same way
+{
+    public void DrawArraysInstanced(uint mode, int first, int count, int instances);
+    public void TexStorage3D(uint target, int levels, uint internalFormat, int width, int height, int depth);
+    // …
+    public void EndTask();                         // only for hosts without turns, see below
+}
+
 public interface IWebGLClientMemory                // a typed array, for example
 {
     WebGLElementType ElementType { get; }
@@ -443,7 +457,25 @@ parts.
 Everything a page can set is kept in the core. So `getParameter` never asks the driver, and a context
 can be restored without looking at what the old one had. Extensions are flags. Whatever needs one
 looks at the flag, and until the page has asked for the extension, its constants are like any other
-wrong number.
+wrong number. What extensions have added to WebGL 1 and WebGL 2 has by itself is a flag that is set
+from the beginning.
+
+Most operations are the same in both versions, and a few lines in them ask which one it is. The driver
+never learns of most targets for buffers, such as the ones for copies and for pixels. They are places
+in the core, and for its own work the core uses one of the driver's. So a page cannot get in the way
+of an upload by leaving a buffer bound somewhere.
+
+**Some answers wait for the script to end.** In WebGL 2, the result of a query and the state of a fence
+stay the same for as long as a script runs (6.23, 6.39). The core counts turns for that, and new
+answers come only with the next one. Therefore a turn lasts until the promise jobs of the script have
+run. Where nobody opens turns, somebody has to say when the script is done (`EndTask`).
+
+**Shaders are read on other threads.** `compileShader` returns at once, and so does `linkProgram`.
+Whoever asks for something that depends on them waits. In the whole process, at most one thread less
+than there are processors does this work. If all of them are busy, the thread of the page does it
+itself, so a page cannot pile up work. The driver gets a program only when somebody needs it, because
+it has to happen in a turn. With `KHR_parallel_shader_compile`, a page can ask whether it would have
+to wait.
 
 A budget counts what the page has asked for: buffers, textures, renderbuffers and the drawing
 buffer. A driver needs more than that for itself, and the budget does not know how much. Going over
@@ -517,7 +549,9 @@ If the shaders fit together, the driver links the two sources of the program. Th
 questions about attributes, uniforms, blocks and outputs from these lists instead of trusting the
 driver's reflection, which depends on how much the driver optimizes. It also tells the driver where the
 attributes go, as `Link` has chosen. A block of uniforms that no shader uses is in the list, because
-WebGL 2 wants a buffer for it, but the driver never gets to see it.
+WebGL 2 wants a buffer for it, but the driver never gets to see it. The other way round, `gl_DrawID`
+of `WEBGL_multi_draw` is a uniform of the layer's own. The core sets it before each draw, so no driver
+needs to have that extension.
 
 What the driver gets does the same as the page's shader, with three additions: an index that is not
 constant is clamped, every variable starts with a value, and what the language leaves open in constant
@@ -537,7 +571,7 @@ public sealed class WebGLBinding : IDisposable     // one for each realm
     // Before the first script of the page. Without a host, scripts get contexts only through Wrap.
     public static WebGLBinding Install(IJsRealm realm, IWebGLScriptHost? host = null);
 
-    // canvas.getContext("webgl", options): the same object every time, or null
+    // canvas.getContext("webgl", options) or "webgl2": the same object every time, or null
     public JsValue GetContext(JsValue canvas, string type, JsValue options);
 
     public JsValue Wrap(WebGLContext context);     // for a context that the host has created itself
@@ -575,7 +609,7 @@ namespace Broiler.Graphics.WebGL.JSeal;
 public interface IWebGLScriptHost
 {
     // The context for a canvas, or the reason for a log why there is none. The page does not get to see it.
-    bool TryCreateContext(JsValue canvas, WebGLContextAttributes attributes,
+    bool TryCreateContext(JsValue canvas, WebGLContextAttributes attributes, bool isWebGL2,
         out WebGLContext? context, out string diagnostic);
 
     // The pixels of an image, a canvas or an ImageData, and whether they are origin-clean.
@@ -720,10 +754,11 @@ operation. That took 675 ns here, several times the cost of a call from Broiler.
 
 Four rules follow:
 
-1. **Whoever runs the script ends the turn.** HtmlBridge does it where its event loop already runs
-   the checkpoint after each task. For the VM, JSeal has to report the end of a turn. Until it does,
-   the binding opens a turn of its own for every call, which is slower but correct. In C#, a call
-   without a turn is an exception.
+1. **Whoever runs the script ends the turn**, after its promise jobs. HtmlBridge does it where its
+   event loop already runs the checkpoint after each task. For the VM, JSeal has to report the end of a
+   turn. Until it does, the binding opens a turn of its own for every call, which is slower but correct,
+   and asks the host for a task to find out when the script is done. In C#, a call without a turn is an
+   exception.
 2. **One tracker per thread knows what is current.** The presenters for Linux and Android share it
    (`BCurrentContext`), or they would unbind a WebGL context without either side noticing. A test lets
    both draw in turns. Without the tracker, WebGL loses its picture at once.
@@ -744,7 +779,7 @@ a test that shows it.
 | Threat | Stopped by | Shown by |
 | --- | --- | --- |
 | Sizes that make the driver read or write past managed memory | 64-bit arithmetic in the core, after a comparison with the driver's limits; spans and size-taking variants in Native | Unit tests at the limits, random calls |
-| Reading what another program left in GPU memory | Buffers are zeroed; textures and renderbuffers are cleared before first use | Reads of never-written objects, after filling memory with a pattern |
+| Reading what another program left in GPU memory | Buffers are zeroed; textures and renderbuffers are cleared before first use | Reads of never-written objects of every kind and format, on a driver that hands out memory full of something |
 | Vertices or array elements outside their bounds | The core checks every range that a draw names; a robust context covers vertices behind indices, and without one the core looks at the indices; the front end clamps array indices | Unit tests with and without a robust context; conformance suite, `attribs` and `rendering` |
 | Using up all memory | A budget for each page and a limit for each context | Unit tests that go over, for every kind of object |
 | Shaders that stall the driver or end the process | Only checked and rewritten source reaches it, without the numbers that Mesa cannot take; limits on size, nesting, count and work ([D-4](#d-4-shaders-pass-a-front-end)) | Shader corpus, new random shaders every night |
@@ -753,10 +788,13 @@ a test that shows it.
 | Draws that never end | Reset notification, which exists; a watch on GPU time, which does not (M11-2) | Hang tests on a software driver |
 | A planted `opengl32.dll` or `libEGL.dll` | Windows' library comes from the system folder only, any other from an absolute folder that the application names | A test that puts decoys on the search path |
 | Recognising users by their GPU | Renderer strings are masked unless the host allows them | Unit test of the default |
+| Measuring what others do with an exact clock | `EXT_disjoint_timer_query_webgl2` exists only for hosts that vouch for their scripts. Khronos wants exact times there, so the clock cannot be made coarse | Unit test of the list of extensions |
 
 **What this does not cover.** The driver runs in the application's process. A driver bug that a
 valid WebGL call can trigger is a bug in the application, and one is known, in the compiler behind
-Mesa's software driver. Browsers put the GPU into a separate process for this reason, and Broiler
+Mesa's software driver. Another one is out of reach now: this driver frees a query together with its
+context, although its threads may still write into it. So the core ends every query before a context
+goes. Browsers put the GPU into a separate process for this reason, and Broiler
 has none. Until it does, the documentation has to say so wherever the feature is switched on.
 
 ## Measurements

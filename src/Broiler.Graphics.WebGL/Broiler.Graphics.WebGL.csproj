@@ -12,7 +12,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>Broiler.Graphics.WebGL</RootNamespace>
     <AssemblyName>Broiler.Graphics.WebGL</AssemblyName>
-    <Description>WebGL in managed code for Broiler, over the system's OpenGL ES or OpenGL driver. Early preview: WebGL 1, for shaders that the host wrote itself.</Description>
+    <Description>WebGL 1 and 2 in managed code for Broiler, over the system's OpenGL ES or OpenGL driver. Early preview, for shaders that the host wrote itself.</Description>
     <PackageTags>broiler;graphics;webgl;opengl;gpu</PackageTags>
   </PropertyGroup>
 

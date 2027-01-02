@@ -14,8 +14,7 @@ namespace Broiler.Graphics.WebGL;
 /// </summary>
 /// <remarks>
 /// <para>
-/// This is an early preview. It has all operations of WebGL 1. Videos cannot become textures yet
-/// (docs/webgl/roadmap.md, U-9).
+/// This is an early preview. It has all operations, but videos cannot become textures yet (docs/webgl/roadmap.md, U-9).
 /// </para>
 /// <para>
 /// The operations need an open <see cref="WebGLTurn"/>. A context works on any thread, but only on one at
