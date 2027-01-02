@@ -268,6 +268,38 @@ public partial class WebGLContext
         return false;
     }
 
+    /// <summary>
+    /// To be called if something else has run on this thread in the middle of an operation. Should that have made another
+    /// context current, or none, then this takes the thread back. Otherwise the rest of the operation would go to the wrong
+    /// place, or nowhere, and from then on the core would be wrong about what the driver knows: a page could make it read
+    /// memory that is none of the page's business. If the answer is false, the context is lost.
+    /// </summary>
+    private bool TryGoOn()
+    {
+        if (_currentThread == Environment.CurrentManagedThreadId)
+            return true;
+        if (IsContextLost)
+            return false;
+
+        string diagnostic;
+        lock (_ownership)
+        {
+            WaitForBorrower();
+            if (_currentThread != 0)
+                throw InUseElsewhere();
+            if (IsContextLost)
+                return false;
+            if (_device.Driver.TryMakeCurrent(_native, out diagnostic))
+            {
+                TookThread();
+                return true;
+            }
+        }
+
+        Lose(isByPage: false, diagnostic);
+        return false;
+    }
+
     private void TookThread()
     {
         BCurrentContext.Changed(this);
@@ -353,6 +385,10 @@ public partial class WebGLContext
 
     private void Lose(bool isByPage, string diagnostic)
     {
+        // Whoever cannot go on for that reason has nothing new to say.
+        if (IsContextLost)
+            return;
+
         lock (_ownership)
             GiveUp(isByPage);
 

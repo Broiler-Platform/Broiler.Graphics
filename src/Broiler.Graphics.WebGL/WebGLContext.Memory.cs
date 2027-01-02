@@ -21,7 +21,8 @@ public partial class WebGLContext
     {
         if (!TryTakeOrCleanUp(bytes - value.Charge))
         {
-            Fail(Broiler.Native.OpenGLES.GlesConstants.GL_OUT_OF_MEMORY, operation, "The page has used up its memory.");
+            if (!IsContextLost)
+                Fail(Broiler.Native.OpenGLES.GlesConstants.GL_OUT_OF_MEMORY, operation, "The page has used up its memory.");
             return false;
         }
 
@@ -51,7 +52,9 @@ public partial class WebGLContext
         GC.WaitForPendingFinalizers();
         DeleteAbandoned();
         DisposeOfLeftOver();
-        return TryTake(bytes);
+
+        // A context that goes may need this thread for a moment. The operation that wants the memory is not done yet.
+        return TryGoOn() && TryTake(bytes);
     }
 
     /// <summary>Takes memory out of both budgets. Less than nothing gives some back, which always works.</summary>

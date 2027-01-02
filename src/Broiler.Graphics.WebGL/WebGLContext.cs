@@ -371,7 +371,7 @@ public partial class WebGLContext : IDisposable, IBCurrentContextOwner
     {
         // If even one pixel is too much, the size that was wanted says more about the reason.
         bool isStored = TryStoreDrawingBuffer(width, height, format, cleansUp: true, out diagnostic);
-        while (!isStored && (width > 1 || height > 1))
+        while (!isStored && !IsContextLost && (width > 1 || height > 1))
         {
             width = Math.Max(width / 2, 1);
             height = Math.Max(height / 2, 1);

@@ -2,6 +2,7 @@ using Broiler.Graphics.Tests.Shared;
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Threading;
 using static Broiler.Graphics.WebGL.Tests.Drawing;
 using static Broiler.Native.OpenGLES.GlesConstants;
@@ -26,6 +27,7 @@ internal static class BudgetTests
         WebGLDevices.Add(tests, "budget: a framebuffer keeps the memory of what is deleted", Held);
         WebGLDevices.Add(tests, "budget: what is forgotten makes room", MakesRoom);
         WebGLDevices.Add(tests, "budget: and so does a whole context", ContextMakesRoom);
+        WebGLDevices.Add(tests, "budget: an operation goes on in its own context after that", GoesOnInOwnContext);
         WebGLDevices.Add(tests, "budget: contexts share it", Shared);
         WebGLDevices.Add(tests, "budget: a drawing buffer becomes smaller", SmallerDrawingBuffer);
         WebGLDevices.Add(tests, "budget: too many contexts", TooManyContexts);
@@ -424,6 +426,132 @@ internal static class BudgetTests
         kept.BindBuffer(GL_ARRAY_BUFFER, kept.CreateBuffer());
         kept.BufferData(GL_ARRAY_BUFFER, 900_000, GL_STATIC_DRAW);
         Check.Errors(kept);
+    }
+
+    /// <summary>
+    /// A context that goes needs the thread for a moment if a query is still open. It can go in the middle of an operation of
+    /// another one, which looks for room. That operation has to go on in its own context. Otherwise its commands get lost, and
+    /// the core believes that the driver knows things of which it has never heard.
+    /// </summary>
+    private static void GoesOnInOwnContext(WebGLDevice device)
+    {
+        const int Large = 320, Bytes = Large * Large * 4;
+        byte[] texels = new byte[Bytes];
+        texels.AsSpan().Fill(200);
+        foreach ((string name, Action<WebGL2Context> operation) in new (string, Action<WebGL2Context>)[]
+        {
+            ("bufferData with a size", gl => gl.BufferData(GL_ARRAY_BUFFER, 600_000, GL_STATIC_DRAW)),
+            ("bufferData with bytes", gl => gl.BufferData(GL_ARRAY_BUFFER, new byte[600_000], GL_STATIC_DRAW)),
+            ("texImage2D", gl => gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 200, 200, 0, GL_RGBA, GL_FLOAT)),
+            ("texImage3D", gl => gl.TexImage3D(GL_TEXTURE_3D, 0, GL_RGBA8, 100, 100, 15, 0, GL_RGBA, GL_UNSIGNED_BYTE, (IWebGLClientMemory?)null)),
+            ("texStorage2D", gl => gl.TexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, 400, 400)),
+            ("texStorage3D", gl => gl.TexStorage3D(GL_TEXTURE_3D, 1, GL_RGBA8, 100, 100, 15)),
+            ("generateMipmap", gl => { gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, Large, Large, 0, GL_RGBA, GL_UNSIGNED_BYTE, texels); gl.GenerateMipmap(GL_TEXTURE_2D); }),
+            ("renderbufferStorage", gl => gl.RenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, 400, 400)),
+            ("renderbufferStorageMultisample", gl => gl.RenderbufferStorageMultisample(GL_RENDERBUFFER, 4, GL_RGBA8, 200, 200)),
+            ("drawingBufferStorage", gl => gl.DrawingBufferStorage(GL_RGBA8, 300, 300)),
+            ("another size of the canvas", gl => gl.Resize(300, 300)),
+        })
+        {
+            var budget = new WebGLBudget(maxBytes: 1_000_000, maxContexts: 3);
+            Check.That(device.TryCreateWebGL2Context(new WebGLContextAttributes { Antialias = false }, 8, 8, out WebGL2Context? gl, out string diagnostic, budget), diagnostic);
+            using (gl)
+            using (WebGLTurn.Enter())
+            {
+                ForgetContextWithQuery(device, budget);
+                gl!.BindBuffer(GL_ARRAY_BUFFER, gl.CreateBuffer());
+                gl.BindTexture(GL_TEXTURE_2D, gl.CreateTexture());
+                gl.BindTexture(GL_TEXTURE_3D, gl.CreateTexture());
+                gl.BindRenderbuffer(GL_RENDERBUFFER, gl.CreateRenderbuffer());
+                operation(gl);
+                Check.Errors(gl);
+                Check.Equal(gl.BytesInUse, budget.BytesInUse, $"what is in use after the other context has gone for {name}");
+
+                // Everything that follows is as if nothing had happened.
+                gl.BindFramebuffer(GL_FRAMEBUFFER, gl.CreateFramebuffer());
+                switch (name)
+                {
+                    case "bufferData with a size" or "bufferData with bytes":
+                        var end = new byte[8];
+                        gl.BufferSubData(GL_ARRAY_BUFFER, 599_996, [1, 2, 3, 4]);
+                        gl.GetBufferSubData(GL_ARRAY_BUFFER, 599_992, new Memory(end));
+                        Check.Equal("0,0,0,0,1,2,3,4", string.Join(',', end), $"what is in the buffer after {name}");
+                        continue;
+                    case "texImage2D":
+                        gl.TexSubImage2D(GL_TEXTURE_2D, 0, 198, 198, 1, 1, GL_RGBA, GL_FLOAT, MemoryMarshal.AsBytes<float>([1, 1, 1, 1]));
+                        gl.GetExtension("EXT_color_buffer_float");
+                        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gl.GetParameter(GL_TEXTURE_BINDING_2D).AsObject as WebGLTexture, 0);
+                        var numbers = new float[4];
+                        gl.ReadPixels(198, 198, 1, 1, GL_RGBA, GL_FLOAT, MemoryMarshal.AsBytes(numbers.AsSpan()));
+                        Check.Equal("1,1,1,1", string.Join(',', numbers), $"a texel after {name}");
+                        break;
+                    case "texImage3D" or "texStorage3D":
+                        gl.TexSubImage3D(GL_TEXTURE_3D, 0, 98, 98, 14, 1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, [200, 200, 200, 200]);
+                        gl.FramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, gl.GetParameter(GL_TEXTURE_BINDING_3D).AsObject as WebGLTexture, 0, 14);
+                        Expect(98, 98);
+                        break;
+                    case "texStorage2D":
+                        gl.TexSubImage2D(GL_TEXTURE_2D, 0, 398, 398, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, [200, 200, 200, 200]);
+                        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gl.GetParameter(GL_TEXTURE_BINDING_2D).AsObject as WebGLTexture, 0);
+                        Expect(398, 398);
+                        break;
+                    case "generateMipmap":
+                        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gl.GetParameter(GL_TEXTURE_BINDING_2D).AsObject as WebGLTexture, 3);
+                        Expect(39, 39);
+                        break;
+                    case "renderbufferStorage":
+                        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, gl.GetParameter(GL_RENDERBUFFER_BINDING).AsObject as WebGLRenderbuffer);
+                        ClearAndExpect(398, 398);
+                        break;
+                    case "renderbufferStorageMultisample":
+                        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, gl.GetParameter(GL_RENDERBUFFER_BINDING).AsObject as WebGLRenderbuffer);
+                        Check.Equal(GL_FRAMEBUFFER_COMPLETE, gl.CheckFramebufferStatus(GL_FRAMEBUFFER), $"status after {name}");
+                        gl.ClearColor(1, 1, 1, 1);
+                        gl.Clear(GL_COLOR_BUFFER_BIT);
+                        break;
+                    default:
+                        gl.BindFramebuffer(GL_FRAMEBUFFER, null);
+                        ClearAndExpect(298, 298);
+                        break;
+                }
+
+                Check.Errors(gl);
+
+                void Expect(int x, int y) => Check.Equal("200,200,200,200", Pixel(gl!, x, y), $"a pixel after {name}");
+
+                void ClearAndExpect(int x, int y)
+                {
+                    gl!.ClearColor(200 / 255f, 200 / 255f, 200 / 255f, 200 / 255f);
+                    gl.Clear(GL_COLOR_BUFFER_BIT);
+                    Expect(x, y);
+                }
+            }
+        }
+
+        // The same while a new context gets its drawing buffer
+        var small = new WebGLBudget(maxBytes: 600_000, maxContexts: 3);
+        ForgetContextWithQuery(device, small);
+        Check.That(device.TryCreateWebGL2Context(new WebGLContextAttributes { Antialias = false }, 200, 200, out WebGL2Context? created, out string why, small), why);
+        using (created)
+        using (WebGLTurn.Enter())
+        {
+            Check.Equal(200, created!.DrawingBufferWidth, "the width of the drawing buffer");
+            created.ClearColor(1, 1, 1, 1);
+            created.Clear(GL_COLOR_BUFFER_BIT);
+            Check.Equal("255,255,255,255", Pixel(created, 198, 198), "a pixel of a new context");
+            Check.Errors(created);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ForgetContextWithQuery(WebGLDevice device, WebGLBudget budget)
+    {
+        Check.That(device.TryCreateWebGL2Context(new WebGLContextAttributes { Antialias = false }, 8, 8, out WebGL2Context? gl, out string diagnostic, budget), diagnostic);
+        using WebGLTurn turn = WebGLTurn.Enter();
+        gl!.BeginQuery(GL_ANY_SAMPLES_PASSED, gl.CreateQuery());
+        gl.BindBuffer(GL_ARRAY_BUFFER, gl.CreateBuffer());
+        gl.BufferData(GL_ARRAY_BUFFER, 500_000, GL_STATIC_DRAW);
+        Check.Errors(gl);
     }
 
     private static WebGLContext Create(WebGLDevice device, WebGLBudget budget)
