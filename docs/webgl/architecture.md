@@ -151,10 +151,11 @@ For WebGL 2 there is more that a driver gets wrong or does not say, for example 
 transform feedback still fills. The core keeps such calls away from it, and the
 [roadmap](roadmap.md#m8-webgl-2) lists them.
 
-Numbers that no sensible page has are a third matter, because neither comparison comes across them. With
-the settings that WebGL 2 adds to `pixelStorei`, a page can describe an image that ends 2^97 bytes behind
-its beginning. The core calculates such sizes exactly, and a test puts extreme numbers into every argument
-of every operation. None of them may end in an exception, or in something that only the driver notices.
+Numbers that no sensible page has are a third matter, because neither comparison comes across them.
+With the settings that WebGL 2 adds to `pixelStorei`, a page can describe an image that ends 2^97
+bytes behind its beginning. The core calculates such sizes exactly, and a test puts extreme numbers
+into every argument of every operation. None of them may end in an exception, or in something that
+only the driver notices.
 
 Two rules need the driver's part of the answer. Whether a framebuffer works at all is up to the
 driver, so it has the last word after WebGL's own checks. And if it has robust buffer access, it keeps
@@ -492,11 +493,13 @@ it has to happen in a turn. With `KHR_parallel_shader_compile`, a page can ask w
 to wait.
 
 A budget counts what the page has asked for: buffers, textures, renderbuffers and the drawing
-buffer. A driver needs more than that for itself, and the budget does not know how much. Going over
-gives the page `OUT_OF_MEMORY`, before the driver hears of it. Only a drawing buffer becomes smaller
-instead, as WebGL wants it (2.2). With one context too many, the one that was not used for the longest
-time is lost, as in browsers. If its page wants it back, it waits until another one goes. If it came
-back at once, two canvases would take the place from each other forever.
+buffer. Something that was deleted counts for as long as a vertex array or a framebuffer still needs
+it. A driver needs more than all that for itself, and the budget does not know how much. Going over
+gives the page `OUT_OF_MEMORY`, before the driver hears of it. The page gets the same if the
+application has no memory for a copy of what it hands over. Only a drawing buffer becomes smaller
+instead, as WebGL wants it (2.2). With one context too many, the one that was not used for the
+longest time is lost, as in browsers. If its page wants it back, it waits until another one goes. If
+it came back at once, two canvases would take the place from each other forever.
 
 **Pictures as textures** are converted to the format that the page wants. A page can also choose the
 colour space, both for that and for its drawing buffer: sRGB or Display P3, each also linear.
@@ -793,11 +796,12 @@ a test that shows it.
 | Threat | Stopped by | Shown by |
 | --- | --- | --- |
 | Sizes that make the driver read or write past managed memory | Arithmetic in the core that is exact, also where the numbers of a page go beyond 64 bits; the driver's limits; spans and size-taking variants in Native | Unit tests at the limits, extreme numbers in every argument, random calls |
-| Reading what another program left in GPU memory | Buffers are zeroed; textures and renderbuffers are cleared before first use | Reads of never-written objects of every kind and format, on a driver that hands out memory full of something |
+| Reading what another program left in GPU memory | Buffers are zeroed; textures and renderbuffers are cleared before first use. If the copy of a page's texels breaks off, the image goes | Reads of never-written objects of every kind and format, and after copies that break off, on a driver that hands out memory full of something |
 | Vertices or array elements outside their bounds | The core checks every range that a draw names; a robust context covers vertices behind indices, and without one the core looks at the indices; the front end clamps array indices | Unit tests with and without a robust context; conformance suite, `attribs` and `rendering` |
-| Using up all memory | A budget for each page and a limit for each context | Unit tests that go over, for every kind of object |
+| Using up all memory | A budget for each page and a limit for each context. What a vertex array or a framebuffer still needs counts, also after it was deleted | Unit tests that go over, for every kind of object, and that delete what is still needed |
 | Shaders that stall the driver or end the process | Only checked and rewritten source reaches it, without the numbers that Mesa cannot take; limits on size, nesting, count and work ([D-4](#d-4-shaders-pass-a-front-end)) | Shader corpus, new random shaders every night |
 | Objects of another context | The object table knows each object's context | Unit tests per object type |
+| Commands that reach another context | An operation that looks for memory can destroy contexts that nobody uses any more. Afterwards it takes the thread back, or ends if its own context is lost | 12 operations that run out of memory while another context with an open query goes |
 | Pixels of another origin | The host says whether an image is origin-clean; otherwise `SecurityError` | Cases with such an image; browser tests with a second origin (M6) |
 | Draws that never end | Reset notification, which exists; a watch on GPU time, which does not (M11-2) | Hang tests on a software driver |
 | A planted `opengl32.dll` or `libEGL.dll` | Windows' library comes from the system folder only, any other from an absolute folder that the application names | A test that puts decoys on the search path |

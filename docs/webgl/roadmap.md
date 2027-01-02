@@ -240,7 +240,7 @@ start with the first of them and grow with the rest.
 | M3-13 | Budgets: bytes per context and per page, and the number of contexts. | M | **Done.** Going over gives `OUT_OF_MEMORY` or loses the oldest context, never a crash |
 | M3-14 | The comparison with Chromium: random call sequences on both, shortened when they differ, and a list of differences that WebGL allows. | L | It runs every night and keeps what it finds. **Written.** **Open:** the nights begin when the workflow is on the main branch and the packages can be restored |
 | M3-15 | A table from operation to section to tests. | S | **Done.** [operations.md](operations.md). CI fails for an operation without a test for success and one for each defined error |
-| M3-16 | Even out a desktop context: the six differences listed under [D-1](architecture.md#d-1-one-native-interface-the-commands-of-opengl-es-30). | M | **Done.** Every test of this milestone passes on both kinds of context. The one about sRGB came with the formats of WebGL 2 |
+| M3-16 | Even out a desktop context: the seven differences listed under [D-1](architecture.md#d-1-one-native-interface-the-commands-of-opengl-es-30). | M | **Done.** Every test of this milestone passes on both kinds of context. The one about sRGB came with the formats of WebGL 2, and the one about points when the suite ran on desktop OpenGL |
 
 **M3-6 splits into** the format table with its size arithmetic; uploads from memory with the
 `pixelStorei` settings; clearing before first use; copies from a framebuffer; parameters, mipmaps and
@@ -249,9 +249,9 @@ completeness, with WebGL 1's rules for sizes that are no power of two; compresse
 **How it was checked.** In three ways. The first runs on every pull request, the second is meant for
 every night, and the third was done once:
 
-- Chromium's answers are recorded for 542 small scripts: a success and each error of every operation,
-  every pair of mistakes for 22 operations, and every constant in place of every name. Both engines
-  give the same answers, on both kinds of context.
+- Chromium's answers are recorded for more than 700 small scripts: a success and each error of every
+  operation, every pair of mistakes for 22 operations, and every constant in place of every name.
+  Both engines give the same answers, on both kinds of context.
 - `compare.mjs` makes random calls in Chromium and here. By hand, on 2026-12-31, it ran until two runs
   in a row, each as large as a night, had no difference that its list does not explain. These two have
   19,200 sequences with 1.4 million steps. More than 75,000 sequences before them found mistakes here
@@ -521,6 +521,13 @@ Chromium does. `shader-with-double-underscore.html` wants them to be accepted, b
 in a fragment shader, so it fails everywhere. Both have to be reported to Khronos. If no change comes
 before results are submitted, the front end can refuse these names, too.
 
+**Most of this is known already.** In the same way as for [M8](#m8-webgl-2), 969 of the pages have
+run in Chromium with this core behind them, on 2027-01-01 and 2027-01-02, and 958 of them pass, on
+both kinds of driver. Seven of the others want something that the small program between the page and
+the core does not have, two are those named above, and one is a fault of Mesa. One page of M7-4
+needs something that nobody has written yet: `texture-srgb-upload.html` only works with the
+extension `EXT_sRGB`.
+
 **Exit gate:** every page passes but the two that wait for U-9, on the software driver and on GPUs of
 two vendors.
 
@@ -534,27 +541,129 @@ needs M6 and M8-1 to M8-10, but not the full lists of pages.
 
 | ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Size | Done when |
 | --- | --- | --- | --- |
-| M8-1 | Vertex arrays, instancing, integer attributes (13 operations). | M | 52 pages pass |
-| M8-2 | Copying and reading buffers, indexed binding points (5). | M | 13 pages pass |
-| M8-3 | Textures with fixed storage, 3D and array textures, samplers (14). | XL | 1,339 pages pass. 884 of them upload from 13 kinds of image, so M5-6 decides much of this |
-| M8-4 | Several render targets, multisampling, blits, invalidation (12). | L | 181 pages pass |
-| M8-5 | Unsigned and non-square uniforms, uniform blocks (21). A draw fails if a block's buffer is too small (6.7). M8-9 already says how large each block is and where its uniforms are. | L | 23 pages pass |
-| M8-6 | Queries and sync objects (13). Results never appear within the same frame (6.23, 6.39). | M | 4 pages pass |
-| M8-7 | Transform feedback, and no buffer in two roles at once (10; 6.3). M8-9 already checks what a program captures. | L | 39 pages pass |
-| M8-8 | Rules that belong to no single family: shader outputs match the target (6.21), samplers match the texture (6.22), primitive restart is always on (6.18), and the rest of section 6. | M | Every subsection has a test |
-| M8-9 | GLSL ES 3.00 in the front end, with `std140` as the only block layout (6.25). | XL | 187 pages pass. **Done in Chromium**, with these shaders in place of the pages' own. Three of the pages wait for other tasks, or fail there anyway (see below) |
-| M8-10 | The JavaScript binding, with 128 overloads and the `srcOffset` and `length` forms. | M | The interface equals the definition |
-| M8-11 | Extensions of WebGL 2 ([Appendix B](#appendix-b-extensions)). Those that became core disappear from the list. | L | 30 pages pass |
-| M8-12 | The rest of the suite: context, state, the mixed pages of `deqp`, and `wasm`. | L | 109 pages pass |
+| M8-1 | Vertex arrays, instancing, integer attributes (13 operations). | M | 52 pages pass. **Done in Chromium** |
+| M8-2 | Copying and reading buffers, indexed binding points (5). | M | 13 pages pass. **Done in Chromium** |
+| M8-3 | Textures with fixed storage, 3D and array textures, samplers (14). | XL | 1,339 pages pass. 884 of them upload from 13 kinds of image, so M5-6 decides much of this. **Done in Chromium**, but for two: one wants images with 10 bits for each colour, and one has not run, because it needs too much memory |
+| M8-4 | Several render targets, multisampling, blits, invalidation (12). | L | 181 pages pass. **Done in Chromium** |
+| M8-5 | Unsigned and non-square uniforms, uniform blocks (21). A draw fails if a block's buffer is too small (6.7). M8-9 already says how large each block is and where its uniforms are. | L | 23 pages pass. **Done in Chromium** |
+| M8-6 | Queries and sync objects (13). Results never appear within the same frame (6.23, 6.39). | M | 4 pages pass. **Done in Chromium** |
+| M8-7 | Transform feedback, and no buffer in two roles at once (10; 6.3). M8-9 already checks what a program captures. | L | 39 pages pass. **Done in Chromium** |
+| M8-8 | Rules that belong to no single family: shader outputs match the target (6.21), samplers match the texture (6.22), primitive restart is always on (6.18), and the rest of section 6. | M | **Done.** Every subsection has a test |
+| M8-9 | GLSL ES 3.00 in the front end, with `std140` as the only block layout (6.25). | XL | 187 pages pass. **Done in Chromium** |
+| M8-10 | The JavaScript binding, with 128 overloads and the `srcOffset` and `length` forms. | M | **Done.** The interface equals the definition |
+| M8-11 | Extensions of WebGL 2 ([Appendix B](#appendix-b-extensions)). Those that became core disappear from the list. | L | 30 pages pass. **Done in Chromium** |
+| M8-12 | The rest of the suite: context, state, the mixed pages of `deqp`, and `wasm`. | L | 109 pages pass. **Done in Chromium**, but for the 19 of `wasm`, which need `WebAssembly` and up to 16 GB of memory |
 | M8-13 | Offer `webgl2` behind the setting. Compare one scene each from three.js, MapLibre GL and PlayCanvas with Chromium. | M | Differences stay within the tolerance of M6-11 |
 
 **M8-3 splits into** fixed storage and its formats; 3D and array textures; samplers and completeness;
 uploads from each kind of image; compressed formats. **M8-9 splits into** syntax, with integers and
 `switch`; layouts and blocks; new built-in functions and samplers; output.
 
-**Where M8-9 stands:** the front end and Chromium agree on the shaders and programs that the suite has
-for WebGL 2, on 6,400 pieces of shaders, on 352 pairs of small ones, and on every combination of types
-for operators, constructors and built-in functions. Where they do not, it is on purpose, and
+**Where M8 stands:** everything is written but M8-13, which waits for the browser's setting (M6). C#
+gets a context with `TryCreateWebGL2Context`, and a script with `getContext("webgl2")`. It has the
+operations of both versions, GLSL ES 3.00 and 18 extensions. The browser cannot run the suite yet
+(M7-1). So "done in Chromium" stands for something else: the pages ran there, and a small program
+handed each call to this core and its binding, in place of Chromium's own WebGL.
+
+**How it was checked.** The first of these runs on every pull request, the second is meant for every
+night, and the others were done by hand on 2027-01-01 and 2027-01-02:
+
+- Chromium's answers are recorded for 401 small scripts that need WebGL 2. Each part of section 6
+  has one, and 56 go through every pair of mistakes. Most scripts for WebGL 1 run a second time in a
+  context for WebGL 2, because it gives some other answers. Both engines agree with Chromium, on
+  both kinds of context.
+- `compare.mjs` makes random calls of WebGL 2 as well. So far, it has compared about 43,000
+  sequences with 3.3 million steps. The last mistake that it has found came after 1.7 million. Every
+  other difference is on the list below.
+- 2,843 of the 2,865 pages of the suite have run on contexts for WebGL 2, with this core on OpenGL
+  ES, and 2,831 of them pass, with 1.09 billion checks. Of those that need WebGL 2, only one does
+  not. Eight of the other pages want something that the small program between the page and the core
+  does not have, such as a picture that was shown, two want names with two underscores to be refused
+  (see [M7](#m7-webgl-1-conformance)), and one is a fault of Mesa (see below). 22 pages have not
+  run, because they need up to 16 GB of memory. On desktop OpenGL, 2,399 of the pages have run, and
+  the same twelve do not pass.
+- Scenes by five engines look as in Chromium: three.js, Babylon.js, PlayCanvas, PixiJS and MapLibre
+  GL. Among other things, they use shadows in array textures, depth peeling, calculations with
+  textures, several render targets with smooth edges, and particles from transform feedback. Only
+  single pixels at edges and the grain of noise differ. This has found a mistake that nothing else
+  had found: Mesa calculated with 16 bits ([D-4](architecture.md#d-4-shaders-pass-a-front-end)).
+- About 2,500 mistakes were planted into the new code, one at a time: another operator, a condition
+  turned around, a line left out. The tests noticed nine of ten at once. The others were looked at
+  one by one. Most of them change nothing that anybody could see, and the rest have a test now. One
+  of them led to a real mistake.
+- Every operation got extreme numbers in place of each of its numbers, alone and in pairs. This came
+  after a look at the code had found the worst mistake of this milestone: with the settings that
+  WebGL 2 adds to `pixelStorei`, the size of an image could wrap around 64 bits, and then the driver
+  was told to read from far outside of a buffer. All of the above had missed it, so this is now a
+  test, too.
+- In the end, a second agent read the code on its own, and looked for ways to crash the application
+  or to read memory of others. It found the second bad mistake: an operation that runs out of memory
+  destroys contexts that nobody uses any more. If one of those had an open query, the operation went
+  on without its own context. Behind another of its finds was the third one: if the copy of a page's
+  texels broke off, the image stayed, with whatever had been in its memory before. It also found two
+  wrong pictures, and buffers that vertex arrays kept alive without being charged for them. None of
+  this replaces the review by a person ([M11-7](#m11-hardening-and-release)).
+
+**Where Chromium decides differently.** The list in [compare.mjs][allowed] has the section for each
+case, and tests in C# show what is right. The larger ones are:
+
+- Every question about a program that is not linked is an error (6.20). Chromium answers a few.
+- A refused `bindBufferRange` leaves nothing behind. Chromium remembers the buffer and its place.
+- `drawBuffers([NONE])` holds until the page says something else. Chromium forgets it when the
+  framebuffer gets another attachment.
+- A `getBufferSubData` beyond the end of the buffer is an error and leaves the array as it was.
+- A texture that is not complete is black with an alpha of 1, for whole numbers too. A shader that
+  asks for a level that is not there gets zeros (6.12).
+- Offsets count in full. Chromium cuts some of them to 32 bits, so 2^32 is 0 there.
+- Whole numbers can be multiplied with alpha on their way into a texture. Chromium's page crashes.
+- A page that forgets a fence does no harm here.
+
+Where the specification and the suite disagree, the suite decides, because it defines what
+conformance is. Three rules came from that: a draw without a colour is an error, and so is one
+without values for all its instances, and a drawing buffer that would be too large becomes smaller
+instead.
+
+**What the core does about drivers** that a page does not notice, besides the list of
+[M3](#m3-the-webgl-1-core):
+
+- It ends open queries before their context goes. Mesa's software driver frees them with the context
+  while its threads still write into them, so a page could have damaged the application's memory.
+- It interrupts transform feedback for a link that captures something, and deletes buffers and
+  objects of feedback only when it is over. Mesa refuses both while it is active.
+- A blit keeps to the pixels that the source really has. Drivers mix in colours from beyond the
+  edge, or refuse an area because of a depth buffer that is not even there.
+- Each kind of sampler has a black texture of its own for textures that are not complete. And a
+  texture whose first level lies beyond its last one is no problem for a shader that needs only one,
+  although Mesa thinks so.
+- On desktop OpenGL, it draws points in a larger view, because that leaves a point out as soon as
+  its centre is outside
+  ([D-1](architecture.md#d-1-one-native-interface-the-commands-of-opengl-es-30)).
+- `gl_DrawID` is a uniform of the core, because no driver here has the extension.
+- Mesa keeps things from before when a texture gets other memory. So a texture gets an empty image
+  first if `texStorage2D` comes after a draw. And a framebuffer is bound anew when one of its
+  textures has moved, also if it is only read from.
+- Mesa makes no smaller versions of a texture that begins with a later level if one of its sides is
+  a single texel long. It does if it has a first level for that moment.
+
+Three faults of Mesa stay, because little can be done about them in front of it. The first two are
+only in its software driver:
+
+- With several samples for each pixel, the scissor test lets half of them through in the pixels to
+  the left of the box and below it. One page of the suite fails for that.
+- For an occlusion query, two triangles that fill a rectangle count as nothing at all. Two pages
+  fail for that, unless the driver runs without its fast way for rectangles
+  (`LP_PERF=no_rast_linear`). All runs of the suite had this setting, and the nightly comparison has
+  it, too.
+- A texture with three dimensions gets no smaller versions if it begins with a later level, one of
+  its sides is a single texel long, and the page has put something else on its first level.
+
+**What it leaves to later milestones:** images have 8 bits for each colour, also where the file has
+10 (U-9 may change that), and the pages of `wasm` need [L-1](#later). All of this ran on Mesa's
+software driver. Nobody has tried it on a graphics card yet (M7-8), nor on Windows (M10-5).
+
+**The shader front end (M8-9):** it and Chromium agree on the shaders and programs that the suite
+has for WebGL 2, on 6,400 pieces of shaders, on 352 pairs of small ones, and on every combination of
+types for operators, constructors and built-in functions. Where they do not, it is on purpose, and
 [the same list][differences] has the section. Programs also have the same uniforms at the same places
 in their blocks. The checks for this are the ones of M4: a corpus that runs on every pull request, and
 random shaders every night.
@@ -570,11 +679,9 @@ allows. That was on 2027-01-01, by hand.
 - On every pull request, Mesa compiles all recorded shaders and links their programs, with both kinds
   of context. Wherever the driver has an opinion, it agrees with the front end about names, types and
   places.
-- The 1,065 pages of the suite that compile shaders for WebGL 2 ran in Chromium with the front end in
-  charge of every shader and program. About a billion checks passed. 37 pages have failures, among
-  them three of this task. Of the 37, 22 fail in the same way with the pages' own shaders, 12 need an
-  extension that the front end does not have (M8-11), and 3 are about what the operations do with
-  names that are too long or unknown.
+- Before there were operations for WebGL 2, the 1,065 pages of the suite that compile shaders for it
+  ran in Chromium with only the front end in charge, of every shader and program. About a billion
+  checks passed. By now, the whole core has done the same, as described above.
 - Random shaders for WebGL 2 took the same ways as those of M4-11. About 43,000 shaders and programs
   went to the front end and then to Mesa, with both kinds of context. Chromium got 170,000 shaders with
   a few other words, 130,000 pairs that may or may not fit together, and 2,700 programs to draw. The
@@ -609,8 +716,9 @@ lists:
   driver takes no more.
 
 **Exit gate:** a WebGL 2 run of the suite passes on the terms of M7. It has 2,865 pages: the 1,977
-above, and 888 of M7's, run again on a WebGL 2 context. Six pages of `conformance2/wasm` fail wherever
-`WebAssembly` does not exist, so a complete run also needs [L-1](#later).
+above, and 888 of M7's, run again on a WebGL 2 context. Six pages of `conformance2/wasm` fail
+wherever `WebAssembly` does not exist, so a complete run also needs [L-1](#later). **Open**, because
+it takes the browser, and GPUs of two vendors. What is known without them stands above.
 
 ### M9. WebAssembly modules
 
@@ -673,7 +781,7 @@ without them, with the setting off by default.
 | --- | --- | --- | --- |
 | M11-1 | Fuzz three surfaces all the time: shaders, call sequences, sizes. Keep what they find. | M | Two weeks without a new finding |
 | M11-2 | Watch GPU time with a fence at the end of each turn. A context that goes over is lost, and its page gets no new one until it is loaded again. | L | A shader that never ends does not stop the application |
-| M11-3 | A list of known bad drivers and their remedies, as data. M4-11 and M8-9 have found the [first ten][faults]: eight in Mesa and two in the LLVM behind it. | M | Every entry names driver, versions and the test that shows the fault |
+| M11-3 | A list of known bad drivers and their remedies, as data. M4-11 and M8-9 have found the [first ten][faults]: eight in Mesa and two in the LLVM behind it. The operations of [M8](#m8-webgl-2) have added six in Mesa: queries that outlive their context, the scissor test with several samples, occlusion queries for rectangles, storage for a texture that was drawn with, smaller versions of one that begins with a later level, and framebuffers that are only read from. | M | Every entry names driver, versions and the test that shows the fault |
 | M11-4 | Speed: drop calls that change nothing, keep compiled programs per driver, compile in parallel. | L | Measured on the pages of M6-11 and M8-13, before and after |
 | M11-5 | Long runs: an hour of animation, 10,000 contexts, pausing and resuming on Android. | M | Memory and handles stay level |
 | M11-6 | Documents: a guide for hosts, limits, a support table, what happens on a PC without a graphics driver, and the statement about the driver inside the process. | M | A host can turn WebGL on by following the guide alone |
@@ -724,7 +832,7 @@ tests fail instead of skipping, and the new lanes use it too.
 | **R-2** | WA-6 does not start, and M9 waits. | No issue in progress when M5 is done | M9 is on no other milestone's path. Ship without it |
 | **R-3** | The VM's allowances stay as they are. | U-4 is open when M5 starts | Broiler.JS is the engine pages use, so M6 to M8 go on. WebGL on the VM stays a test |
 | **R-4** | The frame path crosses five repositories and stalls. | M6-5 is merged and M6-6 is not | Each step keeps the PNG route working until M6-9 removes it |
-| **R-5** | A driver bug becomes a hole in the application. | Fuzzing or a public report. **It has happened:** random shaders found ten. The front end avoids seven of them, and one more in WebGL 1 | Off by default until M11, limits and driver list there, a process of its own in L-3 |
+| **R-5** | A driver bug becomes a hole in the application. | Fuzzing or a public report. **It has happened:** random shaders found ten. The front end avoids seven of them, and one more in WebGL 1. Queries found one that writes into memory of the application, and the core avoids it | Off by default until M11, limits and driver list there, a process of its own in L-3 |
 | **R-6** | Conformance cannot be claimed: nobody runs real GPUs, or video (U-9) does not come. | Q-7 has no names when M6 ends | WebGL stays behind the setting. Everything else can be released |
 | **R-7** | Human review cannot follow. In Broiler.Native 878 of 1,008 units were waiting before M1, and it adds 174. | Generated files show up as unreviewed units | Q-4: review the generator, not its output |
 | **R-8** | Graphics drivers on Windows are missing, too old or too different. | M2-10 finds PCs that fail, or the suite fails on one maker's driver only | The driver list (M11-3) first. If that is not enough, reopen Q-3: an OpenGL ES library fits below the same table |
@@ -771,6 +879,7 @@ and its pages in the suite pass. A page never sees one by accident.
 | M3-12, the first 12 | `ANGLE_instanced_arrays`, `EXT_blend_minmax`, `EXT_texture_filter_anisotropic`, `OES_element_index_uint`, `OES_texture_float`, `OES_texture_float_linear`, `OES_texture_half_float`, `OES_texture_half_float_linear`, `OES_vertex_array_object`, `WEBGL_compressed_texture_s3tc`, `WEBGL_depth_texture`, `WEBGL_lose_context` |
 | M4-8, in shaders | `EXT_frag_depth`, `EXT_shader_texture_lod`, `OES_standard_derivatives`, `WEBGL_debug_shaders`, `WEBGL_draw_buffers` |
 | M6-10, as Q-6 decides | `WEBGL_debug_renderer_info` |
+| M7-4, for one page | `EXT_sRGB` |
 | M8-11, common ones | `EXT_color_buffer_float`, `EXT_color_buffer_half_float`, `EXT_disjoint_timer_query_webgl2`, `EXT_float_blend`, `EXT_texture_compression_bptc`, `EXT_texture_compression_rgtc`, `EXT_texture_norm16`, `KHR_parallel_shader_compile`, `OES_draw_buffers_indexed`, `WEBGL_color_buffer_float`, `WEBGL_compressed_texture_astc`, `WEBGL_compressed_texture_etc`, `WEBGL_compressed_texture_s3tc_srgb`, `WEBGL_multi_draw` |
 
 The first three rows are all 18 ratified extensions. The rest of the registry is taken up when a page

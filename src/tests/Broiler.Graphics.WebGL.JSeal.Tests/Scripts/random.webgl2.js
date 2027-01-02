@@ -107,7 +107,7 @@
     var gl = this.gl, list = [], i, answer;
     if (/^tex(Sub)?Image2D/.test(name) && [gl.BYTE, gl.SHORT, gl.INT, gl.UNSIGNED_INT].indexOf(arguments[8]) >= 0) gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     answer = call.apply(this, arguments);
-    if (!/^(framebuffer(Texture|Renderbuffer)|renderbufferStorage|(copyT|t)ex(Image|Storage)|delete(Texture|Renderbuffer)|getExtension)/.test(name)) return answer;
+    if (!/^(framebuffer(Texture|Renderbuffer)|renderbufferStorage|(copyT|t)ex(Image|Storage|Parameter)|generateMipmap|delete(Texture|Renderbuffer)|getExtension)/.test(name)) return answer;
     if (name === "getExtension") {
       i = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
       gl.bindFramebuffer(gl.FRAMEBUFFER, gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING));
