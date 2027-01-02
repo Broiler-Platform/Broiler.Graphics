@@ -37,6 +37,7 @@ internal static class LiveImageTests
         tests.Add(("A bitmap surface says when it has a new picture", BitmapSurfaceCountsPictures));
         tests.Add(("A bitmap surface copies with gaps between the rows, and refuses what does not fit", BitmapSurfaceCopies));
         tests.Add(("Nobody sees half of a picture of a bitmap surface, and nobody waits for the rest", NobodySeesHalfOfAPicture));
+        tests.Add(("Who comes in the middle of a change gets the picture before, once somebody has got none", WhoComesInTheMiddleGetsThePictureBefore));
     }
 
     private static void OneHandleForAllPictures()
@@ -371,6 +372,20 @@ internal static class LiveImageTests
         AssertEx.IsFalse(surface.TryCopyFrame(2, 3, pixels, 8), "a picture of another size");
         AssertEx.IsTrue(!pixels.AsSpan().ContainsAnyExcept((byte)9), "Then nothing is written.");
 
+        // A copy stays as it is, whatever becomes of the other one. Colours may be brighter than their alpha in it.
+        var light = new BBitmapSurface(BSurfaceAlpha.Premultiplied);
+        AssertEx.AreEqual((0, 0), (BBitmapSurface.CopyOf(light).PixelWidth, BBitmapSurface.CopyOf(light).PixelHeight));
+        using BBitmap glow = Plain(3, 2, new BColor(200, 100, 0, 0));
+        light.Show(glow);
+        BBitmapSurface copy = BBitmapSurface.CopyOf(light);
+        glow.Clear(BColor.Black);
+        light.Show(null);
+        AssertEx.AreEqual((BSurfaceAlpha.Premultiplied, 3, 2), (copy.Alpha, copy.PixelWidth, copy.PixelHeight));
+        AssertEx.IsTrue(copy.TryCopyFrame(3, 2, pixels, 12) && pixels is [200, 100, 0, 0, 200, ..]);
+        light.Show(glow);
+        light.BeginEdit();
+        AssertEx.AreEqual(0, BBitmapSurface.CopyOf(light).PixelWidth, "Nobody can have it now.");
+
         foreach ((int length, int stride) in new[] { (23, 12), (27, 16), (24, 8), (28, 13) })
             AssertEx.Throws<ArgumentException>(() => surface.TryCopyFrame(3, 2, new byte[length], stride), $"{length} bytes with a stride of {stride}");
         AssertEx.Throws<ArgumentOutOfRangeException>(() => surface.TryCopyFrame(-1, 2, new byte[24], 12));
@@ -414,6 +429,62 @@ internal static class LiveImageTests
         AssertEx.AreEqual(version, surface.ContentVersion);
         AssertEx.IsTrue(surface.TryCopyFrame(4, 4, pixels, 16));
     }
+
+    /// <summary>
+    /// A page is loading. Its scripts draw on a thread of their own, and each of them goes on to work for a while: whenever the window
+    /// paints, the canvas is changing.
+    /// </summary>
+    private static void WhoComesInTheMiddleGetsThePictureBefore()
+    {
+        var surface = new BBitmapSurface();
+        using BBitmap bitmap = Plain(4, 4, BColor.Red);
+        surface.Show(bitmap);
+
+        surface.BeginEdit();
+        AssertEx.IsTrue(Seen(surface) is null, "The first who comes gets nothing.");
+        AssertEx.AreEqual((4, 4), (surface.PixelWidth, surface.PixelHeight), "But the size is known.");
+        bitmap.Clear(BColor.Green);
+        surface.EndEdit();
+
+        // From now on, the surface is prepared. The picture has another size in the end, and until then the old one.
+        using BBitmap large = Plain(8, 2, BColor.Blue);
+        long version = surface.ContentVersion;
+        for (int i = 0; i < 2; i++)
+        {
+            surface.BeginEdit();
+            bitmap.Clear(BColor.Black);
+            surface.Show(large);
+            AssertEx.AreEqual(BColor.Green, Seen(surface), "the picture before");
+            AssertEx.AreEqual(version, surface.ContentVersion);
+            using var renderer = new BImageRenderer();
+            AssertDraws(renderer, ListOf(renderer.CreateImage(surface)), BColor.Green, "for a new painter");
+            bitmap.Clear(BColor.Green);
+            surface.Show(i == 0 ? bitmap : large);
+            surface.EndEdit();
+            version = surface.ContentVersion;
+        }
+
+        AssertEx.AreEqual((8, 2), (surface.PixelWidth, surface.PixelHeight));
+        AssertEx.AreEqual(BColor.Blue, Seen(surface), "the picture after that");
+
+        // The last painter came between two changes. So the next change does not prepare for anybody.
+        surface.BeginEdit();
+        AssertEx.IsTrue(Seen(surface) is null, "It is as in the beginning.");
+        surface.EndEdit();
+
+        // Without a picture there is nothing to prepare either.
+        var empty = new BBitmapSurface();
+        for (int i = 0; i < 2; i++)
+        {
+            empty.BeginEdit();
+            AssertEx.IsTrue(Seen(empty) is null, "There is none.");
+            AssertEx.AreEqual(0, empty.PixelWidth);
+            empty.EndEdit();
+        }
+    }
+
+    /// <summary>The colour that the surface shows, or null if there is no picture to have.</summary>
+    private static BColor? Seen(ILiveSurface surface) => surface.TakePicture() is { } picture ? picture.GetPixel(picture.Width - 1, picture.Height - 1) : null;
 
     // ---- helpers -----------------------------------------------------------------------------------
 

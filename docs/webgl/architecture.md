@@ -737,7 +737,9 @@ public interface IBroilerRenderer
 Two kinds of surface exist: the drawing buffer of a WebGL context, and `BBitmapSurface` for
 everything that is a bitmap, such as a 2D canvas or the frames of a video. While a script draws into
 such a bitmap (`BeginEdit`, `EndEdit`), painters keep the picture that they have. Nobody waits, and
-nobody sees half of a picture.
+nobody sees half of a picture. A painter that comes for the first time has none to keep. If that
+happens, as it does while a page loads on another thread, the surface copies each finished picture
+before the next change, and everybody gets that in the meantime.
 
 **A renderer fetches the frames itself.** `CreateImage(surface)` gives a handle like that of any other
 image. Each time the renderer draws it, it looks whether `ContentVersion` has moved, and only then
