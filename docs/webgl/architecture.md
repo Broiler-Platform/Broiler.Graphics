@@ -486,10 +486,10 @@ to wait.
 
 A budget counts what the page has asked for: buffers, textures, renderbuffers and the drawing
 buffer. A driver needs more than that for itself, and the budget does not know how much. Going over
-gives the page `OUT_OF_MEMORY`, before the driver hears of it. With one context too many, the one
-that was not used for the longest time is lost, as in browsers. If its page wants it back, it waits
-until another one goes. If it came back at once, two canvases would take the place from each other
-forever.
+gives the page `OUT_OF_MEMORY`, before the driver hears of it. Only a drawing buffer becomes smaller
+instead, as WebGL wants it (2.2). With one context too many, the one that was not used for the longest
+time is lost, as in browsers. If its page wants it back, it waits until another one goes. If it came
+back at once, two canvases would take the place from each other forever.
 
 **Pictures as textures** are converted to the format that the page wants. A page can also choose the
 colour space, both for that and for its drawing buffer: sRGB or Display P3, each also linear.

@@ -633,7 +633,7 @@ internal static class SurfaceTests
         }
     }
 
-    /// <summary>A page that asks with drawingBufferStorage gets an error instead (2.2).</summary>
+    /// <summary>A page that asks with drawingBufferStorage gets a smaller one, too (2.2).</summary>
     private static void ByPage(WebGLDevice real)
     {
         StandInDriver driver = StandInDriver.Before(real, out WebGLDevice device, new WebGLDeviceOptions { ShaderTrust = WebGLShaderTrust.HostAuthored, MaxBytesPerContext = 200_000 });
@@ -643,16 +643,15 @@ internal static class SurfaceTests
             using (WebGLTurn.Enter())
             {
                 Draw(gl);
-                gl.DrawingBufferStorage(GL_RGBA8, 200, 200);
-                Check.Errors(gl, GL_OUT_OF_MEMORY);
-                Check.Equal((20, 10, "255,0,0,255"), (gl.DrawingBufferWidth, gl.DrawingBufferHeight, Pixel(gl, 19, 9)), "size and pixel if the budget is too small");
+                gl.DrawingBufferStorage(GL_RGBA8, 200, 300);
+                Check.Errors(gl);
+                Check.Equal((100, 150, "0,0,0,0"), (gl.DrawingBufferWidth, gl.DrawingBufferHeight, Pixel(gl, 19, 9)), "size and pixel if the budget is too small");
 
-                // The driver has given up the old memory before it can say that there is no new one.
                 driver.MostPixels = 1000;
-                gl.DrawingBufferStorage(GL_RGBA8, 100, 100);
-                Check.Errors(gl, GL_OUT_OF_MEMORY);
-                Check.Equal((20, 10, "0,0,0,0"), (gl.DrawingBufferWidth, gl.DrawingBufferHeight, Pixel(gl, 19, 9)), "size and pixel if the driver has no memory");
-                Check.Equal(20 * 10 * 8, gl.BytesInUse - 24, "memory, without that of the triangle");
+                gl.DrawingBufferStorage(GL_RGBA8, 90, 100);
+                Check.Errors(gl);
+                Check.Equal((22, 25, "0,0,0,0"), (gl.DrawingBufferWidth, gl.DrawingBufferHeight, Pixel(gl, 19, 9)), "size and pixel if the driver has no memory");
+                Check.Equal(22 * 25 * 8, gl.BytesInUse - 24, "memory, without that of the triangle");
                 driver.MostPixels = long.MaxValue;
                 gl.DrawingBufferStorage(GL_RGBA8, 30, 40);
                 Check.Errors(gl);
@@ -671,8 +670,8 @@ internal static class SurfaceTests
             Check.That(gl.TryRestore(out string diagnostic), diagnostic);
             Check.Equal((20, 10), (gl.DrawingBufferWidth, gl.DrawingBufferHeight), "size after a loss");
 
-            // If there is not even memory for the old size, nothing can go on.
-            driver.MostPixels = 1;
+            // The driver has given up the old memory before it can say that there is not even some for one pixel.
+            driver.MostPixels = 0;
             using (WebGLTurn.Enter())
             {
                 gl.DrawingBufferStorage(GL_RGBA8, 2, 2);

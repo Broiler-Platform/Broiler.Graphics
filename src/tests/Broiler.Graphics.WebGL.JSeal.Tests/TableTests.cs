@@ -36,7 +36,15 @@ internal static class TableTests
           gl.compressedTexImage2D(T, 0, gl.getExtension("WEBGL_compressed_texture_s3tc").COMPRESSED_RGB_S3TC_DXT1_EXT, 1024, 1024, 0, all);
           gl.texImage2D(T, 0, gl.RGBA, 128, 128, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
           gl.generateMipmap(T);
-          gl.drawingBufferStorage(0x8058, 1024, 1024);
+          gl.drawingBufferStorage(0x8058, 1, 1);
+          gl.getExtension(isWebGL2 ? "EXT_color_buffer_float" : "EXT_color_buffer_half_float");
+          for (var rest = 65536, kept = []; rest >= 1; rest /= 2) {
+            kept.push(gl.createBuffer());
+            gl.bindBuffer(gl.ARRAY_BUFFER, kept[kept.length - 1]);
+            gl.bufferData(gl.ARRAY_BUFFER, rest, gl.STATIC_DRAW);
+          }
+          gl.drawingBufferStorage(0x881A, 1, 1);
+          kept.forEach(function (it) { gl.deleteBuffer(it); });
           if (isWebGL2) {
             var L = gl.TEXTURE_2D_ARRAY;
             gl.bindTexture(T, gl.createTexture());

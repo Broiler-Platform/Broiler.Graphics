@@ -212,14 +212,23 @@ internal static class BudgetTests
                 gl.DeleteTexture((WebGLTexture)gl.GetParameter(GL_TEXTURE_BINDING_3D).AsObject);
             }
 
-            // The old drawing buffer stays, with its size and its format.
+            // A drawing buffer becomes smaller instead.
             gl.DrawingBufferStorage(GL_RGBA16F, 200, 200);
-            Check.Errors(gl, GL_OUT_OF_MEMORY);
-            Check.Equal((8, 8, GL_RGBA8), (gl.DrawingBufferWidth, gl.DrawingBufferHeight, gl.DrawingBufferFormat), "the old drawing buffer");
-            Check.Equal(before, gl.BytesInUse, "memory in the end");
+            Check.Errors(gl);
+            Check.Equal((100, 100, GL_RGBA16F), (gl.DrawingBufferWidth, gl.DrawingBufferHeight, gl.DrawingBufferFormat), "a drawing buffer of half the size");
+
+            // But if there is not even room for one pixel, the old one stays, with its format and its colours.
+            gl.DrawingBufferStorage(GL_RGBA8, 1, 1);
             gl.ClearColor(0, 1, 0, 1);
             gl.Clear(GL_COLOR_BUFFER_BIT);
-            Check.Equal("0,255,0,255", Pixel(gl, 7, 7), "pixel of the old drawing buffer");
+            gl.BindBuffer(GL_ARRAY_BUFFER, gl.CreateBuffer());
+            gl.BufferData(GL_ARRAY_BUFFER, 300_000 - gl.BytesInUse, GL_STATIC_DRAW);
+            Check.Errors(gl);
+            gl.DrawingBufferStorage(GL_RGBA16F, 1, 1);
+            Check.Errors(gl, GL_OUT_OF_MEMORY);
+            Check.Equal((1, 1, GL_RGBA8), (gl.DrawingBufferWidth, gl.DrawingBufferHeight, gl.DrawingBufferFormat), "the old drawing buffer");
+            Check.Equal("0,255,0,255", Pixel(gl, 0, 0), "its pixel");
+            Check.Equal(300_000, gl.BytesInUse, "memory in the end");
             Check.Errors(gl);
         }
     }

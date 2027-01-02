@@ -145,12 +145,13 @@ public partial class WebGLContext : IDisposable, IBCurrentContextOwner
 
         _canvasSize = (width, height);
         using WebGLTurn turn = WebGLTurn.Enter();
-        if (Begin() && !TryResizeDrawingBuffer(out string diagnostic))
+        if (Begin() && !TryFitDrawingBuffer(out string diagnostic))
             Lose(isByPage: false, diagnostic);
     }
 
     /// <summary>
-    /// <c>drawingBufferStorage</c>: a new size and a new format for the drawing buffer. It is empty afterwards.
+    /// <c>drawingBufferStorage</c>: a new size and a new format for the drawing buffer. It is empty afterwards, and smaller
+    /// if there is no memory for that size, as with a canvas that is too large (2.2).
     /// </summary>
     /// <param name="sizedFormat">
     /// <c>RGBA8</c>, in WebGL 2 also <c>SRGB8_ALPHA8</c>, and with an extension for floating-point colours <c>RGBA16F</c>
@@ -166,17 +167,12 @@ public partial class WebGLContext : IDisposable, IBCurrentContextOwner
             Fail(GL_INVALID_OPERATION, Operation, "The drawing buffer has no alpha.");
         else if (FindDrawingBufferFormat(sizedFormat) is not { } format)
             Fail(GL_INVALID_ENUM, Operation, "The drawing buffer cannot have this format.");
-        else if (TryStoreDrawingBuffer((int)width, (int)height, format, cleansUp: true, out string diagnostic))
-            StartDrawingBuffer();
-        else
+        else if (!TryMakeDrawingBuffer((int)width, (int)height, format, out string diagnostic))
         {
-            Fail(GL_OUT_OF_MEMORY, Operation, diagnostic);
-
-            // If it was the driver that had no memory, the old drawing buffer is gone too.
+            // Not even one pixel fits. The budget leaves the old drawing buffer as it is, but a driver without memory has
+            // already given it up.
             if (_drawingBufferCharge > 0)
-                return;
-            if (TryStoreDrawingBuffer(_drawingBuffer.Width, _drawingBuffer.Height, _drawingBuffer.Format, cleansUp: false, out diagnostic))
-                StartDrawingBuffer();
+                Fail(GL_OUT_OF_MEMORY, Operation, diagnostic);
             else
                 Lose(isByPage: false, diagnostic);
         }
@@ -350,7 +346,7 @@ public partial class WebGLContext : IDisposable, IBCurrentContextOwner
         _state = new WebGLState(_limits, new VertexArray(vertexArray[0], _limits.VertexAttributes));
         _drawingBuffer = new DrawingBuffer(_gl, Attributes, Attributes.Antialias ? _limits.Samples : 0);
         _canvasSize = (width, height);
-        if (!TryResizeDrawingBuffer(out diagnostic))
+        if (!TryFitDrawingBuffer(out diagnostic))
             return false;
 
         ReadOnlySpan<int> box = [0, 0, _drawingBuffer.Width, _drawingBuffer.Height];
@@ -361,18 +357,19 @@ public partial class WebGLContext : IDisposable, IBCurrentContextOwner
         return true;
     }
 
-    /// <summary>
-    /// Gives the drawing buffer the size of the canvas, or a smaller one if there is no memory for that. A side
-    /// of zero becomes one pixel.
-    /// </summary>
-    private bool TryResizeDrawingBuffer(out string diagnostic)
+    /// <summary>Gives the drawing buffer the size of the canvas. A side of zero becomes one pixel.</summary>
+    private bool TryFitDrawingBuffer(out string diagnostic)
     {
         int longest = _limits.DrawingBufferSide;
-        int width = Math.Clamp(_canvasSize.Width, 1, longest);
-        int height = Math.Clamp(_canvasSize.Height, 1, longest);
+        return TryMakeDrawingBuffer(Math.Clamp(_canvasSize.Width, 1, longest), Math.Clamp(_canvasSize.Height, 1, longest), _drawingBuffer.Format, out diagnostic);
+    }
 
+    /// <summary>
+    /// Makes an empty drawing buffer of this size, or a smaller one if there is no memory for that (2.2).
+    /// </summary>
+    private bool TryMakeDrawingBuffer(int width, int height, ImageFormat format, out string diagnostic)
+    {
         // If even one pixel is too much, the size that was wanted says more about the reason.
-        ImageFormat format = _drawingBuffer.Format;
         bool isStored = TryStoreDrawingBuffer(width, height, format, cleansUp: true, out diagnostic);
         while (!isStored && (width > 1 || height > 1))
         {
