@@ -1,6 +1,6 @@
 # WebGL layer: roadmap
 
-**Status: proposal, with six pieces built.** WebGL 1 and WebGL 2 are complete in C# and for scripts,
+**Status: proposal, with seven pieces built.** WebGL 1 and WebGL 2 are complete in C# and for scripts,
 on both JavaScript engines and on both kinds of OpenGL context
 ([M2](#m2-one-triangle-through-every-layer), [M3](#m3-the-webgl-1-core), [M8](#m8-webgl-2)): all 225
 operations and 31 extensions, with the errors that Chromium gives. The shader front end
@@ -8,11 +8,14 @@ operations and 31 extensions, with the errors that Chromium gives. The shader fr
 and random shaders have been through it. All of this still has to show that it holds for a week of
 nights. Scripts have the whole interfaces, with images, canvases and events
 ([M5](#m5-webgl-1-for-javascript)). Two tasks there wait for an efficient way to a script's buffers,
-which Broiler.JSeal has to open (U-3). No page gets to see any of it before the browser has a setting
-for it ([M6](#m6-the-browser-behind-a-setting)), which makes that the next step. All of it stands on
-the OpenGL ES bindings ([M1](#m1-opengl-es-bindings-in-broilernative)), which are written, on a branch
-of Broiler.Native. Until that is merged and published, this repository cannot restore its packages,
-and no nightly run can begin. What nobody has tried yet is a Windows PC with a graphics driver.
+which Broiler.JSeal has to open (U-3). Pages draw with it in Broiler's browser, for people who turn it
+on ([M6](#m6-the-browser-behind-a-setting)), and scenes of Babylon.js and PixiJS look there as they do
+in Chromium. Nothing of it is released yet: it is on branches of six repositories, and each needs the
+packages of the one before it ([the order](#m6-the-browser-behind-a-setting)). The first is
+Broiler.Native with the OpenGL ES bindings ([M1](#m1-opengl-es-bindings-in-broilernative)). Until that
+is merged and published, this repository cannot restore its packages, and no nightly run can begin.
+What nobody has tried yet is a Windows PC with a graphics driver. The next step is
+[M7](#m7-webgl-1-conformance) or M8-13, as Q-10 decides.
 
 Two decisions are taken: Broiler checks WebGL calls and shaders itself (Q-2), and it works without
 ANGLE (Q-3). This plan builds the layer that [architecture.md](architecture.md) describes. Decisions
@@ -127,11 +130,11 @@ it is done.
 | **U-1** | Broiler.VM, JavaScript profile | Describe a buffer or view, and copy a range out of it and into it, on `JsHostRealm`. Known by the engine's own type; no page code runs; charged for the range. Extends JSD-0024 section 12. | 64 bytes cost the same in a 1 KiB and in a 16 MiB buffer; detached, resized, shared and foreign values each have a case | Reads copy the whole buffer. Writes make a second buffer, and the engine copies from there |
 | **U-2** | Broiler.JS | Let a provider see the buffer, offset and length of a typed array and a `DataView`. Today they are partly `internal`. | The provider needs no property of the page's objects | As U-1 |
 | **U-3** | Broiler.JSeal | `IJsBufferViews` with the capability `BufferViews`, in both providers, with shared conformance cases. Adopt the VM's native buffer calls at the same time (JSeal I02 and I04; the pinned VM package already has them). | Pages that replace prototypes, getters or species change nothing | The binding's interim reader (M2-8) |
-| **U-4** | Broiler.VM and Broiler.JSeal | Implement `VmAllowanceMode.Replenishing` as ADR 0007 defines it, and let a JSeal host choose allowances. Look again at one fuel unit per copied byte. | A page runs 10 minutes at 60 turns a second with 2,000 calls and 8 MB of uploads each, and an endless loop is still stopped within one turn | WebGL on the VM is for tests only |
+| **U-4** | Broiler.VM and Broiler.JSeal | Implement `VmAllowanceMode.Replenishing` as ADR 0007 defines it, and let a JSeal host choose allowances. Look again at one fuel unit per copied byte. **Done** in Broiler.JSeal 0.1.0-preview.10: every script, call and round of jobs has an allowance of its own (`VmAllowances`), and one that spends it ends the page's scripts. | A page runs 10 minutes at 60 turns a second with 2,000 calls and 8 MB of uploads each, and an endless loop is still stopped within one turn. The run of 10 minutes is still to be made; with U-3 it will not take hours | |
 | **U-5** | Broiler.VM, WebAssembly profile | WA-6: imports, linking and host functions. Already planned there. | As that plan says | M9-5 and what follows wait |
 | **U-6** | Broiler.VM, WebAssembly profile | A host function that sees the caller's memory for the length of the call. The planned channel carries integers only. | A range outside the memory cannot be read or written; nothing can keep the memory after the call | As U-5 |
 | **U-7** | Broiler.VM and Broiler.JSeal | Tell the host that a turn is about to end, on the turn's own thread. | A context bound in one turn can be bound in the next on any driver | Release after every call, about 0.7 µs each |
-| **U-8** | Broiler.HtmlBridge | Give `requestAnimationFrame` callbacks the frame's time instead of 0. | The value fits `performance.now()` and is the same for all callbacks of a frame | Time-based animations stand still |
+| **U-8** | Broiler.HtmlBridge | Give `requestAnimationFrame` callbacks the frame's time instead of 0. **Done** with M6. | The value fits `performance.now()` and is the same for all callbacks of a frame | |
 | **U-9** | Broiler.HtmlBridge and Broiler.Media | A `<video>` that plays and gives its current frame as pixels: H.264, or VP8 and VP9. Today `canPlayType` answers no, and the only video player runs on Windows and draws straight into a window. | `texture-npot-video.html` and `video-rotation.html` pass. Every other page that uses video skips itself without a codec | WebGL cannot be called conformant, so it stays off by default |
 | **U-10** | Broiler.JS | Let go of realms. Two static tables hold objects of every realm for good: the prototypes of iterators (`JSGenerator`, `JSRegExpStringIterator`) and the cache for reading properties. One `for…of` is enough. | A realm that is disposed of leaves the memory, whatever its scripts did | Every page whose scripts do that stays in memory, with or without WebGL |
 
@@ -460,41 +463,87 @@ the document's `Event`.
 
 - Broiler.JS keeps a realm in memory as soon as one of its scripts calls a method of a prototype or
   walks through an array, with or without WebGL (U-10). The VM does not.
-- On the VM, a list without an end stops the realm, because it uses up what a realm may do in its life
-  (U-4). On Broiler.JS, the page gets a `RangeError` after 16 million numbers.
+- On the VM, a list without an end stops the realm, because it uses up what a task may do (U-4). On
+  Broiler.JS, the page gets a `RangeError` after 16 million numbers.
 
-**What it leaves to later milestones:** a context has a canvas only if the host says what a canvas
-is, and the browser does not yet (M6). `SharedArrayBuffer` is refused by name, because nobody can
+**What it leaves to later milestones:** `SharedArrayBuffer` is refused by name, because nobody can
 copy out of one before U-3.
 
 **Exit gate:** the interface equals the definition. The test of U-4 (10 minutes, 2,000 calls and 8 MB
 a turn) passes on both engines. 64 bytes from a 16 MiB buffer cost at most twice as much as from a
-1 KiB buffer. **The first holds.** The other two need U-3 and U-4.
+1 KiB buffer. **The first holds.** The other two need U-3.
 
 ### M6. The browser, behind a setting
 
 **Goal:** real pages draw, for people who turn it on.
 
-**Order:** two strands. Live surfaces are M6-1, M6-2, M6-5, M6-6, M6-7 and M6-9, in this order. They
-can start now, and the WebRTC roadmap in the Broiler repository needs the same thing for live video
-(RTC-5). WebGL itself is M6-3, M6-4, M6-8, M6-10 and M6-11.
+**Order:** two strands. Live surfaces are M6-1, M6-2, M6-5, M6-6, M6-7 and M6-9, in this order. The
+WebRTC roadmap in the Broiler repository needs the same thing for live video (RTC-5). WebGL itself is
+M6-3, M6-4, M6-8, M6-10 and M6-11. **All are done, on branches.**
 
 | ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Task | Where | Size | Done when |
 | --- | --- | --- | --- | --- |
-| M6-1 | `ILiveSurface` (D-10), with an implementation over a bitmap. | Graphics | M | A surface says when it has a new frame, and nothing repaints without one |
-| M6-2 | Images whose pixels can be replaced, on every renderer. | Graphics | M | A new frame needs no new image handle |
-| M6-3 | The host supplies WebGL contexts through `DomBridgeSessionOptions`, as it supplies the layout view. The bridge implements `IWebGLScriptHost` (M5-7) and keeps the object of a canvas for as long as the canvas is in the document. A canvas has one kind of context. Pixels of images and whether they are origin-clean come from `ICanvasHost.ImageSource`, which exists. | HtmlBridge | M | Without a supplier, everything is as today |
-| M6-4 | `toDataURL`, `drawImage` and resizing for a canvas with WebGL. | HtmlBridge | M | In the task that drew, they see the picture. Later they see a cleared buffer, unless it is preserved |
-| M6-5 | The render projection carries the surface's identity for hosts that ask for it. Others keep getting the PNG until M6-9. | HtmlBridge | S | For such a host, two frames of one page give the same document |
-| M6-6 | The canvas box paints from its surface, in the CPU renderer and in the render list. | Layout, HTML | M | Size, fit, clipping and opacity work as for an image |
-| M6-7 | If only surfaces changed, repaint without serializing, parsing or laying out. | HTML, Browser | L | Counters in a test stay at zero |
-| M6-8 | End the turn after every task, and use the frame time of U-8. | HtmlBridge | S | Between tasks no context is current; debug builds check it |
-| M6-9 | Move the 2D canvas to surfaces and remove the PNG route. | HtmlBridge, Layout | M | `data-broiler-canvas-bitmap` is gone, and the canvas tests pass |
-| M6-10 | The setting, off by default (D-11). Its text says that the implementation is not conformant yet. Renderer strings follow Q-6. | Browser | S | With it off, `getContext('webgl')` answers `null` as today. Two tests in the Broiler repository already check that |
-| M6-11 | Compare pages with Chromium: a triangle, a textured cube, and one scene each from Babylon.js and PixiJS. | Browser | M | Differences stay within a written tolerance |
+| M6-1 | `ILiveSurface` (D-10), with an implementation over a bitmap. | Graphics | M | **Done.** A surface says when it has a new frame, and nothing repaints without one |
+| M6-2 | Images whose pixels can be replaced, on every renderer. | Graphics | M | **Done.** A new frame needs no new image handle |
+| M6-3 | The host supplies contexts through `DomBridgeSessionOptions`, as it supplies the layout view. The bridge knows canvases and images, and `Broiler.HtmlBridge.WebGL`, a package of its own, puts the binding on top of that (M5-7). A canvas has one kind of context for as long as it lives. | HtmlBridge | M | **Done.** Without a supplier, everything is as before |
+| M6-4 | `toDataURL`, `drawImage` and resizing for a canvas with WebGL. | HtmlBridge | M | **Done.** In the task that drew, they see the picture. Later they see a cleared buffer, unless it is preserved. Twelve pages answer as in Chromium |
+| M6-5 | The document carries the surface's identity: `data-broiler-surface`, a number. The session has the surfaces. | HtmlBridge | S | **Done.** Two frames of one page give the same document |
+| M6-6 | The canvas box paints from its surface, in the CPU renderer and in the render list. | Layout, HTML | M | **Done.** Size, fit, clipping, round corners and opacity are those of an image, on the CPU down to the pixel |
+| M6-7 | If only surfaces changed, repaint without serializing, parsing or laying out. | HTML, Browser | L | **Done.** Counters in a test stay at zero |
+| M6-8 | End the turn after every task, and use the frame time of U-8. | HtmlBridge | S | **Done.** Between tasks no context is current; debug builds check it |
+| M6-9 | Move the 2D canvas to surfaces and remove the PNG route. | HtmlBridge, Layout | M | **Done.** `data-broiler-canvas-bitmap` is gone, and the canvas tests pass |
+| M6-10 | The setting, off by default (D-11). Its text says that the implementation is not conformant yet. Renderer strings follow Q-6. | Browser | S | **Done:** `--webgl`, on Linux, on Windows and for the command line. With it off, `getContext('webgl')` answers `null` |
+| M6-11 | Compare pages with Chromium: a triangle, a textured cube, and one scene each from Babylon.js and PixiJS. | Browser | M | **Done.** At most one pixel in 200 may differ by more than 8 of 255. At the last look, it was one in 400 for PixiJS and one in 1,500 for Babylon.js, all at edges |
+
+**How it came out.** M6-5 and M6-9 became one step. There was to be a host that asks for surfaces
+while the others keep the PNG, but the bridge would have had to do everything twice. So every host has
+to hand the surfaces to the renderer now. Those in Broiler.Browser do. The command line, the runner for
+the web platform tests and the old application in the Broiler repository have to follow when they raise
+their versions: `canvasSurfaces` is a parameter of `HtmlRender`'s methods, and
+`InteractiveSession.CopyCanvasPictures()` keeps the pictures when the page is gone. Until then, they
+show canvases empty.
+
+**What nobody had planned:**
+
+- **A page that animates was never loaded.** The browser waited for an end that no animation has, and
+  gave up after a thousand frames. Now it waits for the rest of the page and ten frames.
+- **The clock ran away.** It goes to the next timer when a page has nothing else to do, so that nobody
+  waits. A page that animates has a frame to draw at any moment, and each came with the next timer: a
+  counter of seconds counted sixty of them in one. In a window, the clock is the real one now while a
+  page animates. A capture works as before.
+- **Two threads.** While a page loads, its scripts run on one thread and the window paints on another.
+  A script that draws and then works for a while would have left its canvas empty until the end. So the
+  surface of a bitmap keeps the last finished picture for whoever comes in the middle.
+
+**The order of the releases**, because each needs the package before it on nuget.org: Broiler.Native
+0.1.0-preview.13, Broiler.Graphics preview.26, Broiler.Layout preview.43, Broiler.HTML preview.44,
+Broiler.HtmlBridge preview.36, and then the browser.
+
+**What it leaves to later:**
+
+- An animation that is driven by a timer, and not by `requestAnimationFrame`, stops five seconds after
+  the last input. The browser has that rule for every page, because one with an interval would never
+  come to rest. The step without a document makes it cheap to look at again.
+- Babylon.js takes 50 seconds to start on Broiler.JS and 15 on Broiler.VM: nine megabytes of script
+  that the engine compiles. PixiJS takes 10 and 4. After that, a frame of either is quick.
+- The Android app has no switch.
 
 **Exit gate:** an animated page of 1280x720 runs without the document being laid out again. Putting a
-finished frame on the page costs at most a fiftieth of the PNG route on the same machine.
+finished frame on the page costs at most a fiftieth of the PNG route on the same machine. **The first
+holds. The second holds for 2D canvases and for WebGL without smooth edges, and not yet for all of
+WebGL.** The PNG route takes 91 to 235 ms for a page with nothing but a canvas, as well as the picture
+compresses. Compared with that, on a machine without a graphics card:
+
+| | A frame | Part of the PNG route |
+| --- | --- | --- |
+| 2D canvas | 0.8 ms | at most a 110th |
+| WebGL without smooth edges | 1.0 to 1.5 ms | at most a 60th |
+| … without alpha | 2.5 ms | a 36th to a 94th |
+| … with smooth edges, which is the default | 5.6 ms | a 16th to a 42nd |
+
+4 ms of the last one go into making one pixel of four samples. Mesa's software driver calculates that,
+and a graphics card has hardware for it. The rest is the way through the memory of the CPU, which
+[M10](#m10-gpu-presentation-and-platforms) saves.
 
 ### M7. WebGL 1 conformance
 
@@ -553,17 +602,17 @@ needs M6 and M8-1 to M8-10, but not the full lists of pages.
 | M8-10 | The JavaScript binding, with 128 overloads and the `srcOffset` and `length` forms. | M | **Done.** The interface equals the definition |
 | M8-11 | Extensions of WebGL 2 ([Appendix B](#appendix-b-extensions)). Those that became core disappear from the list. | L | 30 pages pass. **Done in Chromium** |
 | M8-12 | The rest of the suite: context, state, the mixed pages of `deqp`, and `wasm`. | L | 109 pages pass. **Done in Chromium**, but for the 19 of `wasm`, which need `WebAssembly` and up to 16 GB of memory |
-| M8-13 | Offer `webgl2` behind the setting. Compare one scene each from three.js, MapLibre GL and PlayCanvas with Chromium. | M | Differences stay within the tolerance of M6-11 |
+| M8-13 | Offer `webgl2` behind the setting: **done** with M6. Compare one scene each from three.js, MapLibre GL and PlayCanvas with Chromium, in the browser. | M | Differences stay within the tolerance of M6-11 |
 
 **M8-3 splits into** fixed storage and its formats; 3D and array textures; samplers and completeness;
 uploads from each kind of image; compressed formats. **M8-9 splits into** syntax, with integers and
 `switch`; layouts and blocks; new built-in functions and samplers; output.
 
-**Where M8 stands:** everything is written but M8-13, which waits for the browser's setting (M6). C#
-gets a context with `TryCreateWebGL2Context`, and a script with `getContext("webgl2")`. It has the
-operations of both versions, GLSL ES 3.00 and 18 extensions. The browser cannot run the suite yet
-(M7-1). So "done in Chromium" stands for something else: the pages ran there, and a small program
-handed each call to this core and its binding, in place of Chromium's own WebGL.
+**Where M8 stands:** everything is written. Of M8-13, the three scenes are left. C# gets a context
+with `TryCreateWebGL2Context`, and a script with `getContext("webgl2")`. It has the operations of both
+versions, GLSL ES 3.00 and 18 extensions. The browser cannot run the suite yet (M7-1). So "done in
+Chromium" stands for something else: the pages ran there, and a small program handed each call to this
+core and its binding, in place of Chromium's own WebGL.
 
 **How it was checked.** The first of these runs on every pull request, the second is meant for every
 night, and the others were done by hand on 2027-01-01 and 2027-01-02:
@@ -835,8 +884,8 @@ tests fail instead of skipping, and the new lanes use it too.
 | --- | --- | --- | --- |
 | **R-1** | The front end (M4) grows past what one project can carry. | M4-4 keeps splitting; differences with Chromium stop falling | Offer WebGL 1 shaders first and GLSL ES 3.00 later. If that is not enough, reopen Q-2 |
 | **R-2** | WA-6 does not start, and M9 waits. | No issue in progress when M5 is done | M9 is on no other milestone's path. Ship without it |
-| **R-3** | The VM's allowances stay as they are. | U-4 is open when M5 starts | Broiler.JS is the engine pages use, so M6 to M8 go on. WebGL on the VM stays a test |
-| **R-4** | The frame path crosses five repositories and stalls. | M6-5 is merged and M6-6 is not | Each step keeps the PNG route working until M6-9 removes it |
+| **R-3** | The VM's allowances stay as they are. | U-4 is open when M5 starts | **Over:** U-4 is done, and the browser draws on both engines |
+| **R-4** | The frame path crosses five repositories and stalls. | One of the packages that M6 names is published and the next is not | Hosts keep the versions that they have, and with them the PNG route, until all are there. HtmlBridge preview.36 is the one that must not go out before HTML preview.44 |
 | **R-5** | A driver bug becomes a hole in the application. | Fuzzing or a public report. **It has happened:** random shaders found ten. The front end avoids seven of them, and one more in WebGL 1. Queries found one that writes into memory of the application, and the core avoids it | Off by default until M11, limits and driver list there, a process of its own in L-3 |
 | **R-6** | Conformance cannot be claimed: nobody runs real GPUs, or video (U-9) does not come. | Q-7 has no names when M6 ends | WebGL stays behind the setting. Everything else can be released |
 | **R-7** | Human review cannot follow. In Broiler.Native 878 of 1,008 units were waiting before M1, and it adds 174. | Generated files show up as unreviewed units | Q-4: review the generator, not its output |

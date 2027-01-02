@@ -2,12 +2,11 @@
 
 **Status: proposal, with WebGL 1 and WebGL 2 in the code.** The core and the shader front end are
 complete for both versions, and scripts on both engines find their whole interfaces, with images,
-canvases and events. Their buffers still take a slow way (U-3), and no page gets to see any of it yet
-(M6). D-1, D-3 and D-4 are decided. The other decisions below are recommendations until the owner
-takes them. The [roadmap](roadmap.md)
-plans the work. Statements about other repositories were read on 2026-12-30 at the revisions in
-[Sources](#sources), and the numbers in [Measurements](#measurements) were taken that day, unless
-they say otherwise.
+canvases and events. Their buffers still take a slow way (U-3). Broiler's browser draws with it for
+people who turn it on (M6). D-1, D-3 and D-4 are decided. The other decisions below are
+recommendations until the owner takes them. The [roadmap](roadmap.md) plans the work. Statements
+about other repositories were read on 2026-12-30 at the revisions in [Sources](#sources), and the
+numbers in [Measurements](#measurements) were taken that day, unless they say otherwise.
 
 - [What it is](#what-it-is)
 - [What the code says today](#what-the-code-says-today)
@@ -70,6 +69,9 @@ These facts shape the design. Each was read in the source or measured, not assum
 | A canvas reaches the page as a PNG in a `data:` URL, and a changed page is serialized, parsed and laid out again. | HtmlBridge `Serialization.Rendering.cs:159`, Browser `BrowserApp.cs:2697` | A frame needs another way onto the screen |
 | `requestAnimationFrame` callbacks always receive the time 0. | HtmlBridge `BrowserEventLoop.cs:411` | Animations that use the time stand still |
 | `getContext` answers `null` for everything but `2d`. For the 2D canvas, the bridge already answers the pixels of an image and whether they are origin-clean. | HtmlBridge `CanvasBinding.cs:124`, `ICanvasHost.cs:34` | That is the place to connect to |
+
+**Since then**, four of them have changed. JSeal gives every script and call on the VM an allowance
+of its own (U-4), so pages can live there. And M6 has changed the last three.
 
 ## Decisions
 
@@ -308,8 +310,9 @@ Nothing in this is special to WebGL. The 2D canvas can use the same route, and t
 the Broiler repository asks for the same thing for live video (RTC-5). The contract therefore does not
 name a canvas.
 
-The contract exists (`ILiveSurface`), a WebGL context has such a surface, and every renderer can draw
-one. How that works is [below](#live-surface).
+The contract exists (`ILiveSurface`), a WebGL context has such a surface, and every renderer can
+draw one. How that works is [below](#live-surface). Since M6, every canvas goes this way, in
+Broiler.HtmlBridge, Broiler.Layout, Broiler.HTML and the browser, and the PNG is gone.
 
 ### D-11. Off, then a setting, then on by default
 
@@ -317,7 +320,7 @@ Khronos asks a new implementation not to offer `webgl` by default before it conf
 failing test on GPUs of two vendors per operating system. There are no exceptions, and Khronos
 decides from submitted results. An option that turns WebGL on earlier is allowed if its
 documentation says that the implementation is not conformant yet. This layer follows that. With the
-setting on, `webgl` and its alias `experimental-webgl` work, and later `webgl2`.
+setting on, `webgl` with its alias `experimental-webgl` and `webgl2` work.
 
 *Not taken:* offering only `experimental-webgl`, which Khronos would allow by default. PixiJS, for
 example, never asks for that name, and three.js and others need `webgl2`.
@@ -651,8 +654,9 @@ public interface IWebGLScriptHost
 }
 ```
 
-HtmlBridge will implement it for pages (M6). A host without a DOM can implement it in a few lines and
-give its scripts WebGL without a browser. `TestPage.cs`, which the tests use, is such a host.
+`Broiler.HtmlBridge.WebGL` implements it for pages. A host without a DOM can implement it in a few
+lines and give its scripts WebGL without a browser. `TestPage.cs`, which the tests use, is such a
+host.
 
 The object of a canvas has to live as long as the canvas is in the document. The binding knows the
 canvas by this object, and with a new one the canvas would get a second context.
@@ -907,6 +911,20 @@ host to grant at most 2^40 fuel. At one unit per byte that is 37 minutes of 1920
 | Make the current context current again | 131 ns |
 | ES renders into a texture of the desktop GL context through `EGLImage` | exact |
 | PNG encode, base64 and decode of one frame, 640x360 and 1280x720 | 131 and 483 ms |
+
+**A frame on its way to the page**, 1280x720, measured on 2027-01-02 with four CPU cores and Mesa's
+software driver. The drawing of the picture is not in it, nor is the painting of the window, which
+takes another 3 to 6 ms:
+
+| | |
+| --- | --- |
+| Before M6, in the browser: PNG, and the page serialized, parsed and laid out | 91 ms for a scene, 101 ms for coloured boxes, 235 ms for noise |
+| A 2D canvas | 0.8 ms |
+| WebGL, without smooth edges | 1.0 to 1.5 ms |
+| … without alpha | 2.5 ms |
+| … with smooth edges | 5.6 ms |
+| A scene of Babylon.js, with its scripts and the painting | 25 ms |
+| A scene of PixiJS, with its scripts and the painting | 18 ms |
 
 **The layer as it is now**, measured on 2027-01-01 on a slower machine of the same kind, with warm
 code. The short times differ from run to run, because .NET compiles the code anew:
