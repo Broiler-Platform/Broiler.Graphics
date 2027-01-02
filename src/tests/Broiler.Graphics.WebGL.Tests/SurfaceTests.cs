@@ -198,7 +198,8 @@ internal static class SurfaceTests
             ("multiDrawArrays", () => gl.MultiDrawArrays(GL_TRIANGLES, [0], 0, [3], 0, 1)), ("multiDrawElements", () => gl.MultiDrawElements(GL_TRIANGLES, [3], 0, GL_UNSIGNED_BYTE, [0], 0, 1)),
             ("multiDrawArraysInstanced", () => gl.MultiDrawArraysInstanced(GL_TRIANGLES, [0], 0, [3], 0, [1], 0, 1)),
             ("multiDrawElementsInstanced", () => gl.MultiDrawElementsInstanced(GL_TRIANGLES, [3], 0, GL_UNSIGNED_BYTE, [0], 0, [1], 0, 1)),
-            ("clearBufferfv", () => gl.ClearBufferfv(GL_COLOR, 0, [0, 1, 0, 1])), ("blitFramebuffer", () => gl.BlitFramebuffer(0, 0, 8, 8, 0, 0, 8, 8, GL_COLOR_BUFFER_BIT, GL_NEAREST)),
+            ("clearBufferfv", () => gl.ClearBufferfv(GL_COLOR, 0, [0, 1, 0, 1])), ("clearBufferiv", () => gl.ClearBufferiv(GL_STENCIL, 0, [1])),
+            ("clearBufferfi", () => gl.ClearBufferfi(GL_DEPTH_STENCIL, 0, 1, 1)), ("blitFramebuffer", () => gl.BlitFramebuffer(0, 0, 8, 8, 0, 0, 8, 8, GL_COLOR_BUFFER_BIT, GL_NEAREST)),
         })
         {
             foreach (bool isSeen in new[] { true, false })

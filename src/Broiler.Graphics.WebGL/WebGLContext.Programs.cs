@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using static Broiler.Native.OpenGLES.GlesConstants;
 
 namespace Broiler.Graphics.WebGL;
@@ -377,8 +378,9 @@ public partial class WebGLContext
     /// Whether an operation can use a program or a shader. One that is deleted can still be used, as long as it
     /// is part of something.
     /// </summary>
-    private protected bool IsUsable([NotNull] WebGLObject? value, string operation)
+    private protected bool IsUsable([NotNull] WebGLObject? value, string operation, [CallerArgumentExpression(nameof(value))] string? parameter = null)
     {
+        ArgumentNullException.ThrowIfNull(value, parameter);
         if (!Belongs(value, operation))
             return false;
         if (!IsGone(value))

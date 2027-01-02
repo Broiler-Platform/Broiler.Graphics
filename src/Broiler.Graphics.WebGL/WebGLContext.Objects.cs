@@ -282,9 +282,8 @@ public partial class WebGLContext
     }
 
     /// <summary>Whether an object is one of this context, in its present life. If not, that is an error.</summary>
-    private bool Belongs([NotNull] WebGLObject? value, string operation)
+    private bool Belongs(WebGLObject value, string operation)
     {
-        ArgumentNullException.ThrowIfNull(value);
         if (value.Context != this)
             Fail(GL_INVALID_OPERATION, operation, $"{Name(value)} belongs to another context.");
         else if (value.Life != _life)

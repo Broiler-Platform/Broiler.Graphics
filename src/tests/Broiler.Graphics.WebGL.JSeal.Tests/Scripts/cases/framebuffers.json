@@ -37,6 +37,8 @@
    "DEPTH24: ENUM",
    "width: VALUE",
    "too large: VALUE",
+   "as wide as possible: ok",
+   "as high as possible: ok",
    "format and width: VALUE",
    "format and too large: ENUM",
    "nothing: ok",

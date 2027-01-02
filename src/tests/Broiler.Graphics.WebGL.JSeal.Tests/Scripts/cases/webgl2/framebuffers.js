@@ -231,6 +231,11 @@ Object.assign(cases, {
       for (layer = 0; layer < 4; layer++) { gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, it, 0, layer); result.push(name + " " + layer + " " + pixel(gl, 1, 1).join()); }
       [0, 1].forEach(function (layer) { gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, it, 1, layer); result.push(name + " small " + layer + " " + pixel(gl, 1, 1).join()); });
       result.push(["OBJECT_TYPE", "TEXTURE_LEVEL", "TEXTURE_LAYER", "TEXTURE_CUBE_MAP_FACE"].map(function (what) { return gl.getFramebufferAttachmentParameter(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl["FRAMEBUFFER_ATTACHMENT_" + what]); }).join() + " " + error(gl));
+      // Which layers there can be does not depend on the texture.
+      var most = gl.getParameter(name === "TEXTURE_3D" ? gl.MAX_3D_TEXTURE_SIZE : gl.MAX_ARRAY_TEXTURE_LAYERS);
+      [most - 1, most, 4].forEach(function (layer, i) { gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, it, 0, layer); result.push(name + " " + ["the last", "one too many", "one that is not there"][i] + ": " + error(gl) + " " + status(gl)); });
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, null, 9, 9);
+      result.push(name + " none: " + error(gl) + " " + status(gl) + " " + gl.getFramebufferAttachmentParameter(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE));
     });
     return result;
   },
@@ -510,6 +515,24 @@ Object.assign(cases, {
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, two);
     return result.concat(pixel(gl, 1, 1).join(), error(gl));
   },
+  // What is deleted leaves the framebuffers that are bound, also the one that is only read from, and no others.
+  "bindFramebuffer: images that are deleted": function (gl) {
+    var result = [], places = ["COLOR_ATTACHMENT0", "DEPTH_ATTACHMENT"], make = { Texture: function () { var it = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, it); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 8, 8); return it; }, Renderbuffer: function () { return store(gl, "RGBA8"); } };
+    Object.keys(make).forEach(function (kind) {
+      [["READ_FRAMEBUFFER", "DRAW_FRAMEBUFFER"], ["DRAW_FRAMEBUFFER", "READ_FRAMEBUFFER"], ["READ_FRAMEBUFFER", null], ["FRAMEBUFFER", null], [null, "FRAMEBUFFER"]].forEach(function (targets) {
+        var it = make[kind](), own = frame(gl, { DEPTH_ATTACHMENT: store(gl, "DEPTH_COMPONENT16") }), other = frame(gl, { 0: store(gl, "RGBA8") });
+        gl.bindFramebuffer(gl.FRAMEBUFFER, own);
+        if (kind === "Texture") gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, it, 0); else gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, it);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        if (targets[1]) gl.bindFramebuffer(gl[targets[1]], other);
+        if (targets[0]) gl.bindFramebuffer(gl[targets[0]], own);
+        gl["delete" + kind](it);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, own);
+        result.push(kind + " at " + targets[0] + ": " + error(gl) + " " + status(gl) + " " + places.map(function (place) { return gl.getFramebufferAttachmentParameter(gl.FRAMEBUFFER, gl[place], gl.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE); }).join());
+      });
+    });
+    return result;
+  },
   "framebufferRenderbuffer: depths and stencil values in one": function (gl) {
     var both = store(gl, "DEPTH24_STENCIL8"), depth = store(gl, "DEPTH_COMPONENT16"), F = gl.FRAMEBUFFER, D = gl.DEPTH_ATTACHMENT, S = gl.STENCIL_ATTACHMENT, B = gl.DEPTH_STENCIL_ATTACHMENT, result = [];
     frame(gl, { 0: store(gl, "RGBA8") });
@@ -652,6 +675,8 @@ Object.assign(cases, {
     play("names of the drawing buffer", [gl.COLOR]);
     play("more than there can be", [gl.COLOR_ATTACHMENT0 + gl.getParameter(gl.MAX_COLOR_ATTACHMENTS)]);
     play("something else", [gl.RGBA]);
+    play("something else after its own", [gl.COLOR_ATTACHMENT0, gl.RGBA]);
+    play("too many after its own", [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT0 + gl.getParameter(gl.MAX_COLOR_ATTACHMENTS)]);
     gl.clearColor(0, 1, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.invalidateSubFramebuffer(F, [gl.COLOR_ATTACHMENT0], 0, 0, 2, 2);

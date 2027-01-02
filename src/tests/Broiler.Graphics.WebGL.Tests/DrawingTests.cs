@@ -184,6 +184,15 @@ internal static class DrawingTests
             gl.DisableVertexAttribArray(0);
             gl.DrawElements(GL_POINTS, 4, GL_UNSIGNED_BYTE, 0);
             Check.Errors(gl);
+
+            // Even the index 0 needs a vertex.
+            gl.EnableVertexAttribArray(0);
+            gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, [0, 0, 0, 0], GL_STATIC_DRAW);
+            gl.DrawElements(GL_POINTS, 4, GL_UNSIGNED_BYTE, 0);
+            Check.Errors(gl);
+            gl.BufferData(GL_ARRAY_BUFFER, 7, GL_STATIC_DRAW);
+            gl.DrawElements(GL_POINTS, 4, GL_UNSIGNED_BYTE, 0);
+            Check.Errors(gl, GL_INVALID_OPERATION);
         }
     }
 

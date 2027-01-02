@@ -67,6 +67,10 @@ Object.assign(cases, {
       "a[0] == vec2(3, 4) && a[1] == vec2(5, 6) && b[0] == ivec2(11, 12) && b[1] == ivec2(0) && c[1] == uvec2(2u, 3u) && d == mat2(4, 5, 6, 7) && e == mat2x3(1, 3, 5, 2, 4, 6)", function (it, at) {
         gl.uniform2fv(at("a"), all, 2, 4); gl.uniform2iv(at("b"), new Int32Array(all), 10); gl.uniform2uiv(at("c[1]"), new Uint32Array(all), 1, 2); gl.uniformMatrix2fv(at("d"), false, new Float32Array(all), 3, 4); gl.uniformMatrix2x3fv(at("e"), true, all, 0, 6);
       })];
+    // What goes beyond the end of an array is ignored.
+    result.push(right(gl, "uniform uvec2 a[3]; uniform uint b; uniform uvec4 c[2]; uniform uvec3 d[2];", "a[0] == uvec2(0) && a[1] == uvec2(0) && a[2] == uvec2(1u, 2u) && b == 0u && c[1] == uvec4(1u, 2u, 3u, 4u) && d[1] == uvec3(4u, 5u, 6u)", function (it, at) {
+      gl.uniform2uiv(at("a[2]"), all); gl.uniform4uiv(at("c[1]"), new Uint32Array(all)); gl.uniform3uiv(at("d"), all);
+    }));
     return result;
   },
   "getUniform: what it was set to": function (gl) {

@@ -45,7 +45,6 @@ internal sealed class Capture(uint name, int buffers)
     {
         Mode = mode;
         Program = program;
-        IsPaused = false;
         Filled = filled;
         VerticesLeft = room;
         program.Captures++;

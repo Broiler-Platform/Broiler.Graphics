@@ -392,7 +392,10 @@
   ],
   "samplers: one texture twice, each time in another way": [
    "ok 204,102,0,255",
-   "ok"
+   "ok",
+   "the second is not complete: ok 204,0,0,255",
+   "the first is not complete: ok 0,204,0,255",
+   "both are: ok 204,204,0,255"
   ],
   "comparisons of depths": [
    "without a comparison: OPERATION 102,102,102,102",
@@ -419,6 +422,7 @@
    "3 x 5: ok 255,255,255,255",
    "3 x 5, levels missing: ok 0,0,0,255",
    "3 x 5, all levels: ok 255,255,255,255",
+   "3 x 5, the last level is missing: ok 0,0,0,255",
    "3 x 5, a wrong level: ok 0,0,0,255",
    "a level with another format: ok 0,0,0,255",
    "a level with a size in its name: ok 255,255,255,255",
@@ -581,6 +585,22 @@
    "fixed already: OPERATION",
    "generateMipmap: OPERATION"
   ],
+  "compressed textures: blocks from a buffer": [
+   "two blocks: ok ok 255,0,0,255, ok 0,255,0,255",
+   "another second one: ok ok 255,0,0,255, ok 255,0,0,255",
+   "two layers: ok ok 255,0,0,255, ok 0,255,0,255",
+   "another first one: ok ok 0,255,0,255, ok 0,255,0,255"
+  ],
+  "new storage for a texture that had only one number": [
+   "LUMINANCE, texStorage2D: ok 128,128,128,255 and then ok ok 51,102,153,204",
+   "LUMINANCE, texImage2D: ok 128,128,128,255 and then ok ok 51,102,153,204",
+   "LUMINANCE, compressedTexImage2D: ok 128,128,128,255 and then ok ok 0,255,0,255",
+   "LUMINANCE, copyTexImage2D: ok 128,128,128,255 and then ok ok 51,102,153,204",
+   "ALPHA, texStorage2D: ok 0,0,0,128 and then ok ok 51,102,153,204",
+   "ALPHA, texImage2D: ok 0,0,0,128 and then ok ok 51,102,153,204",
+   "ALPHA, compressedTexImage2D: ok 0,0,0,128 and then ok ok 0,255,0,255",
+   "ALPHA, copyTexImage2D: ok 0,0,0,128 and then ok ok 51,102,153,204"
+  ],
   "drawing into a texture that the shader reads": [
    "the same level: OPERATION",
    "level 1, and only level 0 is read: ok",
@@ -595,6 +615,17 @@
    "isampler2D: RGBA8 OPERATION OPERATION, R8_SNORM OPERATION OPERATION, RGBA16F OPERATION OPERATION, SRGB8 OPERATION OPERATION, RGBA8I ok ok, R32UI OPERATION OPERATION, DEPTH_COMPONENT16 OPERATION OPERATION, DEPTH24_STENCIL8 OPERATION OPERATION",
    "usampler2D: RGBA8 OPERATION OPERATION, R8_SNORM OPERATION OPERATION, RGBA16F OPERATION OPERATION, SRGB8 OPERATION OPERATION, RGBA8I OPERATION OPERATION, R32UI ok ok, DEPTH_COMPONENT16 OPERATION OPERATION, DEPTH24_STENCIL8 OPERATION OPERATION",
    "sampler2DShadow: RGBA8 OPERATION OPERATION, R8_SNORM OPERATION OPERATION, RGBA16F OPERATION OPERATION, SRGB8 OPERATION OPERATION, RGBA8I OPERATION OPERATION, R32UI OPERATION OPERATION, DEPTH_COMPONENT16 OPERATION ok, DEPTH24_STENCIL8 OPERATION ok",
+   "sampler3D: RGBA8 ok ok, RGBA8I OPERATION OPERATION, R32UI OPERATION OPERATION",
+   "isampler3D: RGBA8 OPERATION OPERATION, RGBA8I ok ok, R32UI OPERATION OPERATION",
+   "usampler3D: RGBA8 OPERATION OPERATION, RGBA8I OPERATION OPERATION, R32UI ok ok",
+   "sampler2DArray: RGBA8 ok ok, RGBA8I OPERATION OPERATION, R32UI OPERATION OPERATION, DEPTH_COMPONENT16 ok OPERATION",
+   "isampler2DArray: RGBA8 OPERATION OPERATION, RGBA8I ok ok, R32UI OPERATION OPERATION, DEPTH_COMPONENT16 OPERATION OPERATION",
+   "usampler2DArray: RGBA8 OPERATION OPERATION, RGBA8I OPERATION OPERATION, R32UI ok ok, DEPTH_COMPONENT16 OPERATION OPERATION",
+   "samplerCube: RGBA8 ok ok, RGBA8I OPERATION OPERATION, R32UI OPERATION OPERATION, DEPTH_COMPONENT16 ok OPERATION",
+   "isamplerCube: RGBA8 OPERATION OPERATION, RGBA8I ok ok, R32UI OPERATION OPERATION, DEPTH_COMPONENT16 OPERATION OPERATION",
+   "usamplerCube: RGBA8 OPERATION OPERATION, RGBA8I OPERATION OPERATION, R32UI ok ok, DEPTH_COMPONENT16 OPERATION OPERATION",
+   "sampler2DArrayShadow: RGBA8 OPERATION OPERATION, RGBA8I OPERATION OPERATION, R32UI OPERATION OPERATION, DEPTH_COMPONENT16 OPERATION ok",
+   "samplerCubeShadow: RGBA8 OPERATION OPERATION, RGBA8I OPERATION OPERATION, R32UI OPERATION OPERATION, DEPTH_COMPONENT16 OPERATION ok",
    "not complete: OPERATION",
    "no vertices: OPERATION"
   ],

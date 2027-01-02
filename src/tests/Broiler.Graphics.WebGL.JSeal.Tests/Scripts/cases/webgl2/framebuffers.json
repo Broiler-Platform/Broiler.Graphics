@@ -90,13 +90,21 @@
    "TEXTURE_2D_ARRAY small 0 0,0,0,0",
    "TEXTURE_2D_ARRAY small 1 0,255,255,255",
    "5890,1,1,0 ok",
+   "TEXTURE_2D_ARRAY the last: ok attachment",
+   "TEXTURE_2D_ARRAY one too many: VALUE attachment",
+   "TEXTURE_2D_ARRAY one that is not there: ok attachment",
+   "TEXTURE_2D_ARRAY none: ok missing 0",
    "TEXTURE_3D 0 0,0,255,255",
    "TEXTURE_3D 1 255,0,255,255",
    "TEXTURE_3D 2 0,255,255,255",
    "TEXTURE_3D 3 255,255,255,255",
    "TEXTURE_3D small 0 0,0,0,0",
    "TEXTURE_3D small 1 0,255,255,255",
-   "5890,1,1,0 ok"
+   "5890,1,1,0 ok",
+   "TEXTURE_3D the last: ok attachment",
+   "TEXTURE_3D one too many: VALUE attachment",
+   "TEXTURE_3D one that is not there: ok attachment",
+   "TEXTURE_3D none: ok missing 0"
   ],
   "renderbufferStorageMultisample: as many as there are": [
    "ok true",
@@ -302,6 +310,18 @@
    "0,255,0,255",
    "ok"
   ],
+  "bindFramebuffer: images that are deleted": [
+   "Texture at READ_FRAMEBUFFER: ok complete 0,36161",
+   "Texture at DRAW_FRAMEBUFFER: ok complete 0,36161",
+   "Texture at READ_FRAMEBUFFER: ok complete 0,36161",
+   "Texture at FRAMEBUFFER: ok complete 0,36161",
+   "Texture at null: ok complete 5890,36161",
+   "Renderbuffer at READ_FRAMEBUFFER: ok complete 0,36161",
+   "Renderbuffer at DRAW_FRAMEBUFFER: ok complete 0,36161",
+   "Renderbuffer at READ_FRAMEBUFFER: ok complete 0,36161",
+   "Renderbuffer at FRAMEBUFFER: ok complete 0,36161",
+   "Renderbuffer at null: ok complete 36161,36161"
+  ],
   "framebufferRenderbuffer: depths and stencil values in one": [
    "both: both ok, both ok, both ok complete",
    "another depth: depth ok, both ok, null OPERATION unsupported",
@@ -408,6 +428,8 @@
    "names of the drawing buffer: ENUM ENUM",
    "more than there can be: OPERATION OPERATION",
    "something else: ENUM ENUM",
+   "something else after its own: ENUM ENUM",
+   "too many after its own: OPERATION OPERATION",
    "0,255,0,255",
    "ok"
   ]

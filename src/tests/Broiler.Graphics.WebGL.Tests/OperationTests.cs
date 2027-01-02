@@ -3,6 +3,7 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using static Broiler.Graphics.WebGL.Tests.Drawing;
 using static Broiler.Native.OpenGLES.GlesConstants;
@@ -249,21 +250,53 @@ internal static class OperationTests
         Check.Errors(gl, GL_INVALID_ENUM);
     });
 
+    /// <summary>
+    /// The signatures say where null is allowed, but C# lets a caller pass it everywhere. This goes through all operations
+    /// that reflection can call, which are those without a span.
+    /// </summary>
     private static void NullArguments(WebGLDevice device)
     {
-        using WebGLContext gl = device.CreateContext();
+        using WebGL2Context gl = device.CreateWebGL2Context();
         using WebGLTurn turn = WebGLTurn.Enter();
         WebGLShader shader = gl.CreateShader(GL_VERTEX_SHADER)!;
         WebGLProgram program = Link(gl);
-        Check.Throws<ArgumentNullException>(() => gl.ShaderSource(null!, ""));
-        Check.Throws<ArgumentNullException>(() => gl.ShaderSource(shader, null!));
-        Check.Throws<ArgumentNullException>(() => gl.CompileShader(null!));
-        Check.Throws<ArgumentNullException>(() => gl.AttachShader(null!, shader));
-        Check.Throws<ArgumentNullException>(() => gl.AttachShader(program, null!));
-        Check.Throws<ArgumentNullException>(() => gl.LinkProgram(null!));
-        Check.Throws<ArgumentNullException>(() => gl.GetUniformLocation(program, null!));
-        Check.Throws<ArgumentNullException>(() => gl.GetAttribLocation(null!, "a"));
+        foreach (string extension in gl.GetSupportedExtensions()!)
+            gl.GetExtension(extension);
+        object[] objects = [shader, program, gl.GetUniformLocation(program, "colour")!, gl.CreateQuery(), gl.CreateSampler(), gl.FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0)!, new Memory([0, 0, 0, 0]), "", Array.Empty<string>()];
+        var nullability = new NullabilityInfoContext();
+        var problems = new List<string>();
+        int calls = 0;
+        foreach (MethodInfo method in typeof(WebGL2Context).GetMethods().Where(it => !it.IsSpecialName && it.DeclaringType != typeof(object)))
+        {
+            ParameterInfo[] parameters = method.GetParameters();
+            if (parameters.Any(it => it.ParameterType.IsByRefLike || it.ParameterType.IsByRef))
+                continue;
+
+            foreach (ParameterInfo missing in parameters.Where(it => !it.ParameterType.IsValueType && nullability.Create(it).WriteState == NullabilityState.NotNull))
+            {
+                object?[] arguments = [.. parameters.Select(it => it == missing ? null :
+                    it.ParameterType.IsValueType ? Activator.CreateInstance(it.ParameterType) : objects.FirstOrDefault(some => it.ParameterType.IsInstanceOfType(some)))];
+                Exception? exception = null;
+                try
+                {
+                    method.Invoke(gl, arguments);
+                }
+                catch (TargetInvocationException outer)
+                {
+                    exception = outer.InnerException;
+                }
+
+                if (exception is not ArgumentNullException { ParamName: { } name } || name != missing.Name)
+                    problems.Add($"{method.Name}({missing.Name}): {exception?.Message ?? "nothing"}");
+                calls++;
+            }
+        }
+
+        Check.Equal("", string.Join('\n', problems), "operations that take null");
+        Check.That(calls > 50, $"more than {calls} calls");
+        Check.Errors(gl);
         Check.Throws<ArgumentNullException>(() => device.TryCreateContext(null!, 1, 1, out _, out _));
+        Check.Throws<ArgumentNullException>(() => device.TryCreateWebGL2Context(null!, 1, 1, out _, out _));
         Check.Throws<InvalidOperationException>(() => gl.GetShaderParameter(shader, GL_COMPILE_STATUS).AsNumber.ToString());
         Check.Throws<InvalidOperationException>(() => gl.GetShaderParameter(shader, GL_SHADER_TYPE).AsBoolean.ToString());
         Check.Errors(gl);

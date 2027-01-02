@@ -446,7 +446,15 @@ Object.assign(cases, {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(T, own);
     [[sharp, gl.NEAREST], [smooth, gl.LINEAR]].forEach(function (pair, i) { gl.samplerParameteri(pair[0], gl.TEXTURE_MIN_FILTER, pair[1]); gl.samplerParameteri(pair[0], gl.TEXTURE_MAG_FILTER, pair[1]); gl.bindSampler(i, pair[0]); });
-    return [shown(gl), error(gl)];
+    var result = [shown(gl), error(gl)];
+    // For one of them, the smaller versions are missing.
+    gl.samplerParameteri(smooth, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_NEAREST);
+    result.push("the second is not complete: " + shown(gl));
+    gl.bindSampler(0, smooth);
+    gl.bindSampler(1, sharp);
+    result.push("the first is not complete: " + shown(gl));
+    gl.bindSampler(0, sharp);
+    return result.concat("both are: " + shown(gl));
   },
 
   // ---- comparisons --------------------------------------------------------------------------------
@@ -502,6 +510,7 @@ Object.assign(cases, {
     play("3 x 5", "LINEAR", function () { image(0, 3, 5); });
     play("3 x 5, levels missing", "NEAREST_MIPMAP_NEAREST", function () { image(0, 3, 5); });
     play("3 x 5, all levels", "LINEAR_MIPMAP_LINEAR", function () { image(0, 3, 5); image(1, 1, 2); image(2, 1, 1); });
+    play("3 x 5, the last level is missing", "LINEAR_MIPMAP_LINEAR", function () { image(0, 3, 5); image(1, 1, 2); });
     play("3 x 5, a wrong level", "LINEAR_MIPMAP_LINEAR", function () { image(0, 3, 5); image(1, 2, 2); image(2, 1, 1); });
     play("a level with another format", "LINEAR_MIPMAP_LINEAR", function () { image(0, 2, 1); image(1, 1, 1, "RGB", "RGB"); });
     play("a level with a size in its name", "LINEAR_MIPMAP_LINEAR", function () { image(0, 2, 1); gl.texImage2D(T, 1, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4).fill(255)); });
@@ -612,6 +621,50 @@ Object.assign(cases, {
     gl.generateMipmap(T);
     return result.concat("generateMipmap: " + error(gl));
   },
+  "compressed textures: blocks from a buffer": function (gl) {
+    gl.getExtension("WEBGL_compressed_texture_s3tc");
+    var result = [], T = gl.TEXTURE_2D, L = gl.TEXTURE_2D_ARRAY, red = [0x00, 0xF8, 0x00, 0xF8, 0, 0, 0, 0], green = [0xE0, 0x07, 0xE0, 0x07, 0, 0, 0, 0], buffer = gl.createBuffer(), it = filling(gl, "uniform sampler2D image; uniform sampler2DArray layers; uniform vec3 at; out vec4 o;", "o = at.z < 0.0 ? texture(image, at.xy) : texture(layers, at);"), at = gl.getUniformLocation(it, "at");
+    gl.uniform1i(gl.getUniformLocation(it, "layers"), 1);
+    var see = function (label, places) { var first = error(gl); result.push(label + ": " + first + " " + places.map(function (place) { gl.uniform3f(at, place[0], place[1], place[2]); return shown(gl); }).join(", ")); };
+    gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, buffer);
+    gl.bufferData(gl.PIXEL_UNPACK_BUFFER, new Uint8Array([9].concat(red, green)), gl.STATIC_DRAW);
+    newTexture(gl, "TEXTURE_2D");
+    nearest(gl, "TEXTURE_2D");
+    gl.compressedTexImage2D(T, 0, 0x83F0, 8, 4, 0, 16, 1);
+    see("two blocks", [[0.25, 0.5, -1], [0.75, 0.5, -1]]);
+    gl.compressedTexSubImage2D(T, 0, 4, 0, 4, 4, 0x83F0, 8, 1);
+    see("another second one", [[0.25, 0.5, -1], [0.75, 0.5, -1]]);
+    gl.activeTexture(gl.TEXTURE1);
+    newTexture(gl, "TEXTURE_2D_ARRAY");
+    nearest(gl, "TEXTURE_2D_ARRAY");
+    gl.compressedTexImage3D(L, 0, 0x83F0, 4, 4, 2, 0, 16, 1);
+    see("two layers", [[0.5, 0.5, 0], [0.5, 0.5, 1]]);
+    gl.compressedTexSubImage3D(L, 0, 0, 0, 0, 4, 4, 1, 0x83F0, 8, 9);
+    see("another first one", [[0.5, 0.5, 0], [0.5, 0.5, 1]]);
+    return result;
+  },
+  // A texture of one number shows it in all colours, or only as alpha. What comes after it does not.
+  "new storage for a texture that had only one number": function (gl) {
+    gl.getExtension("WEBGL_compressed_texture_s3tc");
+    filling(gl, "uniform sampler2D image; out vec4 o;", "o = texture(image, vec2(0.5));");
+    var T = gl.TEXTURE_2D, result = [], ways = {
+      texStorage2D: function () { gl.texStorage2D(T, 1, gl.RGBA8, 1, 1); gl.texSubImage2D(T, 0, 0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([51, 102, 153, 204])); },
+      texImage2D: function () { gl.texImage2D(T, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([51, 102, 153, 204])); },
+      compressedTexImage2D: function () { gl.compressedTexImage2D(T, 0, 0x83F0, 4, 4, 0, new Uint8Array([0xE0, 0x07, 0xE0, 0x07, 0, 0, 0, 0])); },
+      copyTexImage2D: function () { gl.clearColor(0.2, 0.4, 0.6, 0.8); gl.clear(gl.COLOR_BUFFER_BIT); gl.copyTexImage2D(T, 0, gl.RGBA, 0, 0, 1, 1, 0); }
+    };
+    ["LUMINANCE", "ALPHA"].forEach(function (format) {
+      Object.keys(ways).forEach(function (name) {
+        newTexture(gl, "TEXTURE_2D");
+        nearest(gl, "TEXTURE_2D");
+        gl.texImage2D(T, 0, gl[format], 1, 1, 0, gl[format], gl.UNSIGNED_BYTE, new Uint8Array([128]));
+        var before = shown(gl);
+        ways[name]();
+        result.push(format + ", " + name + ": " + before + " and then " + error(gl) + " " + shown(gl));
+      });
+    });
+    return result;
+  },
 
   // ---- reading and drawing at once -----------------------------------------------------------------
   // A page may read from one level while it draws into another, but not from the same one.
@@ -652,6 +705,25 @@ Object.assign(cases, {
         return line + " " + error(gl);
       }).join(", "));
     });
+    // The same for other targets, with fewer formats.
+    var targets = { "3D": ["TEXTURE_3D", "vec3(0)"], "2DArray": ["TEXTURE_2D_ARRAY", "vec3(0)"], "Cube": ["TEXTURE_CUBE_MAP", "vec3(1)"], "2DArrayShadow": ["TEXTURE_2D_ARRAY", "vec4(0)"], "CubeShadow": ["TEXTURE_CUBE_MAP", "vec4(1)"] };
+    Object.keys(targets).forEach(function (kind) {
+      var target = targets[kind][0], isCube = target === "TEXTURE_CUBE_MAP";
+      (/Shadow/.test(kind) ? [""] : ["", "i", "u"]).forEach(function (numbers) {
+        filling(gl, "uniform highp " + numbers + "sampler" + kind + " image; out vec4 o;", "o = vec4(texture(image, " + targets[kind][1] + "));");
+        result.push(numbers + "sampler" + kind + ": " + ["RGBA8", "RGBA8I", "R32UI", "DEPTH_COMPONENT16"].filter(function (name) { return kind !== "3D" || name !== "DEPTH_COMPONENT16"; }).map(function (name) {
+          newTexture(gl, target);
+          nearest(gl, target);
+          if (isCube) gl.texStorage2D(gl[target], 1, gl[name], 1, 1); else gl.texStorage3D(gl[target], 1, gl[name], 1, 1, 1);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+          var line = name + " " + error(gl);
+          gl.texParameteri(gl[target], gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+          return line + " " + error(gl);
+        }).join(", "));
+      });
+    });
+    filling(gl, "uniform highp sampler2DShadow image; out vec4 o;", "o = vec4(texture(image, vec3(0)));");
     // A texture that is not complete is checked as well.
     newTexture(gl, "TEXTURE_2D");
     gl.texImage2D(T, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);

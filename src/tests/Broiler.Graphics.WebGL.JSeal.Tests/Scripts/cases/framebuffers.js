@@ -22,7 +22,7 @@ Object.assign(cases, {
     var R = gl.RENDERBUFFER, F = gl.RGBA4, large = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
     var result = each(gl, "renderbufferStorage", { none: [R, F, 1, 1], "none and target": [0, F, 1, 1], "none and format": [R, 0, 1, 1] }).concat(each(gl, "getRenderbufferParameter", { none: [R, gl.RENDERBUFFER_WIDTH], "none and name": [R, 0], "none and target": [0, 0] }));
     renderbuffer(gl);
-    return result.concat(each(gl, "renderbufferStorage", { good: [R, F, 1, 1], target: [0, F, 1, 1], format: [R, 0, 1, 1], RGBA: [R, gl.RGBA, 1, 1], RGBA8: [R, 0x8058, 1, 1], DEPTH24: [R, 0x81A6, 1, 1], width: [R, F, -1, 1], "too large": [R, F, large + 1, 1], "format and width": [R, 0, -1, 1], "format and too large": [R, 0, large + 1, 1], nothing: [R, F, 0, 0] }),
+    return result.concat(each(gl, "renderbufferStorage", { good: [R, F, 1, 1], target: [0, F, 1, 1], format: [R, 0, 1, 1], RGBA: [R, gl.RGBA, 1, 1], RGBA8: [R, 0x8058, 1, 1], DEPTH24: [R, 0x81A6, 1, 1], width: [R, F, -1, 1], "too large": [R, F, large + 1, 1], "as wide as possible": [R, F, large, 1], "as high as possible": [R, F, 1, large], "format and width": [R, 0, -1, 1], "format and too large": [R, 0, large + 1, 1], nothing: [R, F, 0, 0] }),
       each(gl, "getRenderbufferParameter", { name: [R, 0], target: [0, gl.RENDERBUFFER_WIDTH], samples: [R, 0x8CAB] }));
   },
   "renderbufferStorage: everything is zero, and depths are 1": function (gl) {
