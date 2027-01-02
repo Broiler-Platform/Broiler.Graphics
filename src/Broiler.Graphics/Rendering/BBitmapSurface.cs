@@ -14,6 +14,7 @@ public sealed class BBitmapSurface(BSurfaceAlpha alpha = BSurfaceAlpha.Straight)
     private readonly Lock _gate = new();
     private BBitmap? _picture;
     private long _version = 1;
+    private int _edits;
 
     public ulong Id { get; } = ILiveSurface.NewId();
 
@@ -26,20 +27,49 @@ public sealed class BBitmapSurface(BSurfaceAlpha alpha = BSurfaceAlpha.Straight)
     public BSurfaceAlpha Alpha { get; } = alpha;
 
     /// <summary>
-    /// Shows another bitmap, or nothing. It is not copied, so whoever goes on to draw into it does that with <see cref="Edit"/>.
+    /// Shows another bitmap, or nothing. It is not copied, so whoever goes on to draw into it does that between
+    /// <see cref="BeginEdit"/> and <see cref="EndEdit"/>.
     /// </summary>
     public void Show(BBitmap? picture)
     {
-        using (Edit())
+        lock (_gate)
+        {
             Volatile.Write(ref _picture, picture);
+            if (_edits == 0)
+                Volatile.Write(ref _version, _version + 1);
+        }
     }
 
     /// <summary>
-    /// Begins to change the bitmap that is shown. Painters wait until the answer is disposed of, and then there is a new picture.
+    /// Says that the bitmap is going to change. Until it is ready, nobody can copy it: painters keep the picture that they have,
+    /// and nobody gets to see half of the next one. That can take as long as a script does, and nobody waits for it.
     /// </summary>
+    public void BeginEdit()
+    {
+        lock (_gate)
+            _edits++;
+    }
+
+    /// <summary>
+    /// Says that the bitmap is ready, and then there is a new picture. It can come from another thread than
+    /// <see cref="BeginEdit"/>. If there were several of these, the last end counts.
+    /// </summary>
+    public void EndEdit()
+    {
+        lock (_gate)
+        {
+            if (_edits == 0)
+                throw new InvalidOperationException("Nobody has begun to change this picture.");
+            if (--_edits == 0)
+                Volatile.Write(ref _version, _version + 1);
+        }
+    }
+
+    /// <summary>Changes the bitmap until the answer is disposed of.</summary>
+    /// <inheritdoc cref="BeginEdit"/>
     public Editing Edit()
     {
-        _gate.Enter();
+        BeginEdit();
         return new Editing(this);
     }
 
@@ -53,7 +83,7 @@ public sealed class BBitmapSurface(BSurfaceAlpha alpha = BSurfaceAlpha.Straight)
 
         lock (_gate)
         {
-            if (_picture is null || (width, height) != (_picture.Width, _picture.Height))
+            if (_edits > 0 || _picture is null || (width, height) != (_picture.Width, _picture.Height))
                 return false;
 
             int length = (int)rowLength;
@@ -63,20 +93,13 @@ public sealed class BBitmapSurface(BSurfaceAlpha alpha = BSurfaceAlpha.Straight)
         }
     }
 
-    /// <summary>A change of the picture that is under way. Only the thread that has begun it may end it.</summary>
+    /// <summary>A change of the picture that is under way.</summary>
     public readonly ref struct Editing : IDisposable
     {
         private readonly BBitmapSurface? _surface;
 
         internal Editing(BBitmapSurface surface) => _surface = surface;
 
-        public void Dispose()
-        {
-            if (_surface is null)
-                return;
-
-            Volatile.Write(ref _surface._version, _surface._version + 1);
-            _surface._gate.Exit();
-        }
+        public void Dispose() => _surface?.EndEdit();
     }
 }

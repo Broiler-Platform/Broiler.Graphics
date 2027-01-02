@@ -36,7 +36,7 @@ internal static class LiveImageTests
         tests.Add(("A picture can be taken of a surface", TakesPictures));
         tests.Add(("A bitmap surface says when it has a new picture", BitmapSurfaceCountsPictures));
         tests.Add(("A bitmap surface copies with gaps between the rows, and refuses what does not fit", BitmapSurfaceCopies));
-        tests.Add(("Painters wait while a bitmap surface is changed", PaintersWait));
+        tests.Add(("Nobody sees half of a picture of a bitmap surface, and nobody waits for the rest", NobodySeesHalfOfAPicture));
     }
 
     private static void OneHandleForAllPictures()
@@ -377,24 +377,42 @@ internal static class LiveImageTests
         AssertEx.Throws<ArgumentOutOfRangeException>(() => surface.TryCopyFrame(3, -1, new byte[24], 12));
     }
 
-    private static void PaintersWait()
+    private static void NobodySeesHalfOfAPicture()
     {
         var surface = new BBitmapSurface();
-        using BBitmap bitmap = Plain(2, 2, BColor.Red);
+        using BBitmap bitmap = Plain(4, 4, BColor.Red);
         surface.Show(bitmap);
+        using var renderer = new BImageRenderer();
+        BRenderList list = ListOf(renderer.CreateImage(surface));
+        AssertDraws(renderer, list, BColor.Red, "the first picture");
 
-        var pixels = new byte[16];
-        var painter = new Thread(() => surface.TryCopyFrame(2, 2, pixels, 8));
-        using (surface.Edit())
-        {
-            bitmap.Clear(BColor.Black);
-            painter.Start();
-            AssertEx.IsFalse(painter.Join(50), "The painter did not wait.");
-            bitmap.Clear(BColor.Blue);
-        }
+        // A script begins to draw. Painters go on with what they have, and do not wait for it.
+        long version = surface.ContentVersion;
+        surface.BeginEdit();
+        bitmap.Clear(BColor.Black);
+        var pixels = new byte[64];
+        AssertEx.IsFalse(surface.TryCopyFrame(4, 4, pixels, 16));
+        AssertEx.IsTrue(!pixels.AsSpan().ContainsAnyExcept((byte)0), "Then nothing is written.");
+        AssertEx.IsTrue(((ILiveSurface)surface).TakePicture() is null, "There is none to take.");
+        AssertDraws(renderer, list, BColor.Red, "the picture before");
+        surface.Show(bitmap);
+        AssertEx.AreEqual(version, surface.ContentVersion, "There is no new picture yet.");
 
-        painter.Join();
-        AssertEx.AreEqual((0, 0, 255, 255), (pixels[0], pixels[1], pixels[2], pixels[3]));
+        // The end can come from another thread, and the last one counts.
+        surface.BeginEdit();
+        bitmap.Clear(BColor.Blue);
+        surface.EndEdit();
+        AssertDraws(renderer, list, BColor.Red, "still the picture before");
+        var other = new Thread(surface.EndEdit);
+        other.Start();
+        other.Join();
+        AssertEx.AreNotEqual(version, surface.ContentVersion);
+        AssertDraws(renderer, list, BColor.Blue, "the next picture");
+
+        version = surface.ContentVersion;
+        AssertEx.Throws<InvalidOperationException>(surface.EndEdit);
+        AssertEx.AreEqual(version, surface.ContentVersion);
+        AssertEx.IsTrue(surface.TryCopyFrame(4, 4, pixels, 16));
     }
 
     // ---- helpers -----------------------------------------------------------------------------------
