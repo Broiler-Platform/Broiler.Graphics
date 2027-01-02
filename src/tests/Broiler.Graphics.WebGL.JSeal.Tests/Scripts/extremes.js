@@ -57,6 +57,27 @@ function extremeStores(gl, label, count) {
   return errors;
 }
 
+// The operations of WEBGL_multi_draw take their numbers in lists, and each list has an offset.
+function extremeLists(gl) {
+  prepare(gl);
+  var ext = gl.getExtension("WEBGL_multi_draw"), errors = {}, T = gl.TRIANGLES, S = gl.UNSIGNED_SHORT, numbers = PAIRS.concat(65536, 536870912), few = function (it) { return Math.min(it, 4); };
+  var attempt = function () { var code = gl.getError(); errors[code] = (errors[code] || 0) + 1; }, list = function (a, b) { return new Int32Array([a, b]); };
+  gl.getError();
+  numbers.forEach(function (a) {
+    numbers.forEach(function (b) {
+      ext.multiDrawArraysWEBGL(T, list(0, a), 0, list(3, b), 0, 2); attempt();
+      ext.multiDrawArraysInstancedWEBGL(T, list(0, a), 0, list(3, 3), 0, list(1, few(b)), 0, 2); attempt();
+      ext.multiDrawElementsWEBGL(T, list(3, a), 0, S, list(0, b), 0, 2); attempt();
+      ext.multiDrawElementsInstancedWEBGL(T, list(3, 3), 0, S, list(0, a), 0, list(1, few(b)), 0, 2); attempt();
+      ext.multiDrawArraysWEBGL(T, list(0, 0), a, list(3, 3), b, 1); attempt();
+      ext.multiDrawElementsWEBGL(T, list(3, 3), a, S, list(0, 0), b, 1); attempt();
+      ext.multiDrawArraysWEBGL(T, list(0, 0), a, list(3, 3), 0, b); attempt();
+      ext.multiDrawElementsInstancedWEBGL(T, list(3, 3), 0, S, list(0, 0), 0, list(1, 1), a, b); attempt();
+    });
+  });
+  return errors;
+}
+
 // What the test in C# calls: the labels of all calls, and then the numbers of errors for each.
 function extremeLabels() { return JSON.stringify(Object.keys(GOOD)); }
 function tryExtremes(label) {
@@ -65,3 +86,4 @@ function tryExtremes(label) {
   return JSON.stringify(codes);
 }
 function tryStores(label) { return JSON.stringify(extremeStores(newContext(), label, 2000)); }
+function tryLists() { return JSON.stringify(extremeLists(newContext())); }

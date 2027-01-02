@@ -77,6 +77,25 @@ Object.assign(cases, {
     });
   },
   // Chromium ends its process for whole numbers with a sign, and for those of 32 bits. C# has a test for them.
+  // Where a colour has its own number, nothing gets lost. In a packed one, it is a byte first.
+  "texImage2D: images that are multiplied with alpha": function (gl) {
+    gl.getExtension("EXT_color_buffer_float");
+    var T = gl.TEXTURE_2D, result = [];
+    framebuffer(gl);
+    [["RGBA16F", "RGBA", "HALF_FLOAT"], ["RGBA32F", "RGBA", "FLOAT"], ["R11F_G11F_B10F", "RGB", "UNSIGNED_INT_10F_11F_11F_REV"]].forEach(function (it) {
+      result.push(it[0] + ": " + [[3, 200, 2, 1], [200, 100, 50, 2], [255, 128, 7, 100], [1, 2, 4, 0]].map(function (colour) {
+        return [false, true].map(function (multiplies) {
+          var all = new Float32Array(4);
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, multiplies);
+          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, T, newTexture(gl, "TEXTURE_2D"), 0);
+          gl.texImage2D(T, 0, gl[it[0]], gl[it[1]], gl[it[2]], imageData(1, 1, colour));
+          gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, all);
+          return Array.prototype.map.call(all, function (number) { return Number(number.toPrecision(4)); }).join(" ");
+        }).join(" / ");
+      }).join(", ") + " " + error(gl));
+    });
+    return result;
+  },
   "texImage2D: arrays whose colours are multiplied with alpha": function (gl) {
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
@@ -194,6 +213,36 @@ Object.assign(cases, {
     nearest(gl, "TEXTURE_2D");
     [["RGBA", [10, 20, 30, 40]], ["LUMINANCE_ALPHA", [50, 60]], ["ALPHA", [70]], ["RGB", [80, 90, 100]]].forEach(function (it, level) { gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(T, level, gl[it[0]], 1, 1, 0, gl[it[0]], gl.UNSIGNED_BYTE, new Uint8Array(it[1])); });
     return result.concat([0, 1, 2, 3, 0, 2].map(function (level) { gl.texParameteri(T, gl.TEXTURE_BASE_LEVEL, level); return "level " + level + " in a format of its own: " + shown(gl); }));
+  },
+  // The levels are red, green and blue. In the end, there are three letters for the levels that can be drawn into.
+  "texParameteri: every first and every last level": function (gl) {
+    var T = gl.TEXTURE_2D, result = [], frame = gl.createFramebuffer(), colours = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]];
+    filling(gl, "uniform sampler2D image; out vec4 o;", "o = texture(image, vec2(0.5));");
+    ["NEAREST", "NEAREST_MIPMAP_NEAREST"].forEach(function (filter) {
+      [false, true].forEach(function (isFixed) {
+        [0, 1, 2, 3, 2147483647].forEach(function (first) {
+          result.push(filter + (isFixed ? ", fixed storage, from " : ", from ") + first + ": " + [0, 1, 2, 3, 2147483647].map(function (last) {
+            var own = newTexture(gl, "TEXTURE_2D");
+            if (isFixed) gl.texStorage2D(T, 3, gl.RGBA8, 4, 4);
+            colours.forEach(function (colour, level) {
+              var side = 4 >> level, all = new Uint8Array(side * side * 4).map(function (_, i) { return colour[i % 4]; });
+              if (isFixed) gl.texSubImage2D(T, level, 0, 0, side, side, gl.RGBA, gl.UNSIGNED_BYTE, all); else gl.texImage2D(T, level, gl.RGBA8, side, side, 0, gl.RGBA, gl.UNSIGNED_BYTE, all);
+            });
+            nearest(gl, "TEXTURE_2D");
+            gl.texParameteri(T, gl.TEXTURE_MIN_FILTER, gl[filter]);
+            gl.texParameteri(T, gl.TEXTURE_MAX_LEVEL, last);
+            gl.texParameteri(T, gl.TEXTURE_BASE_LEVEL, first);
+            var line = "to " + last + " " + shown(gl) + " ";
+            gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+            colours.forEach(function (_, level) { gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, T, own, level); line += gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE ? "rgb"[level] : "-"; });
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+            gl.generateMipmap(T);
+            return line + " " + error(gl) + " " + gl.getTexParameter(T, gl.TEXTURE_BASE_LEVEL) + " " + gl.getTexParameter(T, gl.TEXTURE_MAX_LEVEL);
+          }).join(", "));
+        });
+      });
+    });
+    return result;
   },
   "texParameteri: what getTexParameter says": function (gl) {
     var T = gl.TEXTURE_2D, result = [], names = ["TEXTURE_WRAP_R", "TEXTURE_COMPARE_MODE", "TEXTURE_COMPARE_FUNC", "TEXTURE_BASE_LEVEL", "TEXTURE_MAX_LEVEL", "TEXTURE_MIN_LOD", "TEXTURE_MAX_LOD"];

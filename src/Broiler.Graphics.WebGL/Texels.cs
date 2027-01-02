@@ -121,7 +121,7 @@ internal static class Texels
             case GL_UNSIGNED_INT_10F_11F_11F_REV:
                 Span<uint> floats = MemoryMarshal.Cast<byte, uint>(texels);
                 for (int i = 0; i < floats.Length; i++)
-                    floats[i] = Shorten(rgba[i * 4] / 255f, 6) | (Shorten(rgba[(i * 4) + 1] / 255f, 6) << 11) | (Shorten(rgba[(i * 4) + 2] / 255f, 5) << 22);
+                    floats[i] = Shorten(rgba[i * 4], 6) | (Shorten(rgba[(i * 4) + 1], 6) << 11) | (Shorten(rgba[(i * 4) + 2], 5) << 22);
                 return;
         }
 
@@ -200,16 +200,17 @@ internal static class Texels
         }
     }
 
-    /// <summary>A number from 0 to 1 with five bits for its exponent and a few for the rest, without a sign.</summary>
+    /// <summary>
+    /// A byte as a number from 0 to 1 that has five bits for its exponent and a few for the rest, without a sign.
+    /// </summary>
     /// <param name="bits">How many bits there are for the rest.</param>
-    private static uint Shorten(float value, int bits)
+    private static uint Shorten(byte value, int bits)
     {
-        // Numbers below this one have no leading 1.
-        const float Least = 1f / (1 << 14);
-        if (value < Least)
-            return (uint)MathF.Round(value * (1 << (14 + bits)));
+        // All others are large enough for a leading 1.
+        if (value == 0)
+            return 0;
 
-        uint shifted = BitConverter.SingleToUInt32Bits(value) - ((127 - 15) << 23);
+        uint shifted = BitConverter.SingleToUInt32Bits(value / 255f) - ((127 - 15) << 23);
         return (shifted + (1u << (22 - bits))) >> (23 - bits);
     }
 

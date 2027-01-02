@@ -60,6 +60,8 @@ internal static class ConversionTests
                     Play("tryStores", label);
             }
 
+            current = "WEBGL_multi_draw";
+            Play("tryLists", current);
             Check.That(calls > 30_000, $"more than {calls} calls");
         }
         finally

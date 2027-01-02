@@ -92,6 +92,11 @@ const ALLOWED = [
     goesOn: true,
   },
   {
+    why: 'Stencil values are whole numbers without a sign (OpenGL ES 3.0, 6.1.13). Chromium calls them fractions.',
+    when: step => /^gl\.getFramebufferAttachmentParameter\(\d+, 36128, 33297\)$/.test(step.chromium[0]) && step.chromium[1] === '35863' && step.ours[1] === '5125',
+    goesOn: true,
+  },
+  {
     why: 'Chromium remembers a vertexAttribPointer that it has refused, and says so when it is asked.',
     when: step => step.hasRefusedPointer && /^gl\.getVertexAttrib/.test(step.chromium[0]),
     goesOn: true,
@@ -246,7 +251,7 @@ function findDifference(theirs, ours) {
     hasThreeFloats ||= /gl\.texImage2D\(\d+, -?\d+, 6407, .*6407, (5126|36193)/.test(a[0]);
     hasRefusedPlace ||= /^gl\.framebuffer/.test(a[0]) && b[1].includes('INVALID');
     hasRefusedStorage ||= /^gl\.renderbufferStorage/.test(a[0]) && b[1].includes('INVALID');
-    hasRefusedPointer ||= a[0].includes('vertexAttribPointer') && b[1].includes('INVALID');
+    hasRefusedPointer ||= /vertexAttribI?Pointer/.test(a[0]) && b[1].includes('INVALID');
     hasLaterLevel ||= /gl\.(copyT|compressedT|t)exImage2D\(\d+, [1-9]/.test(a[0]);
     if (a[0] === b[0] && a[1] === b[1]) {
       if (isClose(a[2], b[2])) continue;

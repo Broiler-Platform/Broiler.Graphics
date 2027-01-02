@@ -171,10 +171,11 @@ public sealed class WebGLTexture : WebGLObject
     /// <summary>
     /// Whether an image can be part of a framebuffer in WebGL 2: it has to be one that a shader could get, and if it is not
     /// the first one, all versions have to fit together (OpenGL ES 3.0, 4.4.4.1). As in WebGL 1, a cube map needs all sides.
+    /// Like Chromium, this also takes the first one if it lies beyond the last.
     /// </summary>
     internal bool CanDrawInto(int level) => FixedLevels > 0
         ? level < FixedLevels
-        : level >= FirstLevel && level <= LastLevel && HasAllSides(FirstLevel) && (level == FirstLevel || HasSmallerVersions());
+        : HasAllSides(FirstLevel) && (level == FirstLevel || (level > FirstLevel && level <= LastLevel && HasSmallerVersions()));
 
     /// <summary>
     /// Whether shaders get something out of it. If not, they see black. The rules of WebGL 1 are in OpenGL ES 2.0 (3.8.2),

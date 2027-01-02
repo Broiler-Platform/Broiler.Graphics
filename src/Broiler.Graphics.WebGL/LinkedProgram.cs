@@ -295,7 +295,8 @@ internal sealed class LinkedProgram
         var components = new List<int>();
         foreach (GlslActiveVariable capture in captures)
         {
-            int count = RowsOf(capture.Type) * ColumnsOf(capture.Type) * capture.Size;
+            // None of them is an array, because those cannot be captured.
+            int count = RowsOf(capture.Type) * ColumnsOf(capture.Type);
             if (isSeparate || components.Count == 0)
                 components.Add(count);
             else

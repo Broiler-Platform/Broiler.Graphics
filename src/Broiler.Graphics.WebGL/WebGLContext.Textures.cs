@@ -460,7 +460,11 @@ public partial class WebGLContext
                 texture.BaseLevel = level;
             else
                 texture.MaxLevel = level;
-            _gl.TexParameteri(target, name, level);
+
+            // A shader that needs no smaller versions gets the first level, even if it lies beyond the last one. Mesa would give
+            // it nothing.
+            _gl.TexParameteri(target, GL_TEXTURE_BASE_LEVEL, texture.BaseLevel);
+            _gl.TexParameteri(target, GL_TEXTURE_MAX_LEVEL, Math.Max(texture.BaseLevel, texture.MaxLevel));
             SetUp(texture);
             return;
         }

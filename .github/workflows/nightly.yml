@@ -93,6 +93,8 @@ jobs:
           exit "$result"
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
+          # Without this, Mesa's software driver says that nothing can be seen of a rectangle.
+          LP_PERF: no_rast_linear
           PART: ${{ matrix.part }}
           ENGINE: ${{ matrix.engine }}
           KIND: ${{ matrix.kind }}

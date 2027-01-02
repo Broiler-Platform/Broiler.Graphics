@@ -149,6 +149,11 @@ For WebGL 2 there is more that a driver gets wrong or does not say, for example 
 transform feedback still fills. The core keeps such calls away from it, and the
 [roadmap](roadmap.md#m8-webgl-2) lists them.
 
+Numbers that no sensible page has are a third matter, because neither comparison comes across them. With
+the settings that WebGL 2 adds to `pixelStorei`, a page can describe an image that ends 2^97 bytes behind
+its beginning. The core calculates such sizes exactly, and a test puts extreme numbers into every argument
+of every operation. None of them may end in an exception, or in something that only the driver notices.
+
 Two rules need the driver's part of the answer. Whether a framebuffer works at all is up to the
 driver, so it has the last word after WebGL's own checks. And if it has robust buffer access, it keeps
 to the buffers while it reads vertices through indices. Otherwise the core looks at every index.
@@ -785,7 +790,7 @@ a test that shows it.
 
 | Threat | Stopped by | Shown by |
 | --- | --- | --- |
-| Sizes that make the driver read or write past managed memory | 64-bit arithmetic in the core, after a comparison with the driver's limits; spans and size-taking variants in Native | Unit tests at the limits, random calls |
+| Sizes that make the driver read or write past managed memory | Arithmetic in the core that is exact, also where the numbers of a page go beyond 64 bits; the driver's limits; spans and size-taking variants in Native | Unit tests at the limits, extreme numbers in every argument, random calls |
 | Reading what another program left in GPU memory | Buffers are zeroed; textures and renderbuffers are cleared before first use | Reads of never-written objects of every kind and format, on a driver that hands out memory full of something |
 | Vertices or array elements outside their bounds | The core checks every range that a draw names; a robust context covers vertices behind indices, and without one the core looks at the indices; the front end clamps array indices | Unit tests with and without a robust context; conformance suite, `attribs` and `rendering` |
 | Using up all memory | A budget for each page and a limit for each context | Unit tests that go over, for every kind of object |
