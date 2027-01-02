@@ -30,6 +30,7 @@
     "extensions/WEBGL_compressed_texture_etc/extension.xml": "204257b08f18acbee86620a40daf643bf714c5d81334990314c91f4dcb30eafa",
     "extensions/WEBGL_compressed_texture_s3tc/extension.xml": "27a23ab00feca10dbe5a5c6900e4014074f1074d4a537cad2285b5a855b4e604",
     "extensions/WEBGL_compressed_texture_s3tc_srgb/extension.xml": "371d482f324be09547be7f439223bf864096fb33a86defeb7f75339204643f16",
+    "extensions/WEBGL_debug_renderer_info/extension.xml": "ac7640d842351eaf25fd493352885a274380b20f473343a7f64d59dd89b38b4a",
     "extensions/WEBGL_debug_shaders/extension.xml": "ce29976d5c1901b791480e337b8ac357f7efcdfdb8f1efe845a80cf51dd1b3f8",
     "extensions/WEBGL_depth_texture/extension.xml": "c7e214a4ff1a2394f32d5610665bacfc00bf072bcf994bfe5202de9b4fd46a22",
     "extensions/WEBGL_draw_buffers/extension.xml": "a85cb1baa5f0781b446039baf54e1a49331c68f33bc05a49484dc98bd4fc1cd1",

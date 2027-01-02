@@ -270,6 +270,15 @@ interface WEBGL_compressed_texture_s3tc_srgb {
     const GLenum COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT  = 0x8C4F;
 };
 
+// extensions/WEBGL_debug_renderer_info/extension.xml
+[Exposed=(Window,Worker), LegacyNoInterfaceObject]
+interface WEBGL_debug_renderer_info {
+
+      const GLenum UNMASKED_VENDOR_WEBGL            = 0x9245;
+      const GLenum UNMASKED_RENDERER_WEBGL          = 0x9246;
+
+};
+
 // extensions/WEBGL_debug_shaders/extension.xml
 [Exposed=(Window,Worker), LegacyNoInterfaceObject]
 interface WEBGL_debug_shaders {

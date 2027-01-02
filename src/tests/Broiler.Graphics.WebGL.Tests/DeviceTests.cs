@@ -58,6 +58,7 @@ internal static class DeviceTests
         WebGLDevices.Add(tests, "device: the thread keeps its choice of an interface", KeepsApi);
         WebGLDevices.Add(tests, "device: a driver that insists on a surface", WithSurface);
         WebGLDevices.Add(tests, "device: robust if the driver can be, and plain if it only says so", BrokenPromise);
+        WebGLDevices.Add(tests, "device: untrusted content at the user's own risk", OwnRisk);
         WebGLDevices.Add(tests, "device: nothing is left behind by one that was closed", CleansUp);
     }
 
@@ -97,6 +98,7 @@ internal static class DeviceTests
             Check.That(!WebGLDevice.TryCreate(options, Open, out WebGLDevice? device, out string diagnostic) && device is null, "no device");
             Check.Contains("not ready for untrusted content", diagnostic);
             Check.Contains("WebGLShaderTrust.HostAuthored", diagnostic);
+            Check.Contains("WebGLShaderTrust.UntrustedAtOwnRisk", diagnostic);
         }
 
         Check.That(!isOpened, "that nobody touches the driver");
@@ -278,6 +280,27 @@ internal static class DeviceTests
             Check.Equal("robust plain plain", string.Join(' ', driver.Asked), "contexts it was asked for");
         device.Dispose();
         Check.Equal(0, driver.Contexts, "contexts left");
+    }
+
+    /// <summary>A user wants to see pages although WebGL is not ready for them. That gives up no protection that there is.</summary>
+    private static void OwnRisk(WebGLDevice real)
+    {
+        WebGLDeviceOptions options = new() { ShaderTrust = WebGLShaderTrust.UntrustedAtOwnRisk };
+        var driver = new StandInDriver(real.Driver);
+        Check.That(WebGLDevice.TryCreate(options, driver.Open, out WebGLDevice? device, out string diagnostic), $"a device, and not: {diagnostic}");
+        Check.That(device!.IsRobust, "a robust device");
+        Check.Equal("WEBGL_debug_renderer_info", Missing(real.Limits, device.Limits, isWebGL2: false), "what pages do not get");
+        Check.Equal("EXT_disjoint_timer_query_webgl2 WEBGL_debug_renderer_info", Missing(real.LimitsOfWebGL2, device.LimitsOfWebGL2, isWebGL2: true), "what pages do not get of WebGL 2");
+        device.Dispose();
+
+        driver = new StandInDriver(real.Driver) { RefusesRobustContexts = true };
+        Check.That(!WebGLDevice.TryCreate(options, driver.Open, out device, out diagnostic) && device is null, "no device without robust contexts");
+        Check.Contains("does not keep shaders within their buffers", diagnostic);
+        Check.Equal(0, driver.Contexts, "contexts left");
+        Check.That(driver.IsClosed, "that the driver is closed");
+
+        static string Missing(WebGLLimits all, WebGLLimits some, bool isWebGL2) =>
+            string.Join(' ', WebGLExtension.NamesOf(all.Extensions & ~some.Extensions, isWebGL2));
     }
 
     private static void CleansUp(WebGLDevice real)

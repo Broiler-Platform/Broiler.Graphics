@@ -236,8 +236,13 @@ its own protects from such faults (L-3 in the roadmap).
 The front end reads both versions of the language. The core has limits on memory, and the front end has
 them on the work for the driver. There is none yet on the time that a drawing takes (M11-2), and in
 WebGL 2 a page can write a loop that never ends. The nightly runs of both have not begun either. Until
-then, there is a device only for hosts that declare their shaders their own
-(`WebGLShaderTrust.HostAuthored`). No page may reach such a context.
+then, a host has to say one of two things to get a device:
+
+- `WebGLShaderTrust.HostAuthored`: the scripts and the shaders are the host's own. No page may reach
+  such a context.
+- `WebGLShaderTrust.UntrustedAtOwnRisk`: a user has turned WebGL on for pages and was told what that
+  means. This is for the setting of a browser (D-11). It gives up no protection: the driver has to
+  keep shaders within their buffers, and there is no exact clock.
 
 [mistakes]: ../../src/tests/Broiler.Graphics.WebGL.Glsl.Tests/Fuzzing/README.md#mistakes-of-drivers
 
@@ -830,7 +835,7 @@ a test that shows it.
 | Pixels of another origin | The host says whether an image is origin-clean; otherwise `SecurityError` | Cases with such an image; browser tests with a second origin (M6) |
 | Draws that never end | Reset notification, which exists; a watch on GPU time, which does not (M11-2) | Hang tests on a software driver |
 | A planted `opengl32.dll` or `libEGL.dll` | Windows' library comes from the system folder only, any other from an absolute folder that the application names | A test that puts decoys on the search path |
-| Recognising users by their GPU | Renderer strings are masked unless the host allows them | Unit test of the default |
+| Recognising users by their GPU | `RENDERER` and `VENDOR` name Broiler. `WEBGL_debug_renderer_info` exists only if the host wants pages to know the graphics card (`RevealsGraphicsCard`) | Unit tests of both |
 | Measuring what others do with an exact clock | `EXT_disjoint_timer_query_webgl2` exists only for hosts that vouch for their scripts. Khronos wants exact times there, so the clock cannot be made coarse | Unit test of the list of extensions |
 
 **What this does not cover.** The driver runs in the application's process. A driver bug that a

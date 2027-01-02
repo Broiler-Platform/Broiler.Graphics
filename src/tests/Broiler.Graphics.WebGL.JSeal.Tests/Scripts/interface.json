@@ -2574,6 +2574,14 @@
     "Symbol(Symbol.toStringTag)": "WebGLCompressedTextureS3TCsRGB c"
    }
   },
+  "WEBGL_debug_renderer_info": {
+   "parentOfPrototype": true,
+   "prototype": {
+    "UNMASKED_RENDERER_WEBGL": "37446 e",
+    "UNMASKED_VENDOR_WEBGL": "37445 e",
+    "Symbol(Symbol.toStringTag)": "WebGLDebugRendererInfo c"
+   }
+  },
   "WEBGL_debug_shaders": {
    "parentOfPrototype": true,
    "prototype": {

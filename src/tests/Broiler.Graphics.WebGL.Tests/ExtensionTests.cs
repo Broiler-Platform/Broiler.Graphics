@@ -39,7 +39,7 @@ internal static class ExtensionTests
         WebGLDevices.Add(tests, "extension: fractions with 16 bits in textures", LongFractions);
         WebGLDevices.Add(tests, "extension: fractions with 16 bits in framebuffers", LongColors);
         WebGLDevices.Add(tests, "extension: the clock of the graphics card", Clock);
-        WebGLDevices.Add(tests, "extension: no clock for content that nobody vouches for", NoClock);
+        WebGLDevices.Add(tests, "extension: the name of the graphics card, if the host wants pages to know it", GraphicsCard);
         WebGLDevices.Add(tests, "extension: floating-point colours where Chromium differs", FloatColors);
         WebGLDevices.Add(tests, "extension: a driver that cannot mix colours with 32 bits", UnmixedColors);
         WebGLDevices.Add(tests, "extension: many draws where Chromium differs", ManyDraws);
@@ -153,15 +153,29 @@ internal static class ExtensionTests
         Check.Errors(gl, GL_INVALID_OPERATION);
     }
 
-    /// <summary>
-    /// With an exact clock, a page could find out what others do. There are no devices for such content yet, so this only looks at
-    /// the rule.
-    /// </summary>
-    private static void NoClock(WebGLDevice device)
+    private static void GraphicsCard(WebGLDevice device)
     {
-        WebGLExtensions all = device.LimitsOfWebGL2.Extensions, allowed = WebGLExtension.AllowedFor(WebGLShaderTrust.Untrusted, all);
-        Check.Equal("EXT_disjoint_timer_query_webgl2", string.Join(' ', WebGLExtension.NamesOf(all & ~allowed, isWebGL2: true)), "what such content does not get");
-        Check.Equal(all, WebGLExtension.AllowedFor(WebGLShaderTrust.HostAuthored, all), "what the content of the host gets");
+        const uint UnmaskedVendor = 0x9245, UnmaskedRenderer = 0x9246;
+        foreach (bool isWebGL2 in new[] { false, true })
+        {
+            using WebGLContext gl = isWebGL2 ? device.CreateWebGL2Context() : device.CreateContext();
+            using WebGLTurn turn = WebGLTurn.Enter();
+            foreach (uint name in new[] { UnmaskedVendor, UnmaskedRenderer })
+            {
+                Check.That(gl.GetParameter(name).Kind == WebGLValueKind.Null, "nothing for a page that has not asked for the extension");
+                Check.Equal(GL_INVALID_ENUM, gl.GetError(), "error");
+            }
+
+            // No other answer gives it away.
+            foreach (uint name in new[] { GL_VENDOR, GL_RENDERER, GL_VERSION, GL_SHADING_LANGUAGE_VERSION })
+                Check.That(!gl.GetParameter(name).AsString!.Contains(device.Model.Split(' ')[0], StringComparison.OrdinalIgnoreCase), $"no name in 0x{name:X}");
+
+            Check.That(gl.GetExtension("WEBGL_debug_renderer_info") is not null, "the extension");
+            Check.Equal(device.Maker, gl.GetParameter(UnmaskedVendor).AsString, "maker");
+            Check.Equal(device.Model, gl.GetParameter(UnmaskedRenderer).AsString, "model");
+            Check.That(device.Model.Length > 0 && device.Description.Contains(device.Model, StringComparison.Ordinal), "a name");
+            Check.Errors(gl);
+        }
     }
 
     /// <summary>

@@ -34,12 +34,14 @@ public sealed class WebGLDevice : IDisposable
         Driver = driver;
         Functions = functions;
         Later = later;
-        Limits = WebGLLimits.Read(functions, later);
-        LimitsOfWebGL2 = Limits.ForWebGL2(functions, later);
-        LimitsOfWebGL2 = LimitsOfWebGL2 with { Extensions = WebGLExtension.AllowedFor(options.ShaderTrust, LimitsOfWebGL2.Extensions) };
+        WebGLLimits limits = WebGLLimits.Read(functions, later), limitsOfWebGL2 = limits.ForWebGL2(functions, later);
+        Limits = limits with { Extensions = WebGLExtension.AllowedFor(options, limits.Extensions) };
+        LimitsOfWebGL2 = limitsOfWebGL2 with { Extensions = WebGLExtension.AllowedFor(options, limitsOfWebGL2.Extensions) };
         IsRobust = isRobust;
+        Maker = functions.GetString(GL_VENDOR) ?? "";
+        Model = functions.GetString(GL_RENDERER) ?? "";
         LinksInParallel = functions.Extensions.Contains("GL_KHR_parallel_shader_compile") || functions.Extensions.Contains("GL_ARB_parallel_shader_compile");
-        Description = $"{functions.GetString(GL_VERSION)} ({functions.GetString(GL_RENDERER)})";
+        Description = $"{functions.GetString(GL_VERSION)} ({Model})";
     }
 
     /// <summary>
@@ -53,9 +55,15 @@ public sealed class WebGLDevice : IDisposable
 
     /// <summary>
     /// Whether the driver keeps shaders within their buffers and tells when the graphics card was reset.
-    /// Untrusted content will need such a driver.
+    /// There is no device for untrusted content without this.
     /// </summary>
     public bool IsRobust { get; }
+
+    /// <summary>Who has made the driver, in its own words.</summary>
+    internal string Maker { get; }
+
+    /// <summary>The graphics card, in the words of its driver.</summary>
+    internal string Model { get; }
 
     /// <summary>Whether the driver compiles shaders on threads of its own, and can say when it is done.</summary>
     internal bool LinksInParallel { get; }
@@ -111,10 +119,11 @@ public sealed class WebGLDevice : IDisposable
     {
         ArgumentNullException.ThrowIfNull(options);
         device = null;
-        if (options.ShaderTrust != WebGLShaderTrust.HostAuthored)
+        if (options.ShaderTrust == WebGLShaderTrust.Untrusted)
         {
             diagnostic = "WebGL is not ready for untrusted content: a page could still keep the graphics card busy forever, " +
-                "and nobody has reviewed the layer yet. If the host itself wrote every script and every shader, it can say so with WebGLShaderTrust.HostAuthored.";
+                "and nobody has reviewed the layer yet. If the host itself wrote every script and every shader, it can say so with WebGLShaderTrust.HostAuthored. " +
+                "If a user has turned WebGL on and knows all this, there is WebGLShaderTrust.UntrustedAtOwnRisk.";
             return false;
         }
 
@@ -128,6 +137,14 @@ public sealed class WebGLDevice : IDisposable
         {
             driver.Dispose();
             diagnostic = "There is no WebGL: " + diagnostic;
+            return false;
+        }
+
+        if (options.ShaderTrust == WebGLShaderTrust.UntrustedAtOwnRisk && !device.IsRobust)
+        {
+            diagnostic = $"There is no WebGL: {device.Description} does not keep shaders within their buffers, and untrusted content needs that.";
+            device.Dispose();
+            device = null;
             return false;
         }
 

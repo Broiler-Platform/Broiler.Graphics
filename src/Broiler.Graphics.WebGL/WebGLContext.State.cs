@@ -517,6 +517,10 @@ public partial class WebGLContext
                 return WebGLValue.From("Broiler");
             case GL_RENDERER:
                 return WebGLValue.From("Broiler WebGL");
+            case WebGLExtension.UnmaskedVendor when Has(WebGLExtensions.DebugRendererInfo):
+                return WebGLValue.From(_device.Maker);
+            case WebGLExtension.UnmaskedRenderer when Has(WebGLExtensions.DebugRendererInfo):
+                return WebGLValue.From(_device.Model);
             case GL_VERSION:
                 return WebGLValue.From(IsWebGL2 ? "WebGL 2.0 (Broiler)" : "WebGL 1.0 (Broiler)");
             case GL_SHADING_LANGUAGE_VERSION:

@@ -186,6 +186,26 @@ public sealed partial class WebGLBinding
         canvas.Wait = canvas.Wait + canvas.Wait < s_longestWait ? canvas.Wait + canvas.Wait : s_longestWait;
     }
 
+    /// <summary>
+    /// Creates what <see cref="IWebGLScriptHost.DispatchContextEvent"/> has to fire: a <c>WebGLContextEvent</c> that can be
+    /// cancelled. It does not matter what the page has put in place of this interface.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">There was no <c>Event</c> when the binding was installed.</exception>
+    public JsValue NewContextEvent(string type, string statusMessage)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        ArgumentNullException.ThrowIfNull(statusMessage);
+        if (!_intrinsics.Event.IsFunction)
+            throw new InvalidOperationException("The realm has no interface Event.");
+
+        // Without a prototype, for a page can write on that of other objects.
+        JsValue init = _realm.NewObject();
+        _realm.SetPrototype(init, JsValue.Null);
+        _realm.DefineValue(init, "cancelable", JsValue.True);
+        _realm.DefineValue(init, "statusMessage", JsValue.String(statusMessage));
+        return _realm.Construct(EventInterface().Constructor, [JsValue.String(type), init]);
+    }
+
     /// <summary>What belongs to a <c>WebGLContextEvent</c> that a script has created.</summary>
     private sealed record EventData(string StatusMessage);
 

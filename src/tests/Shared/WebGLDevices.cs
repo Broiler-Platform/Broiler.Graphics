@@ -17,7 +17,8 @@ internal static class WebGLDevices
     public static IReadOnlyList<WebGLNativeApi> Kinds { get; } =
         OperatingSystem.IsWindows() ? [WebGLNativeApi.DesktopOpenGL] : [WebGLNativeApi.OpenGLES, WebGLNativeApi.DesktopOpenGL];
 
-    public static WebGLDeviceOptions Options(WebGLNativeApi kind) => new() { ShaderTrust = WebGLShaderTrust.HostAuthored, NativeApi = kind };
+    public static WebGLDeviceOptions Options(WebGLNativeApi kind) =>
+        new() { ShaderTrust = WebGLShaderTrust.HostAuthored, NativeApi = kind, RevealsGraphicsCard = true };
 
     /// <summary>Adds a test for each kind of context.</summary>
     public static void Add(List<(string Name, Action Body)> tests, string name, Action<WebGLDevice> body)

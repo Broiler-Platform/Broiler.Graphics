@@ -4,7 +4,7 @@
 
 var EXTENSION_NAMES = (isWebGL2 ? ["EXT_color_buffer_float", "OES_draw_buffers_indexed"]
   : ["ANGLE_instanced_arrays", "EXT_blend_minmax", "EXT_frag_depth", "EXT_shader_texture_lod", "OES_element_index_uint", "OES_standard_derivatives", "OES_texture_float", "OES_texture_half_float", "OES_texture_half_float_linear", "OES_vertex_array_object", "WEBGL_color_buffer_float", "WEBGL_depth_texture", "WEBGL_draw_buffers"])
-  .concat("EXT_color_buffer_half_float", "EXT_float_blend", "EXT_texture_compression_bptc", "EXT_texture_compression_rgtc", "EXT_texture_filter_anisotropic", "OES_texture_float_linear", "WEBGL_compressed_texture_astc", "WEBGL_compressed_texture_s3tc", "WEBGL_compressed_texture_s3tc_srgb", "WEBGL_debug_shaders", "WEBGL_lose_context", "WEBGL_multi_draw").sort();
+  .concat("EXT_color_buffer_half_float", "EXT_float_blend", "EXT_texture_compression_bptc", "EXT_texture_compression_rgtc", "EXT_texture_filter_anisotropic", "OES_texture_float_linear", "WEBGL_compressed_texture_astc", "WEBGL_compressed_texture_s3tc", "WEBGL_compressed_texture_s3tc_srgb", "WEBGL_debug_renderer_info", "WEBGL_debug_shaders", "WEBGL_lose_context", "WEBGL_multi_draw").sort();
 
 // Draws everything in one colour, whatever the version
 function plain(gl, r, g, b, a) {

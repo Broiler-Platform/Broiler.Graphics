@@ -18,6 +18,7 @@ internal static class CanvasTests
         {
             WebGLDevices.Add(tests, $"canvas: {engine} tells the same story as Chromium", device => LikeChromium(engine, device));
             WebGLDevices.Add(tests, $"canvas: {engine} hears why there is no context", device => HasNoContext(engine, device));
+            WebGLDevices.Add(tests, $"canvas: {engine} hears the right event, whatever the page has replaced", device => HearsTheRightEvent(engine, device));
             WebGLDevices.Add(tests, $"canvas: {engine} gets a context back when there is room again", device => WaitsForRoom(engine, device));
             WebGLDevices.Add(tests, $"canvas: {engine} gets a context back after a reset of the graphics card", device => SurvivesReset(engine, device));
             WebGLDevices.Add(tests, $"canvas: {engine} gets answers from a host that opens no turns", device => LearnsLater(engine, device));
@@ -70,6 +71,28 @@ internal static class CanvasTests
         page.HasNoContexts = false;
         Check.Equal("true 5", page.Run("canvas.getContext('webgl') instanceof WebGLRenderingContext && log.length === 4 ? 'true 5' : log.join()"), "a context later");
         Check.Equal(0, page.RunTasks(), "tasks");
+    }
+
+    private static void HearsTheRightEvent(string engine, WebGLDevice device)
+    {
+        using var page = new TestPage(engine, device);
+        page.Run("""
+            var log = [], canvas = newCanvas(4, 4), gl = canvas.getContext("webgl"), real = WebGLContextEvent;
+            canvas.addEventListener("webglcontextlost", function (event) { log.push(event.constructor === real, event instanceof real, event.type, event.cancelable, event.bubbles, event.statusMessage === ""); });
+            WebGLContextEvent = function () { log.push("the page's own"); };
+            Event = function () { log.push("the page's other one"); };
+            ["bubbles", "cancelable", "statusMessage"].forEach(function (name) {
+              Object.defineProperty(Object.prototype, name, { get: function () { log.push("read " + name); return true; }, configurable: true });
+            });
+            gl.getExtension("WEBGL_lose_context").loseContext();
+            "done"
+            """);
+        page.RunTasks();
+        Check.Equal("true,true,webglcontextlost,true,false,true", page.Run("log.join()"), "what the page hears");
+
+        using IJsRealm empty = Engines.CreateRealm(engine);
+        WebGLBinding binding = WebGLBinding.Install(empty);
+        Check.Contains("no interface Event", Check.Throws<InvalidOperationException>(() => binding.NewContextEvent("webglcontextlost", "")).Message);
     }
 
     /// <summary>

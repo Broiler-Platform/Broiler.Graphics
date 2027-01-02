@@ -59,6 +59,7 @@ public sealed partial class WebGLBinding
         new("WEBGL_compressed_texture_etc", null, null, false, DefineWEBGL_compressed_texture_etc),
         new("WEBGL_compressed_texture_s3tc", null, null, false, DefineWEBGL_compressed_texture_s3tc),
         new("WEBGL_compressed_texture_s3tc_srgb", null, null, false, DefineWEBGL_compressed_texture_s3tc_srgb),
+        new("WEBGL_debug_renderer_info", null, null, false, DefineWEBGL_debug_renderer_info),
         new("WEBGL_debug_shaders", null, null, false, DefineWEBGL_debug_shaders),
         new("WEBGL_depth_texture", null, null, false, DefineWEBGL_depth_texture),
         new("WEBGL_draw_buffers", null, null, false, DefineWEBGL_draw_buffers),
@@ -225,6 +226,12 @@ public sealed partial class WebGLBinding
     {
         var of = new ExtensionBuilder(binding, "WEBGL_compressed_texture_s3tc_srgb", prototype);
         of.Constants(Constant.WEBGL_compressed_texture_s3tc_srgb);
+    }
+
+    private static void DefineWEBGL_debug_renderer_info(WebGLBinding binding, JsValue constructor, JsValue prototype)
+    {
+        var of = new ExtensionBuilder(binding, "WEBGL_debug_renderer_info", prototype);
+        of.Constants(Constant.WEBGL_debug_renderer_info);
     }
 
     private static void DefineWEBGL_debug_shaders(WebGLBinding binding, JsValue constructor, JsValue prototype)
@@ -1256,6 +1263,11 @@ public sealed partial class WebGLBinding
         [
             ("COMPRESSED_SRGB_S3TC_DXT1_EXT", 0x8C4C), ("COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT", 0x8C4D),
             ("COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT", 0x8C4E), ("COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT", 0x8C4F),
+        ];
+
+        internal static readonly (string Name, long Value)[] WEBGL_debug_renderer_info =
+        [
+            ("UNMASKED_VENDOR_WEBGL", 0x9245), ("UNMASKED_RENDERER_WEBGL", 0x9246),
         ];
 
         internal static readonly (string Name, long Value)[] WEBGL_depth_texture =

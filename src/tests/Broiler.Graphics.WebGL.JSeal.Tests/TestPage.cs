@@ -119,10 +119,7 @@ internal sealed class TestPage : IWebGLScriptHost, IDisposable
 
     public bool DispatchContextEvent(JsValue canvas, string type, string statusMessage)
     {
-        JsValue init = Realm.NewObject();
-        Realm.DefineValue(init, "cancelable", JsValue.True);
-        Realm.DefineValue(init, "statusMessage", JsValue.String(statusMessage));
-        JsValue it = Realm.Construct(Realm.GetProperty(Realm.Global, "WebGLContextEvent"), [JsValue.String(type), init]);
+        JsValue it = Binding.NewContextEvent(type, statusMessage);
         return !Realm.Invoke(Realm.GetProperty(canvas, "dispatchEvent"), canvas, [it]).AsBoolean;
     }
 

@@ -24,7 +24,8 @@ internal static class Texels
                 first[..length].CopyTo(kept);
                 second[..length].CopyTo(first);
                 kept[..length].CopyTo(second);
-                (first, second) = (first[length..], second[length..]);
+                first = first[length..];
+                second = second[length..];
             }
         }
     }

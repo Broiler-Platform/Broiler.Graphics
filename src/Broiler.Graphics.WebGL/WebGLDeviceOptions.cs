@@ -9,6 +9,12 @@ public sealed record WebGLDeviceOptions
     /// </summary>
     public WebGLShaderTrust ShaderTrust { get; init; }
 
+    /// <summary>
+    /// Whether pages may learn the maker and the model of the graphics card, through <c>WEBGL_debug_renderer_info</c>. That
+    /// helps them to recognise a user, so they may not unless the host says so, and then the extension is not there.
+    /// </summary>
+    public bool RevealsGraphicsCard { get; init; }
+
     /// <summary>Which interface of the graphics driver to use.</summary>
     public WebGLNativeApi NativeApi { get; init; }
 
@@ -42,6 +48,17 @@ public enum WebGLShaderTrust
 
     /// <summary>The host itself. It vouches for every script and every shader that it runs.</summary>
     HostAuthored,
+
+    /// <summary>
+    /// A stranger, and a user wants to see that content nevertheless. The user has to have turned WebGL on, and to have been told
+    /// what that means: a page can keep the graphics card busy until the whole application hangs, it can reach the driver, which
+    /// runs in the application's process, and nobody has reviewed the layer.
+    /// </summary>
+    /// <remarks>
+    /// This gives up no protection that there is: shaders are checked, the driver has to keep them within their buffers, and there
+    /// is no exact clock.
+    /// </remarks>
+    UntrustedAtOwnRisk,
 }
 
 /// <summary>An interface of the graphics driver.</summary>

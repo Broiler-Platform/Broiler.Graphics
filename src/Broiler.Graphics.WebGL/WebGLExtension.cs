@@ -42,6 +42,7 @@ internal enum WebGLExtensions : ulong
     CompressedTextureEtc = 1UL << 27,
     CompressedTextureS3tcSrgb = 1UL << 28,
     MultiDraw = 1UL << 29,
+    DebugRendererInfo = 1UL << 30,
 }
 
 /// <summary>
@@ -52,6 +53,8 @@ public sealed class WebGLExtension
 {
     internal const uint TextureMaxAnisotropy = 0x84FE;
     internal const uint MaxTextureMaxAnisotropy = 0x84FF;
+    internal const uint UnmaskedVendor = 0x9245;
+    internal const uint UnmaskedRenderer = 0x9246;
 
     /// <summary>In the order in which <c>getSupportedExtensions</c> names them, with the versions of WebGL that have them.</summary>
     private static readonly (string Name, WebGLExtensions Flag, Versions Versions)[] s_all =
@@ -82,6 +85,7 @@ public sealed class WebGLExtension
         ("WEBGL_compressed_texture_etc", WebGLExtensions.CompressedTextureEtc, Versions.Both),
         ("WEBGL_compressed_texture_s3tc", WebGLExtensions.CompressedTextureS3tc, Versions.Both),
         ("WEBGL_compressed_texture_s3tc_srgb", WebGLExtensions.CompressedTextureS3tcSrgb, Versions.Both),
+        ("WEBGL_debug_renderer_info", WebGLExtensions.DebugRendererInfo, Versions.Both),
         ("WEBGL_debug_shaders", WebGLExtensions.DebugShaders, Versions.Both),
         ("WEBGL_depth_texture", WebGLExtensions.DepthTexture, Versions.One),
         ("WEBGL_draw_buffers", WebGLExtensions.DrawBuffers, Versions.One),
@@ -164,10 +168,16 @@ public sealed class WebGLExtension
 
     /// <summary>
     /// The ones that content may have. With an exact clock, a page can find out what others do on the same graphics card, and how
-    /// its memory is laid out.
+    /// its memory is laid out. The name of the card helps to recognise a user.
     /// </summary>
-    internal static WebGLExtensions AllowedFor(WebGLShaderTrust trust, WebGLExtensions extensions) =>
-        trust == WebGLShaderTrust.HostAuthored ? extensions : extensions & ~WebGLExtensions.DisjointTimerQuery;
+    internal static WebGLExtensions AllowedFor(WebGLDeviceOptions options, WebGLExtensions extensions)
+    {
+        if (options.ShaderTrust != WebGLShaderTrust.HostAuthored)
+            extensions &= ~WebGLExtensions.DisjointTimerQuery;
+        if (!options.RevealsGraphicsCard)
+            extensions &= ~WebGLExtensions.DebugRendererInfo;
+        return extensions;
+    }
 
     /// <summary>
     /// What a driver can do. OpenGL ES 3.0 and OpenGL 4.3 both have most of it. A context has to be current.

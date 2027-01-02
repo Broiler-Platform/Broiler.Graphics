@@ -33,7 +33,8 @@ public interface IWebGLScriptHost
     bool TryGetImage(JsValue value, [NotNullWhen(true)] out WebGLImage? image);
 
     /// <summary>
-    /// Fires an event at a canvas. It is of the interface <c>WebGLContextEvent</c> and can be cancelled.
+    /// Fires an event at a canvas. It is of the interface <c>WebGLContextEvent</c> and can be cancelled, and
+    /// <see cref="WebGLBinding.NewContextEvent"/> creates it.
     /// </summary>
     /// <param name="type"><c>webglcontextlost</c>, <c>webglcontextrestored</c> or <c>webglcontextcreationerror</c>.</param>
     /// <param name="statusMessage">The value of the event's <c>statusMessage</c>.</param>
